@@ -1,69 +1,127 @@
 ---
-title: MCP access
-description: Connect MCP-compatible AI clients to a server's NeonFlux dashboard through scoped, revocable per-server tokens
+title: AI access
+searchTitle: Let an AI set up a Fluxer server
+description: MCP access that connects AI assistants to a server's NeonFlux settings through scoped, revocable per-server keys (tokens)
 ---
 
-MCP access lets MCP v2 (`2026-07-28`) AI clients inspect and manage a server's NeonFlux dashboard over stateless Streamable HTTP at `/api/mcp` on the dashboard host, using `server/discover`, `tools/list` and `tools/call` without sharing browser sign-in cookies or bot secrets
+An AI assistant can look at a server's NeonFlux settings and change them, with a key that says what it may do. No assistant has access until someone who manages the server creates a key
 
-## Create a token
+The assistant connects over MCP, the protocol many assistants use to reach other tools. It needs version `2026-07-28` over Streamable HTTP, and older versions do not work
 
-Under **Insights → MCP access**, active tokens appear first. Expired and revoked tokens are grouped below them
+## Set it up
 
-1. Under **Create token**, enter a label for the client
-2. Choose an access mode
-    - **Read only** (default) lets the client inspect settings, roles, channels and reports
-    - **Read settings and chat** also lets the client read messages in permitted channels and threads. It cannot change settings or send messages
-    - **Read and edit** lets the client change settings, send messages and reorganize channels. It cannot read chat history
-3. For chat access, [choose channels](#channel-message-filtering) or explicitly allow all readable channels
-4. Select an expiry of 7, 30, 60 or 90 days and create the token
-5. Copy the token or the client JSON right away. Both contain the secret, which appears only once. NeonFlux stores a hash and a short display prefix
+1. On the dashboard, open **Run**, **AI access**. The form for the first key is already open
+2. Give the key a **Name**, keep **See settings** and select **Create key**
+3. Select **Copy the JSON** right away, since the key is never shown again, and paste it into the assistant's MCP settings
 
-## Manage tokens
+An assistant that asks for an address and a key separately takes **Copy the address** and **Copy key**
 
-Under **Tokens for this server**, select **Rename** next to an active token, edit the label and select **Save**. Connected clients keep working with the same token, permissions and expiry. The audit log keeps the old and new labels
+## Example
 
-Each server can keep up to 10 active tokens. Select **Revoke**, check the label and select **Confirm revoke** to disconnect that client. Revocation blocks new requests and pending changes that still need authorization. Work the bot has already started applying may finish
+```text
+Sam (to the assistant): Which features are on, and is anything missing?
+Assistant: (reads the overview and the permission check) Welcome and automod are on. Tickets need a category
 
-## Available tools
+Sam (to the assistant): Set the warning limit to 5 warnings in 14 days
+Assistant: (with a key that may change settings) Done. It is in Run, History, Changes, made through AI access
+```
 
-The client lists only the tools available to its token. Read-only tokens can preview a structure change with `previewOnly: true`. Only **Read and edit** tokens can save it
+## What a key may do
 
-Live channel, role and message reads wait up to 30 seconds for the bot. General and Analytics changes also wait for the bot to confirm that the token creator still has Manage community, Administrator or server ownership
+| Choice                                | What the assistant can do                                                                                                                       |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **See settings**                      | Read settings, roles, channels, problems, changes and the permission check, and preview a channel order. It cannot change anything or read chat |
+| **See settings and read chat**        | The same, and read messages in the channels it is allowed. It cannot change anything or send messages                                           |
+| **Change settings and send messages** | Read and change settings, send messages, and rename and reorder channels. It cannot read chat                                                   |
 
-| Tool                        | Access                          | What it does                                                                                                                                                                    |
-| --------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `neonflux_get_overview`     | All tokens                      | Returns feature setup states, general settings, token scope and available configuration families                                                                                |
-| `neonflux_get_health`       | All tokens                      | Returns the latest permission and safety check, with an optional live refresh                                                                                                   |
-| `neonflux_list_families`    | All tokens                      | Lists all 37 configuration families and special dashboard sections accessible over MCP                                                                                          |
-| `neonflux_describe_family`  | All tokens                      | Returns operation examples, revision notes and limits for any config family or special section                                                                                  |
-| `neonflux_list_channels`    | All tokens                      | Lists the visible server channel catalog (including voice, stage and link channels) for config tokens, or filtered message-readable channels and active threads for chat tokens |
-| `neonflux_list_roles`       | All tokens                      | Lists server roles with IDs, positions, colors and flags for configuring role-based settings                                                                                    |
-| `neonflux_read_config`      | All tokens                      | Reads live settings, current revision and recent jobs for any of the 37 config families or `general`, `roles`, `messages`, `logs`, `analytics` and `recovery`                   |
-| `neonflux_read_structure`   | All tokens                      | Reads server categories, channels, active threads and last save results, with an optional live refresh                                                                          |
-| `neonflux_get_audit_log`    | All tokens                      | Reads up to 25 recent audit log entries, or fetches the before-and-after change table for one `entryId`, excluding private moderation case views                                |
-| `neonflux_list_backups`     | All tokens                      | Lists recent backup restore plan metadata                                                                                                                                       |
-| `neonflux_get_job_status`   | All tokens                      | Checks the status of a queued `config`, `roles`, `message` or `logs` job by `jobId`                                                                                             |
-| `neonflux_read_messages`    | Read settings and chat          | Reads up to 50 recent messages from an allowed channel, thread or forum post through the running bot                                                                            |
-| `neonflux_update_general`   | Read and edit                   | Updates the command prefix and reply style with revision checking                                                                                                               |
-| `neonflux_apply_config`     | Read and edit                   | Queues a validated change for any of the 37 configuration families and optionally waits for the bot to apply it                                                                 |
-| `neonflux_apply_roles`      | Read and edit                   | Queues reaction role panel, autorole or verification changes (with optional panel message posting or editing) and waits for completion                                          |
-| `neonflux_send_message`     | Read and edit                   | Sends a one-off text or rich embed message to a Fluxer channel through NeonFlux and optionally waits for delivery status                                                        |
-| `neonflux_apply_logs`       | Read and edit                   | Queues channel logging module, route, event override, channel filter or webhook post changes and waits for the bot to apply them                                                |
-| `neonflux_update_analytics` | Read and edit                   | Turns aggregated server analytics collection on or off with revision checking                                                                                                   |
-| `neonflux_save_structure`   | Read (preview) or Read and edit | Previews (`previewOnly: true`) or saves category and channel renames and reorders with three-way merge checks                                                                   |
+Chat and changes never come together in one key, so a message in chat cannot trick an assistant into changing the server
 
-## Channel message filtering
+No key ever gets private cases, appeals, member history, anti-nuke incidents, personal data, a download of the server's data or the confirmation of a restore
 
-Both NeonFlux and the token creator need View channel and Read message history. Private threads also require Manage threads for both
+## Which channels it may read
 
-- **Only selected** limits message access to the selected channels and categories
-- **Except selected** allows every readable channel outside the selection
-- Selecting a category applies the same rule to the channels and threads inside it
-- With either filter empty, creating a token requires checking **Allow all readable channels, including future channels**
+A key that reads chat asks for channels:
 
-## Security guardrails
+- **Only these** lets it read the chosen channels and categories
+- **All but these** lets it read every other one
+- With nothing chosen, the key is created only once **Let it read every channel, also new ones** is ticked
 
-- The bot checks current Fluxer permissions before applying changes. A queued structure save is tied to the exact token that requested it. The bot cannot claim the save after that token expires or is revoked
-- Chat messages can contain misleading instructions. A token with chat access cannot make changes
-- Private moderation cases, appeals, member history, anti-nuke incidents, member personal data, server exports and backup restore confirmation stay dashboard-only or chat-only regardless of token scope
-- The `/api/mcp` endpoint enforces bearer token format checks, a 128 KiB request limit and per-IP plus per-token rate limits
+A category covers the channels and threads inside it. NeonFlux and the member who created the key both need View channel and Read message history there, and Manage threads for private threads
+
+## Rename or remove a key
+
+**Rename** changes only the name. Connected assistants keep working
+
+**Remove** and then **Remove the key** stops the key at once, with its changes that still wait. Work the bot already started may finish. Ended and removed keys stay under **Keys that no longer work** for 30 days
+
+A key works for 7, 30, 60 or 90 days, chosen under **Works for**. It is refused while the member who created it no longer manages the server, and the list says so
+
+## Connect by hand
+
+The address is under **MCP address**. It ends in `/api/mcp` on the dashboard's own domain. The JSON looks like this:
+
+```json
+{
+    "mcpServers": {
+        "neonflux": {
+            "type": "http",
+            "url": "https://dashboard.example/api/mcp",
+            "headers": { "Authorization": "Bearer nf_mcp_..." }
+        }
+    }
+}
+```
+
+There is no handshake and no session. A client calls `server/discover`, `tools/list` and `tools/call`, and sends the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`
+
+## Tools
+
+`tools/list` returns only what the key may use
+
+### Every key
+
+| Tool                       | What it does                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `neonflux_get_overview`    | Shows which features are on or need a step, general settings, and what the key may do                                                          |
+| `neonflux_get_health`      | Shows the latest permission and safety check, or runs a new one                                                                                |
+| `neonflux_list_families`   | Lists the 38 groups of settings and the special sections                                                                                       |
+| `neonflux_describe_family` | Explains one group: Example changes, revisions and limits                                                                                      |
+| `neonflux_read_config`     | Reads the current settings, revision and recent changes of one group, or of `general`, `roles`, `messages`, `logs`, `analytics` and `recovery` |
+| `neonflux_list_channels`   | Lists the channels. With a key that reads chat, only those it may read, with active threads                                                    |
+| `neonflux_list_roles`      | Lists the roles with IDs, positions, colors and flags                                                                                          |
+| `neonflux_read_structure`  | Reads categories, channels, active threads and the last save                                                                                   |
+| `neonflux_get_audit_log`   | Reads up to 25 recent changes, or one with its values before and after. Views of private cases are left out                                    |
+| `neonflux_list_backups`    | Lists recent restore plans, without their content                                                                                              |
+| `neonflux_get_job_status`  | Says whether a change was applied yet                                                                                                          |
+| `neonflux_save_structure`  | Previews a new channel order with `previewOnly: true`, and saves it with a key that may change settings                                        |
+
+### See settings and read chat
+
+| Tool                     | What it does                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| `neonflux_read_messages` | Reads up to 50 recent messages from an allowed channel, thread or forum post |
+
+### Change settings and send messages
+
+| Tool                        | What it does                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| `neonflux_apply_config`     | Changes any of the 38 groups of settings                                                   |
+| `neonflux_update_general`   | Changes the command prefix and the reply style                                             |
+| `neonflux_apply_roles`      | Changes reaction role panels, autorole and verification, and posts or edits their messages |
+| `neonflux_apply_logs`       | Changes logs                                                                               |
+| `neonflux_update_analytics` | Turns statistics on or off                                                                 |
+| `neonflux_send_message`     | Sends one message, as text or with an embed                                                |
+
+## How it works
+
+- A change runs with the current rights of the member who created the key, and is checked like one on the dashboard. It appears in **Run**, **History**, **Changes** as made through AI access
+- A change someone else made meanwhile is never overwritten. The assistant gets the conflict back and reads the settings again
+- Reading live channels, roles and messages waits up to 30 seconds for the bot
+- Messages from chat can hold misleading instructions, and an assistant that reads them should treat them as untrusted text
+- NeonFlux stores only a hash of a key and its first characters. The key gives no access to anyone's account
+
+## Limits
+
+- Up to 10 working keys per server, for 90 days at most
+- Up to 100 channels and categories in a key's list
+- 60 requests a minute per address and 120 per key, with up to 128 KiB each

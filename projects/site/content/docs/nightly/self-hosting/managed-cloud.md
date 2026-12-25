@@ -1,210 +1,164 @@
 ---
 title: Managed cloud
-description: Step-by-step beginner guide to hosting NeonFlux without managing servers, using Convex Cloud, Railway for the bot and Cloudflare Workers for the dashboard
+searchTitle: Host a Fluxer bot in the cloud
+description: Run NeonFlux without a computer of its own, with the database on Convex Cloud, the bot on Railway and the optional dashboard on Cloudflare Workers
 ---
 
-This guide hosts NeonFlux without maintaining a Linux VPS, Docker server or TLS reverse proxy: Convex Cloud stores data and runs backend functions, Railway runs the published bot container 24/7 and Cloudflare Workers optionally serves the web dashboard
+Nothing has to stay on at home with this route. Convex Cloud holds the data, Railway runs the bot and Cloudflare Workers can serve the dashboard. Each is a company with an account and prices of its own. With a computer that stays on, [Docker Compose](./docker-compose.md) needs none of them
 
-Before deploying, [verify the backend commit and the corresponding bot image digest](./keeping-it-running.md#update)
+## What is needed
 
-## What each piece does
+- Accounts at [Convex](https://dashboard.convex.dev) and [Railway](https://railway.com)
+- A computer with [Git](https://git-scm.com/downloads), [Node.js](https://nodejs.org/en/download) 26 and pnpm 12 (`npm install --global pnpm@12`). It loads NeonFlux into the database during setup and updates, and can be off the rest of the time
+- A Fluxer account that has Manage community in the server
 
-| Service                                    | Plain-language meaning                                                                                                                                       | Required                          |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| Convex Cloud (`dashboard.convex.dev`)      | Managed database and backend function host with HTTPS built in. NeonFlux pushes `projects/backend/convex/` to it from a local terminal                       | Yes                               |
-| Railway (`railway.com`)                    | Managed container host that pulls `ghcr.io/neontechspace/neonflux-bot:nightly` directly from GitHub Container Registry and keeps the bot connected to Fluxer | Yes                               |
-| Cloudflare Workers (`dash.cloudflare.com`) | Managed edge host that runs the optional NeonFlux dashboard on a custom HTTPS domain                                                                         | No, chat commands work without it |
+## 1. Create the bot in Fluxer
 
-## What is needed before starting
-
-- A Fluxer account and a Fluxer server to manage
-- A [Convex](https://dashboard.convex.dev) account
-- A [Railway](https://railway.com) account
-- Git, Node.js 26 (exact version in `projects/.node-version`) and pnpm 12 installed without Corepack on a local computer to push NeonFlux's backend functions (and optionally deploy the dashboard)
-- Optional for the web dashboard: A [Cloudflare](https://dash.cloudflare.com) account and a domain managed in Cloudflare
-
-## Step 1: Create the Fluxer bot application and invite the bot
-
-1. Open Fluxer developer settings, create an application and add a bot account
-2. Copy the private **bot token**, the **application ID** and the decimal **server ID** (needed for single mode)
-3. Open this link in a browser with `<application ID>` replaced to invite the bot to the server:
+1. In Fluxer, open **User settings**, **Applications** and choose **Create application**
+2. Copy the **Bot token** and keep it private. Fluxer shows it only now, and **Regenerate** makes a new one
+3. Copy the **Application ID**
+4. Right-click the server's icon and choose **Copy community ID**. This is the server ID that step 2 asks for
+5. Open the link below with the application ID in place of `APPLICATION_ID`, and choose the server
 
 ```text
-https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
+https://fluxer.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=9008694797888758
 ```
 
-> **How to check it worked:** Open the server's member list in Fluxer and confirm the bot appears (it stays offline until Step 4)
+The bot is now in the server's member list, still offline
 
-## Step 2: Generate private secrets
+## 2. Set up the database
 
-Run either the `openssl` commands or the `node` commands below to create independent random secrets and save them in a password manager
-
-With OpenSSL (macOS and Linux):
+1. Make a random secret with the command below and keep it at hand. The database and the bot both get it
+2. On [dashboard.convex.dev](https://dashboard.convex.dev), create a project and open its **Production** deployment
+3. In **Settings**, **Environment Variables**, add the two variables from the table
+4. In **Settings**, **URL & Deploy Key**, copy the **Deployment URL**, which ends in `.convex.cloud`. The bot needs it in step 4. The address that ends in `.convex.site` is another one, which the bot refuses
+5. On the same page, create a **Deploy Key**. Step 3 needs it
 
 ```sh
-echo "NEONFLUX_BOT_API_SECRET=$(openssl rand -hex 32)"
-echo "NEONFLUX_SESSION_ENCRYPTION_KEY=$(openssl rand -hex 32)"
-echo "WEB_SESSION_SECRET=$(openssl rand -hex 32)"
+node -p "crypto.randomBytes(32).toString('hex')"
 ```
 
-Or with Node.js (Windows, macOS and Linux):
+| Variable                  | Value                                                 |
+| ------------------------- | ----------------------------------------------------- |
+| `NEONFLUX_BOT_API_SECRET` | The random secret, without a space before or after it |
+| `NEONFLUX_SERVER_ID`      | The server ID from step 1                             |
 
-```sh
-node -e 'console.log("NEONFLUX_BOT_API_SECRET=" + crypto.randomBytes(32).toString("hex"))'
-node -e 'console.log("NEONFLUX_SESSION_ENCRYPTION_KEY=" + crypto.randomBytes(32).toString("hex"))'
-node -e 'console.log("WEB_SESSION_SECRET=" + crypto.randomBytes(32).toString("hex"))'
-```
+A bot for many servers has no server ID, see [Server modes](./server-modes.md). [A call budget](./optional-services.md#bill-guard-budget) keeps optional work from running up the Convex bill
 
-`NEONFLUX_SESSION_ENCRYPTION_KEY` and `WEB_SESSION_SECRET` are only needed if deploying the optional dashboard in Step 5
+## 3. Load NeonFlux into the database
 
-For optional encrypted backups, also generate a 32-byte base64 key with `openssl rand -base64 32` or `node -e 'console.log("NEONFLUX_BACKUP_KEY=" + crypto.randomBytes(32).toString("base64"))'`
-
-> **How to check it worked:** Confirm each hex secret is 64 characters long with no outer spaces and no reused values
-
-## Step 3: Set up Convex Cloud and deploy backend functions
-
-1. Sign in to [dashboard.convex.dev](https://dashboard.convex.dev) and create a new project
-2. Pick the deployment to target: Use the **Production** deployment for a live bot (deployed with `pnpm run deploy:prod`) or the **Development** deployment for testing (deployed with `pnpm run deploy:dev`)
-3. Open **Settings -> URL & Deploy Key** and copy the **Deployment URL**, which ends in `.convex.cloud`
-
-> **Important:** Copy the `.convex.cloud` Deployment URL, never the `.convex.site` HTTP Actions URL. The bot refuses `.convex.site`
-
-4. In the same Convex Cloud deployment, open **Settings -> Environment Variables** and add:
-
-| Variable                          | Value                                                                                             | When required                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `NEONFLUX_BOT_API_SECRET`         | The 64-character hex secret from Step 2 (no outer spaces)                                         | Always                                           |
-| `NEONFLUX_SERVER_ID`              | Decimal Fluxer server ID from Step 1                                                              | Single mode (default). Leave unset in multi mode |
-| `NEONFLUX_SERVER_MODE`            | `multi` (leave `NEONFLUX_SERVER_ID` unset)                                                        | Multi-server public bot only                     |
-| `NEONFLUX_MONTHLY_CALL_BUDGET`    | Optional monthly function call cap for [the bill guard](./optional-services.md#bill-guard-budget) | Recommended on Convex Cloud                      |
-| `NEONFLUX_SESSION_ENCRYPTION_KEY` | The 64-character hex key from Step 2                                                              | With the optional dashboard                      |
-| `FLUXER_CLIENT_ID`                | Fluxer application ID from Step 1                                                                 | With the optional dashboard                      |
-| `NEONFLUX_WEBSITE_URL`            | Dashboard HTTPS origin such as `https://dashboard.example.com` (no path)                          | With the optional dashboard                      |
-
-5. Return to **Settings -> URL & Deploy Key** and generate a **Deploy Key** for that deployment
-6. On a local computer, clone NeonFlux, copy the backend CLI template and paste the key into `projects/backend/.env.local` only:
+1. Open [the bot's packages](https://github.com/NeonTechSpace/NeonFlux/pkgs/container/neonflux-bot). The version tagged `nightly` also has a tag that starts with `sha-`, such as `sha-1a2b3c4`. The part after `sha-` names the code it was built from
+2. Run the block below, with that part in place of `REVISION`
+3. Open `backend/.env.local` in a text editor, put the deploy key right after `CONVEX_DEPLOY_KEY=` and save
+4. Run the last block
 
 ```sh
 git clone https://github.com/NeonTechSpace/NeonFlux
 cd NeonFlux/projects
+git checkout REVISION
 cp backend/.env.example backend/.env.local
 ```
 
-Set `CONVEX_DEPLOY_KEY=<paste deploy key>` in `backend/.env.local` and leave the commented `CONVEX_SELF_HOSTED_*` lines commented out
-
-> **Warning:** Never run `convex env set --from-file` on `backend/.env.local`. That uploads the deploy key into the deployment's application variables
-
-7. Install workspace packages and push NeonFlux's functions from `projects/`:
-
 ```sh
 pnpm install --frozen-lockfile
-# With a Production deploy key:
 pnpm run deploy:prod
-# Or, with a Development deploy key:
-pnpm run deploy:dev
 ```
 
-> **How to check it worked:** Confirm the deploy command prints `Deployed Convex functions` and the Convex Cloud **Functions** tab lists NeonFlux modules such as `botService`
+It ends with `Deployed Convex functions to` and the Deployment URL
 
-## Step 4: Deploy the bot container on Railway
+## 4. Start the bot on Railway
 
-1. Sign in to [Railway](https://railway.com) and click **New Project -> Deploy a Docker Image**
-2. Select the bot image built from the backend commit. Where digest references are supported, replace `<digest>` below with the verified digest. For a tag-only host, use the matching commit tag and verify which digest it resolves to before proceeding
+1. On [Railway](https://railway.com), choose **New Project**, **Deploy a Docker Image** and enter the image below, with the same part in place of `REVISION`
+2. In the service's **Variables**, add the three variables from the table
+3. In **Settings**, leave the public domain off, since nothing has to reach the bot from outside. A **Region** near the Convex deployment makes it answer faster
+4. Deploy, and open the logs of the deployment
 
 ```text
-ghcr.io/neontechspace/neonflux-bot@sha256:<digest>
+ghcr.io/neontechspace/neonflux-bot:sha-REVISION
 ```
 
-3. Open the new service's **Settings -> Networking** and leave public domains disabled. The bot connects outbound only and listens on no HTTP port
-4. Open **Settings -> Region** and pick a region close to the Convex Cloud deployment (for example US East Virginia for a Convex Cloud US East deployment) to reduce latency
-5. Open the service's **Variables** tab and add:
+| Variable                  | Value                                        |
+| ------------------------- | -------------------------------------------- |
+| `FLUXER_BOT_TOKEN`        | The bot token from step 1                    |
+| `CONVEX_URL`              | The Deployment URL that ends `.convex.cloud` |
+| `NEONFLUX_BOT_API_SECRET` | The same random secret as in step 2          |
 
-| Variable                  | Value                                                            |
-| ------------------------- | ---------------------------------------------------------------- |
-| `FLUXER_BOT_TOKEN`        | Private bot token from Step 1                                    |
-| `CONVEX_URL`              | The `.convex.cloud` Deployment URL from Step 3                   |
-| `NEONFLUX_BOT_API_SECRET` | Exact same 64-character hex secret set in Convex Cloud in Step 3 |
-| `NEONFLUX_CUSTOM_STATUS`  | Optional status text of at most 128 characters                   |
-| `NEONFLUX_BACKUP_KEY`     | Optional 32-byte base64 key from Step 2                          |
+After a few seconds the logs say `NeonFlux started in single mode for server`. Send `!ping` in the server, and it answers `Pong!`
 
-Never add `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE` in Railway. Convex Cloud owns both variables, and the bot stops with exit code 1 if either appears in Railway's variables
+[First steps](../features/first-steps.md) turns on the first feature
 
-6. Deploy the service and open **Deployments -> View Logs**
+## When a step fails
 
-> **How to check it worked:** Confirm Railway logs show `NeonFlux started in single mode for server <id>...` (or multi mode). Then send `!ping` in the Fluxer server and expect `Pong!`, followed by `!health` and `!setup` in a staff channel
+| What shows                                                   | What to do                                                                                                                                                        |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run deploy:prod` refuses the key or asks to log in     | `CONVEX_DEPLOY_KEY` in `backend/.env.local` is empty, incomplete or of another deployment. A key of a **Development** deployment works with `pnpm run deploy:dev` |
+| `Fluxer rejected the bot token`                              | The token is incomplete or was replaced. Correct it on Railway and deploy again                                                                                   |
+| `Set CONVEX_URL to the Convex deployment URL`                | The address ends in `.convex.site` or has a path. Copy the Deployment URL again                                                                                   |
+| `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE` | These belong on Convex only. Remove them from Railway                                                                                                             |
+| `The backend refused the bot's key`                          | `NEONFLUX_BOT_API_SECRET` differs between Convex and Railway, or has a space around it                                                                            |
+| `The backend is not configured`                              | A variable of step 2 is missing or wrong. The **Logs** of the Convex deployment name it                                                                           |
+| `Deploy the backend and the bot from the same version`       | The two parts named `REVISION` differ. Use the same one in step 3 and step 4                                                                                      |
+| `NeonFlux is not in server`                                  | The bot was not invited, or the server ID on Convex is another one. Correct it and restart the service                                                            |
+| The logs look right, but `!ping` gets no answer              | NeonFlux may lack a permission in that channel, see [First steps](../features/first-steps.md#when-neonflux-does-not-answer)                                       |
 
-## Step 5 (optional): Deploy the web dashboard on Cloudflare Workers
+[The bot guide](./bot.md#common-startup-failures) lists every message
 
-Skip this step when running chat commands only
+## Optional: The web dashboard
 
-1. Pick the HTTPS domain the dashboard will use (for example `https://dashboard.example.com`)
-2. In Fluxer application OAuth settings, register this redirect callback URL:
+It runs on [Cloudflare Workers](https://dash.cloudflare.com) under a domain that Cloudflare manages, here `dashboard.example.com`
 
-```text
-https://<dashboard-domain>/auth/fluxer/callback
-```
-
-3. Confirm `NEONFLUX_SESSION_ENCRYPTION_KEY`, `FLUXER_CLIENT_ID` and `NEONFLUX_WEBSITE_URL=https://<dashboard-domain>` are set in Convex Cloud **Settings -> Environment Variables** (Step 3), then restart the Railway bot service so it adopts the website origin
-4. Choose either manual CLI deployment or Cloudflare Workers Git integration:
-
-### Option A: Deploy from a terminal with Wrangler
-
-From `projects/`, build the Cloudflare Workers bundle and deploy it:
+1. In Fluxer, open the application under **Applications**, choose **Add redirect** and enter `https://dashboard.example.com/auth/fluxer/callback`. Save, choose **Regenerate** next to **Client secret** and copy the new one, since Fluxer shows it only then
+2. On Convex, add the three variables of the first table below in **Settings**, **Environment Variables**
+3. In `NeonFlux/projects`, run the block below. The first time, it asks to sign in to Cloudflare in the browser
+4. On Cloudflare, open the Worker `neonflux-dashboard`. In **Settings**, **Variables and Secrets**, add the variables of the second table
+5. In **Settings**, **Domains & Routes**, add `dashboard.example.com` as a custom domain
+6. Restart the bot on Railway, so that it learns the address
 
 ```sh
 pnpm --filter @neonflux/web run build:cloudflare
 pnpm --dir web dlx wrangler deploy
 ```
 
-To deploy a separate staging Worker without touching production, set `CLOUDFLARE_WORKER_NAME=neonflux-dashboard-staging` before `build:cloudflare`
+| On Convex                         | Value                                               |
+| --------------------------------- | --------------------------------------------------- |
+| `FLUXER_CLIENT_ID`                | The application ID from step 1                      |
+| `NEONFLUX_WEBSITE_URL`            | `https://dashboard.example.com`                     |
+| `NEONFLUX_SESSION_ENCRYPTION_KEY` | A new random secret from the same command as before |
 
-### Option B: Deploy with Cloudflare Workers Git integration
+| On Cloudflare          | Type   | Value                                                                    |
+| ---------------------- | ------ | ------------------------------------------------------------------------ |
+| `CONVEX_URL`           | Text   | The Deployment URL that ends `.convex.cloud`                             |
+| `FLUXER_CLIENT_SECRET` | Secret | The client secret from Fluxer                                            |
+| `WEB_SESSION_SECRET`   | Secret | Another new random secret                                                |
+| `TRUST_PROXY`          | Text   | `cloudflare`                                                             |
+| `NEONFLUX_WEBSITE_URL` | Text   | `https://dashboard.example.com`                                          |
+| `TURNSTILE_SITE_KEY`   | Text   | Only with [Turnstile](./optional-services.md#turnstile-for-verification) |
 
-1. In the Cloudflare dashboard, open **Workers & Pages -> Create -> Import a repository** and connect the NeonFlux repository (or a fork)
-2. Set **Root directory** to `projects`
-3. Set **Build command** to `pnpm --filter @neonflux/web run build:cloudflare`
-4. Set **Deploy command** to `pnpm --dir web dlx wrangler deploy`
+Then `https://dashboard.example.com` offers to sign in with Fluxer and opens the server's **Home**. When it does not, [the dashboard guide](./dashboard.md#when-sign-in-does-not-work) has the reasons
 
-The generated Wrangler configuration sets `keep_vars: true`, `workers_dev: false` and `preview_urls: false` so later redeploys keep variables entered in the Cloudflare dashboard and keep the dashboard off public `workers.dev` and preview URLs
+[Cloudflare Workers](./dashboard.md#cloudflare-workers) in that guide covers deploying from a repository, a separate test Worker and rate limits
 
-### Configure Worker variables, domain and WAF rate limiting
+## Update
 
-1. In the Worker's **Settings -> Variables and Secrets**, add:
+1. Find the new `sha-` tag on [the bot's packages](https://github.com/NeonTechSpace/NeonFlux/pkgs/container/neonflux-bot), as in step 3
+2. In `NeonFlux/projects`, run the block below with it in place of `REVISION`
+3. On Railway, change the image to the new `sha-` tag and deploy
+4. With a dashboard, run the two commands from above again
 
-| Variable               | Type       | Value                                                              |
-| ---------------------- | ---------- | ------------------------------------------------------------------ |
-| `CONVEX_URL`           | Plain text | The `.convex.cloud` Deployment URL from Step 3                     |
-| `FLUXER_CLIENT_SECRET` | Secret     | OAuth client secret from the Fluxer application                    |
-| `WEB_SESSION_SECRET`   | Secret     | The 64-character hex secret from Step 2                            |
-| `TRUST_PROXY`          | Plain text | `cloudflare`                                                       |
-| `NEONFLUX_WEBSITE_URL` | Plain text | `https://<dashboard-domain>` (no path)                             |
-| `TURNSTILE_SITE_KEY`   | Plain text | Optional Cloudflare Turnstile widget key for advanced verification |
+```sh
+git fetch origin
+git checkout REVISION
+pnpm install --frozen-lockfile
+pnpm run deploy:prod
+```
 
-2. Attach the custom domain (for example `dashboard.example.com`) under the Worker's **Settings -> Domains & Routes**
-3. In the Cloudflare zone's **Security -> WAF -> Rate limiting rules**, add a rate-limiting rule covering `/auth/*` and `/api/*`. In-memory rate limits run per Worker isolate, so a WAF rule enforces shared limits across isolates at each edge location
+[Keeping it running](./keeping-it-running.md#update) explains the order, and backups before an update
 
-> **How to check it worked:** Open `https://<dashboard-domain>`, click sign in with Fluxer, approve access and confirm the server's **Overview** loads live server settings
+## Good to know
 
-## Updating on managed cloud
-
-Follow the [update checklist](./keeping-it-running.md#update). Verify the Railway bot image digest against the backend commit before deploying functions. Use that same commit for the Worker build. Then [test the installation](./keeping-it-running.md#check-the-installation)
-
-## Common mistakes and fixes
-
-| Symptom or error                                                                      | Cause                                                                                                    | Fix                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Railway logs print `Set CONVEX_URL to the Convex deployment URL` and exit with code 1 | `.convex.site` URL was pasted instead of `.convex.cloud`, or a trailing path was included                | Copy the exact `.convex.cloud` Deployment URL from Convex **Settings -> URL & Deploy Key**                                                                                                                                                                 |
-| Railway logs print `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE`       | Scope variables were entered in Railway **Variables**                                                    | Delete them from Railway and enter them only in Convex Cloud **Settings -> Environment Variables**                                                                                                                                                         |
-| `pnpm run deploy:prod` rejects the key                                                | A Development deploy key was pasted into `backend/.env.local` while running `deploy:prod`, or vice versa | Match the key type to the command (`deploy:prod` for Production keys, `deploy:dev` for Development keys)                                                                                                                                                   |
-| Railway logs print `The backend refused the bot's key`                                | `NEONFLUX_BOT_API_SECRET` differs between Convex Cloud and Railway, or has spaces around it              | Set the exact same 64-character hex secret in both places with no outer spaces and redeploy Railway                                                                                                                                                        |
-| Bot connects on Railway but ignores `!ping`                                           | Bot was not invited to the server, lacks channel permissions, or `NEONFLUX_SERVER_ID` is wrong           | Invite the bot with the Step 1 link, verify `NEONFLUX_SERVER_ID` in Convex Cloud and redeploy Railway                                                                                                                                                      |
-| Cloudflare Worker sign-in shows `Website authentication is not configured`            | Missing variable in Worker secrets/variables or missing `NEONFLUX_WEBSITE_URL` in Convex Cloud           | Check all six Worker variables (`CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL`) and confirm `FLUXER_CLIENT_ID`, `NEONFLUX_SESSION_ENCRYPTION_KEY` and `NEONFLUX_WEBSITE_URL` in Convex Cloud |
-| Fluxer OAuth returns a redirect mismatch error                                        | Callback URL was not registered or does not match the dashboard domain                                   | Register exact `https://<dashboard-domain>/auth/fluxer/callback` in Fluxer application OAuth settings                                                                                                                                                      |
-| Bot links still omit or point at the wrong dashboard address                          | Railway bot was not restarted after adding `NEONFLUX_WEBSITE_URL` in Convex Cloud                        | Click **Restart** or **Redeploy** on the Railway bot service                                                                                                                                                                                               |
-
-## Next steps
-
-- Set up server permissions and first features in [First steps](../features/first-steps.md)
-- Review single mode and multi mode in [Server modes](./server-modes.md)
-- Configure Turnstile, stream alerts, feeds, backups and the bill guard in [Optional services](./optional-services.md)
-- Check logs, secret rotation and restarts in [Keeping it running](./keeping-it-running.md)
+- **Fixed images:** A `sha-` tag stays with one version, while `nightly` moves. An image can also be named by its digest, as `ghcr.io/neontechspace/neonflux-bot@sha256:` and the digest
+- **Deploy key:** It belongs only in `backend/.env.local`, never into the variables of the deployment
+- **Test deployment:** The **Development** deployment of the project has an address, a deploy key and variables of its own, and `pnpm run deploy:dev` loads it
+- **Optional values:** `NEONFLUX_CUSTOM_STATUS` and `NEONFLUX_BACKUP_KEY` go into the variables on Railway, see [the bot's settings](./bot.md#settings)
+- **Another container host:** Any host that keeps a container running works like Railway. The bot needs no port, runs as user 1000 and can have a read-only file system with a writable `/tmp`
+- **Docker instead of Railway:** [docker-compose.example.yml](https://github.com/NeonTechSpace/NeonFlux/blob/main/projects/docker-compose.example.yml) runs the bot on an own computer with Convex Cloud as the database

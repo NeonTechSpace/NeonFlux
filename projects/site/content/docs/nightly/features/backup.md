@@ -1,105 +1,130 @@
 ---
-title: Backup
+title: Backups
+searchTitle: Back up a Fluxer server's bot settings
 description: Save a Fluxer server's NeonFlux configuration to an encrypted backup file, preview and restore it later, or export readable settings data as owner
 ---
 
-## Choose the right file
-
-- **Member records** · Send [`!mydata export`](./your-data.md) in a DM for personal data. It never uses `--server`
-- **Readable server records** · The owner uses **Server export** or `!export` for JSON. Treat the download as private. It cannot be restored as a backup
-- **Reusable settings** · Open **Settings templates** on the dashboard to map roles and channels, preview changes and have the destination owner apply them
-- **Encrypted restore** · The owner uses `!backup` for settings, XP or channel structure. The bot operator keeps the encryption key
-- **Installation recovery** · The operator saves the database, files and configuration separately and [rehearses a restore](../self-hosting/keeping-it-running.md#restore-drill)
-
-## How it works
-
-### Backup and restore
-
-An encrypted backup holds up to three categories:
-
-| Category    | What it holds                                                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------- |
-| `config`    | Settings of NeonFlux's features, such as moderation, automod, roles, tickets, leveling, events and logs |
-| `xp`        | Current-season leveling XP of every member who has some                                                 |
-| `structure` | Categories and text, announcement, voice, forum and media channels, with their permissions              |
-
-Restoring is a two-step process, and nothing changes until the last step
-
-1. **Preview** checks the backup against the server as it is now and makes a plan. Each item is a create, update, delete, identical or blocked, with a reason
-2. **Confirm** runs the whole plan in the background, and the bot posts the outcome in the DM
-
-A plan stays open for a day. A newer preview replaces a plan nobody confirmed
-
-A restore creates what is missing and updates what differs. It never recreates roles, moves members or lowers DEFCON. It deletes channels and categories only with `match`, which also deletes those the backup does not hold, and the preview warns before confirmation because that cannot be undone
-
-A restore that is partly done is not rolled back. A step that finds the server changed since the preview ends as a conflict and does not overwrite it. The restore stops writing if the member is no longer the owner or the DM is no longer private
-
-Some things are never in a backup, such as credentials, birthdays, votes, RSVPs, ticket text, moderation notes, audit history, the dashboard link, [jail](./jail.md) and [bot-only staff rights](./staff-rights.md). Posted ticket panels are not in it either, so post them again with `!ticket panel`
-
-The dashboard shows the owner's latest preview as a list of changes, and the owner can confirm there. It never receives the archive or its key
-
-### Server export
-
-`!export` sends the server's NeonFlux data as readable JSON: Every feature's settings, leveling XP and levels, member showcases and profiles, and moderation cases with their corrections and appeals. Text the owner erased stays out. The export is separate from the backup, which only restores into NeonFlux
-
-A file over about 4 MiB arrives as several numbered files, each complete. The owner can also download it from the dashboard
+The server owner saves NeonFlux's settings, the members' XP and the channels to a file, and brings them back later. Restoring first shows what would change
 
 ## Set it up
 
-The short commands below assume single mode. In [multi mode](./first-steps.md#direct-messages), supply the ID immediately after the command name every time, including `!export --server 123456789012345678` and `!backup --server 123456789012345678 status`
+1. As the server owner, send NeonFlux `!backup export config xp structure` as a direct message
+2. Save every file it sends back somewhere outside Fluxer
 
-1. Make sure the host has set `NEONFLUX_BACKUP_KEY`, as the [bot setup](../self-hosting/bot.md) describes. Without it, backup export, inspect and preview are off
-2. Open a direct message with the bot as the server Owner
-3. Send `!backup export config xp structure`, or name only the categories wanted
-4. Save all parts privately outside Fluxer. Only the operator keeps the bot-wide key, offline and separate from the archives. Never request it in chat
-5. To restore, attach every part of the backup to one message and send `!backup preview`
-6. Read the plan, then send `!backup confirm`
+**Run**, **Backups** on the dashboard has the same command to copy. If NeonFlux says that backups are not configured, whoever runs the bot has to set `NEONFLUX_BACKUP_KEY`, as the [bot setup](../self-hosting/bot.md) describes
 
-If a key is missing, stop and contact the operator. A replacement key cannot decrypt existing archives. The operator must recover the original key from secure storage. Backups larger than 4 MiB are sent as numbered parts, each in its own DM message. Rename a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` before attaching it
-
-In the dashboard, the **Backup restore** section shows the latest preview, and the **Server export** section offers the readable export as a download
+When the bot serves several servers, the commands name the server, as in `!backup --server 123456789012345678 export config xp structure`. The dashboard shows them that way. See [multi mode](./first-steps.md#direct-messages)
 
 ## Example
 
-In multi mode, replace the example ID with the source server for export and the intended destination for preview and confirmation. Verify the destination before confirming. In single mode, omit `--server` and the ID
-
 ```text
-Owner:  !backup --server 123456789012345678 export config xp
+Owner:  !backup export config xp
 Bot:    (sends neonflux-backup-0123abcd.nfb)
 
-Owner:  (attaches the file) !backup --server 123456789012345678 preview
+Owner:  (attaches the file) !backup preview
 Bot:    (shows the plan, problems first, 10 items to a page)
-Owner:  !backup --server 123456789012345678 confirm
+Owner:  !backup confirm
 Bot:    (posts the outcome in the DM when the restore ends)
 ```
 
+## Restore a backup
+
+### On the dashboard
+
+1. Send NeonFlux `!backup preview` as a direct message, with every file of the backup attached to that one message
+2. Open **Run**, **Backups**. It lists what would be added, changed and left out, and puts what needs a second look first
+3. Select the button at the bottom, such as **Restore 12 changes**
+
+### In chat
+
+1. Send NeonFlux `!backup preview` as a direct message, with every file of the backup attached to that one message
+2. Read the list it answers with. `!backup items next` shows more of it
+3. Send `!backup confirm`. NeonFlux posts how it went when it is done
+
+### What a restore changes
+
+A restore creates what is missing and changes what differs. Settings that came later stay, and nothing is undone when a restore ends early. It also copies every switch, so it can turn features on
+
+It never brings back roles, moves members or lowers DEFCON. It deletes channels only with `!backup preview match`, or **Also delete channels the backup does not have** on the dashboard. That removes the channels and categories the backup does not hold, with their messages, for good
+
+## Choose the right file
+
+| What it is for                             | How to get it                                                                                 | Can be restored |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- | --------------- |
+| Going back to an earlier state             | `!backup export`, as above                                                                    | Yes             |
+| Using the settings in another server       | [**Copy to a server**](#copy-settings-to-another-server)                                      | Yes             |
+| Reading the server's data, or moving it on | [`!export`](#download-the-servers-data)                                                       | No              |
+| A member's own data                        | [`!mydata export`](./your-data.md) in a DM                                                    | No              |
+| A new start after the whole bot was lost   | [Restore drill](../self-hosting/keeping-it-running.md#restore-drill), by whoever runs the bot | Yes             |
+
+## Copy settings to another server
+
+1. In the first server, open **Run**, **Backups**, **Copy to a server** and select **Save a settings file**
+2. In the other server, open the same page and select **Choose a settings file**
+3. Match the roles and channels that have another name there, and select **See what changes**
+4. As the owner of that server, tick **Replace the settings of this server** and select the button beside it, such as **Copy 40 settings**
+
+Any manager can save a file and compare it, and only the owner of the other server can copy it in. The file holds settings alone, without the IDs of people, messages, bots and webhooks. Texts such as greetings stay in it, so it can still hold private words
+
+## Download the server's data
+
+`!export` sends the server's NeonFlux data as readable JSON: Every feature's settings, XP and levels, showcases and profiles, and moderation cases with their corrections and appeals. On the dashboard, open **Run**, **Backups**, **Download**, select **Collect my data** and then **Save the file**. Only the owner can do either
+
+The file holds private moderation data, without text the owner erased, and belongs in a private place. A large one arrives by DM as several numbered files, each complete. It cannot be restored
+
+## What a backup holds
+
+| Name        | What it holds                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------- |
+| `config`    | Settings of NeonFlux's features, such as moderation, automod, roles, tickets, leveling, events and logs |
+| `xp`        | The current season's XP of every member who has some                                                    |
+| `structure` | Categories and text, announcement, voice, forum and media channels, with their order and permissions    |
+
+`!backup export config` saves only the settings. These are never in a backup:
+
+- Passwords, keys and other credentials
+- Birthdays, votes, event replies, ticket text, moderation cases and the audit log
+- [Jail](./jail.md), [bot-only staff rights](./staff-rights.md), reminders, giveaways, link previews, the dashboard link and the member list order
+- Posted messages. A role panel comes back unposted, and ticket panels are posted again with `!ticket panel`
+- Threads and forum posts, and stage and link channels
+
+## How it works
+
+- Each item of the list is created, updated, deleted, already the same or blocked, with a reason
+- A list can be confirmed for a day. A newer one replaces it, unless it was confirmed already
+- A step that finds the server changed since the preview leaves it alone and says so
+- The restore stops when the member is no longer the owner, at DEFCON 1, or after 10 minutes without progress. `!backup confirm` goes on
+- A step Fluxer did not confirm is never repeated. `!backup reconcile`, or **Check unconfirmed channels** on the dashboard, looks at it
+- A member who deleted their data with `!mydata delete` after the backup is left out of the XP
+- Restored XP gives no reward roles at once. They follow when the member is next active
+- The dashboard never gets the file or its key, and shows the preview only to the owner
+
+A backup can be opened only with the key it was made with, which whoever runs the bot keeps. A lost key cannot be replaced by a new one, and it is never asked for in chat. Keeping it apart from the backups protects both
+
 ## Commands
 
-Send these in a direct message with the bot. In the server, they return only a private hint
+Only the server owner can use these, in a direct message with NeonFlux. In the server, they answer with a hint
 
-| Command                              | What it does                                         |
-| ------------------------------------ | ---------------------------------------------------- |
-| `!backup export config xp structure` | Save the named categories to an encrypted file       |
-| `!backup inspect`                    | Check an attached backup and show what it holds      |
-| `!backup preview [next\|match]`      | Check what a restore would change, and make the plan |
-| `!backup items [next]`               | List the plan's items with their reasons             |
-| `!backup confirm`                    | Run the plan to the end                              |
-| `!backup status`                     | Show the newest plan and how far it got              |
-| `!backup reconcile`                  | Recheck created items with unknown results           |
-| `!backup forget`                     | Drop a finished plan and keep what it created        |
-| `!export`                            | Send the server's data as a readable JSON file       |
+| Command                              | What it does                                                 |
+| ------------------------------------ | ------------------------------------------------------------ |
+| `!backup export config xp structure` | Saves the named parts to an encrypted file                   |
+| `!backup preview`                    | Checks what restoring the attached files would change        |
+| `!backup preview match`              | The same, and also deletes channels the backup does not hold |
+| `!backup preview next`               | Shows the next page of the list                              |
+| `!backup items [next]`               | Lists the items with their reasons                           |
+| `!backup confirm`                    | Runs the list to the end                                     |
+| `!backup status`                     | Shows the newest list and how far it got                     |
+| `!backup inspect`                    | Checks the attached files and shows what they hold           |
+| `!backup reconcile`                  | Looks at steps that were not confirmed                       |
+| `!backup forget`                     | Drops a finished list and keeps what it created              |
+| `!export`                            | Sends the server's data as a readable JSON file              |
 
 `!backup plan` does the same as `!backup preview`
 
 ## Limits
 
-- Only the current server Owner can use these commands, in a verified direct message
-- A backup holds at most 40 MiB, in at most 10 parts of 4 MiB
-- A backup made by an older version of NeonFlux is refused and needs a new export
-- A server has at most 10 restore plans that are not finished
-- One restore runs at a time on a server
-- A restore with no progress for 10 minutes stops, and `!backup confirm` continues it
-- XP from a restore queues no reward roles, which follow at the member's next activity
-- Threads and forum posts are not backed up
-- A member who deleted their data with `!mydata delete` after the backup is left out of an XP restore
+- A backup holds at most 40 MiB, in at most 10 files of 4 MiB. Files are named like `neonflux-backup-0123abcd-1of3.nfb`, and a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` has to be renamed back first
+- A backup made by an older version of NeonFlux is refused and has to be made again
+- One restore runs at a time on a server, and at most 10 lists can wait
+- A settings file for another server holds up to 1,000 items and 1.5 MiB
 - Backups are encrypted with AES-256-GCM, and keys, links and file paths are never accepted in commands

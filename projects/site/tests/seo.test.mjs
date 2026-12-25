@@ -15,7 +15,7 @@ import {
     submitIndexNow,
 } from "../scripts/indexnow.mjs"
 import { docsTargets, versionLinks } from "../src/docs/versions.js"
-import { FE, featureDocs, featurePath, homeHero } from "../src/features.js"
+import { FE, featureDocs, featurePath } from "../src/features.js"
 import {
     appendDocsNoindexHeaders,
     buildRedirects,
@@ -109,7 +109,7 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
         ["/", "", "/features/moderation/", "/docs/", "/docs/features/moderation/", "/docs/features/unknown/"],
         resolve,
     )
-    assert.match(xml, /<loc>https:\/\/neonflux\.neontechspace\.com\/<\/loc><lastmod>2026-11-28<\/lastmod>/)
+    assert.match(xml, /<loc>https:\/\/neonflux\.neontechspace\.com\/<\/loc><lastmod>2026-11-25<\/lastmod>/)
     assert.match(
         xml,
         /<loc>https:\/\/neonflux\.neontechspace\.com\/features\/moderation\/<\/loc><lastmod>2026-11-25<\/lastmod>/,
@@ -125,16 +125,15 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
     )
     assert.equal([...xml.matchAll(/<loc>https:\/\/neonflux\.neontechspace\.com\/<\/loc>/g)].length, 1)
 
-    for (const extraHomeFile of [
-        "projects/site/src/seo.js",
-        "projects/site/src/scripts/fluxerly-mascot.js",
-        "projects/site/src/scripts/hero-scroll.js",
-        "projects/site/src/styles/home-critical.css",
-    ]) {
-        const updatedDates = new Map(dates)
-        updatedDates.set(extraHomeFile, "2026-12-02")
-        assert.equal(routeLastmodResolver(updatedDates, "nightly", "2026-11-30")("/"), "2026-12-02")
-    }
+    // New words move a page's date, new looks do not, and the overview of the features never takes the day of the build
+    const dated = (path, file) =>
+        routeLastmodResolver(new Map([...dates, [file, "2026-12-02"]]), "nightly", "2026-11-30")(path)
+    for (const file of ["src/pages/index.astro", "src/areas.js", "src/components/Evening.astro"])
+        assert.equal(dated("/", `projects/site/${file}`), "2026-12-02", file)
+    for (const file of ["src/styles/home-critical.css", "src/scripts/flux/box.js", "src/layouts/Home.astro"])
+        assert.equal(dated("/", `projects/site/${file}`), "2026-11-25", file)
+    assert.equal(resolve("/features/"), "2026-11-25")
+    assert.equal(dated("/features/", "projects/site/src/pages/features/index.astro"), "2026-12-02")
 
     assert.deepEqual(
         extractEarlyHintLinks(
@@ -248,7 +247,9 @@ test("The icons and preview files the pages name are in the build", () => {
 test("A feature page has its words in its first HTML, omits hidden homepage DOM, and links its docs", () => {
     for (const feature of FE) {
         const html = pageOf(new URL(featurePath(feature), site).href)
-        assert.ok(html.includes(`<h1>${feature.n}</h1>`), `${feature.n} has no heading`)
+        assert.ok(html.includes(`<h1>${feature.h}</h1>`), `${feature.n} has no heading`)
+        assert.match(feature.h, /Fluxer$/, `${feature.n} does not say in its heading what it is for`)
+        assert.ok(html.includes(feature.intro), `${feature.n} has no introduction`)
         assert.ok(html.includes(feature.f[0].replaceAll("'", "&#39;")), `${feature.n} is missing its facts`)
         assert.ok(!html.includes('id="v-home"'), `${feature.n} embeds hidden homepage markup`)
         for (const [href] of featureDocs(feature)) {
@@ -382,15 +383,14 @@ test("The homepage links every feature page statically, pre-renders opening hero
     for (const feature of FE) {
         assert.ok(html.includes(`href="${featurePath(feature)}"`), `Homepage first HTML misses ${featurePath(feature)}`)
     }
-    const escapeHtml = (value) => value.replaceAll('"', "&quot;").replaceAll("'", "&#39;")
-    assert.ok(html.includes(`<p class="on">${escapeHtml(homeHero.claim)}</p>`), "Homepage misses SSR hero claim")
-    assert.ok(html.includes(`<p class="on">${escapeHtml(homeHero.sub)}</p>`), "Homepage misses SSR hero subtext")
+    const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "")
+    assert.match(heading ?? "", /^NeonFlux\b.*\bFluxer bot\b/, "The heading must say what NeonFlux is")
+    assert.match(html, /<p>NeonFlux is free and open source\./, "The page must say that it is free and open source")
     assert.match(html, /id="fluxerly"/)
     const mascot = /<a\b[^>]*\bdata-fx-conductor\b[^>]*>[^]*?<\/a>/.exec(html)?.[0]
     assert.ok(mascot?.includes("data-fx-mascot"), "The mascot needs a link even before its animation loads")
     assert.ok(mascot.includes('href="https://fluxerly.neontechspace.com/"'))
-    assert.ok(html.includes('href="https://github.com/NeonTechSpace/Fluxerly.js"'))
-    assert.ok(html.includes('href="https://www.npmjs.com/package/@neontechspace/fluxerly"'))
+    assert.match(html, /<a[^>]*href="https:\/\/fluxerly\.neontechspace\.com\/"[^>]*>Built on Fluxerly\.js<\/a>/)
     assert.ok(existsSync(join(dist, "art/fluxerly/mascot.webp")))
     assert.ok(html.includes("data-fx-face"))
 })
@@ -696,7 +696,10 @@ test("Every sitemap page has substantial unique main content, zero crawler leaks
                 .replace(/&[a-z0-9#]+;/gi, " ")
                 .toLowerCase()
                 .match(/[a-z0-9][a-z0-9_-]*/g) ?? []
-        assert.ok(words.length >= 250, `${address} is too thin for sitemap.xml (${words.length} main words)`)
+        // A feature page shows a working example instead of describing it, and the docs' start is a list of names. Both
+        // need fewer words than a guide
+        const fewest = pathname.startsWith("/features/") || pathname === "/docs/" ? 200 : 250
+        assert.ok(words.length >= fewest, `${address} is too thin for sitemap.xml (${words.length} main words)`)
         const shingles = new Set()
         for (let i = 0; i <= words.length - 5; i++) shingles.add(words.slice(i, i + 5).join(" "))
         shinglesByUrl.set(address, shingles)

@@ -1,1567 +1,832 @@
-// Living Fluxerly.js cosmic conductor mascot for the homepage section, active only when animations are enabled.
-// Ports the hero conductor's WebGL2 face glass (eyes, cloud brows, crescent cheeks, charging waves and black hole),
-// breathing cap layers, wiggling bow tie and floating body sway with zero external dependencies
+// The Fluxerly conductor with the living face of Fluxerly's own site. One small WebGL2 picture stands in for the painted glass: the
+// eyes look around and blink, the mouth lights up, and a black hole bends the light behind it. Now and then a spark in the color of
+// one of the five areas leaves the mouth, spirals in and is gone, and a tap drops one in from where it landed. The cap and the bow
+// tie move as pictures of their own. Lengths are pixels of the painting's 2048 canvas, y going down, unless a comment says otherwise
+//
+// It moves only on screen. With animations off or without WebGL2 nothing is made, and mascot.webp shows the same face at rest
+
+import { AREAS } from "../areas.js"
+
+const ART = "/art/fluxerly/"
+
+// Each part of the painted glass: its left, top, width and height
+export const PARTS = {
+    far: [537, 800, 992, 815],
+    mist: [537, 682, 992, 992],
+    flow: [595, 1369, 865, 192],
+    violet: [595, 1369, 865, 192],
+    eyes: [613, 894, 802, 337],
+    brows: [640, 860, 750, 116],
+    waves: [830, 1040, 366, 316],
+    light: [830, 1040, 366, 316],
+    crescents: [600, 1187, 848, 168],
+    sheen: [537, 800, 992, 815],
+    glass: [537, 800, 992, 815],
+}
+
+// The pictures that move over the painted conductor
+export const LAYERS = ["ending-fan", "ending-fold", "ending-seat", "bow", "bow-under"]
 
 const TAU = Math.PI * 2
-const MAX_PIXEL_RATIO = 2
-const MIST_SPEED = TAU / 90
-const FACE_DUST_COUNT = 26
+const HOLE = { x: 1050, y: 1466.5, radius: 82 }
+// The end of the mouth, where a spark leaves it
+export const MOUTH = { x: 1136, y: 1296 }
+// The hole's own unit of length: its shadow is 2.6 of them wide and no matter circles closer than 3
+const UNIT = HOLE.radius / 2.6
+// The disk's plane, tilted as painted and seen nearly edge on
+const TILT = 0.14
+const FLAT = 0.25
+const LEAN = Math.sqrt(1 - FLAT * FLAT)
+// The far side of the disk rises over the hole, pressed together there so it keeps clear of the mouth
+const PRESS = 2.3
+// The specks that always fall in, and the lengths a spark is drawn in, which come after them
+export const DUST = 10
+export const FALLING = DUST + 12
 
-const BOW_SRC = "/art/fluxerly/bow.webp"
-const BOW_UNDER_SRC = "/art/fluxerly/bow-under.webp"
-const CAP_FAN_SRC = "/art/fluxerly/ending-fan.webp"
-const CAP_FOLD_SRC = "/art/fluxerly/ending-fold.webp"
-const CAP_SEAT_SRC = "/art/fluxerly/ending-seat.webp"
-
-const FACE_PARTS = [
-    { name: "far", uniform: "uFar", src: "/art/fluxerly/face/far.webp", left: 537, top: 800, width: 992, height: 815 },
-    {
-        name: "mist",
-        uniform: "uMist",
-        src: "/art/fluxerly/face/mist.webp",
-        left: 537,
-        top: 682,
-        width: 992,
-        height: 992,
-    },
-    {
-        name: "lens",
-        uniform: "uLens",
-        src: "/art/fluxerly/face/lens.webp",
-        left: 595,
-        top: 1369,
-        width: 865,
-        height: 192,
-    },
-    {
-        name: "flow",
-        uniform: "uFlow",
-        src: "/art/fluxerly/face/flow.webp",
-        left: 595,
-        top: 1369,
-        width: 865,
-        height: 192,
-    },
-    {
-        name: "violet",
-        uniform: "uViolet",
-        src: "/art/fluxerly/face/violet.webp",
-        left: 595,
-        top: 1369,
-        width: 865,
-        height: 192,
-    },
-    {
-        name: "eyes",
-        uniform: "uEyes",
-        src: "/art/fluxerly/face/eyes.webp",
-        left: 613,
-        top: 894,
-        width: 802,
-        height: 337,
-    },
-    {
-        name: "brows",
-        uniform: "uBrows",
-        src: "/art/fluxerly/face/brows.webp",
-        left: 640,
-        top: 860,
-        width: 750,
-        height: 116,
-    },
-    {
-        name: "waves",
-        uniform: "uWaves",
-        src: "/art/fluxerly/face/waves.webp",
-        left: 830,
-        top: 1040,
-        width: 366,
-        height: 316,
-    },
-    {
-        name: "wavesLight",
-        uniform: "uWavesLight",
-        src: "/art/fluxerly/face/waves-light.webp",
-        left: 830,
-        top: 1040,
-        width: 366,
-        height: 316,
-    },
-    {
-        name: "crescents",
-        uniform: "uCrescents",
-        src: "/art/fluxerly/face/crescents.webp",
-        left: 600,
-        top: 1187,
-        width: 848,
-        height: 168,
-    },
-    {
-        name: "sheen",
-        uniform: "uSheen",
-        src: "/art/fluxerly/face/sheen.webp",
-        left: 537,
-        top: 800,
-        width: 992,
-        height: 815,
-    },
-    {
-        name: "glass",
-        uniform: "uGlass",
-        src: "/art/fluxerly/face/glass.webp",
-        left: 537,
-        top: 800,
-        width: 992,
-        height: 815,
-    },
-]
-
-const PART_BY_NAME = Object.fromEntries(FACE_PARTS.map((part) => [part.name, part]))
-
-const HOLE_X = 1050
-const HOLE_Y = 1466.5
-const HORIZON = 82
-const DISK_CENTER_X = 1062
-const DISK_CENTER_Y = 1473
-const DISK_TILT = 0.14
-const DISK_FLAT = 0.33
-const DISK_COS = Math.cos(DISK_TILT)
-const DISK_SIN = Math.sin(DISK_TILT)
-const INV_DISK_COS = Math.cos(-DISK_TILT)
-const INV_DISK_SIN = Math.sin(-DISK_TILT)
-
-const BOB_PIXELS = 6
-const BOB_SECONDS = 5.2
-const BREATH_AMOUNT = 0.0035
-const BREATH_SECONDS = 5.8
-const SWAY_DEGREES = 0.9
-const SWAY_DEGREES_SECONDS = 10.5
-const LEAN_DEGREES = 1.4
-// Self-contained beat without the Fluxerly hero ribbon: quicker mouth charges, blinks, glances, cap swell and bow wiggles
-const RHYTHM_BREATH_SECONDS = 13
-const RHYTHM_ARRIVALS = [1.4, 5.8, 9.8]
-const ARRIVAL_JITTER = 0.2
-const STAR_FROM = 3.8
-const STAR_SPREAD = 1.2
-const STAR_SECONDS = 0.8
-const CHARGE_FILL = 1.25
-const CHARGE_HOLD = 0.65
-const CHARGE_FADE = 1.5
-const FACE_WAKE = 0.9
-const GAZE_REST = 2.5
-
-const BLINK_MIN = 2.4
-const BLINK_MAX = 5.2
-const BLINK_TWICE = 0.22
-const BLINK_GAP = 0.32
-const BLINK_CLOSE = 0.07
-const BLINK_SHUT = 0.05
-const BLINK_OPEN = 0.15
-const BLINK_SQUASH_Y = 0.28
-const BLINK_SWELL_X = 0.055
-const EYE_TRAVEL = 22
-const LOOK_MIN = 0.9
-const LOOK_MAX = 3.0
-const LOOK_SPRING = 13
-const BROW_MIN = 3.6
-const BROW_MAX = 7.5
-const BROW_RISE = 15
-const BROW_HOLD = 0.95
-const CAP_BREATH = { x: 0.007, y: 0.018 }
-const CAP_CHARGE = { x: 0.005, y: 0.014 }
-const FAN_SWELL = { x: 0.012, y: 0.04 }
-const FOLD_SWELL = { x: 0.006, y: 0.018 }
-const CAP_LAG = 0.28
-const FOLD_LAG = 0.44
-const FAN_LAG = 0.65
-const CAP_TIP = 0.004
-const BOW_MIN = 3.1
-const BOW_MAX = 4.5
-const BOW_TURN = 0.065
-const BOW_SWING = 0.42
-const BOW_SECONDS = 1.35
-const BOW_SWELL = 0.015
-
-const fract = (x) => x - Math.floor(x)
-const hash = (n) => fract(Math.sin(n * 12.9898) * 43758.5453)
-const smoothstep = (edge0, edge1, x) => {
-    const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)))
+const clamp = (x, from, to) => Math.min(to, Math.max(from, x))
+const mix = (from, to, k) => from + (to - from) * k
+const smoothstep = (from, to, x) => {
+    const t = clamp((x - from) / (to - from), 0, 1)
     return t * t * (3 - 2 * t)
 }
+const fract = (x) => x - Math.floor(x)
+const hash = (n) => fract(Math.sin(n * 12.9898) * 43758.5453)
 
-function seededRandom(seed) {
-    let state = seed >>> 0
-    return () => {
-        state = (state + 0x6d2b79f5) >>> 0
-        let t = Math.imul(state ^ (state >>> 15), 1 | state)
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+const specks = Array.from({ length: DUST }, (_, i) => ({
+    seed: hash(i + 1),
+    speed: 0.07 + 0.05 * hash(i + 17),
+    size: 3.4 + 1.6 * hash(i + 31),
+    far: 8 + 3 * hash(i + 43),
+    color: hash(i + 5) >= 0.6 ? [0.86, 0.78, 1] : [0.6, 0.95, 1],
+}))
+
+// Where the light of a point of the disk shows, by its distance from the hole in units and its angle, a quarter turn being the far
+// side. The bend of light past a mass after Beloborodov, whose reverse the shader uses
+function placeOnDisk(distance, angle) {
+    const right = Math.cos(angle)
+    const away = FLAT * Math.sin(angle)
+    const flat = Math.hypot(right, away)
+    const up = away / flat
+    const cosine = 1 - (1 + LEAN * Math.sin(angle)) * (1 - 1 / distance)
+    let from = (UNIT * distance * Math.sqrt(Math.max(0, 1 - cosine * cosine))) / Math.sqrt(1 - 1 / distance)
+    if (up > 0 && from > HOLE.radius) from = HOLE.radius + (from - HOLE.radius) / (1 + PRESS * smoothstep(0, 0.6, up))
+    const x = (right / flat) * from
+    const y = -up * from
+    return [HOLE.x + Math.cos(TILT) * x + Math.sin(TILT) * y, HOLE.y - Math.sin(TILT) * x + Math.cos(TILT) * y]
+}
+
+// Seconds after a spark lit the mouth: when it sets off, when it is gone and when all is calm again
+const SPARK_FROM = 0.2
+const SPARK_GONE = 1.25
+export const SPARK_CALM = 3
+
+// How the hole answers a spark of this age: how strongly the disk flares, how far its ring of light has gone out in units, how bright
+// that ring is and how much the hole swells
+export function gulp(age) {
+    const since = age - SPARK_GONE
+    if (since <= -0.12 || age >= SPARK_CALM) return [0, 0, 0, 0]
+    return [
+        smoothstep(-0.12, 0.05, since) * Math.exp(-Math.max(0, since) / 0.55) * smoothstep(SPARK_CALM, 2, age),
+        3 + 9 * (1 - (1 - clamp(since / 0.95, 0, 1)) ** 1.7),
+        smoothstep(0, 0.08, since) * smoothstep(0.95, 0.25, since),
+        0.07 * smoothstep(-0.12, 0.08, since) * smoothstep(0.5, 0.08, since),
+    ]
+}
+
+// Everything that falls in: where each piece is and was a moment before, which draws it out as it speeds up, and its color and size.
+// What isn't there has no size and comes last, so the shader stops at the first of those
+export function fallIn(time, age, spark, path, look) {
+    specks.forEach(({ seed, speed, size, far, color }, i) => {
+        const along = fract(time * speed + seed * 7)
+        const at = (share) => placeOnDisk(mix(far, 2.9, share), seed * TAU + share * 7)
+        const life = smoothstep(0, 0.15, along) * smoothstep(1, 0.95, along)
+        path.set([...at(along ** 2.4), ...at(Math.max(0, along - 0.022) ** 2.4)], i * 4)
+        look.set([...color.map((part) => part * life), size * (1 - 0.35 * along ** 2.4)], i * 4)
+    })
+    const drawnOut = 0.2
+    // The further from the mouth it starts, the sooner it sets off and the longer it takes to reach its way round the hole
+    const far = smoothstep(0, 500, Math.hypot(spark.x - MOUTH.x, spark.y - MOUTH.y))
+    const sets = SPARK_FROM * (1 - far)
+    const head = (age - sets) / (SPARK_GONE - sets)
+    // From where it starts, round the hole and into it, by how far it has come
+    const at = (share) => {
+        const along = clamp(share, 0, 1)
+        const [x, y] = placeOnDisk(8.6 - 7.2 * along, 0.9 + 9.8 * along ** 1.3)
+        const caught = smoothstep(0, mix(0.26, 0.55, far), along)
+        return [mix(spark.x, x, caught), mix(spark.y, y, caught)]
+    }
+    for (let i = DUST; i < FALLING; i++) {
+        const tail = (i - DUST) / (FALLING - DUST)
+        const near = head - drawnOut * tail
+        const shown = near > 0 && head - drawnOut < 1
+        const bright = shown ? 1.2 * (1 - tail) * smoothstep(1, 0.9, near) : 0
+        path.set([...at(near), ...at(near - drawnOut / (FALLING - DUST))], i * 4)
+        // Paler at its head than along its tail
+        look.set(
+            [
+                ...spark.color.map((part) => mix(1, (part / 255) ** 1.5, 0.75 + 0.25 * tail) * bright),
+                shown ? 10 - 6 * tail : 0,
+            ],
+            i * 4,
+        )
     }
 }
 
-function rhythmNoise(n, salt) {
-    const v = Math.sin(n * 12.9898 + salt * 78.233) * 43758.5453
-    return v - Math.floor(v)
-}
-
-function arrivalTime(n) {
-    return (
-        Math.floor(n / RHYTHM_ARRIVALS.length) * RHYTHM_BREATH_SECONDS +
-        RHYTHM_ARRIVALS[n % RHYTHM_ARRIVALS.length] +
-        (rhythmNoise(n, 1) - 0.5) * 2 * ARRIVAL_JITTER
-    )
-}
-
-function firstMessageAround(time) {
-    return Math.max(0, (Math.floor(time / RHYTHM_BREATH_SECONDS) - 1) * RHYTHM_ARRIVALS.length)
-}
-
-function lastArrival(time) {
-    let latest = Number.NEGATIVE_INFINITY
-    for (let n = firstMessageAround(time); arrivalTime(n) <= time; n++) latest = arrivalTime(n)
-    return latest
-}
-
-function starStart(breath) {
-    return breath * RHYTHM_BREATH_SECONDS + STAR_FROM + rhythmNoise(breath, 5) * STAR_SPREAD
-}
-
-function quietAt(time) {
-    const breath = Math.floor(time / RHYTHM_BREATH_SECONDS)
-    const k = time - breath * RHYTHM_BREATH_SECONDS
-    if (k < 0.5 || k > RHYTHM_BREATH_SECONDS - 0.5) return false
-    const first = firstMessageAround(time)
-    for (let n = first; n < first + RHYTHM_ARRIVALS.length * 3; n++) {
-        if (Math.abs(time - arrivalTime(n)) < 0.6) return false
-    }
-    const star = starStart(breath)
-    return time < star - 0.4 || time > star + STAR_SECONDS + 0.4
-}
-
-const DUST_SPECS = Array.from({ length: FACE_DUST_COUNT }, (_, index) => {
-    const seed = hash(index + 1)
-    const speed = 0.05 + 0.055 * hash(index + 17)
-    const sizeScale = 0.75 + 0.5 * hash(index + 31)
-    const violet = hash(index + 5) >= 0.55
-    return {
-        seed,
-        speed,
-        sizeScale,
-        r: violet ? 0.86 : 0.36,
-        g: violet ? 0.8 : 0.92,
-        b: 1.0,
-    }
-})
-
-function fillFaceDust(time, pos, meta) {
-    for (let i = 0; i < FACE_DUST_COUNT; i++) {
-        const spec = DUST_SPECS[i]
-        const along = fract(time * spec.speed + spec.seed * 7)
-        const closing = along * along
-        const reach = 258 + (86 - 258) * closing
-        const angle = spec.seed * TAU - closing * 7.4
-        const flatX = Math.cos(angle) * reach
-        const flatY = Math.sin(angle) * reach
-        const scaledY = flatY * DISK_FLAT
-        const spotX = DISK_COS * flatX + DISK_SIN * scaledY + DISK_CENTER_X
-        const spotY = -DISK_SIN * flatX + DISK_COS * scaledY + DISK_CENTER_Y
-        const behind = flatY <= 0 && Math.hypot(spotX - HOLE_X, spotY - HOLE_Y) <= HORIZON
-        const life = smoothstep(0, 0.12, along) * smoothstep(1, 0.92, along)
-        const weight = behind ? 0 : life
-        const size = (3.6 + (1.8 - 3.6) * closing) * spec.sizeScale
-        const p = i * 2
-        pos[p] = spotX
-        pos[p + 1] = spotY
-        const m = i * 4
-        meta[m] = spec.r * weight
-        meta[m + 1] = spec.g * weight
-        meta[m + 2] = spec.b * weight
-        meta[m + 3] = weight > 0 ? size : 0
-    }
-}
-
-function lid(age) {
-    if (age <= 0 || age >= BLINK_CLOSE + BLINK_SHUT + BLINK_OPEN) return 1
-    if (age < BLINK_CLOSE) {
-        const k = age / BLINK_CLOSE
-        return 1 - k * k
-    }
-    if (age < BLINK_CLOSE + BLINK_SHUT) return 0
-    const k = (age - BLINK_CLOSE - BLINK_SHUT) / BLINK_OPEN
-    return 1 - (1 - k) * (1 - k)
-}
-
-function wiggle(age) {
-    if (age <= 0 || age >= BOW_SECONDS) return 0
-    const k = age / BOW_SECONDS
-    const ease = Math.min(1, age / (BOW_SWING * 0.5))
-    return Math.sin((TAU * age) / BOW_SWING) * ease * ease * (3 - 2 * ease) * (1 - k) ** 2
-}
-
-const wiggleSwell = (age) => (age <= 0 || age >= BOW_SECONDS ? 0 : Math.sin((Math.PI * age) / BOW_SECONDS) ** 2)
-const makePart = () => ({ x: 0, y: 0, scaleX: 1, scaleY: 1, turn: 0 })
-
-function createFaceLife(random) {
-    const between = (from, to) => from + (to - from) * random()
-
-    let blinkAt = -10
-    let blinkDouble = false
-    let nextBlink = 0
-    const scheduleBlink = (after) => {
-        let at = after + between(BLINK_MIN, BLINK_MAX)
-        for (let tries = 0; tries < 12 && !quietAt(at); tries++) at = after + between(BLINK_MIN, BLINK_MAX)
-        nextBlink = at
-    }
-    scheduleBlink(0)
-
-    let bowAt = -10
-    let nextBow = 0
-    const scheduleBow = (after) => {
-        let at = after + between(BOW_MIN, BOW_MAX)
-        for (let tries = 0; tries < 12 && !quietAt(at); tries++) at = after + between(BOW_MIN, BOW_MAX)
-        nextBow = at
-    }
-    scheduleBow(0)
-
-    let lookAt = 0.9
-    const wander = { x: 0, y: 0 }
-    const eyes = { x: 0, y: 0, vx: 0, vy: 0 }
-    const air = { cap: 0, charge: 0, fold: 0, fan: 0 }
-    const brow = { which: 0, at: -100, next: 2.6 }
-    let last = 0
-
-    const state = {
-        eyes: [makePart(), makePart()],
-        brows: [makePart(), makePart()],
-        cheeks: [makePart(), makePart()],
-        cap: { whole: makePart(), fan: makePart(), fold: makePart() },
-        bow: makePart(),
-        gaze: { x: 0, y: 0 },
-        joy: 0,
-        blink: 0,
-    }
-
-    return {
-        blink(at) {
-            if (at - blinkAt < 0.28) return false
-            blinkAt = at
-            blinkDouble = false
-            return true
-        },
-        update({ time: t, wake, gaze, attention, joy, breath, charge }) {
-            const step = Math.min(0.1, Math.max(0, t - last))
-            last = t
-
-            if (t >= nextBlink) {
-                if (t - nextBlink < 0.5 && wake > 0.5) {
-                    blinkAt = nextBlink
-                    blinkDouble = random() < BLINK_TWICE
-                }
-                scheduleBlink(Math.max(t, nextBlink))
-            }
-            const age = t - blinkAt
-            const shut = blinkDouble ? Math.min(lid(age), lid(age - BLINK_GAP)) : lid(age)
-
-            if (t >= lookAt) {
-                const far = random() < 0.3
-                const reach = far ? 1 : 0.6
-                wander.x = between(-reach, reach)
-                wander.y = between(-reach * 0.7, reach * 0.7)
-                lookAt = t + between(LOOK_MIN, LOOK_MAX)
-                if (far && random() < 0.4 && age > 1) {
-                    blinkAt = t
-                    blinkDouble = false
-                }
-            }
-            const target = gaze ?? wander
-            const decay = Math.exp(-step * LOOK_SPRING)
-            const pullX = (eyes.vx + LOOK_SPRING * (eyes.x - target.x)) * step
-            const pullY = (eyes.vy + LOOK_SPRING * (eyes.y - target.y)) * step
-            eyes.x = target.x + (eyes.x - target.x + pullX) * decay
-            eyes.y = target.y + (eyes.y - target.y + pullY) * decay
-            eyes.vx = (eyes.vx - LOOK_SPRING * pullX) * decay
-            eyes.vy = (eyes.vy - LOOK_SPRING * pullY) * decay
-
-            if (t >= brow.next) {
-                brow.which = Math.floor(random() * 3)
-                brow.at = t
-                brow.next = t + between(BROW_MIN, BROW_MAX)
-            }
-            const since = (t - brow.at) / BROW_HOLD
-            const lifted = since > 0 && since < 1 ? Math.sin(Math.PI * Math.min(1, since * 1.15)) ** 2 : 0
-
-            const dip = 1 - shut
-            const blink = dip * wake
-            const softBlink = smoothstep(0, 0.85, blink)
-            const gazeX = eyes.x * wake
-            const gazeY = eyes.y * wake
-            state.gaze.x = gazeX
-            state.gaze.y = gazeY
-            state.joy = joy * wake
-            state.blink = blink
-
-            state.eyes.forEach((eye, i) => {
-                const breathe = 0.012 * Math.sin((TAU * t) / (6.1 + i * 1.3) + i * 2) * wake
-                eye.x = gazeX * EYE_TRAVEL
-                eye.y = gazeY * EYE_TRAVEL * 0.72
-                eye.scaleX =
-                    (1 + breathe + 0.035 * attention * wake - 0.02 * gazeX * (i === 0 ? 1 : -1) * Math.abs(gazeX)) *
-                    (1 + BLINK_SWELL_X * softBlink)
-                eye.scaleY =
-                    (1 - breathe * 0.6 + 0.04 * attention * wake - 0.2 * state.joy) * (1 - BLINK_SQUASH_Y * softBlink)
-            })
-            state.brows.forEach((one, i) => {
-                const alone = brow.which === 2 || brow.which === i ? lifted : 0
-                const sway = Math.sin((TAU * t) / (7.3 + i * 2.1) + i * 1.7)
-                one.x = (gazeX * 5 + sway * 3) * wake
-                one.y =
-                    (-alone * BROW_RISE -
-                        attention * 8 -
-                        state.joy * 6 +
-                        dip * 7 +
-                        gazeY * 3 +
-                        1.8 * Math.sin((TAU * t) / (5.3 + i))) *
-                    wake
-                one.turn = (alone * 0.075 * (i === 0 ? 1 : -1) + sway * 0.018 + gazeX * 0.016) * wake
-            })
-            state.cheeks.forEach((one, i) => {
-                const rock = Math.sin((TAU * t) / (8.7 + i * 2.3) + i * 3)
-                one.x = (Math.cos((TAU * t) / (11 + i * 3)) * 3 * (i === 0 ? 1 : -1) + gazeX * 3) * wake
-                one.y =
-                    (Math.sin((TAU * t) / (6.7 + i * 1.4) + i) * 4 - attention * 3 - state.joy * 10 + gazeY * 2) * wake
-                one.turn = rock * 0.07 * wake
-            })
-
-            const follow = (from, to, lag) => from + (to - from) * (1 - Math.exp(-step / lag))
-            air.cap = follow(air.cap, breath, CAP_LAG)
-            air.charge = follow(air.charge, charge, CAP_LAG)
-            const filled = Math.max(air.cap, air.charge)
-            air.fold = follow(air.fold, filled, FOLD_LAG)
-            air.fan = follow(air.fan, filled, FAN_LAG)
-            const { whole, fan, fold } = state.cap
-            whole.scaleX = 1 + (CAP_BREATH.x * air.cap + CAP_CHARGE.x * air.charge) * wake
-            whole.scaleY = 1 + (CAP_BREATH.y * air.cap + CAP_CHARGE.y * air.charge) * wake
-            whole.turn = gazeX * CAP_TIP
-            fold.scaleX = 1 + FOLD_SWELL.x * air.fold * wake
-            fold.scaleY = 1 + FOLD_SWELL.y * air.fold * wake
-            fan.scaleX = 1 + FAN_SWELL.x * air.fan * wake
-            fan.scaleY = 1 + FAN_SWELL.y * air.fan * wake
-
-            if (t >= nextBow) {
-                if (t - nextBow < 0.5) bowAt = nextBow
-                scheduleBow(Math.max(t, nextBow))
-            }
-            state.bow.turn = BOW_TURN * wiggle(t - bowAt) * wake
-            state.bow.scaleX = state.bow.scaleY = 1 + BOW_SWELL * wiggleSwell(t - bowAt) * wake
-            return state
-        },
-    }
-}
-
-const partRectGlsl = (name) => {
-    const { left, top, width, height } = PART_BY_NAME[name]
-    return `vec4(${left}.0, ${top}.0, ${width}.0, ${height}.0)`
-}
-
-const VERTEX_SHADER = `
-precision highp float;
-attribute vec2 aPos;
-varying vec2 vUv;
-
+const VERTEX = `#version 300 es
+out vec2 vUv;
 void main() {
-    vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
-    gl_Position = vec4(aPos, 0.0, 1.0);
-}
-`
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
+    vUv = vec2(corner.x, 1.0 - corner.y);
+    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}`
 
-const FRAGMENT_SHADER = `
+const FRAGMENT = `#version 300 es
 precision highp float;
+${Object.entries(PARTS)
+    .map(([name, box]) => `uniform sampler2D ${name}Map;\nconst vec4 ${name}Box = vec4(${box.join()});`)
+    .join("\n")}
+uniform float uTime, uGlow, uBlink;
+uniform vec2 uGaze, uView, uCharge;
+uniform vec3 uSpark;
+// Each eye's place and size, and each brow's and crescent's place and turn
+uniform vec4 uEyes[2], uBrows[2], uCheeks[2];
+uniform vec4 uPath[${FALLING}], uLook[${FALLING}], uGulp;
+in vec2 vUv;
+out vec4 shown;
 
-uniform sampler2D uFar, uMist, uLens, uFlow, uViolet, uEyes, uBrows, uWaves, uWavesLight, uCrescents, uSheen, uGlass;
-uniform float uTime, uWake, uGlow, uBlink;
-uniform vec4 uEye[2];
-uniform vec4 uBrow[2];
-uniform vec4 uCheek[2];
-uniform vec2 uGaze, uView, uCharge, uMistTurn;
-uniform vec2 uDustPos[${FACE_DUST_COUNT}];
-uniform vec4 uDustMeta[${FACE_DUST_COUNT}];
-varying vec2 vUv;
-
-const vec4 glassBox = ${partRectGlsl("glass")};
-const vec4 mistBox = ${partRectGlsl("mist")};
-const vec4 farBox = ${partRectGlsl("far")};
-const vec4 holeBox = ${partRectGlsl("lens")};
-const vec4 eyesBox = ${partRectGlsl("eyes")};
-const vec4 browsBox = ${partRectGlsl("brows")};
-const vec4 wavesBox = ${partRectGlsl("waves")};
-const vec4 crescentsBox = ${partRectGlsl("crescents")};
-const vec4 sheenBox = ${partRectGlsl("sheen")};
-
-const vec2 hole = vec2(1050.0, 1466.5);
-const float horizon = 82.0;
-const vec2 diskCenter = vec2(1062.0, 1473.0);
-const float diskFlat = 0.33;
-const mat2 diskInvTurn = mat2(${INV_DISK_COS.toFixed(8)}, ${(-INV_DISK_SIN).toFixed(8)}, ${INV_DISK_SIN.toFixed(8)}, ${INV_DISK_COS.toFixed(8)});
-const vec2 eyeCenter0 = vec2(761.5, 1080.5);
-const vec2 eyeCenter1 = vec2(1268.5, 1056.5);
-const vec2 headTilt = vec2(0.9989, -0.0473);
-const vec2 browCenter0 = vec2(761.0, 930.0);
-const vec2 browCenter1 = vec2(1269.0, 909.0);
-const vec2 cheekCenter0 = vec2(684.0, 1271.0);
-const vec2 cheekCenter1 = vec2(1364.0, 1271.0);
-const float faceSplit = 1014.0;
-const float cheekSplit = 1024.0;
-const float wavesSplit = 1197.0;
-const float boxPad = 6.0;
-
+const vec2 hole = vec2(${HOLE.x}, ${HOLE.y});
+const float horizon = float(${HOLE.radius});
+const mat2 upright = mat2(${Math.cos(TILT)}, ${Math.sin(TILT)}, ${-Math.sin(TILT)}, ${Math.cos(TILT)});
+// Where the parts hinge, left and right, and where the picture of a pair splits
+const vec2 eyeMiddle[2] = vec2[2](vec2(761.5, 1080.5), vec2(1268.5, 1056.5));
+const vec2 browMiddle[2] = vec2[2](vec2(761, 930), vec2(1269, 909));
+const vec2 cheekMiddle[2] = vec2[2](vec2(684, 1271), vec2(1364, 1271));
 const vec3 cyan = vec3(0.36, 0.92, 1.0);
 const vec3 violet = vec3(0.62, 0.42, 1.0);
-const float tau = 6.28318530718;
+const float tau = ${TAU};
 
-float hash(float n) {
-    return fract(sin(n * 12.9898) * 43758.5453);
+mat2 turn(vec2 way) {
+    return mat2(way.x, -way.y, way.y, way.x);
 }
-
-mat2 turn(float a) {
-    float c = cos(a), s = sin(a);
-    return mat2(c, -s, s, c);
+mat2 turn(float angle) {
+    return turn(vec2(cos(angle), sin(angle)));
 }
-
-mat2 turnCS(vec2 cs) {
-    return mat2(cs.x, -cs.y, cs.y, cs.x);
+float wave(float x) {
+    return 0.5 + 0.5 * sin(x);
 }
-
-bool inBox(vec4 box, vec2 at) {
-    vec2 d = at - box.xy;
-    return d.x >= -boxPad && d.y >= -boxPad && d.x <= box.z + boxPad && d.y <= box.w + boxPad;
+vec4 over(vec4 under, vec4 top) {
+    return top + under * (1.0 - top.a);
 }
 
 vec4 part(sampler2D map, vec4 box, vec2 at, float bias) {
     vec2 uv = (at - box.xy) / box.zw;
     vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
-    return texture2D(map, uv, bias) * inside.x * inside.y;
+    return texture(map, uv, bias) * inside.x * inside.y;
+}
+// A little room around the box keeps the neighbors' texture steps whole along its edge
+bool near(vec4 box, vec2 at) {
+    vec2 room = box.zw * 0.5;
+    return all(lessThan(abs(at - box.xy - room), room + 6.0));
+}
+// One of a pair that shares a picture
+vec4 oneOf(sampler2D map, vec4 box, vec2 at, float split, float side) {
+    return near(box, at) ? part(map, box, at, -0.25) * step(0.0, (at.x - split) * side) : vec4(0.0);
 }
 
-vec4 over(vec4 under, vec4 top) {
-    return top + under * (1.0 - top.a);
-}
-
-float clumps(float angle, float logRadius, float speed) {
-    float big = 0.5 + 0.5 * sin(3.0 * angle + 7.0 * logRadius + uTime * speed + 1.6 * sin(2.0 * angle + 4.0 * logRadius + uTime * 0.37));
-    float fine = 0.5 + 0.5 * sin(8.0 * angle + 17.0 * logRadius + uTime * speed * 1.7 + 2.1);
-    return big * big * (0.45 + 0.55 * fine);
+vec3 falling(vec2 p, int from, int to, float fade) {
+    vec3 light = vec3(0.0);
+    for (int i = from; i < to && uLook[i].w > 0.0; i++) {
+        vec2 back = uPath[i].zw - uPath[i].xy;
+        vec2 apart = p - uPath[i].xy;
+        float along = clamp(dot(apart, back) / max(dot(back, back), 0.01), 0.0, 1.0);
+        float size = uLook[i].w;
+        light = max(light, uLook[i].rgb * smoothstep(size, size * 0.2, length(apart - back * along)) * (1.0 - fade * along));
+    }
+    return light * 1.1;
 }
 
 void main() {
-    float glass = texture2D(uGlass, vUv, 0.0).a;
+    float glass = texture(glassMap, vUv).a;
     if (glass <= 0.0) {
-        gl_FragColor = vec4(0.0);
+        shown = vec4(0.0);
         return;
     }
-
     vec2 p = glassBox.xy + vUv * glassBox.zw;
-    float wake = uWake;
     float t = uTime;
-
     vec2 fromHole = p - hole;
-    float radius = length(fromHole);
-    vec2 outward = fromHole / max(radius, 1.0);
-    float holeAngle = atan(fromHole.y, fromHole.x);
-    vec2 view = uView * wake;
+    float radius = max(length(fromHole), 1.0);
+    vec2 outward = fromHole / radius;
 
-    float pull = smoothstep(330.0, 95.0, radius) * wake;
-    vec2 window = view * vec2(-13.0, -9.0);
-    vec2 bend = vec2(0.0);
-    vec4 far;
-    if (pull > 0.0) {
-        float stream = t / 7.0;
-        float cycleA = fract(stream);
-        float cycleB = fract(stream + 0.5);
-        float weightA = 1.0 - abs(2.0 * cycleA - 1.0);
-        vec2 fall = outward * 74.0 * pull;
-        float wind = 0.95 * pull;
-        vec2 farA = hole + turn((cycleA - 0.5) * wind) * (fromHole + fall * (cycleA - 0.5));
-        vec2 farB = hole + turn((cycleB - 0.5) * wind) * (fromHole + fall * (cycleB - 0.5));
-        bend = outward * pull * 2600.0 / max(radius, horizon);
-        far = mix(part(uFar, farBox, farB + bend + window, -0.25), part(uFar, farBox, farA + bend + window, -0.25), weightA);
-    } else {
-        far = part(uFar, farBox, p + window, -0.25);
-    }
+    // Space falls in: the sky near the hole streams toward it and winds around it, as two copies half a cycle apart, each fading out
+    // before it would have come too far. Its light bends round the mass, which draws the stars beside the hole out into arcs. The
+    // viewer's place moves the depths against each other, far space the most
+    float pull = smoothstep(330.0, 95.0, radius);
+    vec2 window = uView * vec2(-13.0, -9.0);
+    vec2 bend = -outward * pull * 7000.0 / max(radius, horizon);
+    vec2 cycle = fract(t / 7.0 + vec2(0.0, 0.5)) - 0.5;
+    vec2 farA = hole + turn(cycle.x * 0.95 * pull) * (fromHole + outward * 74.0 * pull * cycle.x) + bend + window;
+    vec2 farB = hole + turn(cycle.y * 0.95 * pull) * (fromHole + outward * 74.0 * pull * cycle.y) + bend + window;
+    vec4 color = part(farMap, farBox, farA, -0.25);
+    if (pull > 0.0) color = mix(color, part(farMap, farBox, farB, -0.25), abs(2.0 * cycle.x));
 
-    if (wake > 0.0) {
-        vec3 surroundings = part(uFar, farBox, p + bend + window, 3.5).rgb;
-        float standout = smoothstep(0.08, 0.34, max(max(far.r, far.g), far.b) - max(max(surroundings.r, surroundings.g), surroundings.b));
-        vec2 starCell = floor(p / 40.0);
-        float starSeed = hash(starCell.x * 7.0 + starCell.y * 113.0);
-        far.rgb = mix(far.rgb, far.rgb * (0.82 + 0.5 * sin(t * (0.8 + 1.8 * starSeed) + starSeed * tau)), standout * wake);
-    }
-    vec4 color = far;
+    // Stars breathe: what stands out from its surroundings gets brighter and dimmer on its own beat
+    vec3 around = part(farMap, farBox, p + bend + window, 3.5).rgb;
+    float star = smoothstep(0.08, 0.34, max(max(color.r, color.g), color.b) - max(max(around.r, around.g), around.b));
+    float beat = fract(sin(dot(floor(p / 40.0), vec2(7.0, 113.0)) * 12.9898) * 43758.5453);
+    color.rgb *= mix(1.0, 0.82 + 0.5 * sin(t * (0.8 + 1.8 * beat) + beat * tau), star);
 
-    if (wake > 0.0) {
-        vec2 mistAt = (p + bend * 0.6 + view * vec2(-7.0, -5.0)) - (mistBox.xy + mistBox.zw * 0.5);
-        vec4 mist = part(uMist, mistBox, turnCS(uMistTurn) * mistAt + mistBox.xy + mistBox.zw * 0.5, 0.0);
-        color = over(color, mist * 0.5 * wake);
-    }
+    // The galaxy's soft light turns slowly around the middle of the glass
+    vec2 middle = mistBox.xy + mistBox.zw * 0.5;
+    vec2 mistAt = turn(t * tau / 90.0) * (p + bend * 0.6 + uView * vec2(-7.0, -5.0) - middle) + middle;
+    color = over(color, part(mistMap, mistBox, mistAt, 0.0) * 0.5);
 
-    vec2 flat2 = diskInvTurn * (p - diskCenter);
-    flat2.y /= diskFlat;
-    float diskRadius = length(flat2);
-    float diskAngle = atan(flat2.y, flat2.x);
-    float diskLog = log(max(diskRadius, 8.0));
-    float hotFlow = clumps(diskAngle, diskLog, 2.6);
-    float side = 0.5 + 0.5 * cos(diskAngle - 3.4);
-    vec3 hotColor = mix(violet, cyan, side);
+    // Upright with the disk's plane, and swelling a little as the hole swallows
+    vec2 level = upright * fromHole;
+    float from = radius / (1.0 + uGulp.w);
+    float up = -level.y / radius;
 
-    float farSide = smoothstep(14.0, -30.0, flat2.y);
-    float annulus = smoothstep(104.0, 126.0, diskRadius) * smoothstep(232.0, 168.0, diskRadius);
-    color.rgb += hotColor * farSide * annulus * (0.14 + 0.85 * hotFlow) * wake;
+    // The black hole and all its light lie below this line, so most of the glass skips it
+    if (p.y > 1310.0) {
+        // Nothing comes back from inside
+        color.rgb *= 1.0 - smoothstep(horizon + 2.0, horizon - 5.0, from);
 
-    float over_top = smoothstep(0.35, -0.75, outward.y);
-    float arc = smoothstep(11.0 + 5.0 * over_top, 0.0, abs(radius - (horizon + 9.0 + 7.0 * over_top + 1.6 * sin(holeAngle * 7.0 + t * 1.2))));
-    float arcFlow = 0.42 + 0.58 * clumps(holeAngle, 0.0, 2.8);
-    color.rgb += mix(violet, cyan, 0.5 - 0.5 * outward.x) * arc * over_top * arcFlow * 0.95 * wake;
-
-    vec2 tailAt = p;
-    float tailRight = smoothstep(150.0, 400.0, fromHole.x);
-    tailAt.y += tailRight * (6.0 * sin(fromHole.x * 0.021 + t * 1.5) + 2.4 * sin(fromHole.x * 0.05 + t * 2.4)) * wake;
-    bool inTailBox = inBox(holeBox, tailAt);
-    if (inTailBox) {
-        color = over(color, part(uLens, holeBox, tailAt, -0.25));
-    }
-
-    if (radius < horizon) {
-        color.rgb *= mix(1.0, 0.42, smoothstep(horizon - 1.0, horizon - 9.0, radius) * wake);
-        float depth = smoothstep(horizon - 2.0, horizon - 22.0, radius) * smoothstep(6.0, 34.0, radius);
-        float veil = clumps(holeAngle, log(max(radius, 4.0)) * 1.3, 0.95);
-        color.rgb += mix(vec3(0.1, 0.34, 0.72), vec3(0.34, 0.2, 0.74), side) * veil * depth * 0.3 * wake;
-        color.rgb *= 1.0 - 0.75 * smoothstep(46.0, 8.0, radius) * wake;
-    }
-
-    float ring = smoothstep(7.5, 0.5, abs(radius - (horizon + 1.5)));
-    float approaching = 0.32 + 0.68 * smoothstep(0.6, -0.8, outward.x);
-    float knot = pow(0.5 + 0.5 * cos(holeAngle + t * 1.9), 10.0) + 0.6 * pow(0.5 + 0.5 * cos(holeAngle * 2.0 - t * 1.1 + 1.0), 14.0);
-    color.rgb += mix(vec3(0.5, 0.42, 1.0), vec3(0.82, 1.0, 1.0), approaching) * ring * (0.08 + approaching * 0.24 + knot * 0.6) * wake;
-    color.rgb += cyan * smoothstep(horizon + 46.0, horizon + 3.0, radius) * step(horizon, radius) * (0.045 + 0.03 * sin(t * 0.9)) * wake;
-
-    vec2 flowAt = p;
-    float tailLeft = smoothstep(120.0, 400.0, -fromHole.x);
-    flowAt.y += tailLeft * (9.0 * sin(fromHole.x * 0.017 + t * 1.25) + 3.2 * sin(fromHole.x * 0.043 + t * 2.1)) * wake;
-    if (inBox(holeBox, flowAt)) {
-        vec4 flow = part(uFlow, holeBox, flowAt, -0.25);
-        float armFlow = 0.5 + 0.5 * sin(fromHole.x * 0.021 - t * 2.1 + 1.8 * sin(fromHole.y * 0.024 + t * 0.47));
-        float through = mix(hotFlow, armFlow * armFlow, tailLeft);
-        flow.rgb *= 1.0 + (0.72 * through - 0.2) * wake;
-        flow.rgb += flow.a * vec3(0.5, 0.9, 1.0) * pow(through, 3.0) * 0.32 * wake;
-        color = over(color, flow);
-    }
-
-    float nearSide = smoothstep(-14.0, 30.0, flat2.y);
-    float nearBand = smoothstep(90.0, 108.0, diskRadius) * smoothstep(214.0, 150.0, diskRadius);
-    color.rgb += hotColor * nearSide * nearBand * hotFlow * hotFlow * 0.8 * wake;
-
-    if (inTailBox) {
-        vec4 near = part(uViolet, holeBox, tailAt, -0.25);
-        float violetFlow = 0.5 + 0.5 * sin(fromHole.x * 0.034 + t * 3.1 + 2.0 * sin(fromHole.y * 0.05 + t * 0.6));
-        near.rgb *= 1.0 + (0.42 * violetFlow - 0.12) * wake;
-        near.rgb += near.a * vec3(0.8, 0.66, 1.0) * pow(violetFlow, 4.0) * 0.2 * wake;
-        color = over(color, near);
-    }
-
-    if (wake > 0.0 && abs(flat2.x) < 290.0 && abs(flat2.y) < 290.0) {
-        vec3 dust = vec3(0.0);
-        for (int i = 0; i < ${FACE_DUST_COUNT}; i++) {
-            vec4 meta = uDustMeta[i];
-            if (meta.w <= 0.0) continue;
-            vec2 delta = p - uDustPos[i];
-            float dist2 = dot(delta, delta);
-            if (dist2 < meta.w * meta.w) {
-                dust += meta.rgb * smoothstep(meta.w, meta.w * 0.2, sqrt(dist2));
-            }
+        // The painted arms run into the disk. Their free ends ripple, and light runs along them toward the hole
+        float x = fromHole.x;
+        vec2 flowAt = p + vec2(0.0, smoothstep(120.0, 400.0, -x) * (9.0 * sin(x * 0.017 + t * 1.25) + 3.2 * sin(x * 0.043 + t * 2.1)));
+        if (near(flowBox, flowAt)) {
+            float joined = max(smoothstep(245.0, 190.0, length(level * vec2(1.0, 3.0))), smoothstep(118.0, 88.0, radius));
+            vec4 flow = part(flowMap, flowBox, flowAt, -0.25) * (1.0 - joined);
+            float run = wave(x * 0.021 - t * 2.1 + 1.8 * sin(fromHole.y * 0.024 + t * 0.47));
+            flow.rgb *= 0.74 + 0.6 * run * run;
+            flow.rgb += flow.a * vec3(0.5, 0.9, 1.0) * pow(run, 6.0) * 0.32;
+            color = over(color, flow);
         }
-        color.rgb += dust * 1.35 * wake;
-    }
-
-    vec2 eyeD0 = p - eyeCenter0 - uEye[0].xy;
-    vec2 eyeLocal0 = uBlink > 0.0001 ? turnCS(headTilt) * eyeD0 : eyeD0;
-    vec2 eyeAt0 = uBlink > 0.0001
-        ? eyeCenter0 + turnCS(vec2(headTilt.x, -headTilt.y)) * ((eyeLocal0 - vec2(0.0, uBlink * 14.0)) / uEye[0].zw)
-        : eyeCenter0 + eyeD0 / uEye[0].zw;
-    if (inBox(eyesBox, eyeAt0) && eyeAt0.x <= faceSplit + boxPad) {
-        vec4 eye0 = part(uEyes, eyesBox, eyeAt0, -0.25) * step(eyeAt0.x, faceSplit);
-        vec2 glint0 = eyeCenter0 + vec2(-24.0, -34.0) + uGaze * vec2(26.0, 20.0);
-        eye0.rgb += eye0.a * smoothstep(40.0, 6.0, length(eyeAt0 - glint0)) * 0.2 * wake;
-        if (uBlink > 0.0001) {
-            float nx0 = clamp(eyeLocal0.x / 72.0, -1.6, 1.6);
-            float arch0 = 22.0 * nx0 * nx0;
-            float upperY0 = mix(-185.0, 50.0, uBlink) + arch0 * (0.3 + 0.7 * uBlink);
-            float lowerY0 = mix(165.0, 50.0, pow(uBlink, 1.4)) - 10.0 * nx0 * nx0 * uBlink;
-            float feather0 = mix(18.0, 8.0, uBlink);
-            float topMask0 = smoothstep(upperY0 - feather0, upperY0 + feather0, eyeLocal0.y);
-            float botMask0 = 1.0 - smoothstep(lowerY0 - feather0, lowerY0 + feather0, eyeLocal0.y);
-            float shutFade0 = 1.0 - smoothstep(0.86, 1.0, uBlink);
-            float lid0 = mix(1.0, topMask0 * botMask0 * shutFade0, smoothstep(0.0, 0.08, uBlink));
-            eye0 *= lid0;
+        vec2 violetAt = p + vec2(0.0, smoothstep(150.0, 400.0, x) * (6.0 * sin(x * 0.021 + t * 1.5) + 2.4 * sin(x * 0.05 + t * 2.4)));
+        if (near(violetBox, violetAt)) {
+            vec4 arm = part(violetMap, violetBox, violetAt, -0.25) * (1.0 - smoothstep(205.0, 145.0, radius));
+            float run = wave(x * 0.034 + t * 3.1 + 2.0 * sin(fromHole.y * 0.05 + t * 0.6));
+            arm.rgb *= 0.8 + 0.42 * run;
+            arm.rgb += arm.a * vec3(0.8, 0.66, 1.0) * pow(run, 4.0) * 0.2;
+            color = over(color, arm);
         }
-        color = over(color, eye0);
-    }
 
-    vec2 eyeD1 = p - eyeCenter1 - uEye[1].xy;
-    vec2 eyeLocal1 = uBlink > 0.0001 ? turnCS(headTilt) * eyeD1 : eyeD1;
-    vec2 eyeAt1 = uBlink > 0.0001
-        ? eyeCenter1 + turnCS(vec2(headTilt.x, -headTilt.y)) * ((eyeLocal1 - vec2(0.0, uBlink * 14.0)) / uEye[1].zw)
-        : eyeCenter1 + eyeD1 / uEye[1].zw;
-    if (inBox(eyesBox, eyeAt1) && eyeAt1.x >= faceSplit - boxPad) {
-        vec4 eye1 = part(uEyes, eyesBox, eyeAt1, -0.25) * step(faceSplit, eyeAt1.x);
-        vec2 glint1 = eyeCenter1 + vec2(-24.0, -34.0) + uGaze * vec2(26.0, 20.0);
-        eye1.rgb += eye1.a * smoothstep(40.0, 6.0, length(eyeAt1 - glint1)) * 0.2 * wake;
-        if (uBlink > 0.0001) {
-            float nx1 = clamp(eyeLocal1.x / 72.0, -1.6, 1.6);
-            float arch1 = 22.0 * nx1 * nx1;
-            float upperY1 = mix(-185.0, 50.0, uBlink) + arch1 * (0.3 + 0.7 * uBlink);
-            float lowerY1 = mix(165.0, 50.0, pow(uBlink, 1.4)) - 10.0 * nx1 * nx1 * uBlink;
-            float feather1 = mix(18.0, 8.0, uBlink);
-            float topMask1 = smoothstep(upperY1 - feather1, upperY1 + feather1, eyeLocal1.y);
-            float botMask1 = 1.0 - smoothstep(lowerY1 - feather1, lowerY1 + feather1, eyeLocal1.y);
-            float shutFade1 = 1.0 - smoothstep(0.86, 1.0, uBlink);
-            float lid1 = mix(1.0, topMask1 * botMask1 * shutFade1, smoothstep(0.0, 0.08, uBlink));
-            eye1 *= lid1;
+        float nearby = 1.0 - length(level / vec2(400.0, 140.0));
+        if (nearby > 0.0) {
+            // Where on the disk the light at this pixel comes from: its distance from the hole in units and its direction. The far side's
+            // light is bent up and over the hole, after Beloborodov, and pressed together there to stay clear of the mouth
+            float under = max(-up, 0.0);
+            float light = (from + max(from - horizon, 0.0) * ${PRESS} * smoothstep(0.0, 0.6, up)) / ${UNIT};
+            float lean = ${LEAN / FLAT} * up;
+            float across = 1.0 / sqrt(1.0 + lean * lean);
+            float behind = lean * across;
+            float bent = 0.5 * (1.0 + behind) / max(1.0 - behind, 0.001);
+            float orbit = sqrt(bent * bent + light * light / (across * across)) - bent;
+            vec2 facing = across * vec2(level.x / radius, up / ${FLAT});
+            float angle = atan(facing.y, facing.x);
+
+            // The side coming toward the viewer burns brighter, as on every disk that turns
+            float toward = 0.5 - 0.5 * facing.x;
+            float beam = 0.42 + 0.95 * toward * toward;
+
+            // Two arms of matter winding in, grooves between its lanes, and one hot clump on its way round with a tail behind it
+            float wound = angle - 2.6 * log(max(orbit, 1.0)) - t * 1.5;
+            float arms = wave(2.0 * wound);
+            float lanes = wave(orbit * 5.2 + 0.8 * sin(3.0 * wound));
+            float lap = fract((angle - t * 1.9) / tau);
+            float clump = pow(lap, 6.0) * smoothstep(1.0, 0.86, lap) * smoothstep(1.3, 0.2, abs(orbit - 3.9));
+            float body = smoothstep(2.75, 3.25, orbit) * smoothstep(8.4, 3.2, orbit);
+            float disk = body * (0.34 + 0.5 * arms * arms + 0.24 * lanes) * beam + clump * (0.35 + 0.75 * toward);
+            disk *= 1.0 + 0.7 * uGulp.x;
+            vec3 hot = mix(vec3(0.86, 0.95, 1.0), vec3(1.0, 0.84, 0.52), 0.45 + 0.55 * uGulp.x);
+            vec3 tone = mix(violet, cyan, smoothstep(0.2, 0.75, toward));
+            tone = mix(tone, hot, smoothstep(4.6, 3.0, orbit) * (0.55 + 0.45 * uGulp.x));
+            vec3 shine = tone * disk * (1.3 + 0.8 * under);
+
+            // The ring of light a spark leaves goes out over the disk's plane, and over the hole as the disk's light does
+            float ripple = (orbit - uGulp.y) / 0.75;
+            shine += mix(vec3(0.66, 0.92, 1.0), uSpark, 0.6) * exp(-ripple * ripple) * uGulp.z * 0.8;
+
+            // The photon ring: light that went round the hole before it left, and a soft breath of light around it all
+            float ring = smoothstep(9.0, 0.0, abs(from - horizon - 4.0));
+            shine += mix(vec3(0.66, 0.56, 1.0), vec3(0.86, 1.0, 1.0), toward) * ring * (0.2 + 0.6 * toward + 0.08 * under + 0.35 * uGulp.x);
+            float breath = exp(-max(from - horizon, 0.0) / 30.0) * smoothstep(0.0, 0.25, nearby) * step(horizon, from);
+            shine += mix(violet, cyan, toward) * breath * (0.13 + 0.03 * sin(t * 0.9) + 0.2 * uGulp.x);
+
+            shine += falling(p, 0, ${DUST}, 0.8) * max(step(up, 0.0), smoothstep(horizon - 4.0, horizon + 2.0, from));
+            // The disk's near side hides what it crosses
+            color.rgb = color.rgb * (1.0 - 0.85 * min(1.0, 1.3 * disk)) + shine;
         }
-        color = over(color, eye1);
     }
 
-    vec2 cloudWobble = vec2(1.6 * sin(p.y * 0.09 + t * 0.8), 2.3 * sin(p.x * 0.05 + t * 1.05)) * wake;
-    vec2 browAt0 = browCenter0 + turnCS(uBrow[0].zw) * (p - browCenter0 - uBrow[0].xy) + cloudWobble;
-    if (inBox(browsBox, browAt0) && browAt0.x <= faceSplit + boxPad) {
-        color = over(color, part(uBrows, browsBox, browAt0, -0.25) * step(browAt0.x, faceSplit));
+    // The eyes, the brows and the crescents, left and right
+    vec2 cloud = vec2(1.6 * sin(p.y * 0.09 + t * 0.8), 2.3 * sin(p.x * 0.05 + t * 1.05));
+    vec2 tilt = vec2(0.9989, 0.0473);
+    ${[0, 1]
+        .map(
+            // Written out twice, since some drivers read pictures badly inside a loop
+            (i) => `{
+        const int i = ${i};
+        float right = float(i);
+        float side = right * 2.0 - 1.0;
+
+        vec2 local = turn(vec2(tilt.x, -tilt.y)) * (p - eyeMiddle[i] - uEyes[i].xy);
+        vec2 at = eyeMiddle[i] + turn(tilt) * ((local - vec2(0.0, uBlink * 14.0)) / uEyes[i].zw);
+        if (near(eyesBox, at)) {
+            vec4 eye = oneOf(eyesMap, eyesBox, at, 1014.0, side);
+            vec2 glint = eyeMiddle[i] + vec2(-24.0, -34.0) + uGaze * vec2(26.0, 20.0);
+            eye.rgb += eye.a * smoothstep(40.0, 6.0, length(at - glint)) * 0.2;
+            // Two curved lids close over it, and the last sliver goes dark
+            float bow = clamp(local.x / 72.0, -1.6, 1.6);
+            bow *= bow;
+            float upper = mix(-185.0, 50.0, uBlink) + 22.0 * bow * (0.3 + 0.7 * uBlink);
+            float lower = mix(165.0, 50.0, pow(uBlink, 1.4)) - 10.0 * bow * uBlink;
+            float soft = mix(18.0, 8.0, uBlink);
+            float open = smoothstep(upper - soft, upper + soft, local.y) * smoothstep(lower + soft, lower - soft, local.y);
+            color = over(color, eye * mix(1.0, open * smoothstep(1.0, 0.86, uBlink), smoothstep(0.0, 0.08, uBlink)));
+        }
+
+        // The brows are clouds, whose edges drift
+        at = browMiddle[i] + turn(uBrows[i].zw) * (p - browMiddle[i] - uBrows[i].xy) + cloud;
+        color = over(color, oneOf(browsMap, browsBox, at, 1014.0, side));
+
+        // The crescents rock as small moons, and a glint crosses their facets now and then
+        at = cheekMiddle[i] + turn(uCheeks[i].zw) * (p - cheekMiddle[i] - uCheeks[i].xy);
+        vec4 cheek = oneOf(crescentsMap, crescentsBox, at, 1024.0, side);
+        float glare = dot(at - cheekMiddle[i], vec2(-0.7 * side, 0.7)) / 56.0 - fract(t / (6.5 + 1.6 * right) + 0.4 * right) * 9.0 + 3.0;
+        color = over(color, vec4(cheek.rgb * (1.0 + 0.8 * exp(-glare * glare * 5.0)), cheek.a));
+    }`,
+        )
+        .join("\n    ")}
+
+    // The mouth: light strikes, runs through its two strokes from left to right, the lower one a moment later, holds and sinks back
+    if (near(wavesBox, p)) {
+        float late = smoothstep(1187.0, 1207.0, p.y);
+        float front = (p.x - 878.0) / 270.0 - (uCharge.x - 0.05 * late) * 1.32 + 0.04;
+        float strike = 1.0 - smoothstep(0.0, 0.62, uCharge.x);
+        float edge = exp(-front * front / 0.02) * (1.0 - smoothstep(0.82, 1.0, uCharge.x));
+        float lit = max(smoothstep(0.18, -0.14, front), strike * (0.42 - 0.08 * late));
+        float halo = part(lightMap, lightBox, p, 0.0).a * smoothstep(1.0, 0.55, length((p - vec2(1013.0, 1198.0)) / vec2(180.0, 155.0)));
+        color.rgb += mix(cyan, vec3(0.72, 0.98, 1.0), strike * 0.38 * uCharge.y) * halo *
+            (uGlow * 0.65 + 0.07 + 0.04 * sin(t * 0.85) + (lit * 1.08 + edge * 0.55) * uCharge.y);
+        vec4 stroke = part(wavesMap, wavesBox, p, -0.25);
+        stroke.rgb *= 1.0 + lit * uCharge.y * (0.95 + 1.25 * smoothstep(0.5, 0.92, stroke.r / max(stroke.a, 0.01)));
+        stroke.rgb += mix(vec3(0.52, 0.94, 1.0), vec3(0.84, 0.99, 1.0), strike * 0.55) * stroke.a * (edge * 0.62 + strike * 0.24) * uCharge.y;
+        color = over(color, stroke);
     }
-    vec2 browAt1 = browCenter1 + turnCS(uBrow[1].zw) * (p - browCenter1 - uBrow[1].xy) + cloudWobble;
-    if (inBox(browsBox, browAt1) && browAt1.x >= faceSplit - boxPad) {
-        color = over(color, part(uBrows, browsBox, browAt1, -0.25) * step(faceSplit, browAt1.x));
-    }
 
-    if (inBox(wavesBox, p)) {
-        vec4 wavesSample = part(uWaves, wavesBox, p, -0.25);
-        vec4 stroke1 = wavesSample * step(wavesSplit, p.y);
-        vec4 stroke0 = wavesSample * step(p.y, wavesSplit);
-        float along = (p.x - 878.0) / 270.0;
-        float front0 = along - (uCharge.x * 1.5 - 0.25);
-        float front1 = along - ((uCharge.x - 0.06) * 1.5 - 0.25);
-        float filled0 = smoothstep(0.14, -0.14, front0);
-        float filled1 = smoothstep(0.14, -0.14, front1);
-        float running = 1.0 - smoothstep(0.8, 1.0, uCharge.x);
-        float edge0 = exp(-front0 * front0 / 0.012) * running;
-        float edge1 = exp(-front1 * front1 / 0.012) * running;
-        stroke0.rgb *= 1.0 + filled0 * uCharge.y * (0.85 + 1.2 * smoothstep(0.5, 0.92, stroke0.r / max(stroke0.a, 0.01)));
-        stroke1.rgb *= 1.0 + filled1 * uCharge.y * (0.85 + 1.2 * smoothstep(0.5, 0.92, stroke1.r / max(stroke1.a, 0.01)));
-        stroke0.rgb += vec3(0.55, 0.93, 1.0) * stroke0.a * edge0 * uCharge.y * 0.45;
-        stroke1.rgb += vec3(0.55, 0.93, 1.0) * stroke1.a * edge1 * uCharge.y * 0.45;
-        float waveLight = part(uWavesLight, wavesBox, p, 0.0).a * smoothstep(1.0, 0.55, length((p - vec2(1013.0, 1198.0)) / vec2(180.0, 155.0)));
-        color.rgb += cyan * waveLight * (uGlow * 0.65 + (0.07 + 0.04 * sin(t * 0.85)) * wake + (filled0 * 0.9 + edge0 * 0.45) * uCharge.y);
-        color = over(over(color, stroke1), stroke0);
-    }
+    // A spark crosses in front of the face, and behind the hole
+    color.rgb += falling(p, ${DUST}, ${FALLING}, 0.0) * max(step(up, 0.0), smoothstep(horizon - 4.0, horizon + 2.0, from));
 
-    vec2 cheekAt0 = cheekCenter0 + turnCS(uCheek[0].zw) * (p - cheekCenter0 - uCheek[0].xy);
-    if (inBox(crescentsBox, cheekAt0) && cheekAt0.x <= cheekSplit + boxPad) {
-        vec4 cheek0 = part(uCrescents, crescentsBox, cheekAt0, -0.25) * step(cheekAt0.x, cheekSplit);
-        float cross0 = (dot(cheekAt0 - cheekCenter0, vec2(0.7, 0.7)) / 56.0) - (fract(t / 6.5) * 9.0 - 3.0);
-        cheek0.rgb *= 1.0 + exp(-cross0 * cross0 * 5.0) * 0.8 * wake;
-        color = over(color, cheek0);
-    }
-    vec2 cheekAt1 = cheekCenter1 + turnCS(uCheek[1].zw) * (p - cheekCenter1 - uCheek[1].xy);
-    if (inBox(crescentsBox, cheekAt1) && cheekAt1.x >= cheekSplit - boxPad) {
-        vec4 cheek1 = part(uCrescents, crescentsBox, cheekAt1, -0.25) * step(cheekSplit, cheekAt1.x);
-        float cross1 = (dot(cheekAt1 - cheekCenter1, vec2(-0.7, 0.7)) / 56.0) - (fract(t / 8.1 + 0.4) * 9.0 - 3.0);
-        cheek1.rgb *= 1.0 + exp(-cross1 * cross1 * 5.0) * 0.8 * wake;
-        color = over(color, cheek1);
-    }
+    // The light on the glass moves against everything behind it, and a gleam crosses it now and then
+    vec4 sheen = part(sheenMap, sheenBox, p + uView * vec2(7.0, 5.0), 0.0);
+    float gleam = dot(vUv - 0.5, vec2(0.74, 0.5)) - fract(t / 11.0) * 3.4 + 2.2;
+    color.rgb += sheen.rgb * (1.0 + 1.5 * exp(-gleam * gleam * 40.0)) * (1.0 - color.rgb);
+    shown = color * glass;
+}`
 
-    vec4 sheen = part(uSheen, sheenBox, p + view * vec2(7.0, 5.0), 0.0);
-    float sweep = fract(t / 11.0) * 3.4 - 1.2;
-    float sweepAt = dot(vUv - 0.5, vec2(0.74, 0.5)) - sweep + 1.0;
-    sheen.rgb *= 1.0 + 1.5 * exp(-sweepAt * sweepAt * 40.0) * wake;
-    color.rgb += sheen.rgb * (1.0 - color.rgb);
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 
-    gl_FragColor = color * glass;
-}
-`
-
-function loadImage(src) {
-    const img = new Image()
-    img.decoding = "async"
-    img.src = src
-    return img.decode().then(
-        () => img,
-        () => {
-            if (img.complete && img.naturalWidth > 0) return img
-            return new Promise((resolve, reject) => {
-                img.addEventListener("load", () => resolve(img), { once: true })
-                img.addEventListener("error", () => reject(new Error(`Failed to load ${src}`)), { once: true })
-            })
-        },
-    )
-}
-
-function startShader(gl, type, source) {
-    const shader = gl.createShader(type)
-    if (!shader) return null
-    gl.shaderSource(shader, source)
-    gl.compileShader(shader)
-    return shader
-}
-
-function createFaceRenderer(slot) {
+// The glass as a WebGL2 picture in its slot, or null without WebGL2. load() rejects if anything is missing or it was released
+function createFace(slot, onLost) {
     const canvas = document.createElement("canvas")
-    Object.assign(canvas.style, {
-        display: "block",
-        width: "100%",
-        height: "100%",
-        pointerEvents: "none",
-    })
-    const gl = canvas.getContext("webgl2", {
-        alpha: true,
-        antialias: false,
-        depth: false,
-        stencil: false,
-        premultipliedAlpha: true,
-    })
+    const gl = canvas.getContext("webgl2", { antialias: false, depth: false })
     if (!gl) return null
-
-    const parallelExt = gl.getExtension("KHR_parallel_shader_compile")
-    const vs = startShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER)
-    const fs = startShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER)
-    if (!vs || !fs) {
-        if (vs) gl.deleteShader(vs)
-        if (fs) gl.deleteShader(fs)
-        return null
-    }
+    canvas.style.cssText = "display:block;width:100%;height:100%"
+    canvas.addEventListener("webglcontextlost", onLost)
     const program = gl.createProgram()
-    if (!program) {
-        gl.deleteShader(vs)
-        gl.deleteShader(fs)
-        return null
-    }
-    gl.attachShader(program, vs)
-    gl.attachShader(program, fs)
-    gl.linkProgram(program)
-
-    let shadersDeleted = false
-    const deleteShaders = () => {
-        if (shadersDeleted) return
-        shadersDeleted = true
-        gl.deleteShader(vs)
-        gl.deleteShader(fs)
-    }
-
-    let vao = null
-    let buffer = null
-    let loc = null
-    let samplerLocs = null
-
-    const eyeBuf = new Float32Array(8)
-    const browBuf = new Float32Array(8)
-    const cheekBuf = new Float32Array(8)
-    const dustPos = new Float32Array(FACE_DUST_COUNT * 2)
-    const dustMeta = new Float32Array(FACE_DUST_COUNT * 4)
-    fillFaceDust(0, dustPos, dustMeta)
-
-    const textures = []
-    let released = false
-    let ready = false
-    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-    const waitProgram = () => {
-        if (released || gl.isContextLost()) return Promise.resolve(false)
-        if (!parallelExt) return Promise.resolve(true)
-        return new Promise((resolve) => {
-            const poll = () => {
-                if (released || gl.isContextLost()) {
-                    resolve(false)
-                    return
-                }
-                if (gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR)) {
-                    resolve(true)
-                    return
-                }
-                requestAnimationFrame(poll)
-            }
-            requestAnimationFrame(poll)
-        })
-    }
-
-    const resize = () => {
-        if (released) return
-        const rect = slot.getBoundingClientRect()
-        const dpr = Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1)
-        const w = Math.max(1, Math.round(rect.width * dpr))
-        const h = Math.max(1, Math.round(rect.height * dpr))
-        if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w
-            canvas.height = h
-        }
-        gl.viewport(0, 0, canvas.width, canvas.height)
-    }
+    const uniforms = {}
+    let size = [1, 1]
+    let finest = 2
+    const watching = new ResizeObserver(([{ contentRect }]) => (size = [contentRect.width, contentRect.height]))
+    watching.observe(slot)
 
     return {
         canvas,
-        resize,
         async load() {
-            const [compiled, images] = await Promise.all([
-                waitProgram(),
-                Promise.all(FACE_PARTS.map((part) => loadImage(part.src))),
-            ])
-            if (released || !compiled || gl.isContextLost()) return false
-            deleteShaders()
-            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false
-
-            vao = gl.createVertexArray()
-            buffer = gl.createBuffer()
-            const aPos = gl.getAttribLocation(program, "aPos")
-            gl.bindVertexArray(vao)
-            gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
-            gl.enableVertexAttribArray(aPos)
-            gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
-            loc = {
-                time: gl.getUniformLocation(program, "uTime"),
-                wake: gl.getUniformLocation(program, "uWake"),
-                glow: gl.getUniformLocation(program, "uGlow"),
-                blink: gl.getUniformLocation(program, "uBlink"),
-                eye: gl.getUniformLocation(program, "uEye"),
-                brow: gl.getUniformLocation(program, "uBrow"),
-                cheek: gl.getUniformLocation(program, "uCheek"),
-                gaze: gl.getUniformLocation(program, "uGaze"),
-                view: gl.getUniformLocation(program, "uView"),
-                charge: gl.getUniformLocation(program, "uCharge"),
-                mistTurn: gl.getUniformLocation(program, "uMistTurn"),
-                dustPos: gl.getUniformLocation(program, "uDustPos"),
-                dustMeta: gl.getUniformLocation(program, "uDustMeta"),
+            const pictures = Object.keys(PARTS).map(async (name) => {
+                const file = await fetch(`${ART}face/${name}.${name === "glass" ? "webp" : "avif"}`)
+                return createImageBitmap(await file.blob(), {
+                    premultiplyAlpha: "premultiply",
+                    colorSpaceConversion: "none",
+                })
+            })
+            for (const [type, source] of [
+                [gl.VERTEX_SHADER, VERTEX],
+                [gl.FRAGMENT_SHADER, FRAGMENT],
+            ]) {
+                const shader = gl.createShader(type)
+                gl.shaderSource(shader, source)
+                gl.compileShader(shader)
+                gl.attachShader(program, shader)
             }
-            samplerLocs = FACE_PARTS.map((part) => gl.getUniformLocation(program, part.uniform))
-
+            gl.linkProgram(program)
+            const bitmaps = await Promise.all(pictures)
+            // Asking for the program before the driver has built it would hold the page up
+            const parallel = gl.getExtension("KHR_parallel_shader_compile")
+            while (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) await nextFrame()
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("The face's shader did not build")
             gl.useProgram(program)
-            gl.bindVertexArray(vao)
-            gl.disable(gl.BLEND)
-            gl.disable(gl.DEPTH_TEST)
-            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
-            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
-            const CHUNK_SIZE = 3
-            for (let i = 0; i < images.length; i++) {
-                if (released) return false
-                const tex = gl.createTexture()
-                gl.activeTexture(gl.TEXTURE0 + i)
-                gl.bindTexture(gl.TEXTURE_2D, tex)
+            for (const [unit, name] of Object.keys(PARTS).entries()) {
+                gl.activeTexture(gl.TEXTURE0 + unit)
+                gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmaps[unit])
+                gl.generateMipmap(gl.TEXTURE_2D)
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, images[i])
-                gl.generateMipmap(gl.TEXTURE_2D)
-                gl.uniform1i(samplerLocs[i], i)
-                textures.push(tex)
-                if ((i + 1) % CHUNK_SIZE === 0 && i + 1 < images.length) {
-                    await nextFrame()
-                    if (released) return false
-                    gl.useProgram(program)
-                }
+                gl.uniform1i(gl.getUniformLocation(program, `${name}Map`), unit)
+                bitmaps[unit].close()
+                await nextFrame()
             }
-            gl.bindVertexArray(vao)
-            ready = true
-            return true
-        },
-        attach() {
-            if (released || !ready) return
-            if (!canvas.isConnected) slot.append(canvas)
-            resize()
-        },
-        setVisible(on) {
-            canvas.style.display = on ? "block" : "none"
-        },
-        render(frame) {
-            if (released || !ready) return
-            const { time, wake, state, glow, charge, chargeLevel, viewX, viewY } = frame
-            gl.useProgram(program)
-
-            gl.uniform1f(loc.time, time)
-            gl.uniform1f(loc.wake, wake)
-            gl.uniform1f(loc.glow, glow)
-            gl.uniform1f(loc.blink, state.blink)
-
-            const [e0, e1] = state.eyes
-            eyeBuf[0] = e0.x
-            eyeBuf[1] = e0.y
-            eyeBuf[2] = e0.scaleX
-            eyeBuf[3] = e0.scaleY
-            eyeBuf[4] = e1.x
-            eyeBuf[5] = e1.y
-            eyeBuf[6] = e1.scaleX
-            eyeBuf[7] = e1.scaleY
-            gl.uniform4fv(loc.eye, eyeBuf)
-
-            const [b0, b1] = state.brows
-            browBuf[0] = b0.x
-            browBuf[1] = b0.y
-            browBuf[2] = Math.cos(-b0.turn)
-            browBuf[3] = Math.sin(-b0.turn)
-            browBuf[4] = b1.x
-            browBuf[5] = b1.y
-            browBuf[6] = Math.cos(-b1.turn)
-            browBuf[7] = Math.sin(-b1.turn)
-            gl.uniform4fv(loc.brow, browBuf)
-
-            const [c0, c1] = state.cheeks
-            cheekBuf[0] = c0.x
-            cheekBuf[1] = c0.y
-            cheekBuf[2] = Math.cos(-c0.turn)
-            cheekBuf[3] = Math.sin(-c0.turn)
-            cheekBuf[4] = c1.x
-            cheekBuf[5] = c1.y
-            cheekBuf[6] = Math.cos(-c1.turn)
-            cheekBuf[7] = Math.sin(-c1.turn)
-            gl.uniform4fv(loc.cheek, cheekBuf)
-
-            gl.uniform2f(loc.gaze, state.gaze.x, state.gaze.y)
-            gl.uniform2f(loc.view, viewX, viewY)
-            gl.uniform2f(loc.charge, charge, chargeLevel)
-            if (wake > 0) {
-                const mistAngle = time * MIST_SPEED
-                gl.uniform2f(loc.mistTurn, Math.cos(mistAngle), Math.sin(mistAngle))
-                fillFaceDust(time, dustPos, dustMeta)
-            } else {
-                gl.uniform2f(loc.mistTurn, 1, 0)
+            const setters = {
+                [gl.FLOAT]: "uniform1fv",
+                [gl.FLOAT_VEC2]: "uniform2fv",
+                [gl.FLOAT_VEC3]: "uniform3fv",
+                [gl.FLOAT_VEC4]: "uniform4fv",
             }
-            gl.uniform2fv(loc.dustPos, dustPos)
-            gl.uniform4fv(loc.dustMeta, dustMeta)
-
-            gl.clearColor(0, 0, 0, 0)
-            gl.clear(gl.COLOR_BUFFER_BIT)
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+            for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
+                const { name, type } = gl.getActiveUniform(program, i)
+                const place = gl.getUniformLocation(program, name)
+                if (setters[type]) uniforms[name.replace("[0]", "")] = (values) => gl[setters[type]](place, values)
+            }
+        },
+        // A machine that can't keep up draws a quarter of the pixels
+        coarser: () => (finest = 1),
+        draw(values) {
+            const [width, height] = size.map((length) => Math.max(1, Math.round(length * finest)))
+            if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
+            gl.viewport(0, 0, width, height)
+            for (const name in values) uniforms[name](values[name])
+            gl.drawArrays(gl.TRIANGLES, 0, 3)
         },
         release() {
-            if (released) return
-            released = true
-            ready = false
-            for (const tex of textures) gl.deleteTexture(tex)
-            textures.length = 0
-            if (vao) gl.deleteVertexArray(vao)
-            if (buffer) gl.deleteBuffer(buffer)
-            deleteShaders()
-            gl.deleteProgram(program)
-            gl.getExtension("WEBGL_lose_context")?.loseContext()
+            watching.disconnect()
+            canvas.removeEventListener("webglcontextlost", onLost)
             canvas.remove()
+            gl.getExtension("WEBGL_lose_context")?.loseContext()
         },
     }
 }
 
-function createCapLayer(conductor) {
-    let active = false
-    const makeLayer = (el, origin) => {
-        Object.assign(el.style, {
-            position: "absolute",
-            inset: "0",
-            width: "100%",
-            height: "100%",
-            maxWidth: "none",
-            transformOrigin: origin,
-            willChange: active ? "transform" : "",
-            pointerEvents: "none",
-        })
-        return el
-    }
-    const box = makeLayer(document.createElement("div"), "49.7% 45%")
-    box.style.zIndex = "3"
-    box.dataset.fxCap = ""
-    box.setAttribute("aria-hidden", "true")
-    let fanEl = null
-    let foldEl = null
-    let released = false
-    let lastBoxTf = ""
-    let lastFanTf = ""
-    let lastFoldTf = ""
+const between = (from, to) => mix(from, to, Math.random())
 
-    const tf = (part) =>
-        `scale(${part.scaleX.toFixed(5)}, ${part.scaleY.toFixed(5)}) rotate(${part.turn.toFixed(5)}rad)`
+// What the face, the cap and the bow tie do by themselves: blinks, glances, a brow lifted now and then, crescents that rock, a cap
+// that fills with the breath and a bow tie that wiggles. Shares are of a picture's size, turns are radians, times are seconds
+function createLife() {
+    let last = 0
+    let blinkAt = -9
+    let twice = false
+    let nextBlink = between(3.4, 7.5)
+    let bowAt = -9
+    let nextBow = between(4.3, 5.9)
+    let browAt = -9
+    let lifting = 0
+    let nextBrow = 4
+    let nextLook = 1.5
+    let wander = [0, 0]
+    const speed = [0, 0]
+    const air = { breath: 0, charge: 0, fold: 0, fan: 0 }
+    const pose = {
+        eyes: new Float32Array(8),
+        brows: new Float32Array(8),
+        cheeks: new Float32Array(8),
+        gaze: [0, 0],
+        blink: 0,
+        cap: [1, 1, 0],
+        fold: [1, 1, 0],
+        fan: [1, 1, 0],
+        bow: [1, 1, 0],
+    }
+    // How open the eyes are, 0 to 1: they close quickly and open a little slower
+    const lids = (age) => {
+        if (age <= 0 || age >= 0.28) return 1
+        return age < 0.12 ? 1 - Math.min(1, age / 0.07) ** 2 : 1 - (1 - (age - 0.12) / 0.16) ** 2
+    }
+    const blink = (at) => {
+        // A quick second tap doesn't tear the lids open again
+        if (at - blinkAt < 0.28) return
+        blinkAt = at
+        twice = false
+    }
 
     return {
-        async load() {
-            const [fan, fold, seat] = await Promise.all([
-                loadImage(CAP_FAN_SRC),
-                loadImage(CAP_FOLD_SRC),
-                loadImage(CAP_SEAT_SRC),
-            ])
-            if (released) return false
-            fan.alt = ""
-            fold.alt = ""
-            seat.alt = ""
-            fanEl = makeLayer(fan, "49.7% 33.5%")
-            foldEl = makeLayer(fold, "49.7% 33.5%")
-            makeLayer(seat, "49.7% 33.5%").style.willChange = ""
-            box.append(fanEl, foldEl, seat)
-            return true
-        },
-        attach() {
-            if (released || !fanEl || !foldEl) return
-            if (!box.isConnected) conductor.append(box)
-        },
-        setVisible(on) {
-            box.style.display = on ? "" : "none"
-        },
-        setActive(on) {
-            active = on
-            const wc = on ? "transform" : ""
-            box.style.willChange = wc
-            if (fanEl) fanEl.style.willChange = wc
-            if (foldEl) foldEl.style.willChange = wc
-        },
-        render({ whole, fan, fold }) {
-            if (released || !fanEl || !foldEl) return
-            const nextBox = tf(whole)
-            if (nextBox !== lastBoxTf) {
-                lastBoxTf = nextBox
-                box.style.transform = nextBox
+        pose,
+        blink,
+        // gaze is where it looks, each from -1 to 1, or null to look around by itself. The rest go from 0 to 1, but the spark's age
+        update(t, { gaze, attention, joy, breath, charge, sparkAge }) {
+            const step = t - last
+            last = t
+
+            // Nothing else starts while a spark strikes
+            const quiet = sparkAge > 0.6
+            if (t >= nextBlink && quiet) {
+                blink(t)
+                twice = Math.random() < 0.22
+                nextBlink = t + between(3.4, 7.5)
             }
-            const nextFan = tf(fan)
-            if (nextFan !== lastFanTf) {
-                lastFanTf = nextFan
-                fanEl.style.transform = nextFan
+            if (t >= nextBow && quiet) {
+                bowAt = t
+                nextBow = t + between(4.3, 5.9)
             }
-            const nextFold = tf(fold)
-            if (nextFold !== lastFoldTf) {
-                lastFoldTf = nextFold
-                foldEl.style.transform = nextFold
+            if (t >= nextBrow) {
+                browAt = t
+                lifting = Math.floor(Math.random() * 3)
+                nextBrow = t + between(5, 11)
             }
-        },
-        release() {
-            released = true
-            box.remove()
+            // Mostly near the middle, sometimes well to one side, which often brings a blink
+            if (t >= nextLook) {
+                const far = Math.random() < 0.3
+                const reach = far ? 1 : 0.6
+                wander = [between(-reach, reach), between(-reach, reach) * 0.7]
+                nextLook = t + between(1.1, 4.2)
+                if (far && Math.random() < 0.4 && t - blinkAt > 1) blink(t)
+            }
+            const age = t - blinkAt
+            const dip = 1 - (twice ? Math.min(lids(age), lids(age - 0.34)) : lids(age))
+            pose.blink = dip
+
+            // The exact step of a spring that settles in about a third of a second, so a long frame lands where many short ones would
+            const decay = Math.exp(-step * 13)
+            const target = gaze ?? wander
+            for (const i of [0, 1]) {
+                const away = pose.gaze[i] - target[i]
+                const pull = (speed[i] + 13 * away) * step
+                pose.gaze[i] = target[i] + (away + pull) * decay
+                speed[i] = (speed[i] - 13 * pull) * decay
+            }
+            const [x, y] = pose.gaze
+
+            const since = (t - browAt) / 1.1
+            const lifted = since < 1 ? Math.sin(Math.PI * Math.min(1, since * 1.15)) ** 2 : 0
+            const squash = smoothstep(0, 0.85, dip)
+            for (const i of [0, 1]) {
+                const side = i ? -1 : 1
+                const swell = 0.012 * Math.sin((TAU * t) / (6.1 + i * 1.3) + i * 2)
+                const wide = 1 + swell + 0.035 * attention - 0.02 * x * Math.abs(x) * side
+                const tall = 1 - swell * 0.6 + 0.04 * attention - 0.2 * joy
+                pose.eyes.set([x * 22, y * 15.8, wide * (1 + 0.055 * squash), tall * (1 - 0.28 * squash)], i * 4)
+
+                const sway = Math.sin((TAU * t) / (7.3 + i * 2.1) + i * 1.7)
+                const alone = lifting === 2 || lifting === i ? lifted : 0
+                const drift = 1.8 * Math.sin((TAU * t) / (5.3 + i))
+                const browTurn = alone * 0.075 * side + sway * 0.018 + x * 0.016
+                const browY = -alone * 15 - attention * 8 - joy * 6 + dip * 7 + y * 3 + drift
+                pose.brows.set([x * 5 + sway * 3, browY, Math.cos(browTurn), -Math.sin(browTurn)], i * 4)
+
+                const rock = 0.07 * Math.sin((TAU * t) / (8.7 + i * 2.3) + i * 3)
+                const cheekX = Math.cos((TAU * t) / (11 + i * 3)) * 3 * side + x * 3
+                const cheekY = Math.sin((TAU * t) / (6.7 + i * 1.4) + i) * 4 - attention * 3 - joy * 10 + y * 2
+                pose.cheeks.set([cheekX, cheekY, Math.cos(rock), -Math.sin(rock)], i * 4)
+            }
+
+            // The cap fills after the breath and the mouth's light, and its fold and fan after the cap. It only ever grows, so the
+            // painted cap never shows behind it
+            const follow = (name, to, lag) => (air[name] += (to - air[name]) * (1 - Math.exp(-step / lag)))
+            follow("breath", breath, 0.4)
+            follow("charge", charge, 0.4)
+            const filled = Math.max(air.breath, air.charge)
+            follow("fold", filled, 0.6)
+            follow("fan", filled, 0.9)
+            pose.cap = [
+                1 + 0.007 * air.breath + 0.005 * air.charge,
+                1 + 0.018 * air.breath + 0.014 * air.charge,
+                x * 0.004,
+            ]
+            pose.fold = [1 + 0.006 * air.fold, 1 + 0.018 * air.fold, 0]
+            pose.fan = [1 + 0.012 * air.fan, 1 + 0.04 * air.fan, 0]
+
+            // A few small swings from its knot that start softly and die away
+            const swung = clamp((t - bowAt) / 1.6, 0, 1)
+            const swing = Math.sin((TAU * swung * 1.6) / 0.5) * smoothstep(0, 0.25, swung * 1.6) * (1 - swung) ** 2
+            const grown = 1 + 0.015 * Math.sin(Math.PI * swung) ** 2
+            pose.bow = [grown, grown, 0.065 * swing]
         },
     }
 }
 
-function createBowLayer(conductor, mascot) {
-    const body = document.createElement("canvas")
+const picture = async (name) => {
+    const image = new Image()
+    image.src = `${ART}${name}.avif`
+    await image.decode()
+    return image
+}
+
+// Lays a picture of the conductor's own size over it, in the page's order or above its glass, whose box may have a level of its own.
+// One that grows and turns does so around its origin
+const lay = (element, zIndex = "auto", origin) => {
+    element.ariaHidden = "true"
+    element.style.cssText = `position:absolute;inset:0;width:100%;height:100%;max-width:none;pointer-events:none;z-index:${zIndex}`
+    if (origin) Object.assign(element.style, { transformOrigin: origin, willChange: "transform" })
+    return element
+}
+const move = (element, [x, y, turn]) => (element.style.transform = `scale(${x}, ${y}) rotate(${turn}rad)`)
+
+// Brings the conductor to life over its painted picture, or gives null without WebGL2. ready resolves once it shows
+function createLiving(conductor, mascot, slot, onLost) {
+    const face = createFace(slot, onLost)
+    if (!face) return null
+    const cap = lay(document.createElement("div"), 3, "49.7% 45%")
+    const body = lay(document.createElement("canvas"))
     body.dataset.fxBowBody = ""
-    body.setAttribute("aria-hidden", "true")
-    Object.assign(body.style, {
-        position: "absolute",
-        inset: "0",
-        zIndex: "1",
-        width: "100%",
-        height: "100%",
-        pointerEvents: "none",
-    })
-    let bowEl = null
+    let cloth = null
     let released = false
-    let active = false
-    let lastTransform = ""
+
+    const load = async () => {
+        const [fan, fold, seat, bow, under] = await Promise.all([...LAYERS.map(picture), mascot.decode(), face.load()])
+        if (released) return
+        // A turned bow tie would show the painted one behind it, so a copy of the conductor without its bow tie takes over
+        Object.assign(body, { width: bow.naturalWidth, height: bow.naturalHeight })
+        const pen = body.getContext("2d")
+        pen.drawImage(mascot, 0, 0, body.width, body.height)
+        pen.globalCompositeOperation = "destination-out"
+        pen.drawImage(bow, 0, 0)
+        pen.globalCompositeOperation = "source-over"
+        pen.drawImage(under, 0, 0)
+        mascot.after(body)
+        mascot.style.visibility = "hidden"
+        cap.append(...[fan, fold].map((part) => lay(part, "auto", "49.7% 33.5%")), lay(seat))
+        conductor.append(cap, lay(bow, 4, "49.23% 94.51%"))
+        conductor.style.willChange = "transform"
+        slot.append(face.canvas)
+        face.canvas.animate([{ opacity: 0 }, { opacity: 1 }], 600)
+        cloth = { fan, fold, bow }
+    }
 
     return {
-        async load() {
-            const mascotReady =
-                mascot.complete && mascot.naturalWidth > 0
-                    ? Promise.resolve(mascot)
-                    : loadImage(mascot.currentSrc || mascot.src)
-            const [painted, bowImg, underImg] = await Promise.all([
-                mascotReady,
-                loadImage(BOW_SRC),
-                loadImage(BOW_UNDER_SRC),
-            ])
-            if (released) return false
-            body.width = bowImg.naturalWidth
-            body.height = bowImg.naturalHeight
-            const pen = body.getContext("2d")
-            if (!pen) return false
-            pen.drawImage(painted, 0, 0, body.width, body.height)
-            pen.globalCompositeOperation = "destination-out"
-            pen.drawImage(bowImg, 0, 0, body.width, body.height)
-            pen.globalCompositeOperation = "source-over"
-            pen.drawImage(underImg, 0, 0, body.width, body.height)
-
-            bowImg.alt = ""
-            bowImg.dataset.fxBow = ""
-            bowImg.setAttribute("aria-hidden", "true")
-            Object.assign(bowImg.style, {
-                position: "absolute",
-                inset: "0",
-                zIndex: "4",
-                width: "100%",
-                height: "100%",
-                maxWidth: "none",
-                transformOrigin: "49.23% 94.51%",
-                willChange: active ? "transform" : "",
-                pointerEvents: "none",
-            })
-            bowEl = bowImg
-            return true
+        face,
+        ready: load(),
+        get shown() {
+            return cloth !== null
         },
-        attach() {
-            if (released || !bowEl) return
-            if (!body.isConnected) mascot.after(body)
-            if (!bowEl.isConnected) conductor.append(bowEl)
-            mascot.style.visibility = "hidden"
-        },
-        setVisible(on) {
-            body.style.display = on ? "" : "none"
-            if (bowEl) bowEl.style.display = on ? "" : "none"
-            mascot.style.visibility = on ? "hidden" : ""
-        },
-        setActive(on) {
-            active = on
-            if (bowEl) bowEl.style.willChange = on ? "transform" : ""
-        },
-        render(part) {
-            if (released || !bowEl) return
-            const next = `scale(${part.scaleX.toFixed(5)}, ${part.scaleY.toFixed(5)}) rotate(${part.turn.toFixed(5)}rad)`
-            if (next !== lastTransform) {
-                lastTransform = next
-                bowEl.style.transform = next
-            }
+        render(pose, values) {
+            const { eyes: uEyes, brows: uBrows, cheeks: uCheeks, gaze: uGaze } = pose
+            face.draw({ uEyes, uBrows, uCheeks, uGaze, uBlink: [pose.blink], ...values })
+            move(cap, pose.cap)
+            for (const name in cloth) move(cloth[name], pose[name])
         },
         release() {
             released = true
-            body.remove()
-            bowEl?.remove()
-            if (!conductor.querySelector("[data-fx-bow]")) mascot.style.visibility = ""
+            face.release()
+            for (const layer of [cap, body, cloth?.bow]) layer?.remove()
+            mascot.style.visibility = conductor.style.transform = conductor.style.willChange = ""
         },
     }
 }
 
+/**
+ * Lets the conductor inside `section` live: `[data-fx-conductor]` holds the picture `[data-fx-mascot]` and the box of its glass,
+ * `[data-fx-face]`. It follows the Animations switch by itself, and `setPaused` holds it still for any other reason
+ */
 export function mountFluxerlyMascot(section) {
-    const conductor = section.querySelector("[data-fx-conductor]")
-    const mascot = section.querySelector("[data-fx-mascot]")
-    const faceSlot = section.querySelector("[data-fx-face]")
-    const visitBtn = section.querySelector(".fx-visit")
-    if (!conductor || !mascot || !faceSlot) return { dispose() {} }
+    const [conductor, mascot, slot] = ["conductor", "mascot", "face"].map((name) =>
+        section.querySelector(`[data-fx-${name}]`),
+    )
+    if (!conductor || !mascot || !slot) return { setPaused() {} }
+    const colors = AREAS.map(({ rgb }) => rgb.split(" ").map(Number))
+    const minding = [conductor, ...section.querySelectorAll(".fx-visit")]
+    const page = document.documentElement
 
-    const listening = new AbortController()
-    const { signal } = listening
-    const life = createFaceLife(seededRandom(4817))
-    const face = createFaceRenderer(faceSlot)
-    const cap = createCapLayer(conductor)
-    const bow = createBowLayer(conductor, mascot)
-
-    let disposed = false
-    let running = false
     let paused = false
-    let mounted = false
-    let faceAttached = false
-    let capAttached = false
-    let bowAttached = false
-    let attachRaf = 0
-    let inView = false
-    let rafId = 0
-    let ptrRaf = 0
-    let ptrX = 0
-    let ptrY = 0
-    let condRect = null
-    let secRect = null
-    let clockStart = -1
-    let lastTime = -1
-    let sceneTime = 0
-    let faceFrom = Infinity
-    let chargeAt = -1e9
-    let joyAt = -1e9
-    let pointerMoved = -1e9
-    let pointerInside = false
-    let headHovered = false
-    let ctaHovered = false
+    let onScreen = false
+    let living = null
+    let failed = false
+    const life = createLife()
+    let frame = 0
+    let before = 0
+    // Its own clock runs only while it moves, so it carries on where it stopped
+    let time = 0
+    let pace = 0
+    // The latest spark, the last one the hole took in, whose flare goes on until the next is there, and a tap that waits its turn
+    let spark = { ...MOUTH, at: -9, color: colors[0] }
+    let taken = spark
+    let waiting = null
+    let nextSpark = 4
+    let sparks = 0
+    let joyAt = -9
     let glow = 0
-    let viewX = 0
-    let viewY = 0
-    let targetViewX = 0
-    let targetViewY = 0
-    const gazeTarget = { x: 0, y: 0 }
+    let gaze = [0, 0]
+    let gazeAt = -9
+    let pointer = [0, 0]
+    const view = [0, 0]
+    const path = new Float32Array(FALLING * 4)
+    const look = new Float32Array(FALLING * 4)
 
-    const faceMood = { time: 0, wake: 0, gaze: null, attention: 0, joy: 0, breath: 0, charge: 0 }
-    const faceFrame = {
-        time: 0,
-        wake: 0,
-        state: life.update(faceMood),
-        glow: 0,
-        charge: 0,
-        chargeLevel: 0,
-        viewX: 0,
-        viewY: 0,
+    const drop = (from) => {
+        // One on its way in finishes first, its tail too
+        const busy = time - spark.at < SPARK_GONE + 0.2
+        waiting = busy ? from : null
+        if (busy) return
+        spark = { ...from, at: time, color: colors[sparks++ % colors.length] }
+        nextSpark = time + between(6.4, 8.6)
     }
+    // How bright the mouth is after a spark struck: it lights at once, holds and sinks back
+    const charged = (age) => (1 - (1 - Math.min(1, age / 0.075)) ** 2) * (1 - smoothstep(0.97, 3.02, age))
 
-    const invalidateRects = () => {
-        condRect = null
-        secRect = null
-    }
-    window.addEventListener("scroll", invalidateRects, { passive: true, signal })
-    window.addEventListener("resize", invalidateRects, { passive: true, signal })
+    const tick = (now) => {
+        frame = requestAnimationFrame(tick)
+        const step = before ? Math.min(0.1, (now - before) / 1000) : 0
+        before = now
+        time += step
+        pace += (step - pace) * 0.1
+        if (pace > 0.04) living.face.coarser()
+        if (waiting) drop(waiting)
+        else if (time >= nextSpark) drop(MOUTH)
+        const sparkAge = time - spark.at
+        if (sparkAge > SPARK_GONE - 0.12) taken = spark
+        const takenAge = time - taken.at
 
-    const applyPointer = () => {
-        ptrRaf = 0
-        if (disposed) return
-        if (!condRect) condRect = conductor.getBoundingClientRect()
-        if (!secRect) secRect = section.getBoundingClientRect()
-        const rect = condRect
-        if (!rect.width || !rect.height) return
-        const eyeX = rect.left + rect.width * 0.4837
-        const eyeY = rect.top + rect.height * 0.5791
-        const dx = (ptrX - eyeX) / (rect.width * 1.35)
-        const dy = (ptrY - eyeY) / (rect.height * 0.95)
-        gazeTarget.x = Math.max(-1, Math.min(1, dx))
-        gazeTarget.y = Math.max(-1, Math.min(1, dy))
+        // Eye contact while the pointer moves and a moment longer. Then it looks around by itself
+        const contact = time - gazeAt < 3.5
+        const attention = minding.some((part) => part.matches(":focus-visible") || (contact && part.matches(":hover")))
+        glow += ((attention ? 1 : 0) - glow) * (1 - Math.exp(-step * (attention ? 5 : 3)))
+        for (const i of [0, 1])
+            view[i] += ((contact ? pointer[i] : 0) - view[i]) * (1 - Math.exp(-step * (contact ? 7.5 : 2.6)))
 
-        const cardRect = secRect
-        targetViewX = Math.max(-1, Math.min(1, ((ptrX - cardRect.left) / Math.max(1, cardRect.width)) * 2 - 1))
-        targetViewY = Math.max(-1, Math.min(1, ((ptrY - cardRect.top) / Math.max(1, cardRect.height)) * 2 - 1))
+        const charge = Math.max(charged(sparkAge), charged(takenAge))
+        const run = 1 - (1 - Math.min(1, sparkAge / 0.42)) ** 2.2
+        const joy = Math.exp(-(time - joyAt) / 0.45)
+        const breath = 0.5 - 0.5 * Math.cos((TAU * time) / 7.5)
+        life.update(time, { gaze: contact ? gaze : null, attention: glow, joy, breath, charge, sparkAge })
 
-        const relX = (ptrX - (rect.left + rect.width * 0.5)) / (rect.width * 0.44)
-        const relY = (ptrY - (rect.top + rect.height * 0.5)) / (rect.height * 0.48)
-        headHovered = relX * relX + relY * relY <= 1
-        pointerInside = true
-        pointerMoved = sceneTime
-    }
-
-    const updatePointer = (event) => {
-        ptrX = event.clientX
-        ptrY = event.clientY
-        if (ptrRaf) return
-        ptrRaf = requestAnimationFrame(applyPointer)
-    }
-
-    section.addEventListener("pointermove", updatePointer, { passive: true, signal })
-    section.addEventListener(
-        "pointerleave",
-        () => {
-            if (ptrRaf) {
-                cancelAnimationFrame(ptrRaf)
-                ptrRaf = 0
-            }
-            invalidateRects()
-            pointerInside = false
-            headHovered = false
-            targetViewX = 0
-            targetViewY = 0
-        },
-        { passive: true, signal },
-    )
-    conductor.addEventListener(
-        "click",
-        () => {
-            if (!mounted || paused || !life.blink(sceneTime)) return
-            chargeAt = sceneTime
-            joyAt = sceneTime
-        },
-        { signal },
-    )
-    for (const on of ["pointerenter", "focus"]) {
-        visitBtn?.addEventListener(
-            on,
-            () => {
-                ctaHovered = true
-                if (sceneTime - chargeAt > CHARGE_FILL + CHARGE_HOLD + CHARGE_FADE) chargeAt = sceneTime
-            },
-            { signal },
-        )
-    }
-    for (const off of ["pointerleave", "blur"]) {
-        visitBtn?.addEventListener(off, () => (ctaHovered = false), { signal })
-    }
-
-    const tick = (nowMs) => {
-        rafId = 0
-        if (disposed || !running || document.hidden || !inView) {
-            stop()
-            return
-        }
-        const now = nowMs / 1000
-        if (clockStart < 0) clockStart = now
-        const t = now - clockStart
-        const dt = lastTime >= 0 ? Math.min(0.1, Math.max(0, t - lastTime)) : 0
-        lastTime = t
-        sceneTime = t
-
-        const viewRate = pointerInside ? 7.5 : 2.6
-        const viewStep = dt > 0 ? 1 - Math.exp(-dt * viewRate) : 0
-        viewX += (targetViewX - viewX) * viewStep
-        viewY += (targetViewY - viewY) * viewStep
-
-        const targetGlow = headHovered || ctaHovered ? 1 : 0
-        const glowStep = dt > 0 ? 1 - Math.exp(-dt * (targetGlow ? 5 : 3)) : 0
-        glow += (targetGlow - glow) * glowStep
-
-        const bob = -BOB_PIXELS * 0.5 * (1 - Math.cos((TAU * t) / BOB_SECONDS))
-        const breath = 1 + BREATH_AMOUNT * 0.5 * (1 - Math.cos((TAU * t) / BREATH_SECONDS))
-        const tilt = SWAY_DEGREES * Math.sin((TAU * t) / SWAY_DEGREES_SECONDS) + LEAN_DEGREES * viewX
-        conductor.style.transform = `translate3d(${(-viewX * 4).toFixed(2)}px, ${bob.toFixed(2)}px, 0) rotate(${tilt.toFixed(3)}deg) scale(${breath.toFixed(5)})`
-
-        if (t >= faceFrom) {
-            const faceAge = t - faceFrom
-            const wake = smoothstep(0, FACE_WAKE, faceAge)
-            const arrival = faceFrom + lastArrival(faceAge)
-            if (arrival > chargeAt && t - arrival < 0.25 && t - chargeAt > CHARGE_FILL + CHARGE_HOLD + CHARGE_FADE) {
-                chargeAt = arrival
-            }
-            const charged = t - chargeAt
-            const charge = smoothstep(0, CHARGE_FILL, charged)
-            const chargeOut =
-                1 - smoothstep(CHARGE_FILL + CHARGE_HOLD, CHARGE_FILL + CHARGE_HOLD + CHARGE_FADE, charged)
-            const joy = Math.exp(-(t - joyAt) / 0.55)
-            const contact = pointerInside && t - pointerMoved < GAZE_REST
-
-            faceMood.time = t
-            faceMood.wake = wake
-            faceMood.gaze = contact ? gazeTarget : null
-            faceMood.attention = glow
-            faceMood.joy = joy
-            faceMood.breath = 0.5 * (1 - Math.cos((TAU * t) / BREATH_SECONDS))
-            faceMood.charge = charge * chargeOut
-
-            const faceState = life.update(faceMood)
-            faceFrame.time = t
-            faceFrame.wake = wake
-            faceFrame.state = faceState
-            faceFrame.glow = Math.max(glow, joy * 0.85)
-            faceFrame.charge = charge
-            faceFrame.chargeLevel = Math.min(1, Math.max(0, charged) / 0.3) * chargeOut * wake
-            faceFrame.viewX = viewX
-            faceFrame.viewY = viewY
-
-            face?.render(faceFrame)
-            cap.render(faceState.cap)
-            bow.render(faceState.bow)
-        }
-
-        rafId = requestAnimationFrame(tick)
-    }
-
-    const start = () => {
-        if (running || disposed || paused || document.hidden || !inView) return
-        running = true
-        lastTime = -1
-        conductor.style.willChange = "transform"
-        cap.setActive(true)
-        bow.setActive(true)
-        rafId = requestAnimationFrame(tick)
-    }
-
-    const stop = () => {
-        running = false
-        if (rafId) {
-            cancelAnimationFrame(rafId)
-            rafId = 0
-        }
-        conductor.style.willChange = ""
-        cap.setActive(false)
-        bow.setActive(false)
-    }
-
-    const applyPaused = (on) => {
-        paused = on
-        if (on) {
-            stop()
-            conductor.style.transform = ""
-            if (mounted) {
-                if (faceAttached) face?.setVisible(false)
-                if (capAttached) cap.setVisible(false)
-                if (bowAttached) bow.setVisible(false)
-                else mascot.style.visibility = ""
-            }
-            return
-        }
-        if (mounted) {
-            if (faceAttached) {
-                face?.setVisible(true)
-                face?.resize()
-                face?.render(faceFrame)
-            }
-            if (capAttached) cap.setVisible(true)
-            if (bowAttached) bow.setVisible(true)
-        }
-        if (inView && !document.hidden) start()
-    }
-
-    const viewObserver = new IntersectionObserver((entries) => {
-        inView = entries[entries.length - 1]?.isIntersecting ?? false
-        if (inView) start()
-        else stop()
-    })
-    viewObserver.observe(section)
-
-    const resizeObserver = new ResizeObserver(() => {
-        invalidateRects()
-        face?.resize()
-    })
-    resizeObserver.observe(faceSlot)
-
-    document.addEventListener(
-        "visibilitychange",
-        () => {
-            if (document.hidden) stop()
-            else start()
-        },
-        { signal },
-    )
-
-    void Promise.all([
-        face ? face.load().catch(() => false) : Promise.resolve(false),
-        cap.load().catch(() => false),
-        bow.load().catch(() => false),
-    ]).then(([faceOk, capOk, bowOk]) => {
-        if (disposed) return
-        attachRaf = requestAnimationFrame(() => {
-            attachRaf = 0
-            if (disposed) return
-            mounted = true
-            if (faceOk && face) {
-                face.attach()
-                faceAttached = true
-                faceFrame.time = sceneTime
-                faceFrame.wake = 0
-                faceFrame.state = life.update(faceMood)
-                faceFrame.glow = 0
-                faceFrame.charge = 0
-                faceFrame.chargeLevel = 0
-                faceFrame.viewX = 0
-                faceFrame.viewY = 0
-                face.render(faceFrame)
-            }
-            if (capOk) {
-                cap.attach()
-                capAttached = true
-            }
-            if (bowOk) {
-                bow.attach()
-                bowAttached = true
-            }
-            faceFrom = sceneTime
-            if (paused) {
-                applyPaused(true)
-                return
-            }
-            if (inView && !document.hidden) start()
+        fallIn(time, sparkAge, spark, path, look)
+        living.render(life.pose, {
+            uTime: [time],
+            uGlow: [Math.max(glow, joy * 0.9)],
+            uView: view,
+            uCharge: [run, charge],
+            uSpark: taken.color.map((part) => part / 255),
+            uPath: path,
+            uLook: look,
+            uGulp: gulp(takenAge),
         })
+        // It floats, breathes, sways and leans toward the pointer
+        const bob = -0.55 * (1 - Math.cos((TAU * time) / 6.5))
+        const lean = 0.9 * Math.sin((TAU * time) / 13) + 1.4 * view[0]
+        conductor.style.transform = `translate(${-1.2 * view[0]}%, ${bob}%) rotate(${lean}deg) scale(${1 + 0.0035 * breath})`
+    }
+
+    const rest = () => {
+        living?.release()
+        living = null
+    }
+    // The picture stays for good
+    const fail = () => {
+        failed = true
+        rest()
+        follow()
+    }
+    // Makes, moves or rests it, whichever fits what is on screen now
+    const follow = () => {
+        if (paused || page.hasAttribute("data-still")) rest()
+        else if (onScreen && !living && !failed) {
+            const made = (living = createLiving(conductor, mascot, slot, fail))
+            failed = !made
+            made?.ready.then(follow, () => living === made && fail())
+        }
+        const moves = Boolean(onScreen && !document.hidden && living?.shown)
+        if (moves === Boolean(frame)) return
+        cancelAnimationFrame(frame)
+        frame = moves ? requestAnimationFrame(tick) : 0
+        before = 0
+    }
+    new IntersectionObserver((entries) => {
+        onScreen = entries.at(-1).isIntersecting
+        follow()
+    }).observe(conductor)
+    new MutationObserver(follow).observe(page, { attributeFilter: ["data-still"] })
+    document.addEventListener("visibilitychange", follow)
+
+    const watch = ({ clientX, clientY }) => {
+        if (!frame) return
+        const box = conductor.getBoundingClientRect()
+        const away = [clientX - box.left - box.width * 0.4837, clientY - box.top - box.height * 0.5791]
+        // All the way to one side once the pointer is a head's width away
+        const reach = Math.max(box.width, Math.hypot(...away))
+        gaze = away.map((length) => length / reach)
+        gazeAt = time
+        pointer = [(clientX / innerWidth) * 2 - 1, (clientY / innerHeight) * 2 - 1]
+    }
+    addEventListener("pointermove", watch, { passive: true })
+    conductor.addEventListener("click", (event) => {
+        if (!frame) return
+        joyAt = time
+        life.blink(time)
+        // A key press has no place, and a spark from inside the hole would be odd, so those leave the mouth
+        const box = slot.getBoundingClientRect()
+        const [left, top, width, height] = PARTS.glass
+        const from = {
+            x: clamp(left + ((event.clientX - box.left) / box.width) * width, left + 60, left + width - 60),
+            y: clamp(top + ((event.clientY - box.top) / box.height) * height, top + 60, top + height - 60),
+        }
+        const placed = event.detail > 0 && Math.hypot(from.x - HOLE.x, from.y - HOLE.y) > 200
+        if (placed) watch(event)
+        drop(placed ? from : MOUTH)
     })
 
     return {
         setPaused(on) {
-            if (disposed) return
-            const next = Boolean(on)
-            if (next === paused) return
-            applyPaused(next)
-        },
-        dispose() {
-            if (disposed) return
-            disposed = true
-            if (attachRaf) {
-                cancelAnimationFrame(attachRaf)
-                attachRaf = 0
-            }
-            if (ptrRaf) {
-                cancelAnimationFrame(ptrRaf)
-                ptrRaf = 0
-            }
-            stop()
-            listening.abort()
-            viewObserver.disconnect()
-            resizeObserver.disconnect()
-            face?.release()
-            cap.release()
-            bow.release()
-            conductor.style.transform = ""
-            conductor.style.willChange = ""
+            paused = on
+            follow()
         },
     }
 }

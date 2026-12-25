@@ -1,0 +1,41 @@
+---
+// Every command of this version, by area and guide. Typing or picking a group opens the guides that have a match
+import { areaStyle } from "../areas.js"
+import { commandAreas } from "../docs/commands.js"
+import { WHO } from "../docs/who.js"
+
+const { commands } = Astro.props
+const people = Object.entries(WHO)
+---
+
+<div class="all-commands" data-commands>
+    <div class="narrow" data-pagefind-ignore>
+        <label><span class="sr-only">Find a command</span><input type="search" placeholder="Find a command" autocomplete="off" /></label>
+        <div class="who-chips" role="group" aria-label="Show what one group may use">
+            {people.map(([key, label]) => <button type="button" id={key} value={key} aria-pressed="false" data-who={key}>{label}</button>)}
+        </div>
+    </div>
+    <p class="none" data-none hidden>No command fits that</p>
+    {
+        commandAreas(commands).map((area) => (
+            <section id={area.anchor} style={area.color ? areaStyle(area) : undefined}>
+                {area.color && <h2>{area.name}</h2>}
+                {area.guides.map((guide) => (
+                    <details>
+                        <summary><h3 id={guide.slug.split("/").at(-1)}>{guide.title}</h3><span>{guide.commands.length}</span></summary>
+                        <ul class="cmds">
+                            {guide.commands.map((item) => (
+                                <li data-long={item.command.length > 34 ? "" : undefined} data-who={item.who}>
+                                    <p class="cmd"><code>{item.command}</code></p>
+                                    <p class="does">{item.does}</p>
+                                    {item.label && <p class="who" data-who={item.who}>{item.label}</p>}
+                                </li>
+                            ))}
+                        </ul>
+                        <a class="go" href={guide.href}>{guide.title} guide</a>
+                    </details>
+                ))}
+            </section>
+        ))
+    }
+</div>

@@ -1,0 +1,21 @@
+---
+import Art from "../Art.astro"
+---
+
+<div class="ex ex-lev" data-ex="lev">
+    <div class="podium" data-podium>
+        <p class="level" aria-hidden="true" data-level>3</p>
+        <Art of="lev" class="podium-art" />
+        <span class="plus" data-plus aria-hidden="true"></span>
+    </div>
+    <div class="xp">
+        <div class="bar" aria-hidden="true"><i data-bar style="--v:0.957"></i></div>
+        <p aria-live="polite" data-state>1,570 of 1,600 XP</p>
+        <p class="clock" aria-hidden="true" data-clock>Earns once a minute</p>
+    </div>
+    <form class="field row" data-form>
+        <label class="sr-only" for="lev-text">Message</label>
+        <input id="lev-text" type="text" maxlength="60" autocomplete="off" value="Good game last night" data-text />
+        <button class="main glow" type="submit">Send</button>
+    </form>
+</div>

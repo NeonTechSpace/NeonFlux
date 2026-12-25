@@ -2,9 +2,15 @@ import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { runInNewContext } from "node:vm"
-import { BOX, FE, PROOF_CARDS, featurePath } from "../src/features.js"
-import { heroScrollAction, heroTargetDeadline } from "../src/scripts/hero-scroll.js"
+import { AREAS } from "../src/areas.js"
+import { cut, readClaims } from "../src/excerpts.js"
+import { BOX, FE, featureArea, featureDocs, featurePath } from "../src/features.js"
+import { markAt } from "../src/scripts/place.js"
+import { movedTo } from "../src/scripts/moved.js"
+import { nextStop, settle } from "../src/scripts/steps.js"
+import { readSize, SHARPNESS } from "../src/pictures.js"
+import { along, fillRows } from "../src/scripts/flux/current.js"
+import { fieldFor, float, lanes } from "../src/scripts/flux/things.js"
 
 // These read the build, so run them after `pnpm run build`
 const dist = new URL("../dist/", import.meta.url).pathname
@@ -32,48 +38,115 @@ test("Dashboard links use the configured address or the public setup guide", () 
             )
         }
     }
-    const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(page)?.[0]
+    const footer = /<footer class="foot">[\s\S]*?<\/footer>/.exec(page)?.[0]
     assert.ok(footer, "Homepage footer is missing")
     assert.ok(footer.includes(`href="${expectedDashboard}"`), "Homepage footer is missing the dashboard link")
     assert.doesNotMatch(built, /href=\\?["']\/dashboard/)
 })
 
-test("The auto-playing week feed does not interrupt screen readers as a permanent live region", () => {
-    const feedTag = /<div\b[^>]*\bid="feed"[^>]*>/.exec(page)?.[0]
-    assert.ok(feedTag, "Homepage week feed container is missing")
-    assert.doesNotMatch(feedTag, /\baria-live=/)
-})
-
 test("Every art and font file the page names is in the build", () => {
-    const files = new Set(built.match(/\/(?:art|fonts)\/[\w./-]+\.(?:webp|woff2)/g))
+    const files = new Set(built.match(/\/(?:art|fonts)\/[\w./-]+\.(?:webp|avif|woff2)/g))
     assert.ok(files.size > 0)
     for (const file of files) assert.ok(existsSync(join(dist, file)), `${file} is missing`)
 })
 
-test("The build keeps the space between a word and the inline tag after it", () => {
-    assert.match(page, /fill in\s+<code/)
-})
-
-test("The opening box gets as many features as its shader draws", () => {
-    assert.equal(BOX.length, 12)
-    assert.match(built, /for\(int i=0;i<12;i\+\+\)/)
-})
-
-test("Every tile links a docs page that exists", () => {
-    const links = [...page.matchAll(/<article class="tile[^]*?<\/article>/g)].map(
-        ([tile]) => /<h3><a href="([^"]+)"/.exec(tile)?.[1],
-    )
-    assert.ok(links.length > 0)
-    for (const href of links) {
-        assert.ok(href, "A tile has no docs link")
-        assert.ok(existsSync(join(dist, href, "index.html")), `${href} is not a page`)
+test("Every feature is one thing in the box, with its own place in the lanes", () => {
+    assert.deepEqual(new Set(BOX.map(({ k }) => k)), new Set(FE.map(({ k }) => k)))
+    const places = lanes(BOX.length).map(({ lane, start }) => `${lane} ${start.toFixed(3)}`)
+    assert.equal(new Set(places).size, BOX.length, "Two things would float in the same place")
+    for (const { k } of BOX) {
+        const link = page.match(new RegExp(`<a [^>]*data-key="${k}"[^>]*>`))?.[0]
+        assert.ok(link?.includes(`href="${featurePath(FE.find((feature) => feature.k === k))}"`), `${k} leads nowhere`)
     }
 })
 
-test("The homepage avoids eager hidden art fetches, avoids eager atlas preload, preloads fonts, and uses canonical feature links", () => {
+test("The things come out one after the other, stay on the screen and go back in the same way", () => {
+    const order = lanes(BOX.length)
+    for (const [width, height] of [
+        [1920, 900],
+        [2560, 1100],
+        [390, 700],
+        [344, 740],
+        [690, 690],
+        [414, 640],
+    ]) {
+        const field = fieldFor({ width, height })
+        const at = (out, clock = 0) =>
+            float({
+                things: BOX.map((thing, i) => ({ ...thing, lane: order[i] })),
+                field,
+                mouth: { x: width / 2, y: height / 2, wide: 100 },
+                inside: () => ({ x: width / 2, y: height * 0.6, size: 30, depth: 0 }),
+                out,
+                clock,
+                time: clock,
+            })
+        assert.ok(at(0).every(({ boxed, gone }) => boxed && gone === 0))
+        const half = at(0.5).map(({ gone }) => gone)
+        assert.deepEqual(
+            half,
+            half.toSorted((a, b) => b - a),
+            "A later thing overtakes an earlier one",
+        )
+        assert.ok(half[0] > 0.9 && half.at(-1) === 0)
+        for (let clock = 0; clock < 400; clock += 7) {
+            for (const { x, y, size, gone } of at(1, clock)) {
+                assert.equal(gone, 1)
+                assert.ok(x > 0 && x < width && y > 0 && y < height, `${width}x${height}: ${x} ${y} is off the screen`)
+                assert.ok(size > 34 && size < 262, `${size} is not a calm size`)
+            }
+        }
+    }
+})
+
+test("The current keeps to its way: Smooth between its points, steady past them and never darker than nothing", () => {
+    const points = [
+        { y: 0, x: 100, wide: 40, strong: 0, r: 1, g: 0, b: 0 },
+        { y: 100, x: 300, wide: 60, strong: 1, r: 0, g: 1, b: 0 },
+        { y: 300, x: 50, wide: 20, strong: 0, r: 0, g: 0, b: 1 },
+    ]
+    assert.equal(along(points, -50, "x"), 100)
+    assert.equal(along(points, 100, "x"), 300)
+    assert.equal(along(points, 900, "x"), 50)
+    const before = along(points, 99.9, "x"),
+        after = along(points, 100.1, "x")
+    assert.ok(Math.abs(before - after) < 1)
+    const rows = fillRows(new Float32Array(96 * 2 * 4), points, -100, 600)
+    for (let i = 0; i < 96; i++) assert.ok(rows[i * 4 + 2] >= 0 && rows[i * 4 + 1] > 0)
+})
+
+test("No page shows a picture larger than its own pixels divided by one and a half", () => {
+    const sizes = new Map()
+    const pixels = (src) => {
+        if (!sizes.has(src)) sizes.set(src, readSize(readFileSync(join(dist, src)).subarray(0, 4096)))
+        return sizes.get(src)
+    }
+    let seen = 0
+    const files = readdirSync(dist, { recursive: true }).map(String)
+    for (const file of files.filter((name) => name.endsWith(".html"))) {
+        const html = readFileSync(join(dist, file), "utf8")
+        for (const [tag, src] of html.matchAll(/<img\b[^>]*\bsrc="(\/art\/[^"]+)"[^>]*>/g)) {
+            const [width, height] = pixels(src).map(Number)
+            const real = `${src} has ${String(width)} by ${String(height)} pixels`
+            seen++
+            assert.match(tag, new RegExp(`\\bwidth="${String(width)}"`), `${file}: ${real}`)
+            assert.match(tag, new RegExp(`\\bheight="${String(height)}"`), `${file}: ${real}`)
+            const most = /max-width:min\(100%,(\d+)px\);max-height:(\d+)px/.exec(tag)
+            assert.ok(most, `${file}: ${src} has no limit. Use components/Picture.astro`)
+            assert.ok(Number(most[1]) <= width / SHARPNESS && Number(most[2]) <= height / SHARPNESS, `${file}: ${src}`)
+        }
+        for (const [tag, src, most] of html.matchAll(/<a\b[^>]*data-art="([^"]+)"[^>]*data-most="(\d+)"[^>]*>/g))
+            assert.ok(Number(most) <= Math.max(...pixels(src)) / SHARPNESS, tag)
+    }
+    assert.ok(seen > 300)
+    // A style that lifts the limit would undo it
+    assert.doesNotMatch(`${page}\n${cssAssets}`, /max-(?:width|height):[^;}]*!important/)
+})
+
+test("The homepage avoids eager hidden art fetches, never preloads the things in the box, preloads fonts, and uses canonical feature links", () => {
     assert.doesNotMatch(page, /id="art"/)
     assert.doesNotMatch(page, /rel="alternate"[^>]*href="\/llms\.txt"/)
-    assert.doesNotMatch(page, /<link\b[^>]*rel="preload"[^>]*href="\/art\/atlas\.webp"/)
+    assert.doesNotMatch(page, /<link\b[^>]*rel="preload"[^>]*href="\/art\/things\//)
     assert.match(page, /localStorage\.getItem\("nf\.motion"\)/)
     const docsPage = readFileSync(join(dist, "docs/index.html"), "utf8")
     const lostPage = readFileSync(join(dist, "404.html"), "utf8")
@@ -86,146 +159,11 @@ test("The homepage avoids eager hidden art fetches, avoids eager atlas preload, 
     assert.doesNotMatch(built, /CURRENT_PROGRAM/)
 })
 
-test("Homepage renders h1 first, keeps it visible before WebGL, visibly links all 13 features, and pre-renders proof cards", () => {
-    const firstHeading = /<h([1-6])\b[^>]*>/.exec(page)
-    assert.equal(firstHeading?.[1], "1", `Expected first heading to be h1, got h${firstHeading?.[1]}`)
-    assert.match(page, /<p class="calm-h">/)
-    assert.match(page, /<p class="calmna-h">/)
-    const allHomeCss = `${page}\n${cssAssets}`
-    assert.match(allHomeCss, /\.gl-ready \.h-word\{[^}]*color:transparent/)
-    assert.doesNotMatch(allHomeCss, /@keyframes lt\{[^}]*opacity:0/)
-    assert.doesNotMatch(allHomeCss, /@keyframes factIn\{[^}]*opacity:0/)
-
-    const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(page)?.[0]
-    assert.ok(footer, "Homepage footer is missing")
-    for (const feature of FE) {
-        assert.ok(
-            footer.includes(`href="${featurePath(feature)}"`),
-            `Homepage footer is missing visible link to ${featurePath(feature)}`,
-        )
-    }
-
-    const proof = /<div class="pf" id="pf">([\s\S]*?)<\/div>\s*<\/section>/.exec(page)?.[1]
-    assert.ok(proof, "Homepage #pf container is missing")
-    for (const card of PROOF_CARDS) {
-        assert.ok(proof.includes(`<h3>${card.title}</h3>`), `Homepage #pf misses SSR card ${card.title}`)
-    }
-})
-
-test("A tall page bounds the scroll track and lays out its unscrolled sections at full opacity", () => {
-    const tall = /@media [^{]*\(aspect-ratio\s*<=\s*\d+\s*\/\s*\d+\)[^{]*\{([^@]+)/g
-    const rules = (css) => Array.from(css.matchAll(tall), (match) => match[1]).join("\n")
-    const critical = rules(page)
-    assert.match(critical, /\.page \.pin\{[^}]*--pin-width:min\([^)]*px\)/)
-    assert.match(critical, /\.page \.stick\{[^}]*height:var\(--pin-height\)/)
-    const sections = rules(cssAssets)
-    assert.match(sections, /\.rv\{[^}]*opacity:1\b/)
-    assert.match(sections, /#try \.stage:empty\{[^}]*min-height:[1-9]/)
-    assert.match(cssAssets, /@media [^{]*scripting:none[^{]*\{\.rv\{[^}]*opacity:1\b/)
-})
-
-test("Tall viewports choose the Still layout before first paint when WebGL is unavailable", () => {
-    const boot = /<canvas id="gl"[^>]*><\/canvas>\s*<script>([\s\S]*?)<\/script>/.exec(page)?.[1]
-    assert.ok(boot)
-    const media = /<link id="rest-css"[^>]*media="([^"]+)"/.exec(page)?.[1]
-    assert.ok(media)
-    const grid = /<div [^>]*id="cg"[^>]*>([\s\S]*?)<\/div>/.exec(page)?.[1]
-    for (const feature of FE) assert.ok(grid?.includes(`href="${featurePath(feature)}"`))
-
-    function initialLayout(width, height, webgl, still = false) {
-        const flags = new Set(still ? ["data-still"] : [])
-        const canvas = {
-            dataset: {},
-            getContext(type, options) {
-                assert.equal(type, "webgl2")
-                assert.ok(options.alpha && options.preserveDrawingBuffer)
-                flags.add("requested")
-                return webgl ? {} : null
-            },
-        }
-        runInNewContext(boot, {
-            document: {
-                documentElement: {
-                    hasAttribute: (name) => flags.has(name),
-                    setAttribute: (name) => flags.add(name),
-                    classList: { add: (name) => flags.add(name) },
-                },
-                getElementById: (id) => (id === "gl" ? canvas : null),
-            },
-            matchMedia(query) {
-                assert.ok(media.includes(query))
-                const [, x, y] = /max-aspect-ratio:\s*(\d+)\s*\/\s*(\d+)/.exec(query)
-                return { matches: width / height <= Number(x) / Number(y) }
-            },
-        })
-        if ("noGl" in canvas.dataset) flags.add("unavailable")
-        return [...flags].sort()
-    }
-
-    assert.deepEqual(initialLayout(412, 915, false), [])
-    assert.deepEqual(initialLayout(412, 10000, true, true), ["data-still"])
-    assert.deepEqual(initialLayout(412, 10000, true), ["requested"])
-    assert.deepEqual(initialLayout(412, 10000, false), ["data-still", "requested", "still", "unavailable"])
-})
-
-test("All 13 feature pages render enriched SSR content, unique descriptions, below-overview demo mounts, Prev/Next and full footers", () => {
-    const descriptions = new Set()
-    for (const [index, feature] of FE.entries()) {
-        const html = readFileSync(join(dist, featurePath(feature), "index.html"), "utf8")
-        assert.doesNotMatch(html, /rel="alternate"[^>]*href="\/llms\.txt"/)
-        const firstHeading = /<h([1-6])\b[^>]*>/.exec(html)
-        assert.equal(firstHeading?.[1], "1", `${feature.d} first heading is h${firstHeading?.[1]}`)
-
-        const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1]
-        assert.ok(
-            description && description.length >= 115 && description.length <= 155,
-            `${feature.d} description length is ${description?.length}`,
-        )
-        assert.ok(!descriptions.has(description), `${feature.d} duplicates a meta description`)
-        descriptions.add(description)
-        assert.doesNotMatch(description, /Part of NeonFlux, an open-source Fluxer bot|[\u2014;]|\.$/)
-
-        assert.doesNotMatch(html, />All the commands for this</)
-        assert.doesNotMatch(html, />Read the code</)
-
-        const overviewPos = html.indexOf('class="sec pad fov"')
-        const coversPos = html.indexOf('class="sec pad fcv"')
-        const demoPos = html.indexOf('id="f-demo"')
-        assert.ok(overviewPos > 0 && coversPos > overviewPos && demoPos > coversPos, `${feature.d} demo mount order`)
-
-        const prev = FE[(index - 1 + FE.length) % FE.length]
-        const next = FE[(index + 1) % FE.length]
-        const prevNext = /<nav class="nxs pad"[\s\S]*?<\/nav>/.exec(html)?.[0]
-        assert.ok(prevNext, `${feature.d} misses SSR Prev/Next nav`)
-        assert.ok(prevNext.includes(`href="${featurePath(prev)}"`), `${feature.d} misses previous link`)
-        assert.ok(prevNext.includes(`href="${featurePath(next)}"`), `${feature.d} misses next link`)
-
-        const footer = /<footer class="foot pad">[\s\S]*?<\/footer>/.exec(html)?.[0]
-        assert.ok(footer, `${feature.d} misses SSR footer`)
-        assert.ok(footer.includes('href="/docs/"'), `${feature.d} footer misses Docs`)
-        assert.ok(
-            footer.includes('href="https://github.com/NeonTechSpace/NeonFlux"'),
-            `${feature.d} footer misses GitHub`,
-        )
-        assert.ok(
-            footer.includes('href="https://fluxerly.neontechspace.com/"'),
-            `${feature.d} footer misses Fluxerly.js`,
-        )
-        for (const item of FE) {
-            assert.ok(footer.includes(`href="${featurePath(item)}"`), `${feature.d} footer misses ${item.d}`)
-        }
-
-        const mainHtml = /<main id="main"[\s\S]*?<\/main>/.exec(html)?.[0] ?? ""
-        const bodyOnly = mainHtml
-            .replace(/<nav\b[\s\S]*?<\/nav>/g, " ")
-            .replace(/<footer\b[\s\S]*?<\/footer>/g, " ")
-            .replace(/<section class="pad fdm">[\s\S]*?<\/section>/g, " ")
-            .replace(/<[^>]+>/g, " ")
-            .replace(/&[a-z#0-9]+;/gi, " ")
-            .trim()
-        const words = bodyOnly.split(/\s+/).filter(Boolean).length
-        assert.ok(words >= 240, `${feature.d} SSR body has only ${words} words`)
-    }
+test("A very tall window does not stretch the stage, and without scripts everything below it shows", () => {
+    const css = page.replace(/\s/g, "")
+    assert.match(css, /\.pin\{[^}]*--screen:min\(100svh,255vw\)/)
+    assert.match(css, /\.stage\{[^}]*height:var\(--screen\)/)
+    assert.match(page, /<noscript><link rel="stylesheet"/)
 })
 
 test("Every image across the homepage, feature pages and 404 page declares explicit width and height", () => {
@@ -247,130 +185,186 @@ test("Every image across the homepage, feature pages and 404 page declares expli
     }
 })
 
-test("Homepage FAQ keeps viewport scroll stationary across viewports and avoids scroll-anchoring jumps", () => {
-    const homeBelowAsset = assetFiles.find((name) => /^home-below\.[^.]+\.js$/.test(name))
-    assert.ok(homeBelowAsset, "Built home-below bundle is missing")
-    const homeBelowJs = readFileSync(join(astroDir, homeBelowAsset), "utf8")
-    assert.doesNotMatch(homeBelowJs, /\bscrollBy\s*\(/, "Homepage FAQ script must not call scrollBy")
-
-    const allHomeCss = `${page}\n${cssAssets}`
-    assert.match(allHomeCss, /#faq\{[^}]*overflow-anchor:none/, "#faq must disable browser scroll anchoring")
-    assert.match(
-        allHomeCss,
-        /#faq \.qs\{[^}]*min-height:var\(--faq-min-h,auto\)[^}]*overflow-anchor:none|#faq \.qs\{[^}]*overflow-anchor:none[^}]*min-height:var\(--faq-min-h,auto\)/,
-        "#faq .qs must reserve --faq-min-h at all viewport widths and disable browser scroll anchoring",
+test("The box, the open box and the evening are one scroll apart, and nothing stays halfway", () => {
+    const stops = [0, 100, 1400]
+    assert.equal(nextStop(0, 100, stops), 100, "The first scroll opens the box")
+    assert.equal(nextStop(100, 100, stops), 1400, "The next one leads to the evening")
+    assert.equal(nextStop(1400, 100, stops), null, "Below, the browser scrolls")
+    assert.equal(nextStop(1400, -100, stops), 100, "One scroll up leads back to the open box")
+    assert.equal(nextStop(1460, -100, stops), 100, "Also from a little further down")
+    assert.equal(nextStop(2600, -100, stops), null)
+    assert.equal(nextStop(100, -100, stops), 0, "And one more closes it")
+    assert.equal(nextStop(0, -100, stops), null)
+    assert.deepEqual(
+        [600, 600, 50, 100, 1400, 2000].map((y, i) => settle(y, i === 1 ? -1 : 1, stops)),
+        [1400, 100, 100, null, null, null],
     )
-    assert.match(allHomeCss, /#run\{contain-intrinsic-block-size:auto 554px\}/)
-    assert.match(allHomeCss, /#fluxerly\{contain-intrinsic-block-size:auto 476px\}/)
+    assert.doesNotMatch(`${page}\n${cssAssets}`, /scroll-snap-type:\s*y\s+mandatory/)
 })
 
-test("The first wheel input that crosses the week boundary goes straight to the last hero step", () => {
-    const action = (y, delta) => heroScrollAction(y, delta, 2513.25, 3587.25, null)
-    assert.equal(action(3637, -120), "hero")
-    assert.equal(action(3587, -1), "hero")
-    assert.equal(action(3039, -120), "hero")
-    assert.equal(action(3039, 120), "rest")
-    assert.equal(action(3587, 120), "native")
-    assert.equal(action(3900, -120), "native")
-    assert.equal(action(4000, -2200), "native", "A fling past the hero must not bounce back")
-    assert.equal(action(2514, -120), "step")
+test("The name of a thing stays hidden until someone points at it, taps it or reaches it with the keyboard", () => {
+    const css = page.replace(/\s+/g, " ")
+    assert.match(css, /\.things span ?\{[^}]*opacity: ?0/)
+    assert.match(css, /\.things :is\(\.held, ?a:focus-visible\) span ?\{[^}]*opacity: ?1/)
+    for (const feature of FE) assert.ok(page.includes(`<span>${feature.n}</span>`), `${feature.n} is not in the page`)
 })
 
-test("Neither direction can interrupt a crossing or queue a second jump before it lands", () => {
-    for (const delta of [-120, 120]) {
-        for (const y of [3637, 3587, 3039, 2522]) {
-            assert.equal(heroScrollAction(y, delta, 2513.25, 3587.25, 3), "hold")
-        }
-        for (const y of [2513, 3039, 3580]) {
-            assert.equal(heroScrollAction(y, delta, 2513.25, 3587.25, 4), "hold")
+test("The homepage's heading, its opening line and an evening on a server are there before any script runs", () => {
+    const main = page.slice(page.indexOf('<main id="main"'))
+    assert.equal(/<h([1-6])\b[^>]*>/.exec(main)?.[1], "1")
+    assert.match(main, /<p[^>]*id="claim"[^>]*>Most bots just say (?:"|&quot;)trust me(?:"|&quot;)<\/p>/)
+    const log = /<div class="log"[\s\S]*?<\/form>/.exec(main)?.[0] ?? ""
+    assert.ok((log.match(/class="say/g) ?? []).length >= 5, "The window opens empty")
+    assert.match(log, /Welcome <strong>@Riley<\/strong>/)
+    const footer = /<footer class="foot">[\s\S]*?<\/footer>/.exec(page)?.[0]
+    for (const feature of FE) assert.ok(footer?.includes(`href="${featurePath(feature)}"`), feature.d)
+    for (const html of [page, readFileSync(join(dist, "docs/index.html"), "utf8")])
+        assert.match(html, /<a[^>]*href="\/features\/"/, "The page with every feature is not linked")
+})
+
+test("Every part an example's script asks for is in the markup it starts on", () => {
+    const pageWith = new Map(
+        FE.map((feature) => [feature.k, readFileSync(join(dist, featurePath(feature), "index.html"), "utf8")]),
+    )
+    const folder = new URL("../src/scripts/examples/", import.meta.url)
+    for (const file of readdirSync(folder).filter((name) => name !== "kit.js")) {
+        const key = file.replace(".js", "")
+        const html = pageWith.get(key)
+        assert.ok(html, `${key} belongs to no feature`)
+        const markup = html.slice(
+            html.indexOf(`data-ex="${key}"`),
+            html.indexOf("</section>", html.indexOf(`data-ex="${key}"`)),
+        )
+        const script = readFileSync(new URL(file, folder), "utf8")
+        const asked = [
+            ...[...script.matchAll(/root\.querySelector(?:All)?\(["'`]([^$]+?)["'`]\)/g)].map((match) => match[1]),
+            ...[...script.matchAll(/\$\("([a-z-]+)"\)/g)].map((match) => `[data-${match[1]}]`),
+        ]
+        assert.ok(asked.length > 0, `${file} asks for nothing`)
+        for (const selector of asked) {
+            for (const [, name] of selector.matchAll(/\.([a-z][a-z-]*)/g))
+                assert.match(markup, new RegExp(`class="[^"]*\\b${name}\\b`), `${file} asks for ${selector}`)
+            for (const [, name] of selector.matchAll(/\[([a-z-]+)/g))
+                assert.match(markup, new RegExp(`\\s${name}[\\s=>]`), `${file} asks for ${selector}`)
         }
     }
-    assert.equal(heroScrollAction(2513, -120, 2513.25, 3587.25, 3), "step")
-    assert.equal(heroScrollAction(3587, -120, 2513.25, 3587.25, 4), "hero")
-    assert.equal(heroScrollAction(3587, 120, 2513.25, 3587.25, 4), "native")
 })
 
-test("A slow first frame cannot release a crossing while the browser is still moving", () => {
-    const afterDelay = (target, from, y, delta) => {
-        const deadline = heroTargetDeadline(target, from, 2513, 900)
-        return heroScrollAction(y, delta, 2513, 3587, 1150 < deadline ? target : null)
+test("The page with everything links each feature or its guide once, and each guide sits in one area", () => {
+    const everything = readFileSync(join(dist, "features/index.html"), "utf8")
+    const list = /<div class="areas">([\s\S]*?)<p class="none"/.exec(everything)?.[1] ?? ""
+    const links = [...list.matchAll(/href="([^"]+)"/g)].map((match) => match[1])
+    assert.equal(new Set(links).size, links.length)
+    for (const href of links) assert.ok(existsSync(join(dist, href, "index.html")), `${href} is not a page`)
+    const guides = readdirSync(join(dist, "docs/features")).filter((name) => name !== "first-steps")
+    assert.deepEqual(new Set(AREAS.flatMap((area) => area.guides.map(([slug]) => slug))), new Set(guides))
+    assert.ok(links.includes("/docs/features/first-steps/"), "The setup check and the presets are missing")
+    assert.equal(links.length, guides.length + 1, "src/areas.js and the guides disagree")
+})
+
+test("The claims to check show the project's real code, and a lost excerpt stops the build", () => {
+    const claims = readClaims()
+    assert.ok(claims.length >= 3)
+    for (const { claim, code } of claims) {
+        assert.ok(page.includes(claim))
+        assert.ok(code.split("\n").length <= 14, `${claim} is too long to read at a glance`)
     }
-    assert.equal(afterDelay(3, 3637, 3612, 120), "hold")
-    assert.equal(afterDelay(3, 3637, 3612, -120), "hold")
-    assert.equal(afterDelay(4, 2513, 3039, -120), "hold")
-    assert.equal(afterDelay(3, 3637, 2513, 120), "step")
-    assert.equal(afterDelay(3, 1675, 3587, 120), "native", "Ordinary steps still expire")
+    assert.deepEqual(cut("a\n    b(\n        c\n    )\nd", "b(", ")"), { code: "b(\n    c\n)", first: 2, count: 3 })
+    assert.equal(cut("nothing here", "b(", ")"), undefined)
 })
 
-test("Homepage hero avoids mandatory scroll-snap bounces, offscreen canvas hiding and blank headline flashes", () => {
-    const allHomeCss = `${page}\n${cssAssets}`
-    assert.doesNotMatch(
-        allHomeCss,
-        /scroll-snap-type:\s*y\s+mandatory/,
-        "Homepage must not enable mandatory vertical scroll-snap that bounces fast upward scrolls back down",
-    )
-    assert.doesNotMatch(
-        allHomeCss,
-        /scroll-snap-align:\s*start/,
-        "Homepage hero marks and rest section must not define vertical snap targets that trap upward momentum",
-    )
-    assert.match(
-        allHomeCss,
-        /\.stk\[data-instant="1"\]>\*\{[^}]*transition:none!important/,
-        "Hero copy stacks must support instant swap mode so rapid step changes never overlap or flash blank",
-    )
-    assert.match(
-        allHomeCss,
-        /\.h-claim>\.was i\{[^}]*transform:none/,
-        "Outgoing hero headlines must stay in place while fading out instead of snapping clipped on frame 0",
-    )
-    assert.match(
-        allHomeCss,
-        /\.hit span\{[^}]*opacity:0/,
-        "Hero tool label pills must start at opacity 0 so they never flash bare before icon art or open threshold",
-    )
-    assert.match(
-        allHomeCss,
-        /\.hit:focus-visible span\{[^}]*opacity:1!important/,
-        "Focused hero tool labels must remain visible on keyboard focus even while artwork is still loading",
-    )
-
-    const homeAsset = assetFiles.find((name) => /^Home\.astro_astro_type_script_index_0_lang\.[^.]+\.js$/.test(name))
-    assert.ok(homeAsset, "Built homepage entry script bundle is missing")
-    const homeJs = readFileSync(join(astroDir, homeAsset), "utf8")
-    assert.doesNotMatch(
-        homeJs,
-        /rootMargin:\s*["'`]-2px 0px -2px 0px["'`]/,
-        "Hero observer must not use a negative margin that hides the canvas until after re-entry",
-    )
-    assert.match(
-        homeJs,
-        /rootMargin:\s*["'`]100% 0px 100% 0px["'`]/,
-        "Hero observer must use a positive pre-warm lookahead margin before re-entry",
-    )
-    assert.doesNotMatch(
-        homeJs,
-        /\.style\.visibility=[^;]*["'`]hidden["'`]/,
-        "Hero script must not hide the WebGL canvas offscreen via visibility: hidden",
-    )
-    assert.match(
-        homeJs,
-        /alpha:\s*(?:!0|true)\s*,[^}]*preserveDrawingBuffer:\s*(?:!0|true)/,
-        "Hero alpha WebGL2 context must preserve its drawing buffer across offscreen pauses",
-    )
-    assert.match(
-        homeJs,
-        /Math\.max\(-0?\.5,\s*Math\.min\(0?\.5,/,
-        "Hero pointer parallax must clamp normalized pointer coordinates so offscreen pointermove cannot invert the 3D cube",
-    )
+test("Phones that report a hinge put the two halves of a scene on the two halves of the screen", () => {
+    const css = `${page}\n${cssAssets}`
+    for (const media of ["horizontal-viewport-segments:2", "vertical-viewport-segments:2"]) {
+        const blocks = css.split("@media").filter((block) => block.replace(/\s/g, "").startsWith(`(${media})`))
+        assert.ok(blocks.length >= 3, `${media} is handled in the opening, the scenes and the docs`)
+        assert.ok(blocks.every((block) => /viewport-segment-|--fold-|--half/.test(block)))
+    }
 })
 
-test("Direct feature visits offer a local sample and a hosting plan before sign-in", () => {
+test("The place under the reader's eyes is the smallest block there, or the nearest one", () => {
+    const box = (element, top, height) => ({ element, top, height })
+    const inside = markAt(300, [box("section", 0, 900), box("paragraph", 260, 80), box("next", 360, 80)])
+    assert.equal(inside.element, "paragraph")
+    assert.equal(inside.part, 0.5)
+    assert.equal(markAt(300, [box("above", 0, 200), box("below", 340, 80)]).element, "below")
+    assert.equal(markAt(300, [box("gone", 280, 0)]), null)
+})
+
+test("Every feature page has its object, one working example, what to type, what to know and the way on", () => {
+    const descriptions = new Set()
     for (const feature of FE) {
         const html = readFileSync(join(dist, featurePath(feature), "index.html"), "utf8")
-        const header = html.slice(html.indexOf('<main id="main"'), html.indexOf('class="sec pad fov"'))
-        assert.ok(header.includes('href="/docs/self-hosting/overview/#install"'))
-        assert.ok(header.includes('href="#sample"') && html.includes('id="sample"'))
-        assert.doesNotMatch(html, /<(?:link|script)[^>]+(?:hero-render|home-demos)\./)
+        const main = /<main id="main"[\s\S]*?<\/main>/.exec(html)?.[0] ?? ""
+        const head = main.slice(0, main.indexOf('id="sample"'))
+        assert.equal(/<h([1-6])\b[^>]*>/.exec(main)?.[1], "1", feature.d)
+        assert.match(head, /class="f-art"/, `${feature.d} shows no object`)
+        const guide = featureDocs(feature)[0][0]
+        assert.ok(head.includes(`href="${guide}"`) && head.includes('href="/docs/self-hosting/overview/#install"'))
+        assert.ok(main.includes(featureArea(feature).color), `${feature.d} does not wear its area's color`)
+        assert.equal((main.match(/data-ex="/g) ?? []).length, 1, `${feature.d} needs exactly one example`)
+        for (const [command] of feature.type) assert.ok(main.includes("<code>") && command.startsWith("!"), command)
+        const links = /<nav class="nxs"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? ""
+        assert.equal(new Set(links.match(/href="\/features\/[^"]+"/g)).size, 2, `${feature.d} needs a way on`)
+        const footer = /<footer class="foot">[\s\S]*?<\/footer>/.exec(html)?.[0] ?? ""
+        for (const href of [
+            "/docs/",
+            "https://github.com/NeonTechSpace/NeonFlux",
+            "https://fluxerly.neontechspace.com/",
+            ...FE.map(featurePath),
+        ])
+            assert.ok(footer.includes(`href="${href}"`), `${feature.d} footer misses ${href}`)
+
+        const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1]
+        assert.ok(description?.length >= 115 && description.length <= 155, `${feature.d}: ${description?.length}`)
+        assert.ok(!descriptions.has(description), `${feature.d} repeats a description`)
+        descriptions.add(description)
+        assert.doesNotMatch(description, /[\u2014;]|\.$/)
+        assert.doesNotMatch(html, /<(?:link|script)[^>]+(?:hero-render|fluxerly-mascot)\./)
+    }
+})
+
+test("Every command a feature page suggests is explained in that feature's guides", () => {
+    const guides = (feature) =>
+        [
+            ...(feature.docs?.map(([slug]) => slug) ?? [feature.d]),
+            ...(feature.links ?? []).map(([href]) => href.split("/")[3]),
+        ]
+            .map((slug) =>
+                readFileSync(new URL(`../content/docs/nightly/features/${slug}.md`, import.meta.url), "utf8"),
+            )
+            .join("\n")
+    for (const feature of FE) {
+        const text = guides(feature)
+        for (const [command] of feature.type) {
+            const start = command
+                .split(" ")
+                .slice(0, 2)
+                .filter((word) => /^!?[a-z]+$/.test(word))
+                .join(" ")
+            assert.ok(text.includes(start), `${feature.d} suggests ${command}, and its guides do not mention ${start}`)
+        }
+    }
+})
+
+test("The questions people ask first have a page of their own in the docs, and the homepage does not repeat them", () => {
+    const questions = readFileSync(join(dist, "docs/questions/index.html"), "utf8")
+    assert.ok((questions.match(/<h2[^>]*>[^<]*\?/g) ?? []).length >= 7)
+    assert.doesNotMatch(page, /<details/)
+})
+
+test("Links to parts of the former homepage still lead somewhere", () => {
+    const links = [...page.matchAll(/<a [^>]*href="(\/features\/[^"]+)"[^>]*data-key="([^"]+)"/g)].map(
+        ([, pathname, key]) => ({ pathname, dataset: { key } }),
+    )
+    assert.equal(movedTo("#f-mod", links), "/features/moderation/")
+    assert.equal(movedTo("#f-leveling", links), "/features/leveling/")
+    assert.equal(movedTo("#f-guard", links), "/features/protection/")
+    assert.equal(movedTo("#f-nothing", links), undefined)
+    assert.equal(movedTo("#proof", links), undefined)
+    for (const old of ["#wk", "#guard", "#end", "#try", "#board", "#more", "#faq"]) {
+        const now = movedTo(old, links)
+        if (now.startsWith("#")) assert.ok(page.includes(`id="${now.slice(1)}"`), `${old} leads nowhere`)
+        else assert.ok(existsSync(join(dist, now, "index.html")), `${old} leads nowhere`)
     }
 })

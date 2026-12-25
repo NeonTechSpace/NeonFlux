@@ -1,89 +1,102 @@
 ---
 title: Suggestions
+searchTitle: Set up suggestions with votes on Fluxer
 description: Members post ideas as numbered cards that others vote on and staff move through states with a public reason
 ---
 
-Members submit suggestions, NeonFlux posts each one as a card in a channel and members vote with 👍 or 👎. Staff set a state such as planned or declined and give a public reason. The module starts off
-
-## How it works
-
-- Each suggestion gets a number and a card showing the author, state, vote totals and the latest reason
-- NeonFlux adds 👍 and 👎 to each new card. Members vote by reacting or with `!suggest vote`
-- Adding 👎 while holding 👍 switches the vote. Taking the last reaction away clears a vote a reaction set
-- A vote sent as a command stays until the member clears it or reacts again
-- States are `under-review`, `planned`, `completed` and `declined`. Under review and planned suggestions take votes. Completed and declined ones close voting and can be reopened with a reason
-- When someone other than the author changes the state, NeonFlux sends the author a DM with the new state and the reason
-- Authors can withdraw a suggestion for good. Withdrawn suggestions stay closed
-
-The destination can be a forum or media channel. Members can submit by starting a new post directly in the channel or by running `!suggest submit` in any post. For a member's post, NeonFlux posts the numbered vote card as a reply inside that post and applies the `Under review` status tag. For `!suggest submit`, NeonFlux creates a forum post whose first message is the card. In both cases the post is the place to discuss the suggestion and its status tag follows state changes
+Members send an idea, NeonFlux posts it as a card and everyone votes with 👍 or 👎. The team answers with a state such as planned or declined, and why. Suggestions start off
 
 ## Set it up
 
-1. Choose the channel with `!suggest configure #suggestions`
-2. Turn it on with `!suggest enable`
-3. Check the settings with `!suggest settings`
+### On the dashboard
 
-The dashboard has the same settings under **Suggestions** in the Community group. Setup needs the server owner or an Administrator
+1. Open **Talk**, **Support**, **Suggestions**
+2. Choose the **Channel** and select **Save** in the bar at the bottom. Members can send `!suggest` with an idea in that channel
 
-For a forum or media destination:
+### In chat
 
-- Allow members Send messages in the forum to let them submit with the native New Post button, and grant NeonFlux Send messages in threads and Manage threads so it can post its vote card and update status tags on members' posts. NeonFlux combines the post title and first message, up to 2000 characters, ignores bot and webhook posts and applies the same access, verification and rate limits as `!suggest submit`
-- To allow only `!suggest submit`, deny members Send messages in the forum, allow Send messages in threads so members can discuss and pin a post that explains how to suggest. Members can run `!suggest submit` in any post
-- NeonFlux adds the status tags the forum lacks, which needs Manage channels. A forum holds at most 20 tags
-- Status tags must not be moderated
+1. Send `!suggest configure #suggestions`
+2. Send `!suggest enable`. Members can send `!suggest` with an idea in that channel
+
+Both need the server owner or an Administrator
 
 ## Example
 
 ```text
-Jo: !suggest submit "Add a movie night voice channel"
-NeonFlux: Posts card #12 in #suggestions with 👍 and 👎
+Jo: !suggest Add a movie night voice channel
+NeonFlux: Suggestion #12 submitted. Its card appears in #suggestions shortly
 
 Alex reacts with 👍
 Mara: !suggest vote 12 up
 
 Sam: !suggest status 12 planned Ships next week
+NeonFlux (DM to Jo): Your suggestion #12 in My Server is now planned. Reason: Ships next week
 ```
 
-Jo gets a DM that reads `Your suggestion #12 in My Server is now planned. Reason: Ships next week`
+## Answer a suggestion
+
+On the dashboard, open an idea under **What members suggested**, choose what happens with it, write why and select **Update suggestion**. In chat, `!suggest status 12 planned Ships next week` does the same. Both need the owner or an Administrator, and the reason is public
+
+| State          | Members can vote | What it means                    |
+| -------------- | ---------------- | -------------------------------- |
+| `under-review` | Yes              | Every new suggestion starts here |
+| `planned`      | Yes              | It will happen                   |
+| `completed`    | No               | It is done                       |
+| `declined`     | No               | It will not happen               |
+
+The author gets a DM about a change someone else made. A completed or declined suggestion can go back to another state. One its author withdrew stays closed
+
+## Votes
+
+- Adding 👎 while holding 👍 changes the vote, and taking the last reaction away removes it
+- A vote sent as a command stays until the member sends `clear` or reacts again
+- Authors can vote for their own idea, and votes stay when the voter leaves
+- The card shows totals. Nobody can list who voted
+- A reaction changed while NeonFlux was offline counts at the member's next reaction there, or when an Administrator sends `!suggest recount 12`
+
+## Use a forum
+
+The channel can be a forum or media channel. Every suggestion then has its own post to discuss it in, with a tag that follows its state
+
+Members open a new post, and NeonFlux replies there with the card. They can also send `!suggest` in any post, and NeonFlux creates one for the idea
+
+- NeonFlux needs Manage channels to add its five tags: Under review, Planned, Completed, Declined and Withdrawn. Without it, they can be added by hand. A forum holds at most 20 tags, and these five must not be limited to moderators
+- To answer members' own posts, NeonFlux needs Send messages in threads and Manage threads
+- To allow only the command, take Send messages in the forum away from members and leave Send messages in threads
+- The idea is the title and first message together, up to 2,000 characters. Posts by bots and webhooks are left alone
 
 ## Commands
 
-For members:
+All of these work only in the channel for suggestions, except `configure`, `enable`, `disable` and `settings`
 
-| Command                                  | What it does                                                      |
-| ---------------------------------------- | ----------------------------------------------------------------- |
-| `!suggest submit "text"`                 | Posts a suggestion of up to 2000 characters                       |
-| `!suggest show <number>`                 | Shows the text, author, state, counts and card status             |
-| `!suggest list [state] [next]`           | Lists up to ten suggestions                                       |
-| `!suggest vote <number> up\|down\|clear` | Sets, changes or clears the member's vote                         |
-| `!suggest mine <number>`                 | Shows the member's own vote                                       |
-| `!suggest withdraw <number> [confirm]`   | Withdraws a suggestion. Author only. Asks first without `confirm` |
+| Command                                                                        | Who      | What it does                                                                |
+| ------------------------------------------------------------------------------ | -------- | --------------------------------------------------------------------------- |
+| `!suggest <text>`                                                              | Everyone | Posts a suggestion of two words or more, up to 2,000 characters             |
+| `!suggest submit <text>`                                                       | Everyone | The same, for a text that starts with a word used here, such as list        |
+| `!suggest vote <number> up\|down\|clear`                                       | Everyone | Votes, or takes the vote back                                               |
+| `!suggest list [state] [next]`                                                 | Everyone | Lists suggestions, ten at a time                                            |
+| `!suggest show <number>`                                                       | Everyone | Shows one suggestion with its votes                                         |
+| `!suggest mine <number>`                                                       | Everyone | Shows the member's own vote                                                 |
+| `!suggest withdraw <number> [confirm]`                                         | Author   | Withdraws a suggestion for good. Asks first without `confirm`               |
+| `!suggest status <number> under-review\|planned\|completed\|declined <reason>` | Admins   | Changes the state with a public reason of up to 500 characters              |
+| `!suggest configure #channel\|none`                                            | Admins   | Sets the channel. `none` clears it and turns suggestions off                |
+| `!suggest enable`, `!suggest disable`                                          | Admins   | Turns suggestions on, or stops new ones, votes and cards and keeps the data |
+| `!suggest settings`                                                            | Admins   | Shows the settings and cards that could not be posted                       |
+| `!suggest publication <number>`                                                | Admins   | Shows whether a card was posted                                             |
+| `!suggest recount <number> [next]`                                             | Admins   | Counts the reactions on a card again                                        |
+| `!suggest reconcile <number> [confirm]`                                        | Admins   | Checks a card NeonFlux could not confirm                                    |
+| `!suggest replace <number> [confirm]`                                          | Admins   | Posts a card again after its message was deleted                            |
+| `!suggest forget <number> [confirm]`                                           | Admins   | Deletes the stored data of a closed suggestion. The card stays              |
 
-For staff:
-
-| Command                                                                        | What it does                                                      |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `!suggest status <number> under-review\|planned\|completed\|declined <reason>` | Changes the state with a public reason of up to 500 characters    |
-| `!suggest publication <number>`                                                | Shows whether the card was posted                                 |
-| `!suggest reconcile\|replace <number> [confirm]`                               | Rechecks a card, or replaces one confirmed missing                |
-| `!suggest recount <number> [next]`                                             | Counts the card's votes again, such as after NeonFlux was offline |
-| `!suggest forget <number> [confirm]`                                           | Removes settled closed suggestion data. Posted cards stay         |
-| `!suggest disable`                                                             | Stops submissions, votes and cards and keeps the data             |
-
-For the owner and Administrators:
-
-| Command                                | What it does                                                 |
-| -------------------------------------- | ------------------------------------------------------------ |
-| `!suggest configure #channel\|none`    | Sets the channel. `none` clears it and turns suggestions off |
-| `!suggest enable`, `!suggest settings` | Turns suggestions on, or shows the settings                  |
+On the dashboard, Manage community is enough to choose the channel. States, deleting and clearing the channel need the owner or an Administrator there too
 
 ## Limits
 
-- Cards update in groups about every five seconds. A card can lag behind the recorded state, so check `!suggest publication` before recovery
-- At DEFCON 1 or 2 card updates wait and go out once DEFCON is 3
-- A reaction changed while NeonFlux is offline counts at the member's next reaction change, or when staff run `!suggest recount`
-- Self-votes count, and votes stay after the voter leaves. There is no public voter list
-- Closed suggestions expire after 180 days
-- The limits are 1000 staff commands and 10000 member commands a day per server
-- Only the latest status reason, actor and time are kept
-- Editing or deleting a command message or a member's starter post does not change the recorded text or vote
+- NeonFlux needs View channel, Send messages, Embed links, Add reactions and Read message history in the channel
+- Members need to see the channel and its history. Where [rules](./verification.md) have to be accepted first, that comes before suggesting and voting
+- A card follows a vote or a new state within a few seconds
+- While [DEFCON](./moderation.md) is below 3, nobody can suggest or vote, and cards change again once it is back at 3
+- A completed, declined or withdrawn suggestion is deleted after 180 days. Its card stays
+- A server can use 10,000 member commands and 1,000 staff commands for suggestions a day
+- Only the latest reason is kept
+- Editing or deleting the message with the command, or a member's forum post, changes neither the idea nor a vote

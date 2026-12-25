@@ -1,0 +1,23 @@
+<div class="ex ex-ver" data-ex="ver">
+    <div class="river" data-river>
+        <canvas data-field aria-hidden="true"></canvas>
+        <button class="spark" type="button" data-spark aria-label="Spark. Keep it in the whirl of dots with a mouse, a finger or the arrow keys"></button>
+    </div>
+    <p class="verdict" data-verdict aria-live="polite"></p>
+    <button class="alt" type="button" data-help>Let the staff decide instead</button>
+</div>
+
+<style>
+    canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+    }
+    /* It waits in the middle of the whirl, and the script moves it from there */
+    .river .spark.spark {
+        left: 50%;
+        top: 50%;
+        animation: none;
+    }
+</style>

@@ -1,107 +1,94 @@
 ---
 title: Bot
-description: Create a Fluxer bot application, invite it with required permissions, configure bot environment variables, start the bot and read startup logs
+searchTitle: Create and start the NeonFlux bot
+description: Create the Fluxer bot account, invite it with the right permissions, set every bot variable, start it and read what its startup log says
 ---
 
-The bot is the always-on process that stays connected to Fluxer, answers chat commands and applies dashboard changes. Set up [the backend](./backend.md) first, because the bot asks Convex for its server scope and website origin at startup
-
-For complete copy-paste deployment guides, see [Docker Compose](./docker-compose.md), [Portainer](./portainer.md) or [Managed cloud](./managed-cloud.md)
+The bot is the part that stays connected to Fluxer. [Docker Compose](./docker-compose.md), [Portainer](./portainer.md) and [Managed cloud](./managed-cloud.md) set it up from start to finish. This page is for a setup put together by hand, and for looking up a setting or a message
 
 ## Create the Fluxer application
 
-1. Create a Fluxer application with a bot account and copy its private bot token and application ID
-2. Invite the bot to the server it should manage. This link asks for every permission NeonFlux's features use, with `<application ID>` replaced:
+1. In Fluxer, open **User settings**, **Applications** and choose **Create application**. The bot account comes with it
+2. Copy the **Bot token** and keep it private. Fluxer shows it only now, and **Regenerate** makes a new one, which ends the old one
+3. Copy the **Application ID**
+4. Open the link below with the application ID in place of `APPLICATION_ID`, and choose the server. It takes Manage community or Administrator there
 
 ```text
-https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
+https://fluxer.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=9008694797888758
 ```
 
-An owner can untick permissions when adding the bot. At the very least it needs to read messages and send replies in the channels it should serve. Once it runs, `!health permissions` names anything missing for the features that are on
+The bot is now in the server's member list, still offline. An account whose email address is not set yet, which Fluxer marks with **Claim account**, cannot create applications
 
-In multi mode the dashboard shows the same link as **Add NeonFlux to a server**
+The link asks for every permission a feature of NeonFlux uses. Fewer are possible, as long as it can read and answer in the channels it serves. `!health permissions` names what is missing for the features that are on
 
-## Configure the environment
+## Set it up
 
-For Docker Compose or source checkouts, copy the template from `projects/`:
+[The database](./backend.md) has to run first, since the bot asks it which server to serve. In the folder `projects` of a checkout:
 
-```sh
-cp bot/.env.example bot/.env
-```
-
-For Portainer or Railway, enter the same keys in the host's environment variables UI instead
-
-| Variable                      | Value                                                                                                                                                                                               |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FLUXER_BOT_TOKEN`            | The private bot token                                                                                                                                                                               |
-| `CONVEX_URL`                  | Convex deployment URL: `https://<deployment>.convex.cloud`, `https://convex.example.com`, or `http://127.0.0.1:3210` over loopback                                                                  |
-| `NEONFLUX_BOT_API_SECRET`     | The exact same text set in the Convex deployment                                                                                                                                                    |
-| `NEONFLUX_CUSTOM_STATUS`      | Optional presence text of at most 128 characters. It shows at DEFCON 3 in single mode and always in multi mode                                                                                      |
-| `NEONFLUX_BACKUP_KEY`         | Optional, see [the backup key](./optional-services.md#backup-key)                                                                                                                                   |
-| `NEONFLUX_CACHE_SNAPSHOT_DIR` | Optional local directory for warm structural cache snapshots (guilds, channels and roles only, never members, users, messages or voice states). In containers, `/var/cache/neonflux` is pre-created |
-
-- Do not set `NEONFLUX_SERVER_ID`, `NEONFLUX_SERVER_MODE` or `NEONFLUX_WEBSITE_URL` in the bot environment. They belong in the Convex deployment, and the bot refuses to start while its own environment sets `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE`
-- Real environment variables take precedence over `bot/.env`
-- `CONVEX_URL` must use HTTPS (`https://...`) or loopback HTTP (`http://127.0.0.1:...` or `http://localhost:...`), with no credentials, path, query or fragment. Plain Docker container names such as `http://convex-backend:3210` cause exit code 1. In local Docker setups with no domain, attach `bot` with `network_mode: "service:convex-backend"` and `CONVEX_URL=http://127.0.0.1:3210`
-
-Without a backend, leave both backend variables out and set `NEONFLUX_SERVER_ID` to the one server. Commands that need no stored data still work, such as `!ping`, while features that store data are unavailable
-
-## Build and start
-
-### Option A: Published GHCR container image
-
-Use `ghcr.io/neontechspace/neonflux-bot@sha256:<digest>` (non-root UID 1000, read-only rootfs compatible with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux` directory, no HTTP port). Verify the [image digest against the backend commit](./keeping-it-running.md#update) before starting
-
-- Full self-host with self-hosted Convex: Copy `projects/docker-compose.self-hosted.example.yml` to `projects/docker-compose.yml` and follow [Docker Compose](./docker-compose.md) or [Portainer](./portainer.md)
-- Container with Convex Cloud: Copy `projects/docker-compose.example.yml` to `projects/docker-compose.yml` and run `docker compose up -d`, or deploy the verified bot image on Railway following [Managed cloud](./managed-cloud.md)
-
-### Option B: Source checkout
-
-From `projects/`:
+1. Copy the settings file with `cp bot/.env.example bot/.env` and fill in `FLUXER_BOT_TOKEN`, `CONVEX_URL` and `NEONFLUX_BOT_API_SECRET`
+2. Run the block below
+3. Send `!ping` in the server. It answers `Pong!`
 
 ```sh
-pnpm run build
+pnpm install --frozen-lockfile
+pnpm --filter @neonflux/bot run build
 pnpm run start
 ```
 
-`pnpm run build` compiles the bot, the website and the public site. `pnpm run start` runs the last build of the bot, so build again after any change
+The log ends with `NeonFlux started in single mode for server`. The bot runs as long as this terminal is open. `pnpm run start` starts the last build, so a change of the code needs a new build first
 
-## Check it works
+[docker-compose.example.yml](https://github.com/NeonTechSpace/NeonFlux/blob/main/projects/docker-compose.example.yml) runs the finished image with the same `bot/.env` in place of a build, for a database elsewhere. It is copied to `docker-compose.yml` and started with `docker compose up -d`
 
-> **How to check it worked:** Confirm the bot logs print `NeonFlux started in single mode for server <id>...` (or multi mode), then send `!ping` in the server and expect `Pong!`. Run `!health` and `!setup` in a staff channel to verify permissions and connection state
+## Settings
 
-No reply can mean the bot cannot read or send in that channel, or that it serves another server. The startup log warns about the second
+They stand in `bot/.env`, or among the variables of the stack or the container host. A variable of the system or the container wins over the file
 
-## Stop it
+| Variable                      | Value                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `FLUXER_BOT_TOKEN`            | Always needed. The bot token from Fluxer                                                                                                                                                                           |
+| `CONVEX_URL`                  | Always needed. The address of the database: `http://127.0.0.1:3210`, an HTTPS name such as `https://convex.example.com`, or the Deployment URL that ends in `.convex.cloud`. Without a path, a name or a password  |
+| `NEONFLUX_BOT_API_SECRET`     | Always needed. Exactly the secret that is set in the database, at least 32 characters without spaces around it                                                                                                     |
+| `NEONFLUX_CUSTOM_STATUS`      | A status text of up to 128 characters. For one server it shows at DEFCON 3, for many servers always                                                                                                                |
+| `NEONFLUX_BACKUP_KEY`         | Turns on backup files, see [Backup key](./optional-services.md#backup-key)                                                                                                                                         |
+| `NEONFLUX_CACHE_SNAPSHOT_DIR` | A folder where the bot keeps its lists of servers, channels and roles over a restart, for up to an hour. Members, users, messages and calls are never written. In the image, `/var/cache/neonflux` is ready for it |
+| `NEONFLUX_HEALTH_PORT`        | A port for monitoring. `/livez` and `/readyz` then answer with 200 while the bot is well, only on `127.0.0.1`. Without it, no port is open                                                                         |
+| `FLUXERLY_DEBUG`              | Adds details to the log                                                                                                                                                                                            |
 
-Press Ctrl+C, or send SIGTERM (Docker sends SIGTERM automatically). Running work gets five seconds to finish
+`NEONFLUX_SERVER_ID` and `NEONFLUX_SERVER_MODE` belong [in the database](./backend.md#settings), and the bot does not start while it finds one of them here. The address of the dashboard comes from the database as well
+
+Without any database, `NEONFLUX_SERVER_ID` stands here and the two backend variables are left out. Then only commands that store nothing work, such as `!ping`
 
 ## What the startup log says
 
-| Log line                                                                                                                               | Meaning                                                                                                                 |
-| -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `NeonFlux started in single mode for server <id>, website origin set, backup key not set`                                              | Startup finished. In multi mode it names how many servers Fluxer lists. It says only whether the origin and key are set |
-| `Backend budget: normal`                                                                                                               | The [bill guard](./optional-services.md#bill-guard-budget) answered. It can also read `warning`, `paused` or `not set`  |
-| `NeonFlux is not in server <id>. Invite the bot to that server or set NEONFLUX_SERVER_ID in the Convex deployment to the right server` | The bot would connect and answer nothing. Fix it and restart                                                            |
+| Log line                                     | Meaning                                                                                                                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NeonFlux started in single mode for server` | The bot runs. The line goes on with the server ID and says whether the address of a dashboard and a backup key are set. In multi mode it counts the servers                           |
+| `Backend budget: not set`                    | The database answered. With [a call budget](./optional-services.md#bill-guard-budget) it says `normal`, `warning` or `paused`                                                         |
+| `NeonFlux is not in server`                  | The bot runs but answers nobody, because it was not invited to that server or `NEONFLUX_SERVER_ID` in the database names another one. After either is corrected, the bot is restarted |
 
-Set `FLUXERLY_DEBUG` for more diagnostics
+When both first lines are there and `!ping` still gets no answer, the bot may not read or write in that channel. [First steps](../features/first-steps.md#when-neonflux-does-not-answer) goes through the reasons
 
 ## Common startup failures
 
-Each of these stops the bot with exit code 1. Messages name variables, never their values
+Each of these ends the bot. The message names a setting, never its value
 
-| Message starts with                                                         | What to do                                                                                                                                                                                                                        |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Set FLUXER_BOT_TOKEN`                                                      | Add the private bot token to `bot/.env` or container variables                                                                                                                                                                    |
-| `Set CONVEX_URL and NEONFLUX_BOT_API_SECRET`                                | Both are missing. Add them                                                                                                                                                                                                        |
-| `Set CONVEX_URL to the Convex deployment URL`                               | The value is missing, malformed, `.convex.site` or a non-loopback HTTP address such as `http://convex-backend:3210`. Use `.convex.cloud`, an HTTPS reverse-proxy origin, or `http://127.0.0.1:3210` with loopback network sharing |
-| `Set NEONFLUX_BOT_API_SECRET`                                               | The secret is missing, under 32 characters or has surrounding spaces                                                                                                                                                              |
-| `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE`                | Delete it from the bot environment and set it only in the Convex deployment                                                                                                                                                       |
-| `Set NEONFLUX_BACKUP_KEY`                                                   | The key is not the base64 encoding of exactly 32 bytes                                                                                                                                                                            |
-| `The backend refused the bot's key`                                         | The secret differs between the bot and Convex. Set the exact same text in both                                                                                                                                                    |
-| `The backend is not configured`                                             | The Convex deployment's logs name the variable to fix                                                                                                                                                                             |
-| `The backend could not be reached`                                          | Check `CONVEX_URL`, reverse-proxy status and network connectivity                                                                                                                                                                 |
-| `The backend refused the startup request` or `The backend's startup answer` | The backend and the bot are different versions. [Update the backend](./keeping-it-running.md#update), then the bot                                                                                                                |
+| Message starts with                                                         | What to do                                                                                                                                                                  |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Set FLUXER_BOT_TOKEN`                                                      | The bot token is missing                                                                                                                                                    |
+| `Fluxer rejected the bot token`                                             | The token is incomplete or was replaced, or the account that owns the application is closed or limited                                                                      |
+| `Set CONVEX_URL and NEONFLUX_BOT_API_SECRET`                                | Both are missing                                                                                                                                                            |
+| `Set CONVEX_URL to the Convex deployment URL`                               | The address is missing or not accepted: It ends in `.convex.site`, has a path, or is plain HTTP to something else than `127.0.0.1` or `localhost`, such as a container name |
+| `Set NEONFLUX_BOT_API_SECRET`                                               | The secret is missing, shorter than 32 characters or has a space around it                                                                                                  |
+| `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE`                | It is set for the bot, but belongs in the database                                                                                                                          |
+| `The backend refused the bot's key`                                         | The secret differs from the one in the database                                                                                                                             |
+| `The backend is not configured`                                             | A setting in the database is missing or wrong. The logs of Convex name it                                                                                                   |
+| `The backend could not be reached`                                          | The database does not run, or `CONVEX_URL` leads elsewhere                                                                                                                  |
+| `The backend refused the startup request` or `The backend's startup answer` | Bot and database have different versions. [Update the database](./keeping-it-running.md#update), then the bot                                                               |
+| `Set NEONFLUX_BACKUP_KEY`                                                   | The key is not the base64 form of 32 bytes, or it repeats another secret                                                                                                    |
+| `Set NEONFLUX_CUSTOM_STATUS`                                                | The status is longer than 128 characters or holds characters that do not show                                                                                               |
+| `Set NEONFLUX_HEALTH_PORT`                                                  | The port is not a number from 0 to 65535                                                                                                                                    |
+| `Set NEONFLUX_CACHE_SNAPSHOT_DIR`                                           | The folder's name holds characters that do not show                                                                                                                         |
 
-## Next step
+## Stop it
 
-Continue with [the dashboard](./dashboard.md), or see [First steps](../features/first-steps.md) to start setting up the server
+Ctrl C stops the bot in a terminal, and `docker compose stop bot` stops the container. Work that is running gets five seconds to finish

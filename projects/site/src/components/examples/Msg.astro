@@ -1,0 +1,19 @@
+---
+import Say from "../Say.astro"
+---
+
+<div class="ex ex-msg" data-ex="msg">
+    <div class="ex-do">
+        <label class="field"><span>Message</span><input type="text" value="Season 3 starts Saturday. Bring friends" maxlength="80" autocomplete="off" data-text /></label>
+        <div class="words" role="group" aria-label="When to post it">
+            <button type="button" value="now" aria-pressed="false">Now</button>
+            <button type="button" value="once" aria-pressed="true">Saturday, 09:00</button>
+            <button type="button" value="weekly" aria-pressed="false">Every Monday</button>
+        </div>
+        <button class="main glow" type="button" data-go>Schedule it</button>
+    </div>
+    <div class="room">
+        <p class="room-name">announcements</p>
+        <div class="log" data-log aria-live="polite"><Say who="NeonFlux">Season 2 ends this week. Thanks for playing</Say></div>
+    </div>
+</div>

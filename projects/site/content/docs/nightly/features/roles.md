@@ -1,112 +1,172 @@
 ---
 title: Roles
+searchTitle: Set up reaction roles on Fluxer
 description: Roles from reactions, a website menu, new joins and timers, all with the bot keeping track of what it gave
 ---
 
-NeonFlux can give roles in several ways, listed in the table below. Reaction panels and a website menu let members choose, autorole and reservations act on joins, and temporary roles end by themselves. Reaction panels, the role picker and autorole each start off. For the rules role, see [Verification](./verification.md)
+Members pick roles by reacting to a message or on the website, new members get roles by themselves, and staff give roles that end after a while. For the role that comes with accepting the rules, see [Verification](./verification.md)
 
-## How it works
+NeonFlux needs Manage roles, and its own role has to be above every role it gives. `!health permissions` names roles that are too high
 
-- The bot needs Manage roles and a role above every role it assigns
-- It assigns only roles with ordinary permissions, never the everyone role, privileged roles or staff roles, and it does not create roles
-- Roles are added and removed one at a time, and unrelated roles are kept
-- It removes a role only if it added it during the member's current stay and no other feature still needs it
-- A role change Fluxer does not confirm is never repeated, and the next choice of that role waits until staff run the matching `reconcile` command
-- Setup is for the owner or an Administrator, except temporary roles. Giving and ending them needs Manage roles, and `!temprole default` and `!temprole max` need Manage community
+## Reaction role panels
 
-| Way            | Who picks                                       | Where                             |
-| -------------- | ----------------------------------------------- | --------------------------------- |
-| Reaction panel | The member reacts to a message                  | `!roles`, **Reaction roles**      |
-| Role picker    | The member claims or drops roles on the website | `!rolepicker`, **Role picker**    |
-| Autorole       | Nobody, new joins get it                        | `!autorole`, **Autorole**         |
-| Reservation    | Nobody, a listed user gets it on join           | `!autorole reserve`, **Autorole** |
-| Temporary role | Staff give it for a set time                    | `!temprole`, **Temporary roles**  |
+### On the dashboard
 
-## Set it up
+1. Open **Welcome**, **Roles**, **By reaction**. The form for the first message is already open
+2. Choose an emoji and a role, and select **Add another role** for more
+3. Choose the channel under **Post it in**, and write the message. **Write the roles into the message** lists them there
+4. Select **Create and post**, and turn on the switch at the top if it is off
 
-### Reaction role panels
+### In chat
 
-1. Write the panel message with `!publish create colors` and `!publish set colors content "Choose a color"`
-2. Create the panel with `!roles create colors exclusive`, or `toggle` to allow any combination
-3. Map emojis to roles with `!roles map colors 🔵 @Blue`
-4. Post it with `!roles publish colors #roles colors`
-5. Turn reaction roles on with `!roles module on`
+1. Send `!roles post #roles "Pick a color" 🔵 @Blue 🟢 @Green`. The message is posted with a line for each role, and reactions give the roles from then on
 
-A panel maps up to 20 emojis. Toggle panels allow any combination and exclusive panels allow one choice. Members can also use `!roles choose colors 🔵`, or `none` to clear
-
-### Role picker
-
-1. Add a menu with `!rolepicker menu add colors single "Pick one colour"`, or `multi` for several roles
-2. Add roles with `!rolepicker menu role add colors @Red @Blue`
-3. Turn it on with `!rolepicker on`
-
-Members then open the dashboard for the server and use **Choose your roles**. Each menu shows **Claim** or **Drop** next to every role. In a single choice menu, choosing a role can replace a role granted by that menu. A role assigned elsewhere may need staff help to remove
-
-### Autorole and reservations
-
-1. Add roles with `!autorole add @Newcomer`
-2. Turn it on with `!autorole module on`
-3. Optionally reserve roles for a user ID with `!autorole reserve <user-id> @Founder`
-
-Autorole applies to future joins and to humans by default. `!autorole humans off` includes bots. When verification is configured, autorole waits for it
-
-A reservation gives an exact user ID extra roles when that user joins or rejoins, even before they are a member. It does not change current members
-
-### Temporary roles
-
-Staff give a member a role for a set time, and NeonFlux removes it when the time ends
-
-1. Give a role with `!temprole add @member @Winner 7d`
-2. Optionally set defaults with `!temprole default @Winner 7d` and a longest time with `!temprole max @Winner 30d`
+`!roles post #roles exclusive "Pick a color" 🔵 @Blue 🟢 @Green` allows only one of them. The reply names the panel, here `pick-a-color`, and the commands that change it
 
 ## Example
 
 ```text
-Sam: !roles create colors exclusive
-Sam: !roles map colors 🔵 @Blue
-Sam: !roles map colors 🟢 @Green
-Sam: !roles publish colors #roles colors
-Sam: !roles module on
+Sam: !roles post #roles exclusive "Pick a color" 🔵 @Blue 🟢 @Green
+NeonFlux: Role panel pick-a-color is on
 
 Jo reacts with 🔵 on the panel
 Jo receives the Blue role
-Jo reacts with 🟢 instead
+Jo takes 🔵 off and reacts with 🟢
 Jo receives the Green role and loses Blue
 ```
 
+## Role picker
+
+### On the dashboard
+
+1. Open **Welcome**, **Roles**, **Role picker**
+2. Give the menu a **Name**, choose its **Roles** and whether members may take **Any of them** or **Only one**
+3. Select **Create menu**, and turn on the switch at the top. Members open the server on the dashboard and pick there
+
+### In chat
+
+1. Send `!rolepicker menu add colors single "Pick one color"`, or `multi` in place of `single` for several roles
+2. Send `!rolepicker menu role add colors @Red @Blue`
+3. Send `!rolepicker on`. Members open the server on the dashboard and pick there
+
+## Autorole
+
+### On the dashboard
+
+1. Open **Welcome**, **Roles**, **On joining**
+2. Choose the **Roles for new members** and select **Save** in the bar at the bottom
+3. Turn on the switch at the top. Everyone who joins from now on gets them
+
+### In chat
+
+1. Send `!autorole add @Newcomer`
+2. Send `!autorole module on`. Everyone who joins from now on gets the role
+
+## Roles for certain people
+
+A reservation gives one person extra roles when they join or come back, also before they were ever a member. It takes their user ID, as in `!autorole reserve 123456789012345678 @Founder`. On the dashboard, that is **Extra roles when certain people join**. Autorole has to be on, and people who are already in get nothing
+
+## Temporary roles
+
+### On the dashboard
+
+1. Open **Welcome**, **Roles**, **Temporary**
+2. Choose the **Role**, enter the **Member ID** and a length such as `7d`
+3. Select **Grant the role**. It ends by itself
+
+### In chat
+
+1. Send `!temprole add @Mia @Winner 7d`. The role ends by itself after a week
+
+`!temprole set` gives it a new end, counted from now, and `!temprole remove` ends it early. `!temprole default @Winner 7d` sets the length for when none is given, and `!temprole max @Winner 30d` the longest one
+
+## Change a panel
+
+- `!roles map <name> 🎮 @Arcade` adds a reaction, or changes the role of one. `!roles unmap <name> 🎮` removes it. The posted message keeps its text, so a new role is not listed there until the text changes, with `!publish edit` or on the dashboard
+- `!roles requires <name> 🎮 @Member` gives a role only to members who hold another, and `!roles excludes` only to members who do not
+- Allowing only one choice on a posted panel needs a new message, since members may already hold several roles
+- `!roles delete <name>` takes back the roles the panel gave and deletes it. `!roles retire <name>` keeps the panel without a message. On the dashboard, both are under **Take the roles back or delete**
+
+A panel can also carry an embed, written as a [saved message](./messages.md):
+
+1. Send `!publish create games` and `!publish set games title "Pick your games"`
+2. Send `!roles create games toggle`, or `exclusive` in place of `toggle` for one choice
+3. Send `!roles map games 🎮 @Arcade` for each emoji
+4. Send `!roles publish games #roles games`, and `!roles module on` if reaction roles are off
+
+## How it works
+
+- Taking a reaction off, or selecting a role in the picker again, gives the role back. Where only one role is allowed, a member takes the old reaction off before choosing another. Two at once change nothing, and NeonFlux says so
+- Autorole leaves bots out until `!autorole humans off`, or until **Skip bots** is cleared on the dashboard. With [verification](./verification.md) set up, it waits until the member accepted the rules
+- Giving and ending a temporary role needs Manage roles, and a rank above the role. A member who leaves and comes back before the end gets it back
+- NeonFlux gives only roles with ordinary permissions, never a staff role, one that Fluxer manages or the everyone role, and it does not create roles
+- It takes a role away only if it gave it during the member's current stay and nothing else in NeonFlux still gives it
+- In an exclusive panel or a menu with only one choice, a new choice replaces the old one only when NeonFlux gave the old one
+- A member who is timed out, quarantined, [jailed](./jail.md) or has not accepted the rules gets no role. A temporary role waits for that, and the others need another try
+- A role change Fluxer does not confirm is never repeated. That role stays blocked for the member until an Administrator runs the matching `reconcile` command, and `!recovery` names it
+
 ## Commands
 
-| Command                                                        | What it does                                                  |
-| -------------------------------------------------------------- | ------------------------------------------------------------- |
-| `!roles list`, `!roles show <name>`                            | Lists panels or shows one                                     |
-| `!roles unmap <name> <emoji>`                                  | Removes a reaction's role                                     |
-| `!roles requires\|excludes <name> <emoji> @roles...\|none`     | Requires or excludes roles for a choice                       |
-| `!roles enable\|disable\|delete <name>`                        | Turns a panel on or off, or deletes it                        |
-| `!roles retire <name>`                                         | Retires a posted panel and takes back its roles               |
-| `!roles reconcile <name> [@user]`                              | Checks panel roles after an unconfirmed change. Administrator |
-| `!rolepicker menu list`, `!rolepicker menu show <name>`        | Lists menus or shows one                                      |
-| `!rolepicker menu remove <name>`                               | Removes a menu. Roles members chose stay                      |
-| `!rolepicker access allow\|block role\|user <mentions or IDs>` | Controls who may use the picker                               |
-| `!rolepicker reconcile @user`                                  | Checks an unconfirmed picker change. Administrator            |
-| `!autorole list`, `!autorole remove @role`                     | Lists or removes autoroles                                    |
-| `!autorole reservations`                                       | Lists reservations                                            |
-| `!autorole unreserve <user-id>`                                | Removes a reservation. Roles already given stay               |
-| `!temprole set @member @role <duration>`                       | Renews or shortens a grant, counted from now                  |
-| `!temprole remove @member @role`                               | Ends a grant early and removes the role                       |
-| `!temprole list [@member]`                                     | Lists grants, earliest end first                              |
-| `!temprole reconcile @member`                                  | Settles grants after an unconfirmed change. Administrator     |
+Setup in chat needs the server owner or an Administrator, except for temporary roles. On the dashboard, Manage community is enough, except for taking back the roles of a panel or of autorole
+
+| Command                                                        | What it does                                                        |
+| -------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `!roles post #channel [exclusive] "text" <emoji> @role ...`    | Creates a panel, posts it and turns it on                           |
+| `!roles choose <name> <emoji>\|none`                           | Picks a role without reacting                                       |
+| `!roles list [next]`, `!roles show <name>`                     | Lists panels or shows one                                           |
+| `!roles map <name> <emoji> @role`                              | Adds a reaction and its role, or changes its role                   |
+| `!roles unmap <name> <emoji>`                                  | Removes a reaction's role                                           |
+| `!roles create <name> toggle\|exclusive`                       | Starts a panel without posting it                                   |
+| `!roles publish <name> #channel <draft-name>`                  | Posts a panel with a saved draft, or posts it again                 |
+| `!roles mode <name> toggle\|exclusive`                         | Allows any number of roles, or one                                  |
+| `!roles requires\|excludes <name> <emoji> @roles...\|none`     | Requires or excludes roles for a choice                             |
+| `!roles enable\|disable\|delete <name>`                        | Turns a panel on or off, or deletes it                              |
+| `!roles retire <name>`, `!roles next <name>`                   | Takes back a panel's roles, or goes on if that stopped              |
+| `!roles module on\|off`, `!roles status`                       | Turns reaction roles on or off, or shows how the panels are doing   |
+| `!roles history <name> [next]`                                 | Lists a panel's role changes                                        |
+| `!roles reactions <name>`                                      | Finishes updating the reactions of a changed panel                  |
+| `!roles reconcile <name> [@user]`                              | Checks panel roles after an unconfirmed change                      |
+| `!roles withdraw <name> [@user]`                               | Takes one member's panel roles back                                 |
+| `!rolepicker`, `!rolepicker on\|off`                           | Shows the role picker, or turns it on or off                        |
+| `!rolepicker menu add <name> single\|multi ["description"]`    | Adds a menu                                                         |
+| `!rolepicker menu role add\|remove <name> @roles...`           | Changes the roles in a menu                                         |
+| `!rolepicker menu set <name> mode single\|multi`               | Allows one role or several                                          |
+| `!rolepicker menu set <name> description "text"\|none`         | Changes the line above a menu                                       |
+| `!rolepicker menu list [next]`, `!rolepicker menu show <name>` | Lists menus or shows one                                            |
+| `!rolepicker menu remove <name>`                               | Removes a menu. Roles members chose stay                            |
+| `!rolepicker access`                                           | Shows who may use the picker                                        |
+| `!rolepicker access allow\|block role\|user <mentions or IDs>` | Lets someone in, or keeps them out. `unallow` and `unblock` undo it |
+| `!rolepicker reconcile @user`                                  | Checks an unconfirmed picker change                                 |
+| `!autorole add\|remove @role`, `!autorole list`                | Changes or lists the roles for new members                          |
+| `!autorole module on\|off`, `!autorole humans on\|off`         | Turns autorole on or off, or leaves bots out                        |
+| `!autorole reserve <user-id> @roles...`                        | Reserves roles for a person                                         |
+| `!autorole unreserve <user-id>`                                | Removes a reservation. Roles already given stay                     |
+| `!autorole reservations [next]`                                | Lists reservations                                                  |
+| `!autorole history [next]`                                     | Lists recent autorole changes                                       |
+| `!autorole retire`, `!autorole next`                           | Takes back every autorole role once the lists are empty, or goes on |
+| `!autorole reconcile @user`, `!autorole withdraw @user`        | Checks one member's autorole roles, or takes them back              |
+| `!temprole add @member @role [duration]`                       | Gives a role for a while                                            |
+| `!temprole set @member @role <duration>`                       | Gives it a new end, counted from now                                |
+| `!temprole remove @member @role`                               | Ends it early and removes the role                                  |
+| `!temprole list [@member] [next]`                              | Lists temporary roles, the first to end first                       |
+| `!temprole default\|max @role <duration>\|none`                | Sets a role's usual or longest time. Needs Manage community         |
+
+Two more commands for temporary roles:
+
+| Command                       | Who      | What it does                                        |
+| ----------------------------- | -------- | --------------------------------------------------- |
+| `!temprole defaults [next]`   | Managers | Lists the usual and longest times                   |
+| `!temprole reconcile @member` | Admins   | Checks a temporary role after an unconfirmed change |
 
 ## Limits
 
-- Each emoji and each role appears once on a panel, and a posted panel keeps at least one role
-- Posting a panel again posts a fresh message, and the earlier message stops giving roles
-- A server has up to 100 role picker menus holding up to 1,000 roles together, and a role belongs to one menu
-- A block always wins over an allow in the role picker's access lists. With no allowed roles or users, every member who is not blocked may use it
-- Members can send 10 claims or drops and 10 role checks a minute in each server
-- Up to 200 users can have a reservation, with one to 20 roles each
-- Autorole gives roles in rounds of five and Fluxer allows 20 role changes per server every 10 seconds, so a long list takes a while
-- Temporary role durations run from 1 minute to 100 years, such as `30m`, `12h`, `7d`, `2w` or `1d12h`. A member holds one grant per role
-- Only roles NeonFlux adds can become temporary, so a role the member already holds cannot
-- A temporary role of a member who left is lost with the membership, and the grant waits until its end time
-- A member who is timed out, quarantined or has not accepted configured rules cannot receive a temporary role
-- Settled role history is kept for 180 days
+- A panel holds up to 20 emojis, each with its own role, and a posted panel keeps at least one
+- Posting a panel again makes a new message, and the earlier one stops giving roles
+- Up to 100 role picker menus with 1,000 roles together, and a role belongs to one menu
+- In the role picker, a block always wins over an allow. With nobody on the allow list, every member who is not blocked may use it
+- Members can send 10 choices and 10 role checks a minute in each server
+- Up to 200 people can have a reservation, with one to 20 roles each
+- Fluxer allows 20 role changes per server every 10 seconds, so many autoroles take a while
+- A temporary role lasts from 1 minute to 100 years, such as `30m`, `12h`, `7d`, `2w` or `1d12h`. A member holds one per role
+- Only roles NeonFlux adds can become temporary, so one the member already holds cannot
+- Role history is kept for 180 days

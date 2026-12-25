@@ -1,0 +1,10 @@
+---
+// The ground every page ends on: Five strands of the current run from the horizon, one in the color of each area
+import { AREAS, areaStyle } from "../areas.js"
+---
+
+<div class="ground" aria-hidden="true">
+    <div class="strands">
+        {AREAS.map((area, i) => <div class="stream" style={`${areaStyle(area)};--pace:${26 + ((i * 7) % 12)}s`}><i></i></div>)}
+    </div>
+</div>

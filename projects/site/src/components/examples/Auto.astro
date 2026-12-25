@@ -1,0 +1,30 @@
+---
+import Art from "../Art.astro"
+import Say from "../Say.astro"
+---
+
+<div class="ex ex-auto" data-ex="auto">
+    <div class="ex-do">
+        <div class="acts">
+            <button class="main glow" type="button" data-send="scam">Send a scam link</button>
+            <button class="alt" type="button" data-send="flood">Ping everyone</button>
+            <button class="alt" type="button" data-send="hello">Say hello</button>
+        </div>
+        <div class="words" role="group" aria-label="Automod mode">
+            <button type="button" value="enforce" aria-pressed="true">Enforce</button>
+            <button type="button" value="dry" aria-pressed="false">Dry run</button>
+        </div>
+    </div>
+    <div class="gate" data-gate>
+        <Art of="auto" class="gate-art" />
+    </div>
+    <div class="room">
+        <p class="room-name">general</p>
+        <div class="log" data-log aria-live="polite">
+            <Say who="Mia" hue={280}>Anyone up for a match tonight?</Say>
+            <Say who="Ben" hue={220}>In after dinner</Say>
+            <Say who="Lea" hue={300}>Save me a spot</Say>
+        </div>
+        <p class="verdict" data-verdict aria-live="polite"></p>
+    </div>
+</div>

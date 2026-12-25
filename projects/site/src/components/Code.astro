@@ -1,0 +1,30 @@
+---
+import { Code } from "astro:components"
+import theme from "../docs/theme.json"
+import { readClaims } from "../excerpts.js"
+
+const claims = readClaims()
+---
+
+<div class="claims-and-code">
+    <div class="claims" role="tablist" aria-label="Claims to check" aria-orientation="vertical">
+        {
+            claims.map((item, i) => (
+                <button type="button" role="tab" id={`claim-${i}`} aria-controls={`proof-${i}`} aria-selected={String(i === 0)} tabindex={i === 0 ? 0 : -1}>
+                    {item.claim}
+                </button>
+            ))
+        }
+    </div>
+    <div class="glass">
+        {
+            claims.map((item, i) => (
+                <div role="tabpanel" id={`proof-${i}`} aria-labelledby={`claim-${i}`} hidden={i > 0}>
+                    <p class="why">{item.why}</p>
+                    <Code code={item.code} lang="ts" theme={theme} />
+                    <a class="go" href={item.href} target="_blank" rel="noopener">{item.file}</a>
+                </div>
+            ))
+        }
+    </div>
+</div>

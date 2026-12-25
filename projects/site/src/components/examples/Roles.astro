@@ -1,0 +1,23 @@
+---
+const menus = [
+    ["Where from?", "single", [["Europe", 215], ["Americas", 280], ["Asia", 330]]],
+    ["Up for what?", "multi", [["Game nights", 160], ["Movies", 40], ["Art", 300]]],
+]
+---
+
+<div class="ex ex-roles" data-ex="roles">
+    {
+        menus.map(([title, kind, roles]) => (
+            <fieldset data-kind={kind}>
+                <legend>{title}</legend>
+                {roles.map(([name, hue]) => (
+                    <button class="label-tag" type="button" aria-pressed="false" style={`--h:${hue}`} data-role={name}>{name}</button>
+                ))}
+            </fieldset>
+        ))
+    }
+    <div class="wearer">
+        <i class="av big" style="--h:280" aria-hidden="true">M</i>
+        <p><b>Mia</b><span data-worn aria-live="polite">Member</span></p>
+    </div>
+</div>

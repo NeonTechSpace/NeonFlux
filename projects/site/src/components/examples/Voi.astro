@@ -1,0 +1,15 @@
+---
+const people = [["Mia", 280], ["Sam", 230], ["Ben", 220]]
+---
+
+<div class="ex ex-voi" data-ex="voi">
+    <div class="people" role="group" aria-label="Who joins the channel">
+        {people.map(([name, hue]) => (
+            <button type="button" aria-pressed={String(name === "Mia")} value={name} style={`--h:${hue}`}><i class="av big" aria-hidden="true">{name[0]}</i>{name}</button>
+        ))}
+    </div>
+    <div class="rooms">
+        <p class="generator">Join to create</p>
+        <ul data-rooms><li data-room="Mia"><i class="av" style="--h:280" aria-hidden="true">M</i><b>Mia's room</b><button type="button" class="lock" aria-pressed="false">Lock</button></li></ul>
+    </div>
+</div>

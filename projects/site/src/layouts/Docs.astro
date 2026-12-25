@@ -2,14 +2,27 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { dirname, resolve } from "node:path"
+import { AREAS, areaOfGuide, areaStyle } from "../areas.js"
 import BrandMark from "../components/BrandMark.astro"
+import CommandIndex from "../components/CommandIndex.astro"
+import DocsHome from "../components/DocsHome.astro"
 import InstallPlan from "../components/InstallPlan.astro"
 import Seo from "../components/Seo.astro"
-import { dashboardUrl, dashboardLabel } from "../dashboard-url.js"
+import { dashboardAction, dashboardUrl, dashboardLabel } from "../dashboard-url.js"
+import Picture from "../components/Picture.astro"
+import SiteFooter from "../components/SiteFooter.astro"
+import Stream from "../components/Stream.astro"
+import { commandAreas } from "../docs/commands.js"
+import { HOME_PARTS } from "../docs/home.js"
+import { GUIDE_ART } from "../pictures.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
-import { FE, featurePath } from "../features.js"
+import { FE, featurePath, repoUrl } from "../features.js"
 import { nonDefaultDocsPrefixes } from "../search-files.mjs"
 import { docsIndexGraph, pageGraph, techArticleGraph } from "../seo.js"
+import travel from "../scripts/travel.js?raw"
+import "../styles/stream.css"
+import "../styles/foot.css"
+import "../styles/travel.css"
 import "../styles/docs.css"
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
@@ -48,21 +61,25 @@ function readDocDates(folder, pageSlug) {
     return result
 }
 
-const { title, description, headings, target, targets, slug, nav, slugsByFolder } = Astro.props
+const { title, searchTitle = title, description, headings, target, targets, slug, nav, slugsByFolder, commands = [] } = Astro.props
 
 const onHome = slug === "index"
-const homeTitle = "Docs home"
-const seoTitle = onHome ? "NeonFlux docs | Setup, commands and self-hosting" : `${title} | NeonFlux docs`
+const homeTitle = "Start here"
+const seoTitle = onHome ? "NeonFlux docs: Set up and host the Fluxer bot" : `${searchTitle} | NeonFlux docs`
 const flat = [{ slug: "index", title: homeTitle }, ...nav.flatMap((section) => section.groups.flatMap((group) => group.pages))]
 const index = flat.findIndex((page) => page.slug === slug)
 const previous = index > 0 ? flat[index - 1] : undefined
 const next = index >= 0 ? flat[index + 1] : undefined
 const showPlan = target.folder === "nightly" && slug === "self-hosting/overview"
-const outline = [
-    ...(showPlan ? [{ depth: 2, slug: "install", text: "Plan an installation" }] : []),
-    ...headings.filter((heading) => heading.depth === 2),
-    ...(onHome ? [{ depth: 2, slug: "feature-overviews", text: "Feature overviews" }] : []),
-]
+// Every page has its parts on the right, so the columns stay where they are from page to page
+const outline = onHome
+    ? HOME_PARTS
+    : commands.length
+      ? commandAreas(commands).map((group) => ({ slug: group.anchor, text: group.name }))
+      : [
+            ...(showPlan ? [{ slug: "install", text: "Plan an installation" }] : []),
+            ...headings.filter((heading) => heading.depth === 2),
+        ]
 const dashboardStep = outline.find((heading) => heading.slug.includes("optional") && heading.slug.includes("web-dashboard"))
 const links = versionLinks(targets, slugsByFolder, target, slug)
 const crumbs = [
@@ -84,14 +101,16 @@ const graph = onHome
           }),
           ...trail,
       ]
-const holds = (group) => group.pages.some((page) => page.slug === slug)
-const shownPart = Math.max(nav.findIndex((section) => section.groups.some((group) => holds(group))), 0)
 const docFeatureSlug = slug.startsWith("features/") ? slug.slice("features/".length) : undefined
 const matchingFeature = docFeatureSlug
     ? FE.find((feature) =>
           feature.docs ? feature.docs.some(([docSlug]) => docSlug === docFeatureSlug) : feature.d === docFeatureSlug,
       )
     : undefined
+// The page wears the color of its area, and its own object floats at its head
+const area = areaOfGuide(docFeatureSlug)
+const object = GUIDE_ART[slug] && `/art/${GUIDE_ART[slug]}`
+const groups = nav.flatMap((section) => section.groups)
 const nonDefaultPrefixes = nonDefaultDocsPrefixes(targets).map((prefix) => `${prefix}*`)
 // The page under the pointer prefetches ahead, excluding nofollow links and non-default docs versions
 const speculation = {
@@ -119,24 +138,23 @@ const speculation = {
         <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
         <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin />
         <script is:inline>
-            // Read before the first paint. The switch's choice is shared with the homepage, and with no choice the system's
-            // setting decides. --t ties the drifting light to the clock, so it carries on from one page to the next
+            // Read before the first paint. The switch's choice is shared with the homepage, and with no choice the
+            // system's setting decides
             ;(() => {
                 const root = document.documentElement
                 let stored = null
                 try {
                     stored = localStorage.getItem("nf.motion")
                 } catch {}
-                const still = stored ? stored !== "on" : matchMedia("(prefers-reduced-motion: reduce)").matches
-                root.toggleAttribute("data-still", still)
-                root.style.setProperty("--t", `${Date.now() % 86400000}ms`)
-                const skip = (event) => {
-                    if (root.hasAttribute("data-still")) event.viewTransition?.skipTransition()
-                }
-                addEventListener("pageswap", skip)
-                addEventListener("pagereveal", skip)
+                root.toggleAttribute(
+                    "data-still",
+                    stored ? stored !== "on" : matchMedia("(prefers-reduced-motion: reduce)").matches,
+                )
             })()
         </script>
+        <script is:inline set:html={travel} />
+        {/* The page is whole and its list in place before anything is drawn, so an old page never turns into half of a new one */}
+        <link rel="expect" href="#list-place" blocking="render" />
         <Seo
             title={seoTitle}
             {description}
@@ -149,204 +167,75 @@ const speculation = {
         />
         <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />
     </head>
-    <body data-version={target.folder}>
-        <div class="ambient" aria-hidden="true">
-            <i class="glow a"></i>
-            <i class="glow b"></i>
-            <i class="glow c"></i>
-            <span class="flux-stream a"></span>
-            <span class="flux-stream b"></span>
-            <span class="flux-stream c"></span>
-            <span class="flux-stream d"></span>
-            <i class="motes"></i>
-            <i class="motes-near"></i>
-            <div class="flux-drops">
-                <svg width="0" height="0" focusable="false" aria-hidden="true">
-                    <defs>
-                        <radialGradient id="nf-drop-blue" cx="34%" cy="28%" r="68%">
-                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
-                            <stop offset="32%" stop-color="#8ab8ff" stop-opacity="0.72" />
-                            <stop offset="72%" stop-color="#4e7cff" stop-opacity="0.34" />
-                            <stop offset="100%" stop-color="#3548c2" stop-opacity="0" />
-                        </radialGradient>
-                        <radialGradient id="nf-drop-violet" cx="34%" cy="28%" r="68%">
-                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
-                            <stop offset="34%" stop-color="#c9a4ff" stop-opacity="0.72" />
-                            <stop offset="72%" stop-color="#9664ff" stop-opacity="0.34" />
-                            <stop offset="100%" stop-color="#5d38c4" stop-opacity="0" />
-                        </radialGradient>
-                        <radialGradient id="nf-drop-rose" cx="34%" cy="28%" r="68%">
-                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
-                            <stop offset="34%" stop-color="#ffaad6" stop-opacity="0.72" />
-                            <stop offset="72%" stop-color="#ff6cb8" stop-opacity="0.34" />
-                            <stop offset="100%" stop-color="#b83b84" stop-opacity="0" />
-                        </radialGradient>
-                    </defs>
-                </svg>
-                <span class="flux-drop" style="--side:left;--lane:0.18;--size:22px;--for:26s;--delay:4s;--sway:16px;--turn:44deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-blue)" /></svg></span>
-                <span class="flux-drop" style="--side:left;--lane:0.62;--size:14px;--for:22s;--delay:13s;--sway:-12px;--turn:-38deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-violet)" /></svg></span>
-                <span class="flux-drop" style="--side:left;--lane:0.42;--size:18px;--for:30s;--delay:19s;--sway:14px;--turn:56deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-rose)" /></svg></span>
-                <span class="flux-drop" style="--side:right;--lane:0.24;--size:24px;--for:28s;--delay:7s;--sway:-18px;--turn:-48deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-violet)" /></svg></span>
-                <span class="flux-drop" style="--side:right;--lane:0.72;--size:16px;--for:24s;--delay:16s;--sway:14px;--turn:42deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-blue)" /></svg></span>
-                <span class="flux-drop" style="--side:right;--lane:0.48;--size:19px;--for:32s;--delay:23s;--sway:-13px;--turn:-52deg"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="url(#nf-drop-rose)" /></svg></span>
-            </div>
-        </div>
+    <body data-version={target.folder} style={areaStyle(area)}>
         <a class="skip" href="#content">Skip to the page</a>
+        <canvas id="flux" class="flux" aria-hidden="true"></canvas>
+        <div class="docs-flux"><Stream class="in" /></div>
         <header class="bar" id="bar">
-            <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="side">Menu</button>
-            <a class="logo" href="/"><BrandMark size={24} /><span>Neon<span class="g">Flux</span></span></a>
-            <a class="here" href={target.base} data-active="">Docs</a>
-            <div class="bar-end">
-                <button class="find" id="find" type="button" aria-label="Search the docs" aria-haspopup="dialog">
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"></circle>
-                        <path d="m16.5 16.5 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                        ></path>
-                    </svg>
-                    <span class="find-label">Search the docs</span>
-                    <kbd class="find-key" id="find-key">Ctrl K</kbd>
-                </button>
-                {
-                    links.length > 1 ? (
-                        <details class="ver" id="ver">
-                            <summary>
-                                <span>{target.label}</span>
-                                <svg
-                                    viewBox="0 0 24 24"
-                                    width="14"
-                                    height="14"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2.4"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    aria-hidden="true"
-                                >
-                                    <path d="M6 9l6 6 6-6" />
-                                </svg>
-                            </summary>
-                            <nav aria-label="Documentation version">
-                                {links.map((link) => (
-                                    <a
-                                        href={link.href}
-                                        aria-current={link.current ? "true" : undefined}
-                                        rel={!link.isDefault ? "nofollow" : undefined}
-                                    >
-                                        {link.label}
-                                    </a>
-                                ))}
-                            </nav>
-                        </details>
-                    ) : (
-                        <span class="ver-one">{target.label}</span>
-                    )
-                }
-                <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations">
-                    <i></i><span>Animations</span>
-                </button>
-                <a class="out" href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
-                <a class="out bar-cta" href={dashboardUrl}>{dashboardLabel}</a>
-            </div>
-            <i class="read-progress" aria-hidden="true"></i>
+            <button class="menu" id="menu" type="button" aria-expanded="false" aria-controls="side">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"></path></svg>
+                <span>Guides</span>
+            </button>
+            <a class="logo" href="/"><BrandMark size={26} /><span>Neon<span class="g">Flux</span></span></a>
+            <a class="here" href={target.base}>Docs</a>
+            <button class="find" id="find" type="button" aria-label="Search the docs" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>
+                <span class="find-label">Search</span>
+                <kbd id="find-key">Ctrl K</kbd>
+            </button>
+            {
+                links.length > 1 ? (
+                    <details class="ver" id="ver">
+                        <summary>{target.label}</summary>
+                        <nav aria-label="Documentation version">
+                            {links.map((link) => (
+                                <a href={link.href} aria-current={link.current ? "true" : undefined} rel={!link.isDefault ? "nofollow" : undefined}>
+                                    {link.label}
+                                </a>
+                            ))}
+                        </nav>
+                    </details>
+                ) : (
+                    <span class="ver-one">{target.label}</span>
+                )
+            }
+            <a class="out" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
+            <a class="cta" href={dashboardUrl}>{dashboardAction}</a>
+            <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations"><i></i><span>Animations</span></button>
+            <span class="read" aria-hidden="true"></span>
         </header>
         <div class="side-scrim" id="side-scrim" aria-hidden="true"></div>
         <div class="frame">
             <aside class="side" id="side">
-                <div class="parts" role="tablist" aria-label="Part of the docs" data-at={shownPart}>
+                <nav class="scroll" id="scroll" aria-label="Guides">
+                    <div class="course">
+                    <span class="signal" aria-hidden="true"></span>
+                    <span class="bead" aria-hidden="true"></span>
+                    <a class="top-link" href={target.base} aria-current={onHome ? "page" : undefined}>{homeTitle}</a>
                     {
-                        nav.map((section, at) => (
-                            <button
-                                type="button"
-                                role="tab"
-                                id={`tab-${at}`}
-                                aria-controls={`part-${at}`}
-                                aria-selected={at === shownPart ? "true" : "false"}
-                                tabindex={at === shownPart ? 0 : -1}
-                            >
-                                {section.title}
-                            </button>
-                        ))
-                    }
-                </div>
-                <div class="scroll" id="scroll">
-                    {
-                        nav.map((section, at) => {
-                            const groupAt = section.groups.findIndex((group) => holds(group))
-                            const reach = (index) => (groupAt < 0 || index > groupAt ? undefined : index < groupAt ? "passed" : "here")
+                        groups.map((group) => {
+                            const links = group.pages.map((page) => (
+                                <a class={group.title ? undefined : "top-link"} href={pageHref(target, page.slug)} aria-current={page.slug === slug ? "page" : undefined}>
+                                    {page.title}
+                                </a>
+                            ))
+                            if (!group.title) return links
+                            const own = AREAS.find((item) => item.name === group.title)
                             return (
-                                <nav
-                                    class="course"
-                                    id={`part-${at}`}
-                                    role="tabpanel"
-                                    aria-labelledby={`tab-${at}`}
-                                    hidden={at !== shownPart}
-                                >
-                                    <a
-                                        class="station-link home-row"
-                                        data-reach={groupAt >= 0 ? "passed" : undefined}
-                                        href={target.base}
-                                        aria-current={onHome ? "page" : undefined}
-                                    >
-                                        <i class="ring" aria-hidden="true" />
-                                        {homeTitle}
-                                    </a>
-                                    {section.groups.map((group, index) =>
-                                        group.title ? (
-                                            <details class="station" name={`groups-${at}`} open={holds(group)} data-reach={reach(index)}>
-                                                <summary data-here={holds(group) ? "" : undefined}>
-                                                    <i class="ring" aria-hidden="true" />
-                                                    {group.title}
-                                                    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                                                        <path
-                                                            d="m9 5 7 7-7 7"
-                                                            fill="none"
-                                                            stroke="currentColor"
-                                                            stroke-width="2.2"
-                                                            stroke-linecap="round"
-                                                            stroke-linejoin="round"
-                                                        />
-                                                    </svg>
-                                                </summary>
-                                                <ul>
-                                                    {group.pages.map((page) => (
-                                                        <li>
-                                                            <a
-                                                                href={pageHref(target, page.slug)}
-                                                                aria-current={page.slug === slug ? "page" : undefined}
-                                                            >
-                                                                {page.title}
-                                                            </a>
-                                                        </li>
-                                                    ))}
-                                                </ul>
-                                            </details>
-                                        ) : (
-                                            group.pages.map((page) => (
-                                                <a
-                                                    class="station-link"
-                                                    data-reach={reach(index)}
-                                                    href={pageHref(target, page.slug)}
-                                                    aria-current={page.slug === slug ? "page" : undefined}
-                                                >
-                                                    <i class="ring" aria-hidden="true" />
-                                                    {page.title}
-                                                </a>
-                                            ))
-                                        ),
-                                    )}
-                                    {(groupAt >= 0 || onHome) && (
-                                        <>
-                                            <i class="signal" aria-hidden="true" />
-                                            <i class="bead" aria-hidden="true" />
-                                        </>
-                                    )}
-                                </nav>
+                                <details name="guides" open={group.pages.some((page) => page.slug === slug)} style={own ? areaStyle(own) : "--c:#9dbcff;--c-rgb:157 188 255"}>
+                                    <summary>
+                                        {group.title}
+                                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"></path></svg>
+                                    </summary>
+                                    <div>{links}</div>
+                                </details>
                             )
                         })
                     }
-                </div>
+                    </div>
+                </nav>
                 <div class="side-links">
-                    <a href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a>
+                    <a href={repoUrl} target="_blank" rel="noopener">GitHub</a>
                     <a href={dashboardUrl}>{dashboardLabel}</a>
                 </div>
             </aside>
@@ -362,53 +251,23 @@ const speculation = {
                     )
                 }
                 <article class="prose" data-hub={onHome ? "" : undefined}>
-                    <div class="prose-head">
-                        <nav class="prose-crumbs" aria-label="Breadcrumb" data-pagefind-ignore>
-                            <ol>
-                                {
-                                    crumbs.map((crumb, i) => {
-                                        const isLast = i === crumbs.length - 1
-                                        return (
-                                            <li>
-                                                {i > 0 && <span class="crumb-sep" aria-hidden="true">/</span>}
-                                                {isLast ? (
-                                                    <span aria-current="page">{crumb.name}</span>
-                                                ) : (
-                                                    <a href={crumb.path}>{crumb.name}</a>
-                                                )}
-                                            </li>
-                                        )
-                                    })
-                                }
-                            </ol>
-                        </nav>
+                    <header class="prose-head">
                         <h1>{title}</h1>
-                        <p class="lede">{description}</p>
                         {
-                            matchingFeature && (
-                                <p class="prose-overview" data-pagefind-ignore>
-                                    <a href={featurePath(matchingFeature)}>
-                                        {matchingFeature.n} overview
-                                        <svg
-                                            viewBox="0 0 24 24"
-                                            width="14"
-                                            height="14"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            stroke-width="2.4"
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            aria-hidden="true"
-                                        >
-                                            <path d="M5 12h14M13 6l6 6-6 6" />
-                                        </svg>
+                            object &&
+                                (matchingFeature ? (
+                                    <a class="prose-overview" href={featurePath(matchingFeature)} data-pagefind-ignore>
+                                        <Picture src={object} alt={`${matchingFeature.n}, with a working example`} eager />
                                     </a>
-                                </p>
-                            )
+                                ) : (
+                                    <span class="prose-overview">
+                                        <Picture src={object} eager />
+                                    </span>
+                                ))
                         }
-                    </div>
+                    </header>
                     {
-                        outline.length > 1 && (
+                        !onHome && outline.length > 1 && (
                             <div class="mobile-outline" data-pagefind-ignore>
                                 {dashboardStep && <a class="dashboard-step" href={`#${dashboardStep.slug}`}>Dashboard setup</a>}
                                 <details>
@@ -421,38 +280,35 @@ const speculation = {
                         )
                     }
                     {showPlan && <InstallPlan {target} />}
-                    <slot />
-                    {
-                        onHome && (
-                            <section class="prose-overviews" aria-labelledby="feature-overviews">
-                                <h2 id="feature-overviews">Feature overviews</h2>
-                                <p>Visual overviews with examples and source links live on the main feature pages:</p>
-                                <ul class="hub-overviews">
-                                    {FE.map((feature) => (
-                                        <li>
-                                            <a href={featurePath(feature)}>{feature.n}</a>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </section>
-                        )
-                    }
+                    {onHome ? <DocsHome {target} {nav} /> : <slot />}
+                    {commands.length > 0 && <CommandIndex {commands} />}
                 </article>
+                <nav class="prose-crumbs" aria-label="Breadcrumb" data-pagefind-ignore>
+                    <ol>
+                        {
+                            crumbs.map((crumb, i) => (
+                                <li>
+                                    {i === crumbs.length - 1 ? (
+                                        <span aria-current="page">{crumb.name}</span>
+                                    ) : (
+                                        <a href={crumb.path}>{crumb.name}</a>
+                                    )}
+                                </li>
+                            ))
+                        }
+                    </ol>
+                </nav>
                 {
-                    (previous || next) && (
+                    !onHome && (previous || next) && (
                         <nav class="turn" aria-label="Previous and next page" data-pagefind-ignore>
-                            {previous ? (
-                                <a href={pageHref(target, previous.slug)} rel="prev">
-                                    <small>Previous</small>
-                                    {previous.title}
-                                </a>
-                            ) : (
-                                <span />
-                            )}
                             {next && (
                                 <a class="turn-next" href={pageHref(target, next.slug)} rel="next">
-                                    <small>Next</small>
-                                    {next.title}
+                                    Next: {next.title}
+                                </a>
+                            )}
+                            {previous && (
+                                <a href={pageHref(target, previous.slug)} rel="prev">
+                                    Previous: {previous.title}
                                 </a>
                             )}
                         </nav>
@@ -464,88 +320,44 @@ const speculation = {
                     <nav class="outline" id="outline" aria-label="On this page">
                         <p>On this page</p>
                         <ul>
-                            {outline.map((heading) => (
-                                <li>
-                                    <a href={`#${heading.slug}`}>{heading.text}</a>
-                                </li>
-                            ))}
+                            {outline.map((heading) => <li><a href={`#${heading.slug}`}>{heading.text}</a></li>)}
                         </ul>
                     </nav>
                 )
             }
         </div>
-        <footer class="foot">
-            NeonFlux is an independent project. It is not affiliated with, endorsed or sponsored by Fluxer
-        </footer>
+        <SiteFooter />
         <dialog class="search" id="search" aria-label="Search the docs">
             <form method="dialog" class="search-head" id="search-form">
-                <div class="search-field">
-                    <svg class="search-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"></circle>
-                        <path d="m16.5 16.5 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                        ></path>
-                    </svg>
-                    <input
-                        id="q"
-                        type="search"
-                        role="combobox"
-                        aria-autocomplete="list"
-                        aria-expanded="false"
-                        aria-controls="hits"
-                        placeholder="Search these docs"
-                        autocomplete="off"
-                        aria-label="Search these docs"
-                    />
-                </div>
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16.5 16.5 4 4"></path></svg>
+                <input
+                    id="q"
+                    type="search"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="hits"
+                    placeholder="Search"
+                    autocomplete="off"
+                    aria-label="Search these docs"
+                />
                 <button type="submit">Close</button>
             </form>
             <p class="search-state" id="state" role="status"></p>
             <ul class="hits" id="hits" role="listbox" aria-label="Search results"></ul>
-            <div class="search-foot" aria-hidden="true">
-                <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move</span>
-                <span><kbd>Enter</kbd> Open</span>
-                <span><kbd>Esc</kbd> Close</span>
-            </div>
         </dialog>
-        <script is:inline>
-            // Restore the active docs part and sidebar scroll position before first paint, without blocking main parsing
+        <script is:inline id="list-place">
+            // Before the first paint: The list stands where the reader left it on the page before, and shows the guide that is open
             ;(() => {
-                const side = document.getElementById("side")
-                const scrollBox = document.getElementById("scroll")
-                if (!side || !scrollBox) return
-                const partsBar = side.querySelector(".parts")
-                const tabs = partsBar ? [...partsBar.querySelectorAll("[role=tab]")] : []
-                // Docs home belongs to both parts, so it keeps the one the reader came from
-                let savedPart = null
+                const list = document.getElementById("scroll"),
+                    here = list.querySelector("[aria-current=page]")
                 try {
-                    savedPart = sessionStorage.getItem("nf.part")
+                    list.scrollTop = sessionStorage.getItem("nf.list")
+                    addEventListener("pagehide", () => sessionStorage.setItem("nf.list", list.scrollTop))
                 } catch {}
-                const part = savedPart !== null && /^\d+$/.test(savedPart) ? tabs[Number(savedPart)] : null
-                if (
-                    part &&
-                    part.getAttribute("aria-selected") !== "true" &&
-                    side.querySelector(".course .home-row[aria-current]")
-                ) {
-                    for (const other of tabs) {
-                        const selected = other === part
-                        other.setAttribute("aria-selected", String(selected))
-                        other.tabIndex = selected ? 0 : -1
-                        const panel = document.getElementById(other.getAttribute("aria-controls"))
-                        if (panel) panel.hidden = !selected
-                    }
-                    partsBar.dataset.at = String(tabs.indexOf(part))
-                }
-                let savedSide = 0
-                try {
-                    savedSide = Number(sessionStorage.getItem("nf.side")) || 0
-                } catch {}
-                if (savedSide > 0) scrollBox.scrollTop = savedSide
-                const here = scrollBox.querySelector(".course:not([hidden]) [aria-current=page]")
-                if (!here || scrollBox.clientHeight <= 0) return
-                const top = here.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top
-                if (top < 40 || top > scrollBox.clientHeight - 60) {
-                    scrollBox.scrollTop += top - scrollBox.clientHeight / 2
-                }
+                if (!here || list.clientHeight <= 0) return
+                const top = here.getBoundingClientRect().top - list.getBoundingClientRect().top
+                if (top < 20 || top > list.clientHeight - 60) list.scrollTop += top - list.clientHeight / 2
             })()
         </script>
         <script src="../scripts/docs.js"></script>

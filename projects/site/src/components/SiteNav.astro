@@ -1,0 +1,54 @@
+---
+// The top bar and its features menu, one column per area. A feature page marks its own entry
+import { AREAS, areaStyle } from "../areas.js"
+import { dashboardAction, dashboardUrl } from "../dashboard-url.js"
+import { FE, featurePath, repoUrl } from "../features.js"
+import Art from "./Art.astro"
+import BrandMark from "./BrandMark.astro"
+
+const { current } = Astro.props
+const runLinks = [
+    ["/docs/features/analytics/", "Statistics"],
+    ["/docs/features/backup/", "Backups"],
+    ["/docs/features/your-data/", "Your data"],
+]
+---
+
+<nav class="top" id="top" aria-label="Main">
+    <a class="logo" href="/"><BrandMark size={26} /><span>Neon<span class="g">Flux</span></span></a>
+    <button class="fmb" id="fmb" type="button" aria-expanded="false" aria-controls="fmp" data-active={current ? "" : undefined}>
+        Features<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"></path></svg>
+    </button>
+    <a class="opt keep" href="/docs/">Docs</a>
+    <a class="opt" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
+    <a class="opt cta" href={dashboardUrl}>{dashboardAction}</a>
+    <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations"><i></i><span>Animations</span></button>
+    <div class="fmp" id="fmp" hidden>
+        {
+            AREAS.map((area) => {
+                const own = FE.filter((feature) => feature.area === area.id)
+                return (
+                    <div style={areaStyle(area)}>
+                        <h2>{area.name}</h2>
+                        <ul>
+                            {own.map((feature) => (
+                                <li>
+                                    <a href={featurePath(feature)} aria-current={feature.k === current ? "page" : undefined}>
+                                        <Art of={feature.k} small />
+                                        {feature.n}
+                                    </a>
+                                </li>
+                            ))}
+                            {own.length === 0 &&
+                                runLinks.map(([href, name]) => (
+                                    <li><a href={href}>{name}</a></li>
+                                ))}
+                        </ul>
+                    </div>
+                )
+            })
+        }
+        <a class="all" href="/features/">All features</a>
+    </div>
+</nav>
+<div class="fms" id="fms" aria-hidden="true"></div>

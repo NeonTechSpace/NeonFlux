@@ -1,0 +1,32 @@
+---
+import Picture from "../Picture.astro"
+
+const steps = ["Accept the rules", "Pick a role"]
+---
+
+<div class="ex ex-wel" data-ex="wel">
+    <p class="greeting">
+        <i class="av bot" aria-hidden="true"><Picture src="/art/neonflux-bot.webp" /></i>
+        <span>Welcome <span class="name-in" data-grow="Riley"><input type="text" value="Riley" maxlength="18" size="1" autocomplete="off" spellcheck="false" aria-label="Name" data-name-in /></span> to Moonlight Café</span>
+    </p>
+    <ul class="ticks-list">
+        {steps.map((step) => <li><button type="button" aria-pressed="false"><i aria-hidden="true"></i>{step}</button></li>)}
+        <li class="visit"><b># introductions</b> Say hello</li>
+    </ul>
+    <p class="verdict" data-verdict aria-live="polite"></p>
+</div>
+
+<style>
+    .visit {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-height: 50px;
+        padding: 0 12px;
+        font-size: calc(19px * var(--fs));
+    }
+    .visit b {
+        color: var(--c);
+        font-weight: 600;
+    }
+</style>

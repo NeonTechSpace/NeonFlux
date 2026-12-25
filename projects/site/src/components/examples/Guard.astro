@@ -1,0 +1,17 @@
+---
+const channels = ["general", "events", "media", "help", "music", "art", "off-topic", "voice-chat"]
+---
+
+<div class="ex ex-guard" data-ex="guard">
+    <div class="ex-do">
+        <div class="words" role="group" aria-label="Anti-nuke mode">
+            <button type="button" value="enforce" aria-pressed="true">Enforce</button>
+            <button type="button" value="dry" aria-pressed="false">Dry run</button>
+        </div>
+        <button class="main glow" type="button" data-run>Hijack an account</button>
+    </div>
+    <ul class="wall" aria-label="Channels">
+        {channels.map((name) => <li>{name}</li>)}
+    </ul>
+    <p class="verdict" data-verdict aria-live="polite"></p>
+</div>

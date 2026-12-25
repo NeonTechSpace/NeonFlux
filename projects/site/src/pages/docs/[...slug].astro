@@ -1,5 +1,6 @@
 ---
 import { getCollection, render } from "astro:content"
+import { allCommands } from "../../docs/commands.js"
 import { docsTargets, buildNav, pageHref } from "../../docs/versions.js"
 import Docs from "../../layouts/Docs.astro"
 
@@ -21,22 +22,25 @@ export async function getStaticPaths() {
         const meta = metas[`../../../content/docs/${target.folder}/meta.json`]
         const pages = new Map(list.map((entry) => [slugOf(entry), entry.data]))
         const nav = buildNav(meta.default, pages, target.folder)
+        const bySlug = new Map(list.map((entry) => [slugOf(entry), entry]))
         return list.map((entry) => {
             const slug = slugOf(entry)
+            const commands = slug === "commands" ? allCommands(nav, bySlug, target) : []
             return {
                 params: { slug: param(target.base, slug) },
-                props: { entry, slug, target, targets, nav, slugsByFolder },
+                props: { entry, slug, target, targets, nav, slugsByFolder, commands },
             }
         })
     })
 }
 
-const { entry, slug, target, targets, nav, slugsByFolder } = Astro.props
+const { entry, slug, target, targets, nav, slugsByFolder, commands } = Astro.props
 const rendered = await render(entry)
 ---
 
 <Docs
     title={entry.data.title}
+    searchTitle={entry.data.searchTitle}
     description={entry.data.description}
     headings={rendered.headings}
     {target}
@@ -44,6 +48,7 @@ const rendered = await render(entry)
     {slug}
     {nav}
     {slugsByFolder}
+    {commands}
 >
     <rendered.Content />
 </Docs>

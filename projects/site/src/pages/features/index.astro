@@ -1,0 +1,51 @@
+---
+// Everything NeonFlux does on one page, by area. A name leads to its feature page, or to its guide when it has none
+import { AREAS, areaStyle } from "../../areas.js"
+import Picture from "../../components/Picture.astro"
+import Stream from "../../components/Stream.astro"
+import { FE, featurePath } from "../../features.js"
+import Home from "../../layouts/Home.astro"
+import { featurePageGraph } from "../../seo.js"
+
+const title = "All features of the NeonFlux bot for Fluxer"
+const description = "Every NeonFlux feature for Fluxer servers by area, from moderation, tickets and roles to levels, events, voice rooms, statistics and backups"
+const art = { protect: "shield", welcome: "lock", talk: "lifebuoy", play: "bell", run: "sliders" }
+// First steps is no area's guide, and what it covers belongs to the bot itself
+const rows = (area) =>
+    area.id === "run"
+        ? [["first-steps", "Setup check and presets", "Says what is missing, and starts a server from a ready setup"], ...area.guides]
+        : area.guides
+const pageOf = (slug) => {
+    const feature = FE.find((item) => item.d === slug)
+    return feature ? featurePath(feature) : `/docs/features/${slug}/`
+}
+---
+
+<Home {title} {description} graph={featurePageGraph({ name: "Features", title, description, path: "/features/" })} index>
+    <div class="everything pad" data-finder>
+        <Stream class="run-in" />
+        <h1>Everything in the box</h1>
+        <label class="find">
+            <span class="sr-only">Find a feature</span>
+            <input type="search" placeholder="Search" autocomplete="off" />
+        </label>
+        <div class="areas">
+            {
+                AREAS.map((area) => (
+                    <section style={areaStyle(area)}>
+                        <Picture src={`/art/things/${art[area.id]}.avif`} eager />
+                        <h2>{area.name}</h2>
+                        <ul>
+                            {rows(area).map(([slug, name, line]) => (
+                                <li data-area={area.id} data-words={`${name} ${line} ${area.name} ${slug}`.toLowerCase()}>
+                                    <a href={pageOf(slug)}><b>{name}</b> <span>{line}</span></a>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                ))
+            }
+        </div>
+        <p class="none" data-none hidden>Nothing in the box by that name</p>
+    </div>
+</Home>

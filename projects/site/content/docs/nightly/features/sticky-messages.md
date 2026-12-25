@@ -1,77 +1,87 @@
 ---
 title: Sticky messages
+searchTitle: Sticky messages on Fluxer
 description: Keep a message at the bottom of a channel, add a dashboard link to the sidebar, and set the member list order
 ---
 
-A sticky message keeps one bot message at the bottom of a channel. This page also covers two small tools that sit alongside it: A dashboard link in the server sidebar and the order of roles in the member list
+A sticky message always stays the last one in its channel, so nobody misses it. When members write, NeonFlux posts it again and removes the old copy. There is none until one is added
 
-All three are for the server owner and members with Administrator or Manage community. They count as staff commands at DEFCON 2
-
-## How it works
-
-### Sticky messages
-
-After members post, the bot sends the sticky text again and deletes the copy it posted before
-
-- A member message reposts the sticky once the interval has passed since the last repost
-- A busy channel gets at most one repost per interval
-- Messages from bots, webhooks and messages in threads cause no repost
-- The bot deletes only its own copies, and mentions in the text notify nobody
-
-### Dashboard link
-
-Fluxer link channels open an external address from the server sidebar. The bot can keep one that opens the server's own dashboard page. Everyone who can see the channel can open the address, and the dashboard still checks each person's sign-in and permissions
-
-### Member list order
-
-Fluxer groups members under roles that are set to show separately. The order of those groups is kept apart from the role hierarchy, so changing it never changes permissions
-
-The bot moves only roles below its own top role, and below the member's top role unless that member owns the server. Roles that cannot move keep their place. If there is no room around them, the bot refuses and names them
+This page also covers the [dashboard link](#dashboard-link) in the channel list and the [order of the member list](#member-list-order)
 
 ## Set it up
 
-1. Open **Sticky messages**, **Dashboard link** or **Member list order** in the dashboard for the server, or use the chat commands below
-2. For a sticky, pick a text or announcement channel and write the text, then set the interval if the default of 30 seconds does not fit
-3. For the dashboard link, run `!sidebar add`
-4. For the member list order, run `!memberlist set` with the roles top first
+### On the dashboard
 
-The bot needs View channel and Send messages for stickies, Manage channels for the dashboard link, and Manage roles for the member list order. The member changing the order needs Manage roles or Administrator as well. The dashboard link also needs the website address set on the host, as the self-hosting pages describe
+1. Open **Talk**, **Messages**, **Sticky**
+2. Choose the **Channel** and write the text
+3. Select **Add sticky**. The message appears in the channel
+
+### In chat
+
+1. Send `!sticky add #questions Read the pinned rules before asking`. The message appears in the channel
+
+This needs the server owner, an Administrator or Manage community
 
 ## Example
 
 ```text
-Mod:   !sticky add #questions "Read the pinned rules before asking"
-Mod:   !sticky interval #questions 60
-Mod:   !sidebar add "Dashboard"
-Mod:   !memberlist set @Admin @Moderator @Helper
+Sam: !sticky add #questions Read the pinned rules before asking
+#questions: Read the pinned rules before asking
+
+Jo (in #questions): How do I change my name color?
+#questions: Read the pinned rules before asking
 ```
 
-The sticky is posted at once and reposted at most once a minute while members chat. A link channel named Dashboard appears in the sidebar
+## Busy channels
+
+In a busy channel, the message comes back at most every 30 seconds. `!sticky interval #questions 120` makes that two minutes, from 10 seconds to an hour. Members who write in between lead to one more post when the time is over
+
+Messages by bots and webhooks, and messages in the channel's threads, move nothing
+
+## Dashboard link
+
+A link in the server's channel list that opens this server's page on the dashboard. Everyone who sees the channel can open the address, and the dashboard still checks who signs in
+
+- **On the dashboard:** Open **Run**, **General**, **Dashboard link** and select **Add link**
+- **In chat:** Send `!sidebar add`. A name of its own goes in quotes, as in `!sidebar add "Dashboard"`
+
+NeonFlux needs Manage channels. A self-hosted bot also needs the [website address](../self-hosting/dashboard.md) set. After that address changes, `!sidebar set "Dashboard"` points the link to the new one
+
+## Member list order
+
+Fluxer groups members under each role that is shown separately. This changes the order of those groups and nothing about permissions
+
+- **On the dashboard:** Open **Welcome**, **Roles**, **Member list order**, drag the roles into order and select **Save order**
+- **In chat:** `!memberlist` shows the groups. `!memberlist set @Admin @Moderator @Helper` sets their order, naming every one of them, top first
+
+`!memberlist move @Helper 1` moves one role to the top. `!memberlist reset` goes back to the order of the roles
+
+Besides Manage community, this needs Manage roles, for the member and for NeonFlux. NeonFlux moves only roles below its own highest role, and below the member's highest role unless they own the server. The others keep their place, and if there is no room around them, NeonFlux names them and changes nothing
 
 ## Commands
 
-| Command                               | What it does                                                |
-| ------------------------------------- | ----------------------------------------------------------- |
-| `!sticky add #channel "text"`         | Add a sticky, or replace its text, and post it at once      |
-| `!sticky interval #channel <10-3600>` | Set the shortest seconds between reposts                    |
-| `!sticky remove #channel`             | Stop the sticky and delete its last copy                    |
-| `!sticky list`                        | Show the stickies and their intervals                       |
-| `!sidebar`                            | Show the link channel and its address                       |
-| `!sidebar add ["name"] [category-ID]` | Create the link channel                                     |
-| `!sidebar set "name"`                 | Rename the link and point it at the current website address |
-| `!sidebar remove`                     | Delete the link channel                                     |
-| `!memberlist`                         | Show the separate role groups, top first                    |
-| `!memberlist set @role @role...`      | Set the whole order, naming each role once                  |
-| `!memberlist move @role <position>`   | Move one role, where 1 is the top                           |
-| `!memberlist reset`                   | Let the member list follow the role hierarchy again         |
+| Command                               | What it does                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------- |
+| `!sticky add #channel <text>`         | Adds a sticky message or replaces its text, and posts it at once          |
+| `!sticky interval #channel <10-3600>` | Sets the shortest time between two posts, in seconds                      |
+| `!sticky remove #channel`             | Stops it and deletes its last copy. Works for a deleted channel too       |
+| `!sticky list`                        | Shows the sticky messages and their times                                 |
+| `!sidebar`                            | Shows the link and the address it opens                                   |
+| `!sidebar add ["name"] [category-ID]` | Adds the link, named `NeonFlux dashboard` unless a name is given          |
+| `!sidebar set "name"`                 | Renames the link and points it to the current address                     |
+| `!sidebar remove`                     | Deletes the link                                                          |
+| `!memberlist`                         | Shows the role groups, top first                                          |
+| `!memberlist set @role @role...`      | Sets the whole order, naming each role once                               |
+| `!memberlist move @role <position>`   | Moves one role, where 1 is the top                                        |
+| `!memberlist reset`                   | Follows the order of the roles again. Needs the owner or an Administrator |
 
-Each has a `help` form, such as `!sticky help`. Reset clears the position of every role, so it needs the server owner or an Administrator
+At [DEFCON](./moderation.md) 1, these commands are refused
 
 ## Limits
 
-- Up to five sticky channels per server, in text or announcement channels
-- Sticky text has 1 to 2000 characters, and the interval is 10 to 3600 seconds, 30 by default
-- A copy the bot could not delete is tried again before the next repost, and a restart forgets such copies, so an old copy may need deleting by hand
-- Reposts count as optional work, which the bot's bill guard can pause
-- The dashboard link needs the website address on the host, and the bot deletes a link channel it created if the backend refuses to record it
-- Fluxer applies a member list order role by role, so an interrupted change can leave part of it applied, and `!memberlist` shows the result
+- Up to five sticky messages, one per channel, in text or announcement channels
+- The text has up to 2,000 characters. Mentions in it notify nobody
+- NeonFlux needs View channel and Send messages in the channel
+- An old copy that could not be deleted is tried again with the next post. After a restart, one can stay behind and has to be deleted by hand
+- A bot that reaches its [usage limit](../self-hosting/optional-services.md#bill-guard-budget) pauses sticky messages first, together with other optional work
+- Fluxer changes the member list role by role. After an interruption, `!memberlist` shows how far it came

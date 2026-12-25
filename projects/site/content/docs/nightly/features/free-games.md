@@ -1,37 +1,74 @@
 ---
 title: Free games
+searchTitle: Free game alerts on Fluxer
 description: Announce limited-time PC games from Epic Games Store and Steam, including offers already running
 ---
 
-Free games posts a card with a direct store link and the deadline in each reader's local time. No store login, social account or notification role is needed
+When a paid PC game is free for a short time on the Epic Games Store or Steam, NeonFlux posts a card with the link and the deadline. Nothing is posted until a store is followed
 
-## Start alerts
+## Set it up
 
-1. Give NeonFlux View channel, Send messages, Embed links and Read message history in a text or announcement channel
-2. Open **Messaging → Free games** and choose Germany or the United States for each store
-3. Choose the channel and start alerts for each store separately. The first check includes current offers, even if they started days ago
+### On the dashboard
 
-Server managers can also start both stores in chat. Replace `DE` with `US` for the United States
+1. Open **Talk**, **Feeds**, **Free games**
+2. Choose the **Store**, the channel to **Post in** and the **Country of the store**
+3. Select **Follow store**. The games that are free right now follow within a few minutes
+
+The other store is added with **Follow a store**
+
+### In chat
+
+1. Send `!feed add epic DE #free-games`
+2. Send `!feed add steam DE #free-games`
+
+`DE` is Germany. For the United States, it is `US`. The games that are free right now follow within a few minutes. This needs the server owner, an Administrator or Manage community
+
+## Example
 
 ```text
-!feed add epic DE #free-games
-!feed add steam DE #free-games
+Sam: !feed add epic DE #free-games
+NeonFlux: Current and new Epic Games Store offers for DE go to #free-games. The first check can take a few minutes
+
+#free-games: A card with the game, its picture, the old price, the deadline and a link to the store
 ```
 
-Each store uses one of the ten source slots shared with [Bluesky and X feeds](./feeds.md). Only one region per store can be active on a server
+## Which games appear
 
-## Which offers appear
+Full games that stay in the library after claiming them. Steam has two more choices on the dashboard:
 
-By default, cards announce full PC games that stay in the library after claiming. Steam has two independent options under **Optional alerts** for temporary free weekends and free DLC that requires the base game
+- **Free weekends too** adds games that can be played for a few days
+- **Add-ons for games you own too** adds free add-ons that need the main game
 
-Checks normally run every 15 minutes. Epic supplies its own promotions. [FreeSteamGames.now](https://www.freesteamgames.now/feeds/) supplies Steam candidates from a US catalog, so regional exclusives can be missed. Steam confirms the offer and its deadline for the selected region. Individual accounts may have additional restrictions
+The deadline shows in each reader's own time. NeonFlux corrects the card when the deadline moves, and marks it once the offer is over
 
-While alerts stay active in the same channel, NeonFlux updates changed deadlines and marks expired cards in place. Restoring settings can announce active offers. Stopping alerts leaves existing messages in place
+## Change or stop a store
 
-## Check or stop alerts
+- `!feed remove steam DE` stops a store. On the dashboard, that is **Remove store** under **Stop or change the country**
+- A store can be followed for one country at a time. To change it, remove the store and follow it again
+- If the channel was deleted or NeonFlux may not post there, the alerts stop. **Start again** in the store's row brings them back
 
-- `!feed status steam DE` shows the last check and the number of full games available. A successful check can find none
-- `!feed test epic DE` posts a labelled test in the selected channel
-- `!feed remove steam DE` stops that store. Stop it before changing regions
+Cards that were posted stay in the channel
 
-If the destination disappears or loses permissions, fix the channel and restart alerts. Store errors appear in the dashboard and NeonFlux retries automatically
+## No game appears
+
+`!feed status steam DE` shows the last check and how many full games are free right now. There can be none. `!feed test epic DE` posts a test card
+
+- NeonFlux looks every 15 minutes, and tries again by itself when a store does not answer
+- Cards wait while [DEFCON](./moderation.md) is below 3
+- Epic reports its own offers. For Steam, NeonFlux asks [FreeSteamGames.now](https://www.freesteamgames.now/feeds/) for games on offer in the United States and has Steam confirm them for the chosen country, so an offer for one region only can be missed
+- A store can refuse a game to a single account, for example because of its region
+
+## Commands
+
+| Command                                 | What it does                                         |
+| --------------------------------------- | ---------------------------------------------------- |
+| `!feed add epic\|steam DE\|US #channel` | Follows a store, or moves and restarts its alerts    |
+| `!feed status epic\|steam DE\|US`       | Shows the last check, the free games and any problem |
+| `!feed test epic\|steam DE\|US`         | Posts a test card now                                |
+| `!feed remove epic\|steam DE\|US`       | Stops following a store                              |
+
+## Limits
+
+- NeonFlux needs View channel, Send messages and Embed links in the channel, and Read message history to keep its cards up to date
+- Text and announcement channels only, no forums
+- Each store counts toward the 10 sources a server can follow together with [Bluesky and X](./feeds.md)

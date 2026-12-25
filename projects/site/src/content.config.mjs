@@ -11,6 +11,8 @@ const docs = defineCollection({
     schema: z.object({
         title: z.string(),
         navTitle: z.string().optional(),
+        // What a search result shows where the title alone says too little
+        searchTitle: z.string().optional(),
         description: z.string(),
     }),
 })

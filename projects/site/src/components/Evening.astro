@@ -1,0 +1,50 @@
+---
+// One evening on a made-up server, with NeonFlux doing its work. The page shows it in the middle of a conversation, and
+// scripts/evening.js lets it go on
+import Picture from "./Picture.astro"
+import Say from "./Say.astro"
+
+const people = [
+    ["Mia", 280],
+    ["Ben", 220],
+    ["Lea", 300],
+    ["Support", 265],
+]
+---
+
+<section class="evening" id="evening" aria-labelledby="evening-title">
+    <h2 class="sr-only" id="evening-title">An evening on a server with NeonFlux</h2>
+    <div class="window">
+        <div class="side">
+            <p class="server">Moonlight Café</p>
+            <ul class="channels" data-channels>
+                <li class="on">lobby</li>
+                <li>events</li>
+                <li>music</li>
+                <li data-log-channel>mod-log</li>
+            </ul>
+        </div>
+        <div class="talk">
+            <div class="feed">
+                <div class="log" data-log role="log" aria-live="off" aria-label="lobby">
+                    <Say who="Mia" hue={280}>Kettle is on. Who is around tonight?</Say>
+                    <Say who="Ben" hue={220}>Me, five more minutes of work</Say>
+                    <Say kind="sys">Riley joined</Say>
+                    <Say who="NeonFlux">Welcome <strong>@Riley</strong> to Moonlight Café. Pick a color and pull up a chair</Say>
+                    <Say who="Riley" hue={160}>Hi all, green it is</Say>
+                </div>
+            </div>
+            <form class="write" data-write>
+                <label class="sr-only" for="evening-text">Message lobby</label>
+                <input id="evening-text" type="text" maxlength="120" autocomplete="off" placeholder="Message lobby" data-text />
+            </form>
+        </div>
+        <div class="crowd">
+            <ul data-people>
+                <li data-name="NeonFlux"><i class="av bot" aria-hidden="true"><Picture src="/art/neonflux-bot.webp" /></i>NeonFlux</li>
+                {people.map(([name, hue]) => <li data-name={name}><i class="av" style={`--h:${hue}`} aria-hidden="true">{name[0]}</i>{name}</li>)}
+                <li data-name="Riley" style="--name:#7ee2a8"><i class="av" style="--h:160" aria-hidden="true">R</i>Riley</li>
+            </ul>
+        </div>
+    </div>
+</section>

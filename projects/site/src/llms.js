@@ -44,11 +44,14 @@ export function buildLlmsTxt(entries, metas) {
         "",
         `> ${homeDescription}`,
         "",
+        "Fluxer is a chat platform, and NeonFlux is an independent project. There is no public NeonFlux to invite: Everyone runs their own copy, for one community or for many",
+        "",
         `NeonFlux is open source under Apache 2.0. The full documentation in one file is at ${absolute("/llms-full.txt")}`,
         "",
         "## Main pages",
         "",
         `- [Homepage](${absolute("/")}): Overview and interactive examples of NeonFlux`,
+        `- [Features](${absolute("/features/")}): Every feature by area`,
         `- [Documentation](${absolute(target.base)}): Setup, commands and self-hosting guides`,
         "- [Source code](https://github.com/NeonTechSpace/NeonFlux): Repository on GitHub",
         `- [${dashboardLabel}](${absolute(dashboardUrl)}): Web dashboard for server settings, role picking and member profiles`,
@@ -109,8 +112,9 @@ export function buildLlmsFullTxt(entries, metas) {
             "",
             `URL: ${absolute(featurePath(feature))}`,
             "",
-            feature.l,
+            feature.intro,
             "",
+            ...feature.know.map(([title, text]) => `- ${title}: ${text}`),
             ...feature.f.map((fact) => `- ${fact}`),
             "",
             ...featureDocs(feature).map(([href, label]) => `- Docs (${label}): ${absolute(href)}`),
@@ -122,7 +126,10 @@ export function buildLlmsFullTxt(entries, metas) {
     for (const slug of orderedSlugs) {
         const entry = bySlug.get(slug)
         if (!entry) continue
-        const body = rewriteDocLinks((entry.body ?? "").trim(), slug, target)
+        // On the site this page collects the tables of the guides, which stand in this file already
+        const gathered =
+            slug === "commands" ? "\n\nThe commands themselves are listed with each guide in this file" : ""
+        const body = rewriteDocLinks((entry.body ?? "").trim(), slug, target) + gathered
         blocks.push(
             "",
             `---`,

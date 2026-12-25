@@ -1,0 +1,44 @@
+---
+import Say from "../Say.astro"
+
+const eyes = [
+    ["riley", "Riley", 200],
+    ["support", "Support", 265],
+    ["others", "Others", 330],
+]
+---
+
+<div class="ex ex-tic" data-ex="tic" data-eyes="riley">
+    <div class="words faces" role="group" aria-label="See the server as">
+        {
+            eyes.map(([value, name, hue], i) => (
+                <button type="button" {value} aria-pressed={String(i === 0)}>
+                    <i class="av" style={`--h:${hue}`} aria-hidden="true">{name[0]}</i>
+                    {name}
+                </button>
+            ))
+        }
+    </div>
+    <div class="seen">
+        <ul class="channels" aria-label="Channels">
+            <li>general</li>
+            <li>events</li>
+            <li class="secret" data-only="riley support">ticket-12</li>
+            <li data-only="support">support-team</li>
+        </ul>
+        <div class="room" data-only="riley support">
+            <Say who="Riley" hue={200}>My Member role is gone</Say>
+            <Say who="Support" hue={265}>Found it. Here it is again</Say>
+            <Say who="Riley" hue={200}>It's back, thank you</Say>
+            <div data-only="support">
+                <p class="room-name">support-team</p>
+                <Say who="Support" hue={265} kind="note">!ticket note 12 add Lost in Tuesday's cleanup</Say>
+            </div>
+        </div>
+        <div class="room" data-only="others" hidden>
+            <Say who="Mia" hue={280}>Movie night at eight?</Say>
+            <Say who="Ben" hue={220}>Bringing popcorn</Say>
+            <Say who="Lea" hue={300}>See you there</Say>
+        </div>
+    </div>
+</div>

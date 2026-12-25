@@ -1,214 +1,113 @@
 ---
-import BrandMark from "../../components/BrandMark.astro"
-import { dashboardUrl, dashboardLabel, dashboardAction } from "../../dashboard-url.js"
+// A feature page: One object, one example that works, what to send or click, what to know, and the way to the guide
+import { areaStyle } from "../../areas.js"
+import Art from "../../components/Art.astro"
+import Stream from "../../components/Stream.astro"
 import {
     FE,
-    FEATURE_ART,
-    FEATURE_ART_SIZE,
-    FEATURE_LIVE_ART,
-    FEATURE_TINT,
-    LIVE_ART,
+    featureArea,
     featureDescription,
     featureDocs,
-    featureExtraLinks,
     featurePath,
+    featureSource,
     featureTitle,
 } from "../../features.js"
+import { dashboardUrl } from "../../dashboard-url.js"
 import Home from "../../layouts/Home.astro"
 import { featurePageGraph } from "../../seo.js"
 
 export const getStaticPaths = () => FE.map((feature) => ({ params: { feature: feature.d }, props: { feature } }))
 
 const { feature } = Astro.props
-const index = FE.findIndex((item) => item.k === feature.k)
-const prev = FE[(index - 1 + FE.length) % FE.length]
-const next = FE[(index + 1) % FE.length]
-const tint = FEATURE_TINT[feature.k]
-const liveArt = FEATURE_LIVE_ART[feature.k]
-const [artW, artH] = FEATURE_ART_SIZE[feature.k]
-const [prevW, prevH] = FEATURE_ART_SIZE[prev.k]
-const [nextW, nextH] = FEATURE_ART_SIZE[next.k]
-const links = [...featureDocs(feature), ...featureExtraLinks(feature)]
+const examples = import.meta.glob("../../components/examples/*.astro", { eager: true })
+const Example = examples[`../../components/examples/${feature.k[0].toUpperCase()}${feature.k.slice(1)}.astro`].default
+const area = featureArea(feature)
+// The way on follows the menu: Area by area, and back to the start after the last one
+const order = ["protect", "welcome", "talk", "play"].flatMap((id) => FE.filter((item) => item.area === id))
+const at = order.findIndex((item) => item.k === feature.k)
+const previous = order[(at - 1 + order.length) % order.length]
+const next = order[(at + 1) % order.length]
+const guides = featureDocs(feature)
 const graph = featurePageGraph({
     name: feature.n,
     title: featureTitle(feature),
     description: featureDescription(feature),
     path: featurePath(feature),
 })
-
-const liveStyle = (motion) => {
-    if (!motion) return undefined
-    if (motion.kind === "pulse") return `--sec:${motion.seconds}s`
-    const a = motion.around || [1024, 1024]
-    return `--sec:${motion.seconds}s;--ox:${a[0] / 20.48}%;--oy:${a[1] / 20.48}%;--dx:${(motion.x || 0) / 20.48}%;--dy:${(motion.y || 0) / 20.48}%;--turn:${motion.turn || 0}deg`
-}
 ---
 
-<Home title={featureTitle(feature)} description={featureDescription(feature)} {graph} feature>
-    <div
-        class:list={["fh", "pad", feature.cls || "floaty"]}
-        data-feature={feature.k}
-        style={`--len:${feature.n.length};--tc:${tint}`}
-    >
-        <nav class="fcrumb" aria-label="Breadcrumb">
-            <a class="fback" href="/"
-                ><svg
-                    viewBox="0 0 24 24"
-                    width="14"
-                    height="14"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.4"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                >
-                    <path d="M19 12H5M11 18l-6-6 6-6"></path>
-                </svg>Home</a
-            >
-            <span class="fsep" aria-hidden="true">/</span>
-            <span class="fcur" aria-current="page">{feature.n}</span>
-        </nav>
-        <h1>{feature.n}</h1>
-        <p>{feature.l}</p>
-        <div class="acts feature-paths">
-            <a class="main" href="/docs/self-hosting/overview/#install">Run your own</a>
-            <a class="alt" href="#sample">See a sample</a>
-        </div>
-        {
-            liveArt ? (
-                <div class="lv ic" aria-hidden="true">
-                    {LIVE_ART[liveArt].map(([name, m]) => (
-                        <img
-                            data-m={m ? (m.kind === "pulse" ? "pulse" : "sway") : undefined}
-                            style={liveStyle(m)}
-                            src={`/art/parts/${liveArt}/${name}.webp`}
-                            alt=""
-                            width="420"
-                            height="420"
-                            fetchpriority="high"
-                            decoding="async"
-                        />
-                    ))}
-                </div>
-            ) : (
-                <img
-                    class="ic"
-                    src={FEATURE_ART[feature.k]}
-                    alt=""
-                    width={artW}
-                    height={artH}
-                    fetchpriority="high"
-                    decoding="async"
-                />
-            )
-        }
-    </div>
-    <section class="sec pad fov">
-        <h2>How {feature.n.toLowerCase()} works</h2>
-        <div class="fov-lead">
-            {feature.overview.map((paragraph) => <p>{paragraph}</p>)}
-        </div>
-        <div class="fgrid">
-            {
-                feature.pillars.map(([heading, body]) => (
-                    <article class="fcard">
-                        <h3>{heading}</h3>
-                        <p>{body}</p>
-                    </article>
-                ))
-            }
-        </div>
-    </section>
-    <section class="sec pad fcv">
-        <h2>What it covers</h2>
-        <div class="two">
-            <div>
-                <ul class="facts">
-                    {feature.f.map((fact, idx) => <li style={`--fi:${idx}`}>{fact}</li>)}
-                </ul>
-                <div class="src">
-                    {
-                        links.map(([href, label]) => (
-                            <a
-                                {href}
-                                target={href.startsWith("http") ? "_blank" : undefined}
-                                rel={href.startsWith("http") ? "noopener" : undefined}
-                            >
-                                {label}
-                            </a>
-                        ))
-                    }
-                </div>
-                <p class="manager-path">
-                    Existing managers can use the dashboard address supplied by their bot operator.
-                    <a href={dashboardUrl}>{dashboardAction}</a>
-                </p>
+<Home title={featureTitle(feature)} description={featureDescription(feature)} {graph} current={feature.k}>
+    <canvas id="flux" class="flux" aria-hidden="true"></canvas>
+    <div class="f-page" style={areaStyle(area)} data-rgb={area.rgb}>
+        <Stream class="still-run" />
+        <header class="f-top pad" data-feature={feature.k}>
+            <Art of={feature.k} class="f-art" eager />
+            <h1>{feature.h}</h1>
+            <div class="acts">
+                <a class="main" href={guides[0][0]}>Set it up</a>
+                <a class="alt" href="/docs/self-hosting/overview/#install">Run your own</a>
             </div>
-        </div>
-    </section>
-    <section class="pad fdm" id="sample">
-        <div id="f-demo" class="fdm-mount" data-demo-k={feature.k}>
-            <div class="scnd fdm-shell" style={`--tc:${tint}`}>
-                <p class="exm">Example</p>
-                <p class="fdm-note"><a href={links[0][0]}>Read the guide</a> or enable JavaScript for the interactive sample</p>
+        </header>
+
+        <section class="f-try pad" id="sample">
+            <h2>{feature.say}</h2>
+            <Example />
+        </section>
+
+        <section class="f-type pad">
+            <div class="tell">
+                <h2>In chat</h2>
+                <p><a class="go" href={dashboardUrl}>On the dashboard: {feature.click.join(", ")}</a></p>
             </div>
-        </div>
-    </section>
-    <nav class="nxs pad" aria-label="Other features">
-        <a class="nx" href={featurePath(prev)}>
-            <img
-                src={FEATURE_ART[prev.k]}
-                alt=""
-                width={prevW}
-                height={prevH}
-                loading="lazy"
-                decoding="async"
-            />
-            <span><small>Previous</small><b>{prev.n}</b></span>
-        </a>
-        <a class="nx nt" href={featurePath(next)}>
-            <span><small>Next</small><b>{next.n}</b></span>
-            <img
-                src={FEATURE_ART[next.k]}
-                alt=""
-                width={nextW}
-                height={nextH}
-                loading="lazy"
-                decoding="async"
-            />
-        </a>
-    </nav>
-    <footer class="foot pad">
-        <nav class="foot-feats" aria-label="Features">
-            <span class="foot-eyebrow">Features</span>
-            <ul class="foot-feat-list">
+            <ol>
                 {
-                    FE.map((item) => (
+                    feature.type.map(([command, result]) => (
                         <li>
-                            <a href={featurePath(item)} aria-current={item.k === feature.k ? "page" : undefined}>
-                                {item.n}
-                            </a>
+                            <div><code>{command}</code><button type="button" data-copy={command}>Copy</button></div>
+                            {result && <p>{result}</p>}
                         </li>
                     ))
                 }
+            </ol>
+        </section>
+
+        <section class="f-know pad">
+            <h2 class="sr-only">Details</h2>
+            <p class="f-intro">{feature.intro}</p>
+            <div class="f-big">
+                {
+                    feature.know.map(([title, text]) => (
+                        <div>
+                            <h3>{title}</h3>
+                            <p>{text}</p>
+                        </div>
+                    ))
+                }
+            </div>
+            <ul class="f-facts">
+                {feature.f.map((fact) => <li>{fact}</li>)}
             </ul>
-        </nav>
-        <div class="foot-meta">
-            <strong class="foot-brand"
-                ><BrandMark size={20} /><span>NeonFlux, open source under Apache 2.0</span></strong
-            ><a href={dashboardUrl}>{dashboardLabel}</a
-            ><a href="/docs/">Docs</a
-            ><a href="https://fluxerly.neontechspace.com/" target="_blank" rel="noopener">Fluxerly.js</a
-            ><a href="https://github.com/NeonTechSpace/NeonFlux" target="_blank" rel="noopener">GitHub</a
-            ><a
-                href="https://github.com/NeonTechSpace/NeonFlux/blob/main/docs/SECURITY.md"
-                target="_blank"
-                rel="noopener">Security</a
-            >
-        </div>
-        <p class="lgl">
-            NeonFlux is an independent project. It is not affiliated with, endorsed or sponsored by Fluxer
-        </p>
-    </footer>
+        </section>
+
+        <section class="f-next pad">
+            <ul class="routes">
+                {[...guides, ...(feature.links ?? []), ...featureSource(feature), ["/features/", "All features"]].map(([href, label]) => (
+                    <li><a {href} target={href.startsWith("http") ? "_blank" : undefined} rel={href.startsWith("http") ? "noopener" : undefined}>{label}</a></li>
+                ))}
+            </ul>
+            <nav class="nxs" aria-label="Other features">
+                {
+                    [
+                        ["Previous", previous],
+                        ["Next", next],
+                    ].map(([label, item]) => (
+                        <a href={featurePath(item)} style={areaStyle(featureArea(item))}>
+                            <Art of={item.k} small />
+                            <b>{label}: {item.n}</b>
+                        </a>
+                    ))
+                }
+            </nav>
+        </section>
+    </div>
 </Home>

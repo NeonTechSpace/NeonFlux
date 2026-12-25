@@ -1,117 +1,145 @@
 ---
 title: Keeping it running
-description: Update the Convex backend before the bot, monitor key logs, protect secrets and volumes, and manage Docker Compose, Portainer or cloud restarts
+searchTitle: Update, back up and repair NeonFlux
+description: Update NeonFlux in the right order, back up and restore its database, check the installation, read the logs and keep every key and secret safe
 ---
 
-These steps cover Docker Compose, Portainer Stacks, managed cloud hosting (Convex Cloud, Railway and Cloudflare Workers) and source-checkout deployments
+Two things need a hand now and then: updates and backups. After a crash or a restart of the computer, Docker starts everything again by itself
 
 ## Update
 
-Update the Convex backend functions before updating the bot or dashboard. When backend and bot versions disagree, the bot can stop at startup and ask for both to be deployed from the same version
-
-1. Record the current backend commit, image digests, configuration and a tested [recovery point](./keeping-it-running.md#restore-drill)
-2. Choose one target commit. For containers, check the image build records for the matching bot and optional dashboard digests. Replace each tag with `@sha256:<digest>` where supported. If an image is missing or its revision cannot be verified, stop before changing Convex
-3. Check schema changes and rollback compatibility on a disposable installation. Prepare the backend checkout at the target commit. Use the same commit for any source or Worker builds
-4. From `projects/`, install dependencies and publish the backend functions. Run just the command for the deployment in use
+With Docker Compose, this block in `NeonFlux/projects` does everything. It downloads the new bot, picks the code that fits it, updates the database and only then replaces the running bot
 
 ```sh
-pnpm install --frozen-lockfile
-# Self-hosted Convex, or Convex Cloud production/staging deploy key:
-pnpm run deploy:prod
-# Convex Cloud development deploy key:
-pnpm run deploy:dev
+docker pull ghcr.io/neontechspace/neonflux-bot:nightly &&
+  git fetch origin &&
+  git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:nightly)" &&
+  pnpm install --frozen-lockfile &&
+  pnpm run deploy:prod &&
+  docker compose up -d bot
 ```
 
-5. Update the bot and optional dashboard for the hosting route in use:
-    - **Docker Compose:** From `projects/`, use the verified digests in `docker-compose.yml`, then run `docker compose up -d --no-deps bot` and, when needed, `docker compose --profile dashboard up -d --no-deps dashboard`. Upgrade Convex itself separately
-    - **Portainer:** Open **Stacks -> `neonflux` -> Editor**, set the verified image references and click **Update the stack**
-    - **Managed cloud:** Verify the selected digest on Railway, redeploy the bot service, and rebuild and redeploy the Cloudflare Worker dashboard if used (`pnpm --filter @neonflux/web run build:cloudflare` followed by `pnpm --dir web dlx wrangler deploy`)
-    - **Source checkout:** Stop the bot and dashboard, run `pnpm run build`, then start the bot with `pnpm run start` and the dashboard with `pnpm --filter @neonflux/web run start`
+`docker compose logs --tail=30 bot` then says `NeonFlux started`, and `!ping` answers in the server. [A backup](#back-up-the-database) right before is the way back when something goes wrong
 
-> **How to check it worked:** Confirm the bot logs print `NeonFlux started in ...`, send `!ping` in Fluxer and run `!health` in a staff channel
+With the dashboard, two more lines follow:
 
-If a check fails, stop new writes and compare the deployed revisions first. Only revert code against a compatible schema. Otherwise recover a tested snapshot with its matching code in isolation and account for changes since that snapshot before resuming
+```sh
+docker pull ghcr.io/neontechspace/neonflux-dashboard:nightly &&
+  docker compose --profile dashboard up -d dashboard
+```
+
+[Portainer](./portainer.md#update) and [Managed cloud](./managed-cloud.md#update) have their own steps. A source checkout is updated with `git pull`, `pnpm install --frozen-lockfile`, `pnpm run deploy:prod` and a new build of the bot and the dashboard
+
+- **The database comes first.** Bot and database compare versions when the bot starts. If they differ, it can stop with `Deploy the backend and the bot from the same version`
+- **One version for all.** Functions, bot and dashboard come from the same commit. When the last build of the bot and that of the dashboard name different commits, the update waits for the next build
+- **A failed step ends the update.** The lines after it are skipped, and the old bot keeps running. Once the cause is gone, the same block starts over
+- **Going back** is safe only while the new version has not changed how data is stored. Otherwise the backup from before belongs to the old code
+- **Convex itself** is updated separately, with `docker compose pull convex-backend` and `docker compose up -d`, after a backup
+
+## Back up the database
+
+```sh
+pnpm --dir backend exec convex export \
+  --include-file-storage --path "../neonflux-$(date +%F).zip"
+```
+
+This saves all data in one file next to `docker-compose.yml`, named after the day, while everything keeps running. The file holds private moderation data, so it belongs in a safe place off this computer. The settings and secrets of the database are not in it, see [Keep keys and secrets](#keep-keys-and-secrets), and neither are the code and jobs that Convex had scheduled. On Convex Cloud, the page of the deployment makes and restores the same backups
+
+With self-hosted Convex, the Docker volume `convex-data` holds all data. Removing it, for example with `docker compose down --volumes`, deletes every setting, case and level. A copy of the volume itself is an exact image of the installation, but only when Convex is stopped meanwhile
+
+[Backup files](../features/backup.md) that a server owner makes in chat are something else: They hold the settings of one server, not the whole installation
 
 ## Check the installation
 
-Run these checks after setup, changes or a restart. Stop at the first failure
+These go from the ground up, after a setup, a change or a restart. The first one that fails shows where to look
 
-1. Confirm the correct Convex deployment lists the backend functions. For Compose, run the [local service check](./docker-compose.md#check-local-services). For other routes, inspect service status and the [bot startup log](./bot.md#common-startup-failures)
-2. Send `!ping` in the intended server. No reply means checking the invite, configured server ID, prefix and channel permissions first
-3. As a manager, send `!health` in a staff channel. Expect **Connection** to say **OK**. For storage errors, check the deployment URL and matching bot API secret privately. Review `!health permissions` and `!health safety`, fix missing access or role order and run the checks again
-4. Use `!setup` to check the intended features. If a dashboard is installed, sign in at its configured origin, open the correct server and verify a reversible setting in a test server. Save, reload, check it in chat and restore the old value
-5. Inspect `!recovery`, then an area such as `!recovery publishing`. Check the destination and reconcile an uncertain post with [`!publish reconcile <post-number>`](../features/messages.md) before considering a retry. Never blindly replay a send
+1. With Docker Compose, `docker compose ps -a` shows `convex-backend` as `healthy` and `bot` as `Up`. [Check local services](./docker-compose.md#check-local-services) has more
+2. The bot's log says `NeonFlux started`. Otherwise it names [the reason](./bot.md#common-startup-failures)
+3. `!ping` answers in the server. If not, [First steps](../features/first-steps.md#when-neonflux-does-not-answer) goes through the reasons
+4. `!health` says **OK** next to **Connection**. `!health permissions` and `!health safety` name what is missing
+5. `!setup` shows the features that should be on as on
+6. `!recovery` says `Nothing needs attention`, or names work that failed. A post whose fate is unknown is checked with [`!publish reconcile`](../features/messages.md) before it is sent again
+7. With a dashboard, signing in opens **Home**, and a changed setting is still there after a reload
 
-## Logs worth watching
+## Read the logs
 
-| Where   | What to look for                                                                                          | What it means                                                                                    |
-| ------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Bot     | `NeonFlux started in ...`                                                                                 | Startup finished, with the mode and whether the website origin and backup key are set            |
-| Bot     | `NeonFlux is not in server <id>`                                                                          | Single mode points at a server the bot is not in                                                 |
-| Bot     | `Backend budget: warning` or `paused`, and the bill guard's warnings                                      | The [budget](./optional-services.md#bill-guard-budget) is running out and optional work may stop |
-| Bot     | A line every ten minutes with Fluxer requests, backend requests, dropped events and skipped optional jobs | Activity for that interval. An idle interval logs nothing                                        |
-| Bot     | A warning with `cause.error`                                                                              | Background work failed. `cause.defect` says whether it was a bug rather than an expected failure |
-| Convex  | A variable named in the deployment's logs                                                                 | The backend is not configured. Fix that variable in Convex **Settings -> Environment Variables** |
-| Website | A variable named at startup                                                                               | The website is missing that setting, and sign-in is not available                                |
+With Docker Compose, `docker compose logs --tail=100 bot` shows the bot's log and `pnpm --dir backend exec convex logs --history 100` that of the database. The logs hold no secret, no message text and no names
 
-These logs never hold secret values, and bot warnings hold no message text or names. In a server, `!health` and `!recovery` show permission problems and work that needs attention
+| Where     | What it says                                         | What it means                                                                                                      |
+| --------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Bot       | `NeonFlux started in`                                | The start is done                                                                                                  |
+| Bot       | `NeonFlux is not in server`                          | The database names a server the bot was not invited to                                                             |
+| Bot       | `Backend usage reached` or `Optional work is paused` | [The call budget](./optional-services.md#bill-guard-budget) runs out                                               |
+| Bot       | `Costs in the last 10 minutes`                       | How much the bot did in that time. Without anything to do, the line is left out                                    |
+| Bot       | A warning with `cause.error`                         | Work in the background failed and is tried again or listed in `!recovery`. `cause.defect` tells a bug from a fault |
+| Database  | The name of a setting                                | That setting is missing or wrong                                                                                   |
+| Dashboard | The name of a setting                                | The same. Until it is corrected, nobody can sign in                                                                |
 
 ## Keep keys and secrets
 
-Keep a private offline copy of each of these outside the checkout. Environment files stay out of version control
+A copy of `bot/.env`, `backend/.env.local`, `web/.env` and the settings in the database belongs in a password manager. None of these files is part of the repository
 
-| Secret                            | Lives in                                  | Worth knowing                                                                                 |
-| --------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `FLUXER_BOT_TOKEN`                | Bot environment                           | Keep it apart from every backend credential                                                   |
-| `NEONFLUX_BOT_API_SECRET`         | Convex and bot environment                | Change both together, with no outer spaces                                                    |
-| `NEONFLUX_SESSION_ENCRYPTION_KEY` | Convex                                    | 64-character hex key. Rotating it invalidates active dashboard sessions immediately           |
-| `CONVEX_DEPLOY_KEY`               | `backend/.env.local` (Convex Cloud)       | Never upload it into the deployment's variables                                               |
-| `CONVEX_SELF_HOSTED_ADMIN_KEY`    | `backend/.env.local` (self-hosted Convex) | Grants full admin control over self-hosted Convex. Never upload it into application variables |
-| `FLUXER_CLIENT_SECRET`            | Dashboard environment                     | Must belong to the application in `FLUXER_CLIENT_ID`                                          |
-| `WEB_SESSION_SECRET`              | Dashboard environment                     | Changing it stops sign-in renewal                                                             |
-| `NEONFLUX_BACKUP_KEY`             | Bot environment                           | A lost key makes its archives unreadable, so keep an offline copy                             |
+| Secret                            | Where it is          | If it changes or gets lost                                                   |
+| --------------------------------- | -------------------- | ---------------------------------------------------------------------------- |
+| `FLUXER_BOT_TOKEN`                | Bot                  | **Regenerate** in Fluxer makes a new one, and the old one ends               |
+| `NEONFLUX_BOT_API_SECRET`         | Bot and database     | A new one goes into both, then the bot is restarted                          |
+| `NEONFLUX_BACKUP_KEY`             | Bot                  | Backup files made with it cannot be opened any more                          |
+| `CONVEX_SELF_HOSTED_ADMIN_KEY`    | `backend/.env.local` | `./generate_admin_key.sh` in the Convex container prints one again           |
+| `CONVEX_DEPLOY_KEY`               | `backend/.env.local` | A new one is made on the page of the Convex deployment                       |
+| `NEONFLUX_SESSION_ENCRYPTION_KEY` | Database             | Everyone on the dashboard is signed out at once                              |
+| `WEB_SESSION_SECRET`              | Dashboard            | Everyone signs in again once their current sign-in runs out                  |
+| `FLUXER_CLIENT_SECRET`            | Dashboard            | A new one from Fluxer goes into the dashboard, which is then started with it |
 
-Also save the remaining variables configured in Convex, including `TURNSTILE_SECRET_KEY`, `NEONFLUX_WEBSUB_HUB_URL` and Twitch credentials
-
-When self-hosting Convex in Docker or Portainer, back up the `convex-data` Docker volume (`/convex/data`) regularly. Removing that volume deletes stored settings, cases and queues
-
-[Backup archives](../features/backup.md) are made per server by its owner. They are not a full server, database or message backup, and Fluxer attachments are not durable storage for them
-
-## Restore drill
-
-Practice away from production before relying on a backup. Record the snapshot time, restore duration and any gap between the snapshot and the latest writes
-
-1. Save a consistent database snapshot including file storage. For self-hosted Convex, stop writers and Convex before copying the complete `convex-data` volume. Preserve any external storage separately. For cloud hosting, verify which files the provider export includes
-2. Restore into an isolated deployment or a new volume under a separate Compose project. Keep production credentials and traffic out, block outbound delivery and leave the bot and dashboard stopped. Never mount the live volume in the drill
-3. Check expected settings, record counts and a sample file. Compare the restored deletion records with erasures processed since the snapshot. Reapply missing deletions and reconcile queued work before allowing any traffic
-4. Use only a disposable bot and test server for the [installation checks](./keeping-it-running.md#check-the-installation). Record missed steps and time to resume. Keep production offline during a real cutover until the checks pass
-
-The bot-wide archive key stays with the operator. If it is missing, recover the original offline copy before attempting an archive restore. A new key only helps with new archives
+`pnpm --dir backend exec convex env list` prints the settings of the database with their values, for that copy. It also holds the keys of Turnstile, Twitch and X
 
 ## What happens on a restart
 
-- Greeting, schedule and cleanup queues live in the backend, and workers pick them up again
-- DEFCON levels come back as they were
-- A scheduled post that came due while the bot was down still sends, until local midnight after its due time
-- Anything whose outcome is unknown is never resent. It stays visible as uncertain, and `!recovery` lists most such work
-- Check the result of a pending dashboard save before trying again. Reload and verify the actual setting in chat
-- Lists sent with `next` start again from the first page
-- The owner checks the latest [backup plan](../features/backup.md) with `!backup status` in single mode or `!backup --server <server ID> status` in multi mode
+- Greetings, scheduled posts, reminders and cleanups wait in the database, and the bot goes on with them
+- A scheduled post that was due while the bot was off still goes out until midnight of its time zone. After that it is skipped
+- DEFCON levels stay as they were
+- Work whose result is unknown is never repeated by itself. `!recovery` lists most of it
+- Lists that were opened with `next` start again from the first page
+- The server owner finds out how a restore stands with `!backup status` in a DM
 
-After editing a Compose environment file, recreate only the affected container with `docker compose up -d --no-deps --force-recreate bot` or `docker compose --profile dashboard up -d --no-deps --force-recreate dashboard`
+A restart keeps the settings a container was started with. After a change in `bot/.env` or `web/.env`, the container has to be made again:
 
-Restart the bot after changing the server mode, server ID or website origin in Convex. Restart the dashboard after changing the origin or the application ID
+```sh
+docker compose up -d --no-deps --force-recreate bot
+docker compose --profile dashboard up -d --no-deps --force-recreate dashboard
+```
 
-In multi mode, servers start a few at a time. Events wait until their server has started, and a command in a DM may get `This server is still starting. Try again in a moment`
+A plain restart, `docker compose restart bot`, is right after a change of the server, the server mode or the dashboard's address in the database
 
-## Container images and hosting options
+## Container images
 
-Multi-arch container images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry:
+| Image                                      | Tags today                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------ |
+| `ghcr.io/neontechspace/neonflux-bot`       | `nightly` moves with each build, `sha-` and seven characters stays |
+| `ghcr.io/neontechspace/neonflux-dashboard` | The same                                                           |
 
-- **Bot:** `ghcr.io/neontechspace/neonflux-bot:nightly` (non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, `/var/cache/neonflux` cache folder, no HTTP port)
-- **Dashboard (optional):** `ghcr.io/neontechspace/neonflux-dashboard:nightly` (non-root UID 1000, port `3000`, `HOST=0.0.0.0`, `PORT=3000`, read-only rootfs with `tmpfs: [/tmp]`)
-- **Backend:** No NeonFlux backend container image exists. Push `projects/backend/convex/` into self-hosted Convex (`ghcr.io/get-convex/convex-backend:latest` and `ghcr.io/get-convex/convex-dashboard:latest`) or Convex Cloud via `pnpm run deploy:prod`
+Both exist for `linux/amd64` and `linux/arm64`. Stable versions will have tags such as `latest` and `1000.0.0`
 
-The tags above identify the example repositories. Record the exact digests used, including the Convex images for a self-hosted deployment
+- **The commit of an image** is in its label `org.opencontainers.image.revision`. The functions in the database come from the same commit
+- **A fixed version:** `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/neontechspace/neonflux-bot:nightly` prints the name with its digest. In `docker-compose.yml` in place of the name with `nightly`, it keeps the bot at that build until the line is changed
+- **A checked pair:** Each build of both images on GitHub leaves a file `neonflux-release.json` with their digests and the commit. `node scripts/release-manifest.mjs check` and the path of that file compare it with the checkout and the registry
+- **The Convex images** are named `latest` in the Compose file and can be fixed to a digest the same way
 
-See [Docker Compose](./docker-compose.md), [Portainer](./portainer.md) or [Managed cloud](./managed-cloud.md) for complete hosting setups
+## Restore drill
+
+A backup counts once it was restored. A trial on another computer, or in another folder with other ports, touches nothing that runs:
+
+1. Set up the database there as in [step 4 of Docker Compose](./docker-compose.md#4-start-the-database), from the same commit as the backup
+2. Load the backup with the command below and the name of its file. It asks before it replaces anything
+3. On the Convex admin page, compare settings, the number of cases and a few members with the real installation
+4. Start a bot there only with the token of another application and a server for tests. Two bots with one token both answer, and both send what is due
+5. Note how long it took and what is missing since the backup
+
+```sh
+pnpm --dir backend exec convex import --replace-all ../neonflux-2030-01-15.zip
+```
+
+> **Warning:** The import replaces everything in the database that `backend/.env.local` leads to
+
+- **In an emergency** the same command brings the backup into the real database, while the bot and the dashboard are stopped. The secrets come from their own copy
+- **Deletions since the backup** come back with it. When members had their data deleted in the meantime, that has to be done again before the bot starts
+- **Work since the backup** is gone, and work that was waiting then is due again, so `!recovery` and the next posts deserve a look

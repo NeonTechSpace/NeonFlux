@@ -1,0 +1,14 @@
+---
+// The conductor of Fluxerly.js, with the living face of its own site while he is on screen (scripts/conductor.js wakes him)
+import Picture from "./Picture.astro"
+
+const home = "https://fluxerly.neontechspace.com/"
+---
+
+<div class="conductor" id="fluxerly">
+    <a class="fx-conductor" data-fx-conductor href={home} target="_blank" rel="noopener" aria-label="Fluxerly.js, the open library NeonFlux is built on">
+        <Picture class="fx-art" src="/art/fluxerly/mascot.webp" data-fx-mascot />
+        <div class="fx-face" style="left: 7.449%; top: 41.885%; width: 84.932%; height: 48.628%" data-fx-face aria-hidden="true"></div>
+    </a>
+    <a class="built" href={home} target="_blank" rel="noopener">Built on Fluxerly.js</a>
+</div>

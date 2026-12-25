@@ -1,41 +1,22 @@
 ---
-title: Analytics
-description: Track daily joins, leaves, newcomer checklist completions and hourly channel message counts on a Fluxer server without storing who sent each message
+title: Statistics
+searchTitle: Server statistics for Fluxer
+description: See daily joins, daily leaves and hourly message counts per channel on a Fluxer server, without NeonFlux storing who wrote what
 ---
 
-Analytics counts joins, leaves and messages so staff can see how active the server is. It keeps numbers only, never which member did what. Counting starts off
-
-## How it works
-
-The bot counts these, per UTC day or hour:
-
-- Members who join and leave, per day
-- Members who finish the [newcomer checklist](./welcome.md), per day
-- Messages per channel and hour
-
-Only ordinary messages and replies from human members count, commands included. Bot, webhook and system messages are never counted. A message in a thread or forum post counts under its parent channel
-
-Counts reach the dashboard in batches about every five minutes, so the charts lag by that much. A crash can lose the last few minutes of counts
-
-### On the dashboard
-
-The **Analytics** section under Insights has these parts:
-
-- A chart of daily joins and leaves for the last 30 days
-- A chart of daily member messages for the last 14 days
-- The top ten channels by messages, for the last 7 or 30 days
-- **Busiest hours**, with the busiest UTC hour, a chart for each hour of the day and a weekday and hour grid
-- A channel picker to see the hours of one channel
-
-Each chart can also be shown as a table. When analytics is off, the section says the bot is not counting, and existing counts stay until they expire
+NeonFlux counts joins, leaves and messages, so staff see how active the server is and when. It keeps numbers only, never who did what. Counting starts off
 
 ## Set it up
 
-1. Send `!stats on`, or select **Count server activity** under **Analytics** on the dashboard and save
-2. Send a normal message as a member in a server channel and allow about five minutes for the first batch
-3. Read the charts, or send `!stats` in chat
+### On the dashboard
 
-`!stats off` and the dashboard switch both stop counting at once and drop counts not yet sent. Turning analytics off keeps what was already counted
+1. Open **Run**, **Statistics**
+2. Turn on the switch at the top. The first numbers show after about five minutes
+
+### In chat
+
+1. Send `!stats on`. Counting starts at once
+2. Send `!stats` later for the last seven days
 
 ## Example
 
@@ -47,21 +28,40 @@ Bot:   (a summary of the last seven UTC days: joins, leaves, messages,
 
 The busiest hours show in each reader's own timezone
 
+## What the page shows
+
+- **Is the server growing?** compares members, joins, leaves and messages a day of the last 7 days with the week before. Its charts show joins and leaves for 30 days and messages for 14
+- A grid of the hours of the week shows when members write, for the last 7 or 30 days. **Only in this channel** narrows it to one channel
+- **Where do they talk?** lists the ten busiest channels of the same days
+- **All numbers as tables** holds the numbers behind the charts, also how many members finished the [newcomer checklist](./welcome.md#newcomer-checklist)
+
+## What counts
+
+- Joins, leaves and finished newcomer checklists, per day
+- Messages per channel and hour. Commands count, and messages by bots, webhooks and the system do not
+- A message in a thread or forum post counts under its parent channel
+
+Days are UTC days. The hours of the week follow the time zone of whoever looks
+
+## How it works
+
+- New counts reach the dashboard about every five minutes. `!stats` sends what is waiting first, so it is always current
+- Turning counting off keeps what was counted until it expires, and drops what was not sent yet
+- A crash can lose the last few minutes
+
 ## Commands
 
-The commands are for the server owner and members with Administrator or Manage community. Other members get a refusal
+The server owner, Administrators and members with Manage community can use these
 
-| Command       | What it does                 |
-| ------------- | ---------------------------- |
-| `!stats`      | Show the last seven UTC days |
-| `!stats on`   | Start counting               |
-| `!stats off`  | Stop counting                |
-| `!stats help` | Show the syntax              |
+| Command       | What it does                  |
+| ------------- | ----------------------------- |
+| `!stats`      | Shows the last seven UTC days |
+| `!stats on`   | Starts counting               |
+| `!stats off`  | Stops counting                |
+| `!stats help` | Shows the syntax              |
 
 ## Limits
 
-- Channel and hourly counts expire after 35 days
-- Daily join and leave counts expire after 400 days
-- Days and hours are in UTC
-- Counts arrive about every five minutes
-- A server with no activity sends nothing
+- Counts per channel and hour are kept for 35 days
+- Counts of joins, leaves and finished checklists are kept for 400 days
+- A channel can show under a thread's own name when NeonFlux could not read which channel the thread belongs to

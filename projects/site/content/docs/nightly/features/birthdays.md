@@ -1,73 +1,106 @@
 ---
 title: Birthdays and anniversaries
 navTitle: Birthdays
+searchTitle: Birthday wishes and anniversaries on Fluxer
 description: Let Fluxer server members opt in by DM for public birthday or join anniversary posts in a celebrations channel on a chosen schedule and time zone
 ---
 
-Members choose to have a public post on their birthday or on the day they joined the server. Birthdays use only the month and day, with no year and no age. Anniversaries use the member's real join time, never a date they supply
-
-## How it works
-
-- Members opt in with `!milestone` in a DM with NeonFlux. Staff cannot enroll members or list birthday dates
-- Consent names the public channel the post goes to. If staff change the channel, members must opt in again
-- Posts go out at a configured local time in a time zone chosen for the route
-- A birthday on February 29 is celebrated on February 28 in other years
-- Anniversaries count completed years from one
-- Leaving the server ends consent
-- A member can also show the month and day of their own birthday on their [profile](./profiles.md)
-
-The module and both routes start off, and publishing must be on too
+NeonFlux congratulates members in a channel on their birthday, or on the day they joined the server. Only those who sign up are celebrated, and nobody else can sign them up. Both start off
 
 ## Set it up
 
-1. Write a template for each post with `!publish template create birthday` and `!publish template set birthday content "Happy birthday {user}"`. An anniversary template may also use `{years}`
-2. Set up the route with `!milestone configure birthday #celebrations Europe/Berlin 09:00 reject template birthday`. The words `earlier` and `later` choose which one is used when a clock change makes that time happen twice, and `reject` skips the post that day. A time that does not exist on a clock change is skipped with any of the three
-3. Preview it with `!milestone preview birthday`, which answers privately
-4. Turn it on with `!milestone enable birthday` and `!milestone module on`
-5. Repeat for `anniversary` if wanted
-6. Tell members to send `!milestone help` in a DM with NeonFlux
+### On the dashboard
 
-The dashboard has the same settings under **Milestones** in the Community group. Setup needs the server owner or an Administrator
+1. Write the message first: Open **Talk**, **Messages**, **Saved**, select **New message**, and write something like `Happy birthday {user}`. Select **Create**
+2. Open **Play**, **Profiles**, **Birthdays and anniversaries** and turn on the switch at the top
+3. Open **Birthdays**, choose the **Channel**, the time and the **Message**, and select **Start posting birthdays**
+4. Select **Copy this for members** and post the copied line where members read it
+
+**Join anniversaries** on the same page work the same way
+
+### In chat
+
+1. Send `!publish template create birthday`, then `!publish template set birthday content "Happy birthday {user}"`
+2. Send `!milestone configure birthday #celebrations Europe/Berlin 09:00 earlier template birthday`, with the time and time zone of the post
+3. Send `!milestone enable birthday`, then `!milestone module on`
+4. Tell members to send `!milestone birthday set 03-14 confirm #celebrations` to NeonFlux in a DM, with their own month and day
+
+The first three steps need the server owner or an Administrator. For anniversaries, `anniversary` takes the place of `birthday`
 
 ## Example
 
 ```text
-Jo (in a DM with NeonFlux): !milestone birthday set 02-29 confirm #celebrations
-Jo (in a DM with NeonFlux): !milestone anniversary on confirm #celebrations
-Jo (in a DM with NeonFlux): !milestone me
+Jo (DM): !milestone birthday set 03-14 confirm #celebrations
+Jo (DM): !milestone anniversary on confirm #celebrations
+
+(on March 14 at 9:00)
+#celebrations: Happy birthday Jo
 ```
 
-On the day, NeonFlux posts the birthday template in #celebrations at the configured time. The post never shows a date or an age
+## Sign up or leave
+
+Members do this in a DM with NeonFlux, so the date stays between the two. The channel in the command is the one their post will appear in, which has to match the one staff chose
+
+- `!milestone birthday set 03-14 confirm #celebrations` signs up for a birthday, written as month and day. NeonFlux asks for no year
+- `!milestone anniversary on confirm #celebrations` signs up for the day they joined. NeonFlux takes the date from Fluxer
+- `!milestone me` shows what a member signed up for
+- `!milestone remove` ends it and deletes the date
+
+Staff cannot see anyone's date. A post shows neither the date nor an age. A member can choose to show the day and month on their [profile](./profiles.md)
+
+When staff move the posts to another channel, everyone has to sign up again, because they agreed to the old one. Leaving the server ends a sign-up too
+
+## Words for the message
+
+| Placeholder | Fills in                                            |
+| ----------- | --------------------------------------------------- |
+| `{user}`    | The member's name                                   |
+| `{server}`  | The server's name                                   |
+| `{years}`   | The years since they joined, only for anniversaries |
+
+An edit of the saved message reaches the next post. If the message is deleted, or no longer fits, NeonFlux sends the last copy that did
+
+`!milestone preview birthday` shows the post to the one who asks, in a DM
+
+## How it works
+
+- Someone born on February 29 is celebrated on February 28 in other years
+- Anniversaries start with the first full year
+- A post that is late still goes out that day, until midnight in the chosen time zone
+- Signing up after the time of the post starts with the next year
+- When clocks change and the time comes twice, `earlier` or `later` in the setup chooses one, and `reject` skips the post. A time that does not exist is skipped
+- Posts notify nobody
 
 ## Commands
 
-Members use these in a DM with NeonFlux. In [multi mode](./first-steps.md#direct-messages), include the server ID each time, as in `!milestone --server 123456789012345678 me`
+For members, in a DM:
 
 | Command                                          | What it does                          |
 | ------------------------------------------------ | ------------------------------------- |
-| `!milestone me`                                  | Shows what the member signed up for   |
 | `!milestone birthday set MM-DD confirm #channel` | Signs up for a birthday post          |
 | `!milestone anniversary on confirm #channel`     | Signs up for an anniversary post      |
-| `!milestone remove [birthday\|anniversary]`      | Removes a sign-up and the stored date |
+| `!milestone me`                                  | Shows what the member signed up for   |
+| `!milestone remove [birthday\|anniversary]`      | Ends one or both and deletes the date |
 
-Staff use these:
+For the owner and Administrators:
 
-| Command                                                                                                   | What it does                                     |
-| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `!milestone configure birthday\|anniversary #channel <zone> HH:mm earlier\|later\|reject template <name>` | Sets a route                                     |
-| `!milestone enable\|disable\|clear birthday\|anniversary`                                                 | Controls one route                               |
-| `!milestone module on\|off`                                                                               | Turns birthdays and anniversaries on or off      |
-| `!milestone preview birthday\|anniversary`                                                                | Previews the post privately                      |
-| `!milestone status [birthday\|anniversary]`                                                               | Shows the settings, or recent posts of one route |
-| `!milestone reconcile birthday\|anniversary <post>`                                                       | Rechecks a post Fluxer did not confirm           |
+| Command                                                                                                     | What it does                                    |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `!milestone configure birthday\|anniversary #channel <zone> <HH:mm> earlier\|later\|reject template <name>` | Sets where, when and with which message         |
+| `!milestone enable\|disable birthday\|anniversary`                                                          | Turns one of them on or off                     |
+| `!milestone clear birthday\|anniversary`                                                                    | Removes the settings of one                     |
+| `!milestone module on\|off`                                                                                 | Turns both on or off for the server             |
+| `!milestone preview birthday\|anniversary`                                                                  | Shows the post privately                        |
+| `!milestone status [birthday\|anniversary [next]]`                                                          | Shows the settings, or the recent posts of one  |
+| `!milestone reconcile birthday\|anniversary <post-number>`                                                  | Checks a post that was not confirmed            |
+| `!milestone forget birthday\|anniversary <post-number> [confirm]`                                           | Stops following a finished post. The post stays |
+
+On the dashboard, Manage community is enough. In [multi mode](./first-steps.md#direct-messages), a DM command needs the server ID, as in `!milestone --server 123456789012345678 me`
 
 ## Limits
 
-- A personal command sent in a server channel gets private instructions and is not stored, but the message itself stays visible
-- Replies and previews are private, and posts suppress mentions
-- Posts need NeonFlux's permissions in the channel, publishing on and DEFCON 3. A post due at DEFCON 1 or 2 waits and sends once DEFCON is 3 on its local day
-- A late delivery still sends until local midnight, and a missed day does not use up that year's birthday
-- Enrolling skips a celebration that is already due
-- A server allows at most 1000 enrolled accounts
-- Removal deletes the enrollment and stored date. Posts already sent stay
-- If a template is deleted or becomes invalid, such as `{years}` in a birthday template, the route sends the copy saved when it was configured
+- Up to 1,000 members can sign up on a server
+- NeonFlux needs View channel and Send messages in the channel, and Embed links when the message has an embed
+- While [DEFCON](./moderation.md) is below 3, a post waits and goes out if the level is back at 3 that same day
+- A sign-up sent in a server channel by mistake is not stored, but others can read that message until it is deleted
+- Posts that were sent stay after a member ends their sign-up

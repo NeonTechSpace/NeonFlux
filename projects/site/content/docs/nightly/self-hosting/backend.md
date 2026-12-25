@@ -1,115 +1,108 @@
 ---
 title: Backend
-description: Configure Convex Cloud or self-hosted Convex for NeonFlux, generate private secrets, set deployment environment variables and publish backend functions
+searchTitle: Set up the Convex backend
+description: Connect NeonFlux to Convex Cloud or self-hosted Convex, make the secrets, set every variable, load the functions and find the right address
 ---
 
-Convex is a self-hostable database and function platform (open-source Apache 2.0 client SDKs and source-available FSL-1.1-Apache-2.0 backend converting to Apache 2.0 after two years) chosen for its live-update UX. It stores server settings, moderation cases, schedules and queues for both the bot and the dashboard, so it comes first
+The backend is Convex, the database that holds everything NeonFlux knows, with NeonFlux's own functions loaded into it. Bot and dashboard both need it, so it comes first. Three guides set it up from start to finish: [Docker Compose](./docker-compose.md), [Portainer](./portainer.md) and [Managed cloud](./managed-cloud.md). This page is for a setup put together by hand, and for looking up a setting
 
-No NeonFlux backend container image exists. NeonFlux deploys the functions in `projects/backend/convex/` into either **Convex Cloud** or **self-hosted Convex** (`ghcr.io/get-convex/convex-backend:latest` plus `ghcr.io/get-convex/convex-dashboard:latest`). For complete end-to-end hosting guides, see [Docker Compose](./docker-compose.md), [Portainer](./portainer.md) or [Managed cloud](./managed-cloud.md)
+All commands run in the folder `projects` of a checkout, with Node.js 26 and pnpm 12
 
-## Configure CLI credentials
+## Set it up
 
-Choose either Option A (Convex Cloud) or Option B (self-hosted Convex). Copy the template from `projects/` first:
+1. Save the access to Convex in `backend/.env.local`, as [the next section](#access-to-convex) shows
+2. Run `pnpm install --frozen-lockfile`, then `pnpm run deploy:prod`. It ends with `Deployed Convex functions to` and the address
+3. Run the two commands below. The first shows a new secret, which the bot needs too, and the second asks for it
+4. Run the last command. It asks for the server ID
 
 ```sh
-cp backend/.env.example backend/.env.local
+node -p "crypto.randomBytes(32).toString('hex')"
+pnpm --dir backend exec convex env set NEONFLUX_BOT_API_SECRET
 ```
 
-### Option A: Convex Cloud
+```sh
+pnpm --dir backend exec convex env set NEONFLUX_SERVER_ID
+```
 
-1. Open [dashboard.convex.dev](https://dashboard.convex.dev) and select the deployment (Production for a permanent bot, or Development for testing)
-2. Open **Settings -> URL & Deploy Key** and copy the **Deployment URL** ending in `.convex.cloud` (never `.convex.site`). Both the bot and the dashboard need it
-3. Create a Deploy Key for that deployment and put it in `CONVEX_DEPLOY_KEY` inside `projects/backend/.env.local`
-4. Keep the commented `CONVEX_SELF_HOSTED_*` lines commented out
+[The bot](./bot.md) comes next. A bot for many servers gets no server ID, see [Server modes](./server-modes.md)
 
-The deploy key belongs only in `projects/backend/.env.local`
+## Access to Convex
 
-### Option B: Self-hosted Convex
+`backend/.env.local` tells the commands which Convex to use. It holds either the one line for Convex Cloud or the two lines for self-hosted Convex, never both
 
-1. Run `ghcr.io/get-convex/convex-backend:latest` (ports `3210` API/WebSocket and `3211` HTTP actions, volume `/convex/data`, healthcheck `curl -f http://localhost:3210/version`) and `ghcr.io/get-convex/convex-dashboard:latest` (port `6791`, `NEXT_PUBLIC_DEPLOYMENT_URL`) using [Docker Compose](./docker-compose.md) or [Portainer](./portainer.md)
-2. Generate the admin key inside the running Convex container by running `./generate_admin_key.sh`
-3. In `projects/backend/.env.local`, remove or comment out `CONVEX_DEPLOY_KEY` so it is unset, and set:
+### Convex Cloud
+
+```dotenv
+CONVEX_DEPLOY_KEY=
+```
+
+The key comes from [dashboard.convex.dev](https://dashboard.convex.dev), under **Settings**, **URL & Deploy Key** of the deployment. It needs the right to deploy, and the right to change environment variables for the `convex env` commands. A key of a **Production** deployment goes with `pnpm run deploy:prod`, one of a **Development** deployment with `pnpm run deploy:dev`, which ends with `Convex functions ready!`
+
+### Self-hosted Convex
 
 ```dotenv
 CONVEX_SELF_HOSTED_URL=http://127.0.0.1:3210
-CONVEX_SELF_HOSTED_ADMIN_KEY=<generated admin key>
+CONVEX_SELF_HOSTED_ADMIN_KEY=
 ```
 
-When deploying from another machine through an HTTPS reverse proxy, set `CONVEX_SELF_HOSTED_URL=https://convex.example.com`
+The admin key is printed by `./generate_admin_key.sh` inside the running Convex container, with Compose as `docker compose exec convex-backend ./generate_admin_key.sh`. From another computer, the URL is the public HTTPS address of Convex, or the same `127.0.0.1` through an SSH tunnel
 
-## Generate required secrets
+> **Warning:** The deploy key and the admin key give full control over the data. They belong only in this file, never among the variables of the deployment
 
-Run either the `openssl` commands or the `node` commands once to create independent random secrets:
+## Settings
 
-```sh
-echo "NEONFLUX_BOT_API_SECRET=$(openssl rand -hex 32)"
-echo "NEONFLUX_SESSION_ENCRYPTION_KEY=$(openssl rand -hex 32)"
-```
+These live in Convex itself. A value in `backend/.env.local` never reaches the functions. They are set with `pnpm --dir backend exec convex env set NAME`, which asks for the value, or under **Settings**, **Environment Variables** on the Convex page: [dashboard.convex.dev](https://dashboard.convex.dev) in the cloud, [port 6791](./docker-compose.md#the-convex-admin-page) when self-hosted. `pnpm --dir backend exec convex env list --names-only` shows which ones are set
 
-Or with Node.js:
+| Variable                                                                                                            | Value                                                                                                             | Needed                               |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `NEONFLUX_BOT_API_SECRET`                                                                                           | A random secret of at least 32 characters, without spaces around it. The bot gets exactly the same                | Always                               |
+| `NEONFLUX_SERVER_ID`                                                                                                | The ID of the one server to serve                                                                                 | For one server. Not set for many     |
+| `NEONFLUX_SERVER_MODE`                                                                                              | `single` or `multi`. Not set means `single`                                                                       | As `multi` for many servers          |
+| `NEONFLUX_WEBSITE_URL`                                                                                              | The address of the dashboard, such as `https://dashboard.example.com`, with nothing after the name                | With the [dashboard](./dashboard.md) |
+| `FLUXER_CLIENT_ID`                                                                                                  | The application ID of the bot in Fluxer                                                                           | With the dashboard                   |
+| `NEONFLUX_SESSION_ENCRYPTION_KEY`                                                                                   | 64 characters from 0 to 9 and a to f, as the command above prints them. It protects the sign-ins of the dashboard | With the dashboard                   |
+| `TURNSTILE_SECRET_KEY`, `TURNSTILE_HOSTNAMES`                                                                       | See [Turnstile](./optional-services.md#turnstile-for-verification)                                                | Optional                             |
+| `NEONFLUX_WEBSUB_HUB_URL`                                                                                           | See [YouTube alerts](./optional-services.md#youtube-alerts)                                                       | Optional                             |
+| `NEONFLUX_TWITCH_CLIENT_ID`, `NEONFLUX_TWITCH_CLIENT_SECRET`                                                        | See [Twitch alerts](./optional-services.md#twitch-alerts)                                                         | Optional                             |
+| `NEONFLUX_WEBSUB_CALLBACK_BASE`                                                                                     | See [Callback address](./optional-services.md#callback-address)                                                   | Optional                             |
+| `NEONFLUX_X_BEARER_TOKEN`, `NEONFLUX_X_MONTHLY_POST_READS`, `NEONFLUX_X_POLL_MINUTES`, `NEONFLUX_FEED_SOURCE_LIMIT` | See [X feeds](./optional-services.md#x-feeds)                                                                     | Optional                             |
+| `NEONFLUX_MONTHLY_CALL_BUDGET`, `NEONFLUX_BUDGET_WARNING_SHARE`                                                     | See [Bill guard budget](./optional-services.md#bill-guard-budget)                                                 | Optional, sensible on Convex Cloud   |
 
-```sh
-node -e 'console.log("NEONFLUX_BOT_API_SECRET=" + crypto.randomBytes(32).toString("hex"))'
-node -e 'console.log("NEONFLUX_SESSION_ENCRYPTION_KEY=" + crypto.randomBytes(32).toString("hex"))'
-```
+The bot reads the server and the address of the dashboard when it starts, and the dashboard reads its address and the application ID once. After a change to one of them, both are restarted. Every other setting counts at once
 
-`NEONFLUX_SESSION_ENCRYPTION_KEY` is needed only when running the [dashboard](./dashboard.md)
+`convex env set --from-file` reads many settings from a file. It skips the access keys of Convex, but a file of its own keeps the two kinds apart
 
-## Set the deployment's variables
-
-Open **Settings -> Environment Variables** in either the Convex Cloud dashboard or the self-hosted Convex admin dashboard (port `6791`). Values in `.env.local` never reach deployed functions
-
-| Variable                          | Value                                                                                                    | When                                       |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `NEONFLUX_BOT_API_SECRET`         | A random secret of at least 32 characters, without surrounding spaces. The bot needs the exact same text | Always                                     |
-| `NEONFLUX_SERVER_ID`              | The decimal ID of the one server to serve                                                                | Single mode. Leave it absent in multi mode |
-| `NEONFLUX_SERVER_MODE`            | `single` or `multi`. Unset means `single`                                                                | Multi mode                                 |
-| `NEONFLUX_SESSION_ENCRYPTION_KEY` | A 64-character hex key used to encrypt stored dashboard sessions and sign browser session tokens         | With the [dashboard](./dashboard.md)       |
-| `FLUXER_CLIENT_ID`                | The Fluxer application's ID                                                                              | With the [dashboard](./dashboard.md)       |
-| `NEONFLUX_WEBSITE_URL`            | The website origin, such as `https://dashboard.example.com` (no path)                                    | With the [dashboard](./dashboard.md)       |
-
-The [optional services](./optional-services.md) add a few more
-
-Keep `NEONFLUX_BOT_API_SECRET` and `NEONFLUX_SESSION_ENCRYPTION_KEY` separate from each other and from the Fluxer bot token, the OAuth client secret and the Convex deploy or admin key
-
-> **Warning:** Never load `.env.local` with `convex env set --from-file`. That uploads `CONVEX_DEPLOY_KEY` or `CONVEX_SELF_HOSTED_ADMIN_KEY` into the application's environment
-
-## Publish the functions
-
-From `projects/`:
+## Load the functions
 
 ```sh
 pnpm install --frozen-lockfile
-# Self-hosted Convex, or Convex Cloud production/staging deploy key:
 pnpm run deploy:prod
-# Convex Cloud development deploy key:
-pnpm run deploy:dev
 ```
 
-Run the matching deploy command again after every backend code update. To target another Convex Cloud deployment without editing `.env.local`, pass `CONVEX_DEPLOY_KEY=<key> pnpm run deploy:prod`
+This is repeated after every update of the code, before the bot is updated. `CONVEX_DEPLOY_KEY=KEY pnpm run deploy:prod` loads another cloud deployment once without a change to the file
 
-> **How to check it worked:** Confirm the deploy command prints `Deployed Convex functions` with no errors, and confirm `botService` appears under **Functions** in the Convex dashboard
+## The right address
 
-## Use the right URL
+| Address                      | What it is                              | Used by                                                                        |
+| ---------------------------- | --------------------------------------- | ------------------------------------------------------------------------------ |
+| Ends in `.convex.cloud`      | Deployment URL of Convex Cloud          | Bot and dashboard, as `CONVEX_URL`                                             |
+| Ends in `.convex.site`       | HTTP Actions URL of Convex Cloud        | Only YouTube and Twitch. The bot refuses it                                    |
+| `http://127.0.0.1:3210`      | Self-hosted Convex on the same computer | The commands above, and a bot on the same computer or in the network of Convex |
+| `https://convex.example.com` | Self-hosted Convex behind a web server  | The dashboard, a bot elsewhere and commands from another computer              |
+| `http://127.0.0.1:3211`      | HTTP actions of self-hosted Convex      | Only YouTube and Twitch, through a public HTTPS address                        |
 
-| Address                                                 | What it is                                           | Used by                                                                            |
-| ------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `.convex.cloud` (Convex Cloud)                          | Deployment URL                                       | The bot and the dashboard, as `CONVEX_URL`                                         |
-| `.convex.site` (Convex Cloud)                           | HTTP Actions URL                                     | YouTube and Twitch callbacks only. The bot refuses it                              |
-| `https://convex.example.com` (self-hosted with proxy)   | Public HTTPS origin fronting `:3210` with WebSockets | The bot, the dashboard and remote CLI deploys                                      |
-| `http://127.0.0.1:3210` (self-hosted local or bot-only) | Loopback HTTP origin                                 | Local CLI deploys, and the bot when using `network_mode: "service:convex-backend"` |
+`CONVEX_URL` has to be an HTTPS address or a `127.0.0.1` or `localhost` address, without a path. A container name such as `http://convex-backend:3210` stops the bot
 
-NeonFlux's `CONVEX_URL` check permits only `https://...` or loopback `http://127.0.0.1:...` and `http://localhost:...`. Plain Docker service hostnames such as `http://convex-backend:3210` cause the bot to exit with code 1
+## When something fails
 
-## Common mistakes and fixes
+| What shows                                         | What to do                                                                                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Backend not configured`                           | The logs of Convex name the setting that is missing or wrong, never its value. `pnpm --dir backend exec convex logs --history 20` shows them |
+| `pnpm run deploy:prod` goes to the wrong Convex    | `backend/.env.local` holds both kinds of access. A filled in `CONVEX_DEPLOY_KEY` wins over self-hosted Convex                                |
+| The bot prints `The backend refused the bot's key` | `NEONFLUX_BOT_API_SECRET` differs between Convex and the bot                                                                                 |
+| `Dashboard session encryption is misconfigured`    | `NEONFLUX_SESSION_ENCRYPTION_KEY` is missing or has another form than 64 characters from 0 to 9 and a to f                                   |
+| `Set FLUXER_CLIENT_ID` in the logs                 | The application ID is missing. Only the dashboard needs it                                                                                   |
 
-| Symptom or error                                         | Cause                                                                                                    | Fix                                                                                                                                        |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Backend answers `503 Backend not configured`             | Missing or invalid scope variable, invalid `NEONFLUX_WEBSITE_URL`, or a short or space-padded bot secret | Check the Convex deployment's logs (they name the variable to fix, never its value) and update it in **Settings -> Environment Variables** |
-| `pnpm run deploy:prod` ignores self-hosted Convex        | `CONVEX_DEPLOY_KEY` is still set in `backend/.env.local`                                                 | Remove or comment out `CONVEX_DEPLOY_KEY` when using `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY`                           |
-| Bot prints `Set CONVEX_URL to the Convex deployment URL` | Used `.convex.site`, `http://convex-backend:3210` or a URL with a path                                   | Use `.convex.cloud`, an HTTPS proxy origin (`https://convex.example.com`), or `http://127.0.0.1:3210` with loopback network sharing        |
-| Bot prints `The backend refused the bot's key`           | `NEONFLUX_BOT_API_SECRET` differs between Convex and the bot                                             | Set the same text in Convex and the bot. After editing `bot/.env` with Compose, run `docker compose up -d --no-deps --force-recreate bot`  |
+## About Convex
 
-## Next step
-
-Continue with [the bot](./bot.md)
+Convex keeps the dashboard live without page refreshes, and it can be self-hosted. Its libraries are open source under Apache 2.0. The backend is public under FSL-1.1-Apache-2.0, which becomes Apache 2.0 after two years

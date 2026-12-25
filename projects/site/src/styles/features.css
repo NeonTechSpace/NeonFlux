@@ -1,0 +1,143 @@
+/* The page with everything in the box: Names to scan by area. Where there is a pointer, the line about a name shows in one
+   calm place at the top, and everywhere else it stands under the name */
+.everything {
+    position: relative;
+    isolation: isolate;
+    padding-block: calc(116px * var(--fs)) clamp(40px, 5cqw, 80px);
+}
+.everything h1 {
+    font-size: clamp(40px, 6cqw, calc(96px * var(--fs)));
+    letter-spacing: -0.045em;
+}
+.run-in {
+    right: 7cqw;
+    top: -160px;
+    z-index: -1;
+    width: 298px;
+    height: 1100px;
+    rotate: 24deg;
+    opacity: 0.7;
+    --pace: 30s;
+    -webkit-mask-image: linear-gradient(#000 46%, transparent 96%);
+    mask-image: linear-gradient(#000 46%, transparent 96%);
+}
+.find {
+    display: block;
+    max-width: calc(420px * var(--fs));
+    margin-top: clamp(20px, 2cqw, 32px);
+}
+.nf .find input {
+    width: 100%;
+    min-height: calc(54px * var(--fs));
+    padding: 0 18px;
+    border: 0;
+    border-radius: 14px;
+    background: rgb(30 32 66 / 0.92);
+    box-shadow: inset 0 0 0 1.5px rgb(190 202 255 / 0.26);
+    color: #fff;
+}
+.find input::placeholder {
+    color: #aeb2d2;
+    opacity: 1;
+}
+.areas {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 40px clamp(18px, 2.6cqw, 48px);
+    margin-top: clamp(110px, 10cqw, 170px);
+}
+.areas section:not(:has(li:not([hidden]))) {
+    visibility: hidden;
+}
+.areas img {
+    width: auto;
+    height: calc(92px * var(--fs));
+    object-fit: contain;
+    filter: drop-shadow(0 14px 20px rgb(var(--c-rgb) / 0.35));
+}
+.areas h2 {
+    margin: 18px 0 10px;
+    font-size: calc(30px * var(--fs));
+}
+.areas li[hidden] {
+    display: none;
+}
+.areas a {
+    display: block;
+    padding-block: 7px;
+}
+.areas b {
+    color: #d9dcef;
+    font-weight: 500;
+}
+.areas span {
+    display: block;
+    color: var(--faint);
+    font-size: 0.86em;
+    line-height: 1.35;
+}
+.none {
+    margin-top: 30px;
+    color: var(--soft);
+}
+@media (hover: hover) {
+    @container nf (min-width: 1121px) {
+        .areas span {
+            position: absolute;
+            left: var(--gut);
+            top: calc(330px * var(--fs) + 1cqw);
+            max-width: 44em;
+            color: #fff;
+            font: 600 calc(25px * var(--fs)) / 1.25 var(--display);
+            letter-spacing: -0.015em;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 140ms ease;
+        }
+        .areas a:is(:hover, :focus-visible) span {
+            opacity: 1;
+        }
+    }
+    .areas a:hover b {
+        color: #fff;
+        text-decoration: underline;
+        text-decoration-color: var(--c);
+        text-decoration-thickness: 2px;
+        text-underline-offset: 0.25em;
+    }
+}
+@container nf (max-width: 1120px) {
+    .everything {
+        padding-top: 100px;
+    }
+    .areas {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-top: 44px;
+    }
+}
+@container nf (max-width: 560px) {
+    .areas {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 34px;
+    }
+    .areas a {
+        min-height: 48px;
+    }
+    .areas img {
+        height: 74px;
+    }
+    .run-in {
+        right: -70px;
+        opacity: 0.45;
+    }
+}
+@media (horizontal-viewport-segments: 2) {
+    .areas {
+        grid-template-columns: var(--fold-l) var(--fold-r);
+        column-gap: var(--fold-gap);
+    }
+    .everything h1,
+    .find {
+        max-width: var(--fold-l);
+    }
+}

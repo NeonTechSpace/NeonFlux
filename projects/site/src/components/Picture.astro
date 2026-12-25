@@ -1,0 +1,21 @@
+---
+// Any painted picture. Its own pixels limit how large it can get, whatever the styles around it ask for
+import { limitOf, sizeOf } from "../pictures.js"
+
+const { src, alt = "", eager = false, decoding = "async", class: className, ...rest } = Astro.props
+const [width, height] = sizeOf(src)
+const [mostWide, mostHigh] = limitOf(src)
+---
+
+<img
+    class={className}
+    {src}
+    {alt}
+    {width}
+    {height}
+    style={`max-width:min(100%,${mostWide}px);max-height:${mostHigh}px`}
+    loading={eager ? undefined : "lazy"}
+    fetchpriority={eager ? "high" : undefined}
+    {decoding}
+    {...rest}
+/>

@@ -3,7 +3,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, posix } from "node:path"
 import { test } from "node:test"
 import { buildNav, docsTargets, pageHref, parseStableVersion, versionLinks, versions } from "../src/docs/versions.js"
+import { AREAS } from "../src/areas.js"
 import { FE, featurePath } from "../src/features.js"
+import { GUIDE_ART } from "../src/pictures.js"
 import {
     collapseLongCode,
     enableLongCode,
@@ -11,8 +13,13 @@ import {
     remarkLongCode,
     shownCodeLines,
 } from "../src/docs/long-code.mjs"
-import { directGuide } from "../src/docs/search.js"
+import { readCommands } from "../src/docs/commands.js"
+import { chatHtml, readChat } from "../src/docs/remark-chat.mjs"
+import remarkCommands from "../src/docs/remark-commands.mjs"
+import { WHO, whoMay } from "../src/docs/who.js"
+import { directGuide, matchCommands } from "../src/docs/search.js"
 import remarkEntries from "../src/docs/remark-entries.mjs"
+import remarkWays from "../src/docs/remark-ways.mjs"
 import rehypeTables from "../src/docs/rehype-tables.mjs"
 
 const dist = new URL("../dist/", import.meta.url).pathname
@@ -304,6 +311,7 @@ test("Guide shortcuts resolve against the active version, including commands wit
         ["!health permissions", "first-steps"],
         ["install", "overview"],
         ["Docker Compose", "docker-compose"],
+        ["spam", "automod"],
     ])
         assert.equal(directGuide(query, pages)?.slug, expected, query)
     assert.equal(
@@ -328,4 +336,133 @@ test("The planner links every hosting path and includes only choices, never cred
     assert.ok(plan.includes("docker-compose.self-hosted.example.yml"))
     assert.match(plan, /data-route="compose"[^>]*>[^<]*<code>docker compose up -d bot</)
     assert.match(plan, /class="web"[^>]*>[\s\S]*?docker compose --profile dashboard up -d dashboard/)
+})
+
+const guideFiles = () => {
+    const folder = new URL("../content/docs/nightly/features/", import.meta.url)
+    return readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), "utf8")])
+}
+
+test("Every command in the guides says who may use it", () => {
+    let count = 0
+    for (const [name, text] of guideFiles())
+        for (const { command, label } of readCommands(text)) {
+            count++
+            assert.ok(label, `${name}: Add who may use ${command} to src/docs/who.js`)
+        }
+    assert.ok(count > 300)
+})
+
+test("The longest matching start decides who may use a command", () => {
+    for (const [command, who] of [
+        ["!ticket open [category]", "everyone"],
+        ["!ticket claim [ticket]", "support"],
+        ["!ticket category set <name> staff @roles...\\|none", "admins"],
+        ["`!roles choose colors`", "everyone"],
+        ["!roles post #channel", "admins"],
+        ["!<command> help", "everyone"],
+        ["!profile on\\|off", "managers"],
+        ["!profile [@member]", "everyone"],
+        ["!backup preview", "owner"],
+    ])
+        assert.equal(whoMay(command), who, command)
+    assert.equal(whoMay("!unknown thing"), undefined)
+})
+
+test("A command table becomes a list with the command, what it does and who may use it", () => {
+    const cell = (value) => ({ type: "tableCell", children: [{ type: "text", value }] })
+    const table = (rows) => ({
+        type: "table",
+        children: rows.map((row) => ({ type: "tableRow", children: row.map(cell) })),
+    })
+    const tree = {
+        type: "root",
+        children: [
+            table([
+                ["Command", "Who", "What it does"],
+                ["!solved", "Post author, staff", "Closes the post"],
+                ["!rank", "", "Shows the level"],
+            ]),
+            table([
+                ["Level", "What happens"],
+                ["3", "Normal operation"],
+            ]),
+        ],
+    }
+    remarkCommands()(tree)
+    const words = (node) => node.value ?? (node.children ?? []).map(words).join("|")
+    assert.deepEqual(tree.children[0].children.map(words), [
+        "!solved|Closes the post|Post author, staff",
+        `!rank|Shows the level|${WHO.everyone}`,
+    ])
+    assert.equal(tree.children[1].type, "table")
+})
+
+test("Examples written as a conversation read as one, and other code stays code", () => {
+    const lines = readChat("Sam:   !warn @Alex <b>\nNeonFlux: Case #12\n\nJo reacts\nBot:   (a rank card)")
+    assert.deepEqual(
+        lines.map(({ who }) => who),
+        ["Sam", "NeonFlux", undefined, "Bot"],
+    )
+    const html = chatHtml(lines)
+    assert.match(html, /<code>!warn @Alex &lt;b><\/code>/)
+    assert.match(html, /<b>NeonFlux<\/b> <span>a rank card<\/span>/)
+    assert.equal(readChat("docker compose up -d\ncurl http://localhost:3210"), undefined)
+})
+
+test("The command page holds every command, and the search finds one by a few letters", () => {
+    const rows = JSON.parse(readFileSync(join(dist, "docs/commands.json"), "utf8"))
+    const html = readFileSync(join(dist, "docs/commands/index.html"), "utf8")
+    assert.equal((html.match(/<p class="cmd">/g) ?? []).length, rows.length)
+    for (const [, , , href] of rows) assert.ok(existsSync(join(dist, href, "index.html")), href)
+    assert.match(matchCommands("!ticket cl", rows)[0][0], /^!ticket cl/)
+    assert.ok(matchCommands("leaderboard", rows)[0][0].startsWith("!leaderboard"))
+    assert.deepEqual(matchCommands("  ", rows), [])
+})
+
+test("The sidebar groups the guides by the same five areas as the site, and marks the open page", () => {
+    const html = readFileSync(join(dist, "docs/features/tickets/index.html"), "utf8")
+    const side = /<aside class="side"[\s\S]*?<\/aside>/.exec(html)?.[0] ?? ""
+    assert.deepEqual(
+        [...side.matchAll(/<summary>([^<]+)</g)].map((match) => match[1].trim()),
+        [...AREAS.map((area) => area.name), "Host it"],
+    )
+    assert.match(side, /<details[^>]* open[^>]*>\s*<summary>\s*Talk/)
+    assert.match(side, /href="\/docs\/features\/tickets\/" aria-current="page"/)
+})
+
+test("Every guide has its own object at its head, and no area shows one twice", () => {
+    const { sections } = JSON.parse(readFileSync(new URL("../content/docs/nightly/meta.json", import.meta.url), "utf8"))
+    for (const { pages } of sections.flatMap(({ groups }) => groups)) {
+        const art = pages.map((page) => GUIDE_ART[page])
+        assert.ok(
+            art.every((file) => file && existsSync(join(dist, "art", file))),
+            `A guide has no object: ${pages[art.findIndex((file) => !file)]}`,
+        )
+        assert.equal(new Set(art).size, art.length, `${pages[0]} and its neighbors share an object`)
+    }
+})
+
+test("Dashboard and chat steps under one heading become one choice, and a single way stays as it is", () => {
+    const heading = (depth, value) => ({ type: "heading", depth, children: [{ type: "text", value }] })
+    const step = (value) => ({ type: "paragraph", children: [{ type: "text", value }] })
+    const tree = {
+        type: "root",
+        children: [
+            heading(2, "Set it up"),
+            step("before"),
+            heading(3, "On the dashboard"),
+            step("click"),
+            heading(3, "In chat"),
+            step("send"),
+            heading(2, "Later"),
+            heading(3, "In chat"),
+            step("only way"),
+        ],
+    }
+    remarkWays()(tree)
+    const flat = tree.children.map((node) => node.value ?? node.children[0].value).join("")
+    assert.match(flat, /value="dashboard" checked.*value="chat" \/>/)
+    assert.match(flat, /data-way="dashboard">click<\/div><div class="way-to" data-way="chat">send<\/div><\/div>Later/)
+    assert.equal(tree.children.filter((node) => node.type === "heading").length, 3)
 })

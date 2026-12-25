@@ -1,10 +1,12 @@
 ---
+// The way from nothing to a running bot, for each hosting route. Radio buttons and a checkbox choose what shows, so it works without a
+// script. Every step leads to the part of the guide that has its commands
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { pageHref } from "../docs/versions.js"
 
 const { target } = Astro.props
-const guide = (slug) => pageHref(target, "self-hosting/" + slug)
+const guide = (slug, part) => pageHref(target, "self-hosting/" + slug) + (part ? "#" + part : "")
 const example = (file) => readFileSync(resolve(process.cwd(), "..", file), "utf8")
 const template = "docker-compose.self-hosted.example.yml"
 const compose = example(template)
@@ -14,22 +16,21 @@ const botFile = envFiles.find((file) => file.startsWith("bot/"))
 const dashboardFile = envFiles.find((file) => file.startsWith("web/"))
 const profile = /^\s*profiles:\s*\n\s*- ([\w-]+)\s*$/m.exec(compose)?.[1]
 if (!botFile || !dashboardFile || !profile) throw new Error(`Check the hosting plan against ${template}`)
-// Only variable names from checked-in examples can reach the page
-const names = (file, required) => {
+// A name the guides ask for has to stand in the checked-in example, so a renamed variable stops the build
+const known = (file, required) => {
     const keys = new Set([...example(file + ".example").matchAll(/^(?:# )?([A-Z_]+)=/gm)].map((match) => match[1]))
     for (const key of required) if (!keys.has(key)) throw new Error(`Missing ${key} in ${file}.example`)
-    return required.join(", ")
 }
-const botNames = names(botFile, ["FLUXER_BOT_TOKEN", "CONVEX_URL", "NEONFLUX_BOT_API_SECRET"])
-const webNames = names(dashboardFile, ["CONVEX_URL", "FLUXER_CLIENT_SECRET", "WEB_SESSION_SECRET"])
-const localNames = names("backend/.env", ["CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY"])
-const cloudNames = names("backend/.env", ["CONVEX_DEPLOY_KEY"])
+known(botFile, ["FLUXER_BOT_TOKEN", "CONVEX_URL", "NEONFLUX_BOT_API_SECRET"])
+known(dashboardFile, ["CONVEX_URL", "FLUXER_CLIENT_SECRET", "WEB_SESSION_SECRET"])
+known("backend/.env", ["CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY", "CONVEX_DEPLOY_KEY"])
 const routes = [
-    ["compose", "Docker Compose", "One machine, terminal access", "docker-compose"],
-    ["stack", "Portainer", "One machine, browser controls", "portainer"],
-    ["cloud", "Managed cloud", "Convex Cloud and Railway", "managed-cloud"],
-    ["source", "Source checkout", "Node.js and pnpm with Convex Cloud", "backend"],
+    ["compose", "Docker Compose", "One computer, no account besides Fluxer", "docker-compose"],
+    ["stack", "Portainer", "A server that Portainer already manages", "portainer"],
+    ["cloud", "Managed cloud", "Convex and Railway, no computer of its own", "managed-cloud"],
+    ["source", "Source checkout", "Every part set up by hand", "backend"],
 ]
+const web = "optional-the-web-dashboard"
 ---
 <section class="install" id="install" aria-labelledby="plan-heading" data-pagefind-ignore>
     <h2 id="plan-heading">Plan an installation</h2>
@@ -43,53 +44,64 @@ const routes = [
         </div>
     </fieldset>
     <label class="include-web"><input type="checkbox" id="include-web" /> Include the web dashboard</label>
-    <p class="plan-note">Keep credentials in local files or host settings. This plan needs no secrets</p>
-    <ol>
-        <li>
-            {routes.map(([id, name, , slug]) => <span data-route={id}><a href={guide(slug)}>Open the {name} guide</a></span>)}
-            <span data-route="compose"> and run <code>docker compose version</code>. Copy <code>{template}</code> to <code>docker-compose.yml</code> in <code>projects/</code>.</span>
-            <span data-route="stack"> and use the stack editor with Portainer variables.</span>
-            <span data-route="cloud"> and prepare a Railway service with no public port.</span>
-            <span data-route="source"> and prepare a checkout with the pinned Node.js and pnpm versions.</span>
-            Create a <a href={guide("bot")}>Fluxer bot</a> and invite it to a test server
-        </li>
-        <li>
-            <a href={guide("keeping-it-running") + "#update"}>Match the backend commit</a>
-            <span data-route="compose stack"> with the bot<span class="web"> and dashboard</span> image digests.</span>
-            <span data-route="cloud"> with the bot image digest<span class="web"> and Worker source</span>.</span>
-            <span data-route="source"> with the bot<span class="web"> and dashboard</span> source.</span>
-            <span data-route="compose">Create <code>{botFile}</code> from its example if missing. Start Convex with <code>docker compose up -d convex-backend convex-dashboard</code> and wait for a healthy backend</span>
-            <span data-route="stack">Start the stack and check Convex on port 3210</span>
-            <span data-route="cloud source">Create a Convex Cloud deployment and copy its <code>.convex.cloud</code> URL</span>
-        </li>
-        <li>
-            Deploy the functions using <code>backend/.env.local</code> for the CLI only
-            (<code data-route="compose stack">{localNames}</code><code data-route="cloud source">{cloudNames}</code>).
-            In Convex set <code>NEONFLUX_BOT_API_SECRET</code> and <a href={guide("server-modes")}>choose a server mode</a><span class="web">. Add <code>FLUXER_CLIENT_ID</code>, <code>NEONFLUX_WEBSITE_URL</code> and <code>NEONFLUX_SESSION_ENCRYPTION_KEY</code> in Convex</span>
-        </li>
-        <li>
-            Set <code>{botNames}</code> in
-            <code data-route="compose source">{botFile}</code><span data-route="stack">the bot stack variables</span><span data-route="cloud">Railway variables</span>.
-            <span data-route="compose stack">Use <code class="bot-only">http://127.0.0.1:3210</code><span class="web">the HTTPS Convex origin</span> for <code>CONVEX_URL</code>.</span>
-            <span data-route="compose">Run <code>docker compose up -d bot</code>.</span>
-            <span data-route="stack">Redeploy the bot with its settings.</span>
-            <span data-route="cloud">Deploy the Railway bot.</span>
-            <span data-route="source">Follow the <a href={guide("bot")}>bot build and startup steps</a>.</span>
-            Check <code>!ping</code> and <code>!health</code> in a staff channel
-        </li>
-        <li class="web">
-            Register the <a href={guide("dashboard")}>OAuth callback</a> and set <code>{webNames}</code> in
-            <code data-route="compose source">{dashboardFile}</code><span data-route="stack">the dashboard stack variables</span><span data-route="cloud">the Worker</span>.
-            <span data-route="compose stack">Use HTTPS and <code>TRUST_PROXY=forwarded</code> behind the trusted proxy.</span>
-            <span data-route="compose"> Run <code>docker compose --profile {profile} up -d dashboard</code>.</span>
-            <span data-route="stack"> Enable the dashboard service and update the stack.</span>
-            <span data-route="source"> Start the dashboard server.</span>
-            <span data-route="cloud"> Set <code>TRUST_PROXY=cloudflare</code> and deploy the Worker.</span>
-            Sign in and verify a test change survives a reload
-        </li>
-        <li>
-            <span data-route="compose">Run the <a href={guide("docker-compose") + "#check-local-services"}>local service check</a>.</span>
-            After a restart, repeat the <a href={guide("keeping-it-running") + "#check-the-installation"}>health checks</a> and inspect <code>!recovery</code>
-        </li>
+    <ol data-route="compose">
+        <li><a href={guide("docker-compose", "1-create-the-bot-in-fluxer")}>Create the bot in Fluxer</a> and invite it</li>
+        <li><a href={guide("docker-compose", "2-download-neonflux")}>Download NeonFlux</a>. <code>{template}</code> becomes <code>docker-compose.yml</code></li>
+        <li><a href={guide("docker-compose", "3-save-the-bot-token")}>Save the bot token</a> in <code>{botFile}</code></li>
+        <li><a href={guide("docker-compose", "4-start-the-database")}>Start the database</a> and load NeonFlux into it</li>
+        <li><a href={guide("docker-compose", "5-choose-the-server")}>Choose the server</a> by its ID</li>
+        <li><a href={guide("docker-compose", "6-start-the-bot")}>Start the bot</a><span data-route="compose"> with <code>docker compose up -d bot</code>, and <code>!ping</code> answers in the server</span></li>
+        <li class="web"><a href={guide("docker-compose", web)}>Add the dashboard</a> under a domain with <code>docker compose --profile {profile} up -d {profile}</code>, or <a href={guide("dashboard", "on-the-same-computer")}>only on this computer</a></li>
     </ol>
+    <ol data-route="stack">
+        <li><a href={guide("portainer", "1-create-the-bot-in-fluxer")}>Create the bot in Fluxer</a> and invite it</li>
+        <li><a href={guide("portainer", "2-add-the-stack")}>Add the stack</a> with the bot token and a new secret</li>
+        <li><a href={guide("portainer", "3-load-neonflux-into-the-database")}>Load NeonFlux into the database</a> from a computer with Node.js</li>
+        <li><a href={guide("portainer", "4-choose-the-server")}>Choose the server</a> by its ID</li>
+        <li><a href={guide("portainer", "5-restart-the-bot")}>Restart the bot</a>, and <code>!ping</code> answers in the server</li>
+        <li class="web"><a href={guide("portainer", web)}>Add the dashboard</a> to the stack, under a domain with HTTPS</li>
+    </ol>
+    <ol data-route="cloud">
+        <li><a href={guide("managed-cloud", "1-create-the-bot-in-fluxer")}>Create the bot in Fluxer</a> and invite it</li>
+        <li><a href={guide("managed-cloud", "2-set-up-the-database")}>Set up the database</a> on Convex Cloud</li>
+        <li><a href={guide("managed-cloud", "3-load-neonflux-into-the-database")}>Load NeonFlux into the database</a> from a computer with Node.js</li>
+        <li><a href={guide("managed-cloud", "4-start-the-bot-on-railway")}>Start the bot on Railway</a>, and <code>!ping</code> answers in the server</li>
+        <li class="web"><a href={guide("managed-cloud", web)}>Add the dashboard</a> on Cloudflare Workers, under a domain</li>
+    </ol>
+    <ol data-route="source">
+        <li><a href={guide("bot", "create-the-fluxer-application")}>Create the bot in Fluxer</a> and invite it</li>
+        <li><a href={guide("backend")}>Set up the database</a>, in the cloud or self-hosted, and load NeonFlux into it</li>
+        <li><a href={guide("bot", "set-it-up")}>Build and start the bot</a>, and <code>!ping</code> answers in the server</li>
+        <li class="web"><a href={guide("dashboard")}>Start the dashboard</a> on this computer or under a domain</li>
+    </ol>
+    {routes.map(([id, , , slug]) => <a class="button" data-route={id} href={guide(slug)}>Open the guide</a>)}
 </section>
+
+<style is:global>
+    /* One list for each route, where the shared styles would show a route's words in a line */
+    .install:has(#compose:checked) > ol[data-route="compose"],
+    .install:has(#stack:checked) > ol[data-route="stack"],
+    .install:has(#cloud:checked) > ol[data-route="cloud"],
+    .install:has(#source:checked) > ol[data-route="source"] {
+        display: grid;
+        margin-top: 14px;
+    }
+    .install:has(#compose:checked) > .button[data-route="compose"],
+    .install:has(#stack:checked) > .button[data-route="stack"],
+    .install:has(#cloud:checked) > .button[data-route="cloud"],
+    .install:has(#source:checked) > .button[data-route="source"] {
+        display: inline-flex;
+        margin-top: 24px;
+    }
+    @media (max-width: 640px) {
+        #install > h2 {
+            margin-top: 0;
+        }
+        #install .routes {
+            gap: 12px;
+        }
+        #install .routes small {
+            display: block;
+        }
+    }
+</style>

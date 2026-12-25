@@ -1,0 +1,51 @@
+/* How one page turns into the next, the same on the homepage, the feature pages and in the docs. What two pages share keeps its
+   place: the bar, the list of guides and its bead, and the object, which travels between a feature and its guide. Only the text
+   moves, up when the next guide is further down the list and down when it is further up. scripts/travel.js names the direction */
+@view-transition {
+    navigation: auto;
+}
+::view-transition-group(*) {
+    animation-duration: 420ms;
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+::view-transition-group(top) {
+    z-index: 2;
+}
+::view-transition-old(*),
+::view-transition-new(*) {
+    animation-duration: 180ms;
+}
+::view-transition-old(object),
+::view-transition-new(object) {
+    animation-duration: 300ms;
+}
+::view-transition-old(leaving) {
+    animation: page-out 110ms ease both;
+}
+::view-transition-new(page) {
+    animation: page-in 380ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+html:active-view-transition-type(down)::view-transition-new(page) {
+    --from: 34px;
+}
+html:active-view-transition-type(up)::view-transition-new(page) {
+    --from: -34px;
+}
+@keyframes page-out {
+    to {
+        opacity: 0;
+    }
+}
+@keyframes page-in {
+    from {
+        opacity: 0;
+        translate: 0 var(--from, 0);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+        animation: none !important;
+    }
+}

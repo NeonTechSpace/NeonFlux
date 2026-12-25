@@ -1,0 +1,17 @@
+---
+import Say from "../Say.astro"
+---
+
+<div class="ex ex-help" data-ex="help">
+    <div class="room">
+        <p class="room-name">help <em data-tag hidden>Solved</em></p>
+        <h3>How do I link my account?</h3>
+        <div class="log" data-log aria-live="polite">
+            <Say who="Lea" hue={300}>It asks for a code and I have none</Say>
+            <Say who="NeonFlux">Thanks for posting. Members and staff reply in this post. Send !solved once your question is answered</Say>
+        </div>
+    </div>
+    <div class="acts">
+        <button class="main cmd glow" type="button" data-go><code>!answer link-account</code></button>
+    </div>
+</div>

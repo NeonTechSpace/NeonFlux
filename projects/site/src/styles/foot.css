@@ -1,0 +1,266 @@
+/* The footer of every page: The ground the current runs into, another surface, lit from the horizon */
+/* --bow is how wide the ground curves. A tall footer needs a wider one to stay a horizon and not become a hill */
+.foot {
+    --bow: 118%;
+    container: foot / inline-size;
+    position: relative;
+    margin-top: clamp(60px, 9vw, 150px);
+}
+.foot:has(.foot-scene) {
+    margin-top: clamp(200px, 17vw, 320px);
+}
+.ground {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    clip-path: ellipse(var(--bow) 100% at 50% 100%);
+    background:
+        radial-gradient(60% 46% at 50% 0, rgb(134 124 255 / 0.55), transparent 74%),
+        linear-gradient(180deg, #23265f 0, #191b45 22%, #121433 58%, #0e1028);
+    perspective: 420px;
+    perspective-origin: 50% 0;
+}
+/* The edge of the ground, in the colors of the five areas */
+.ground::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #7aa5ff 6%, #be94ff 28%, #fff 50%, #f58ad6 72%, #f5b962 94%);
+    -webkit-mask: radial-gradient(
+        ellipse var(--bow) 100% at 50% 100%,
+        transparent 98.4%,
+        rgb(0 0 0 / 0.35) 99.2%,
+        #000 99.9%
+    );
+    mask: radial-gradient(ellipse var(--bow) 100% at 50% 100%, transparent 98.4%, rgb(0 0 0 / 0.35) 99.2%, #000 99.9%);
+}
+/* They arrive above the names of the areas and end there, so no light runs behind the words */
+.strands {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    width: 70%;
+    height: 400px;
+    transform-origin: 50% 0;
+    transform: translateX(-50%) rotateX(50deg);
+    opacity: 0.9;
+    -webkit-mask-image: linear-gradient(transparent 4px, #000 26px 84px, transparent 176px);
+    mask-image: linear-gradient(transparent 4px, #000 26px 84px, transparent 176px);
+}
+.strands .stream {
+    position: relative;
+    height: 100%;
+    margin-inline: -12%;
+}
+.strands .stream i {
+    background: var(--c);
+}
+.strands .stream:nth-child(even) {
+    scale: -1 1;
+}
+@media (max-width: 700px), (horizontal-viewport-segments: 2) {
+    .foot {
+        --bow: 190%;
+    }
+}
+
+/* ---------- who stands on it ---------- */
+.foot-scene {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    gap: clamp(4px, 1.4cqw, 26px);
+    translate: -50% calc(-100% + clamp(48px, 4.4cqw, 78px));
+}
+.foot-box {
+    width: clamp(118px, 11.5cqw, 210px);
+    height: auto;
+}
+.conductor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 10px;
+    width: clamp(104px, 10.5cqw, 160px);
+    margin: 0 0 clamp(20px, 2.8vw, 66px) clamp(8px, 2cqw, 36px);
+}
+.fx-conductor {
+    position: relative;
+    display: block;
+    width: 100%;
+}
+.fx-art {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.fx-face {
+    position: absolute;
+}
+.built {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+@media (hover: hover) {
+    .built:hover {
+        text-decoration: underline;
+        text-underline-offset: 0.25em;
+    }
+}
+
+/* His words start where he stands and run away from the box */
+.foot-scene .conductor {
+    justify-items: start;
+    width: clamp(84px, 7.6cqw, 138px);
+    margin: 0;
+}
+
+/* ---------- what it says: Areas first, then the ways on, and the small print last ---------- */
+.foot-in {
+    position: relative;
+    padding: clamp(110px, 9cqw, 170px) var(--gut) 34px;
+    font-size: calc(17px * var(--fs));
+    line-height: 1.5;
+}
+.foot-scene + .foot-in {
+    padding-top: clamp(120px, 10.5cqw, 200px);
+}
+.foot a {
+    color: #d5d8ee;
+    text-decoration: none;
+}
+.foot-areas {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 34px clamp(16px, 2.4cqw, 40px);
+}
+.foot h2 {
+    margin: 0 0 8px;
+    color: #fff;
+    font: 660 calc(25px * var(--fs)) / 1.15 var(--display);
+    letter-spacing: -0.024em;
+}
+/* Where the current of this area arrives */
+.foot h2::before {
+    content: "";
+    display: block;
+    width: 34px;
+    height: 4px;
+    margin-bottom: 13px;
+    border-radius: 2px;
+    background: var(--c);
+    box-shadow: 0 0 18px 2px rgb(var(--c-rgb) / 0.6);
+}
+.foot ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.foot :is(li, .foot-ways) a {
+    display: inline-flex;
+    align-items: center;
+    min-height: calc(36px * var(--fs));
+}
+.foot li a[aria-current] {
+    color: var(--c);
+    font-weight: 700;
+}
+@media (hover: hover) {
+    .foot :is(li, .foot-ways) a:hover {
+        color: #fff;
+        text-decoration: underline;
+        text-underline-offset: 0.25em;
+    }
+}
+.foot-end {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px clamp(28px, 4cqw, 70px);
+    margin-top: clamp(44px, 4.4cqw, 76px);
+}
+.foot-logo {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 48px;
+    font: 700 calc(29px * var(--fs)) / 1 var(--display);
+    letter-spacing: -0.026em;
+}
+.foot .foot-logo {
+    color: #fff;
+}
+.foot-ways {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 clamp(20px, 2.4cqw, 36px);
+}
+.foot .foot-ways a {
+    color: #fff;
+    font-weight: 600;
+}
+.foot-end p {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: #a3a7c8;
+    font-size: calc(15px * var(--fs));
+}
+@container foot (max-width: 1080px) {
+    .strands {
+        -webkit-mask-image: linear-gradient(transparent 4px, #000 22px 56px, transparent 128px);
+        mask-image: linear-gradient(transparent 4px, #000 22px 56px, transparent 128px);
+    }
+    .foot-areas {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@container foot (max-width: 680px) {
+    .foot-areas {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 30px 14px;
+    }
+    .foot-end {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .foot-ways {
+        justify-content: flex-start;
+    }
+    .foot :is(li, .foot-ways) a {
+        min-height: 44px;
+    }
+}
+/* A folding phone that reports its hinge: Nothing sits on the fold */
+@media (horizontal-viewport-segments: 2) {
+    .foot {
+        --gut: clamp(18px, 2.6vw, 28px);
+        --fold: calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0) + 2 * var(--gut));
+        --half: calc(env(viewport-segment-width 0 0) - 2 * var(--gut));
+    }
+    .foot-scene {
+        left: calc(env(viewport-segment-width 0 0) / 2);
+    }
+    .foot-areas {
+        grid-template-columns: var(--half) minmax(0, 1fr);
+        column-gap: var(--fold);
+    }
+    .foot-end {
+        grid-template-columns: var(--half) minmax(0, 1fr);
+        column-gap: var(--fold);
+    }
+    .foot-end p {
+        grid-column: 2;
+    }
+    .foot-ways {
+        justify-content: flex-start;
+    }
+}

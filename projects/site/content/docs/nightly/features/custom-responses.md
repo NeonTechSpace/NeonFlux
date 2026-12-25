@@ -1,104 +1,126 @@
 ---
-title: Custom responses
-description: Set up custom commands with arguments and keyword autoresponders, plus the server command prefix, reply style, bot nickname, ping and AFK notices
+title: Custom commands
+searchTitle: Custom commands and auto replies on Fluxer
+description: Add custom commands and automatic replies to a Fluxer server, and set the prefix, reply style, bot nickname and away status
 ---
 
-Custom commands answer a command the server invents, such as `!rules`. Autoresponders answer when a message matches a word or phrase. This page also covers the basic settings that shape how the bot talks: Prefix, reply style, nickname, AFK and ping
+A custom command is one the server makes up, such as `!rules`, and NeonFlux answers it with a saved text. An automatic reply answers when a message holds certain words, without any command. Both start off
 
-## How it works
-
-The server owner and members with Administrator manage definitions with `!custom` and `!auto`. A definition has a name, a response and optional limits on channels, roles and cooldown
-
-- A **custom command** answers `!name`, with `{args}` standing for whatever follows the command
-- An **autoresponder** answers any message equal to its trigger (`exact`) or containing it (`contains`), ignoring letter case
-- Messages that start with the server's prefix never trigger autoresponders
-- When several autoresponders match, the higher priority wins, then `exact` before `contains`, then name order, and a message gets one response at most
-
-A response is text or a basic embed with a title, description and color. These placeholders fill in when it is sent:
-
-| Placeholder      | Becomes                                               |
-| ---------------- | ----------------------------------------------------- |
-| `{user.name}`    | The member's name                                     |
-| `{user.id}`      | The member's ID                                       |
-| `{user.mention}` | A mention of the member                               |
-| `{channel.id}`   | The channel's ID                                      |
-| `{server.id}`    | The server's ID                                       |
-| `{args}`         | The words after the command, empty for autoresponders |
-
-A response is reserved before it is sent. A failed or uncertain send still uses that message and cooldown, and nothing is resent
-
-### Basic settings
-
-- **Prefix**: Owners and members with Manage community change it with `!prefix <value>`. It is one to five of `! $ % & * + , . ? ~ ^ | : / -`, and `!prefix` always works, so a forgotten prefix can be recovered
-- **Reply style**: `!replies embed` or `!replies text` chooses whether status, detail and list replies are embeds, the default, or plain text. Short confirmations and errors are plain in both
-- **Nickname**: `!nickname set <name>` changes the bot's display name in the server, and `!nickname reset` removes it. It needs the Change own nickname permission for the bot
-- **AFK**: `!afk` sets the reason `Away`, and `!afk Lunch` sets a custom reason. The member's next message clears it, and the bot tells others who mention an away member
-- **Ping**: `!ping` checks that the bot answers
-
-A prefix change in chat applies at once, and one from the dashboard applies within 30 seconds
+This page also has the [prefix, reply style and nickname](#prefix-reply-style-and-nickname) of NeonFlux and the [away status](#away-status) of members
 
 ## Set it up
 
-1. Open **Custom commands** or **Autoresponders** in the dashboard for the server, or use the chat commands below
-2. Create a definition with a name and a response
-3. Optionally limit it to channels or roles, and change the cooldown
-4. Turn the module on with `!custom module on` or `!auto module on`
-5. Check an autoresponder without posting using `!auto test <text>`
+### On the dashboard
 
-The prefix, reply style and nickname live in the **General** section of the dashboard
+1. Open **Talk**, **Commands**, **Custom commands**
+2. Type the **Command**, such as `rules`, and the message it answers with
+3. Select **Create command**
+4. Turn on the switch at the top of the page. `!rules` works in every channel
+
+**Automatic replies** next to it works the same way, with the words to look for in place of the command
+
+### In chat
+
+1. Send `!custom create rules text "Be kind and stay on topic"`
+2. Send `!custom module on`. `!rules` works in every channel
+
+This needs the server owner or an Administrator
 
 ## Example
 
 ```text
-Mod:   !custom create rules text "Read the rules: {args}"
-Mod:   !custom module on
-Rin:   !rules in #welcome
-Bot:   Read the rules: in #welcome
+Sam: !custom create rules text "Read the rules: {args}"
+Sam: !custom module on
+Rin: !rules in #welcome
+NeonFlux: Read the rules: in #welcome
 
-Mod:   !auto create greeting exact "hello" text "Hello {user.name}"
-Mod:   !auto module on
-Sam:   hello
-Bot:   Hello Sam
+Sam: !auto create join contains "how do I join" text "Open the form in #apply, {user.name}"
+Sam: !auto module on
+Alex: hey, how do I join?
+NeonFlux: Open the form in #apply, Alex
 ```
+
+## Automatic replies
+
+`contains` answers when the words are anywhere in the message, and `exact` only when the message is nothing else. Upper and lower case make no difference. Messages that start with the server's prefix are commands and never set one off
+
+A message gets one answer at most. When several fit, the one with the higher priority wins, then `exact` before `contains`, then the name that comes first in the alphabet
+
+`!auto test how do I join` shows which one would answer in that channel, and posts nothing for members. On the dashboard, **Try a sentence** under **More options** checks one reply
+
+## Names in the answer
+
+These words in curly brackets are filled in when NeonFlux answers:
+
+| Placeholder      | Fills in                                                            |
+| ---------------- | ------------------------------------------------------------------- |
+| `{user.name}`    | The member's name                                                   |
+| `{user.mention}` | A mention of the member                                             |
+| `{args}`         | What the member wrote after the command. Empty in automatic replies |
+| `{user.id}`      | The member's ID                                                     |
+| `{channel.id}`   | The channel's ID                                                    |
+| `{server.id}`    | The server's ID                                                     |
+
+An answer can also be an embed, which is a card with a title, a text and a color: `!custom create rules embed "Rules" "Be kind and stay on topic" "#3d66b8"`
+
+## Where, for whom and how often
+
+A command or reply works everywhere and for everyone, and the same member has to wait 5 seconds before it answers them again
+
+- `!custom update rules channels #general #help` limits it to channels, and `!custom update rules channels all` removes the limit
+- `!custom update rules roles @Member` limits it to roles. With both limits, the channel and the role have to fit
+- `!custom update rules cooldown 60` sets the wait. `0` removes it
+
+On the dashboard, these are **Where and for whom** and **More options** of a command
+
+## Prefix, reply style and nickname
+
+On the dashboard, all three are in **Run**, **General**. In chat, they need the server owner, an Administrator or Manage community
+
+- **Prefix:** `!prefix ?` makes commands start with `?`. It is one to five of the characters `! $ % & * + , . ? ~ ^ | : / -`. `!prefix` always works, so a forgotten prefix can be found again
+- **Reply style:** `!replies text` turns the boxes around longer answers into plain text, and `!replies embed` brings them back
+- **Nickname:** `!nickname set Neon Helper` changes the name NeonFlux has in the server, and `!nickname reset` removes it. NeonFlux needs Change own nickname
+
+A change in chat works at once. A prefix or reply style from the dashboard can take 30 seconds
+
+## Away status
+
+`!afk Lunch` tells everyone who mentions the member that they are away, and why. Without a reason, it says `Away`. The member's next message ends it
 
 ## Commands
 
-Use `!auto` in place of `!custom` for autoresponders. Quote text that contains spaces
+`!auto` takes the same forms as `!custom`. Text with spaces needs the quotes
 
-| Command                                                       | What it does                                            |
-| ------------------------------------------------------------- | ------------------------------------------------------- |
-| `!custom create <name> text "reply"`                          | Make a custom command                                   |
-| `!auto create <name> exact\|contains "trigger" text "reply"`  | Make an autoresponder                                   |
-| `!custom create <name> embed "Title" "Description" "#3d66b8"` | Make one that answers with an embed                     |
-| `!custom show <name>`, `!custom list [next]`                  | Inspect or list definitions                             |
-| `!custom update <name> response text "..."`                   | Replace the response                                    |
-| `!custom update <name> channels #general #help`               | Limit to channels, or `channels all` to clear           |
-| `!custom update <name> roles @Member`                         | Limit to roles                                          |
-| `!custom update <name> cooldown 30`                           | Set the cooldown in seconds                             |
-| `!auto update <name> trigger contains "hello"`                | Change the trigger                                      |
-| `!auto update <name> priority 10`                             | Change the priority                                     |
-| `!custom enable\|disable <name>`                              | Turn one definition on or off                           |
-| `!custom module on\|off`                                      | Turn the module on or off                               |
-| `!custom delete <name>`                                       | Delete a definition                                     |
-| `!auto test <text>`                                           | Show which autoresponder would answer, and send nothing |
-| `!prefix [value]`                                             | Show or change the prefix                               |
-| `!replies [embed\|text]`                                      | Show or change the reply style                          |
-| `!nickname [set <name>\|reset]`                               | Show, set or remove the bot's nickname                  |
-| `!afk [reason]`                                               | Set an away status                                      |
-| `!ping`                                                       | Check that the bot answers                              |
+| Command                                                       | What it does                                                |
+| ------------------------------------------------------------- | ----------------------------------------------------------- |
+| `!custom create <name> text "reply"`                          | Makes a command that answers with text                      |
+| `!custom create <name> embed "title" "description" [#RRGGBB]` | Makes one that answers with an embed                        |
+| `!auto create <name> exact\|contains "words" text "reply"`    | Makes an automatic reply. `embed` works here too            |
+| `!custom module on\|off`                                      | Turns custom commands on or off for the server              |
+| `!custom list [next]`, `!custom show <name>`                  | Lists them or shows one                                     |
+| `!custom enable\|disable\|delete <name>`                      | Turns one on or off, or deletes it                          |
+| `!custom update <name> response text "reply"`                 | Changes the answer. `embed "title" "description"` works too |
+| `!custom update <name> channels #channel...\|all`             | Limits it to channels                                       |
+| `!custom update <name> roles @role...\|all`                   | Limits it to roles                                          |
+| `!custom update <name> cooldown <0-3600>`                     | Sets the wait for the same member, in seconds               |
+| `!auto update <name> trigger exact\|contains "words"`         | Changes the words                                           |
+| `!auto update <name> priority <-100 to 100>`                  | Changes which one goes first when several fit, 0 by default |
+| `!auto test <text>`                                           | Shows which automatic reply would answer                    |
+| `!prefix [value]`                                             | Shows the prefix. Managers can change it                    |
+| `!replies [embed\|text]`                                      | Shows the reply style. Managers can change it               |
+| `!nickname [set <name>\|reset]`                               | Shows the nickname. Managers can change it                  |
+| `!afk [reason]`                                               | Sets an away status                                         |
+| `!ping`                                                       | Checks that NeonFlux answers                                |
 
-`!custom help all` and `!auto help all` list the remaining forms
+On the dashboard, Manage community is enough for custom commands and automatic replies too
 
 ## Limits
 
-- Names have 1 to 32 lowercase letters, digits, underscores or hyphens
-- Built-in command names, such as `help`, `health` and `setup`, are reserved
-- A server stores up to 100 definitions across both kinds
-- Triggers have 1 to 200 characters
-- Text responses have 1 to 2000 characters, and embed titles up to 256 and descriptions up to 4000
-- Channel limits take up to 500 channels and role limits up to 250 roles
-- Cooldowns default to 5 seconds for each definition and member, and take 0 to 3600
-- Priority runs from -100 to 100, with 0 as the default
-- A nickname has 1 to 32 characters
-- An AFK reason has up to 200 characters
-- Unknown placeholders are rejected
+- Up to 100 custom commands and automatic replies together
+- Names have up to 32 lowercase letters, digits, `-` and `_`. Names of built-in commands, such as `help`, are taken
+- The [short moderation commands](./moderation.md#short-commands), such as `ban`, and also `report` and `previews` can be used as names. The custom command then answers instead of the built-in one while it is on
+- An answer has up to 2,000 characters. In an embed, the title has up to 256 and the text up to 4,000
+- The words of an automatic reply have up to 200 characters
+- Up to 500 channels and 250 roles per command or reply
+- An answer that could not be sent is not repeated, and the wait still counts
+- A nickname has up to 32 characters, and an away reason up to 200

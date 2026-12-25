@@ -1,79 +1,88 @@
 ---
 title: Boards
+searchTitle: Set up a starboard on Fluxer
 description: Repost Fluxer messages to a starboard, clownboard or custom board channel once reactions pass a chosen threshold, with channel and visibility rules
 ---
 
-A board reposts a message once enough members react to it with the board's emoji. A starboard for ⭐ and a clownboard for 🤡 are the same feature with different emoji, and a server can have several
-
-## How it works
-
-Each board has a name, an emoji, a channel and a threshold. The threshold is 3 reactions unless you choose another
-
-- A member's own reaction does not count, and neither do messages of bots and webhooks, until a board's settings say so. Reactions by bots never count
-- A channel holding any board is left out, and so is each channel a board ignores. A thread counts as its parent
-- Each board posts a message once. The count updates at most once a minute, and a message that falls below the threshold stays posted
-
-### Who can see the repost
-
-A message stays off a board when someone who can read the board could not already read the message. NeonFlux judges this from the roles and overwrites on both channels when a reaction arrives, and again just before it posts
-
-- An adult channel never reposts to a board that is not adult
-- A private thread or a ticket channel never reposts
-- A channel whose overwrites Fluxer did not send never reposts
-- A private board works for a private channel with the same readers
-
-A post that already stands is judged again only at the next reaction on its message, so changing permissions alone rechecks nothing
-
-### What a post shows
-
-A post is one embed with the author's name, the text, the first image, the reaction count and a link to the original. A spoiler image or one Fluxer marks as adult stays out. Mentions are broken up, so nothing pings. Text a [content rule](./automod.md) would catch for the author in the board's channel is left out with a note
-
-### Removal
-
-Deleting the source message, or its channel or thread, deletes its post, and so does `!mydata delete` by its author. A post NeonFlux may not delete stays
+When enough members react to a message with ⭐, NeonFlux reposts it in a channel for the best messages. That is often called a starboard. Any other emoji works too, and a server can have several boards. Boards start off
 
 ## Set it up
 
-1. Make a text or announcement channel for the board, where NeonFlux has View channel, Send messages and Embed links
-2. Send `!board add stars ⭐ #starboard`
-3. Leave out any channel you want to keep off it with `!board ignore add`
+### On the dashboard
 
-The dashboard has the same settings under **Boards** in Community
+1. Open **Play**, **Highlights**, **Boards** and turn on the switch at the top
+2. Choose the **Emoji**, how many reactions a message needs and the **Channel for the posts**
+3. Select **Create board**. The next message that gets enough reactions appears in that channel
+
+### In chat
+
+1. Send `!board add stars ⭐ #starboard`. A message needs three ⭐ to get there
+2. Send `!board module on`. The next message that gets them appears in #starboard
+
+This needs the server owner, an Administrator or Manage community
 
 ## Example
 
 ```text
-Sam: !board add stars ⭐ #starboard 5
-Sam: !board add clowns 🤡 #clownboard
-Sam: !board ignore add stars #staff-chat
-Sam: !board set clowns self on
+Sam: !board add stars ⭐ #starboard
+Sam: !board module on
+
+Rin: The cat learned to open the door
+Alex, Kai and Jo react with ⭐
+#starboard: A card with Rin's name, the text, ⭐ 3 and a link to the message
 ```
+
+## Change a board
+
+- `!board set stars threshold 5` changes how many reactions a message needs
+- `!board set stars emoji 🌟` and `!board set stars channel #best-of` change the rest
+- `!board ignore add stars #staff-chat` leaves a channel and its threads out
+- `!board set stars self on` counts the author's own reaction, and `!board set stars bots on` lets messages of bots and webhooks onto the board. Both start off
+- `!board add clowns 🤡 #clownboard` adds a second board
+
+On the dashboard, open the board in the list. The last three are under **More options**
+
+## Private channels stay private
+
+NeonFlux never reposts a message to a board that people can read who could not read the message itself. It compares the roles and permissions of both channels first
+
+- Private threads and [tickets](./tickets.md) are never reposted, and neither are messages from adult channels, unless the board is an adult channel too
+- A private board works for a private channel with the same readers
+
+When permissions change later, a post that already stands is checked again with the next reaction on its message
+
+## How it works
+
+- Each board posts a message once. The number on the card follows within a minute, and the post stays when reactions are taken away
+- Reactions by bots never count, and messages in a board's own channel are left out
+- Deleting the original message deletes its post. So does [`!mydata delete`](./your-data.md) by its author
+- The card shows the first picture, but none that is hidden as a spoiler or marked as adult. It notifies nobody. A text the [automod](./automod.md) word rules would catch is left out, and the link stays
+- When the channel is gone or NeonFlux may not write there, the board stops and a note goes to the server. `!board set stars channel #starboard` brings it back
 
 ## Commands
 
-| Command                                          | What it does                                                   |
-| ------------------------------------------------ | -------------------------------------------------------------- |
-| `!board add <name> <emoji> #channel [threshold]` | Add a board                                                    |
-| `!board set <name> emoji <emoji>`                | Change its emoji, which also turns a stopped board back on     |
-| `!board set <name> channel #channel`             | Change its channel, which also turns a stopped board back on   |
-| `!board set <name> threshold <number>`           | Change its threshold, which also turns a stopped board back on |
-| `!board set <name> self on\|off`                 | Let an author's own reaction count                             |
-| `!board set <name> bots on\|off`                 | Let messages of bots and webhooks onto the board               |
-| `!board ignore add\|remove <name> #channel`      | Leave a channel out, or take it back in                        |
-| `!board remove <name>`                           | Remove a board. Its posts stay                                 |
-| `!board list`, `!board show <name>`              | List the boards, or show one                                   |
-| `!board module on\|off`                          | Turn every board on or off                                     |
+| Command                                          | What it does                                           |
+| ------------------------------------------------ | ------------------------------------------------------ |
+| `!board add <name> <emoji> #channel [reactions]` | Adds a board                                           |
+| `!board module on\|off`                          | Turns all boards on or off                             |
+| `!board list`, `!board show <name>`              | Lists the boards, or shows one                         |
+| `!board set <name> threshold <1-100>`            | Sets how many reactions a message needs, 3 by default  |
+| `!board set <name> emoji <emoji>`                | Changes the emoji                                      |
+| `!board set <name> channel #channel`             | Changes the channel. Earlier posts stay where they are |
+| `!board set <name> self on\|off`                 | Counts an author's own reaction                        |
+| `!board set <name> bots on\|off`                 | Lets messages of bots and webhooks onto the board      |
+| `!board ignore add\|remove <name> #channel`      | Leaves a channel out, or takes it back in              |
+| `!board remove <name>`                           | Removes a board. Its posts stay                        |
 
-These need the server owner, Administrator or Manage community
+Every `set` also starts a board again that had stopped
 
 ## Limits
 
-- Up to 5 boards per server, and a threshold of 1 to 100
-- The emoji is a Unicode emoji or a custom emoji
-- Text on a post is cut to 2,000 characters
-- A board keeps its record of the latest 1,000 posts. An older post stays on Fluxer, but its count and removal no longer apply
-- A post with an unknown outcome shows as not confirmed in `!board show` and is never posted again. [`!publish reconcile`](./messages.md), or `!publish resolve` after a timeout, settles it
-- A missing channel or permission stops the board, posts one note and adds a `!recovery` entry
-- DEFCON below 3, publishing off and the module off hold new posts, and the bill guard can pause reaction checks
-- Tested against Fluxer: The visibility check on real channels, and one card through the real publisher with no ping
-- Not tested against Fluxer yet: A repost from real members' reactions, a count update and a removal
+- Up to 5 boards, each with up to 25 channels left out
+- NeonFlux needs View channel, Send messages and Embed links in the board's channel, which has to be a text or announcement channel
+- The emoji is an ordinary one or a custom one
+- A card shows up to 2,000 characters
+- A board remembers its latest 1,000 posts. The number on older ones no longer changes, and they stay when the original is deleted
+- A post that was not confirmed is never sent again. [`!publish reconcile` or `!publish resolve`](./messages.md) settles it
+- While [DEFCON](./moderation.md) is below 3, new posts wait
+- A bot that reaches its [usage limit](../self-hosting/optional-services.md#bill-guard-budget) stops checking reactions for a while

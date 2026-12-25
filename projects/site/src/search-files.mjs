@@ -8,19 +8,20 @@ import { docsTargets } from "./docs/versions.js"
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url))
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 const lastmodPaths = ["projects/site/src", "projects/site/content/docs"]
+// The files that hold a page's words. A search engine stops trusting dates that move with every change of the looks
 const homeSourceFiles = [
     "projects/site/src/pages/index.astro",
-    "projects/site/src/layouts/Home.astro",
     "projects/site/src/features.js",
-    "projects/site/src/seo.js",
-    "projects/site/src/scripts/home.js",
-    "projects/site/src/scripts/hero-context.js",
-    "projects/site/src/scripts/hero-scroll.js",
-    "projects/site/src/scripts/fluxerly-mascot.js",
-    "projects/site/src/styles/home.css",
-    "projects/site/src/styles/home-critical.css",
+    "projects/site/src/areas.js",
+    "projects/site/src/scripts/evening.js",
+    "projects/site/src/components/Evening.astro",
 ]
 const featureSourceFiles = ["projects/site/src/pages/features/[feature].astro", "projects/site/src/features.js"]
+const overviewSourceFiles = [
+    "projects/site/src/pages/features/index.astro",
+    "projects/site/src/features.js",
+    "projects/site/src/areas.js",
+]
 
 function isValidIsoDate(value) {
     if (typeof value !== "string" || !isoDate.test(value)) return false
@@ -79,6 +80,7 @@ export function routeLastmodResolver(fileDates, defaultDocsFolder, fallback) {
     return (pathname) => {
         const clean = pathname.replace(/^\/|\/$/g, "")
         if (!clean) return newestDate(fileDates, homeSourceFiles) ?? fallback
+        if (clean === "features") return newestDate(fileDates, overviewSourceFiles) ?? fallback
         if (clean.startsWith("features/")) return newestDate(fileDates, featureSourceFiles) ?? fallback
         if (clean === "docs")
             return newestDate(fileDates, [`projects/site/content/docs/${defaultDocsFolder}/index.md`]) ?? fallback
@@ -365,7 +367,8 @@ export default function searchFiles() {
                 const earlyHints = [
                     { pattern: "/", links: extractEarlyHintLinks(homeHtml) },
                     { pattern: "/docs/*", links: extractEarlyHintLinks(docsHtml) },
-                    { pattern: "/features/*", links: featureLinks },
+                    // Not the overview itself, which has a stylesheet and a script of its own
+                    { pattern: "/features/:feature/", links: featureLinks },
                 ]
                 const headersUrl = new URL("_headers", dir)
                 const headers = await readFile(headersUrl, "utf8")

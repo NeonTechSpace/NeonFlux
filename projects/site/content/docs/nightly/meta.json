@@ -1,62 +1,74 @@
 {
     "sections": [
         {
+            "title": "Start",
+            "groups": [
+                {
+                    "pages": ["features/first-steps", "commands", "questions"]
+                }
+            ]
+        },
+        {
             "title": "Features",
             "groups": [
                 {
-                    "pages": ["features/first-steps"]
-                },
-                {
-                    "title": "Safety",
+                    "title": "Protect",
                     "pages": [
                         "features/moderation",
+                        "features/reports",
                         "features/automod",
-                        "features/verification",
-                        "features/security-alerts",
-                        "features/lockdown",
                         "features/anti-nuke",
+                        "features/lockdown",
                         "features/jail",
-                        "features/staff-rights"
+                        "features/security-alerts",
+                        "features/staff-rights",
+                        "features/logs",
+                        "features/cleanup"
                     ]
                 },
                 {
-                    "title": "Members",
-                    "pages": ["features/welcome", "features/roles", "features/profiles", "features/birthdays"]
+                    "title": "Welcome",
+                    "pages": ["features/welcome", "features/verification", "features/roles"]
                 },
                 {
-                    "title": "Support",
-                    "pages": ["features/tickets", "features/help-desk", "features/suggestions"]
-                },
-                {
-                    "title": "Activity",
+                    "title": "Talk",
                     "pages": [
-                        "features/leveling",
-                        "features/events",
-                        "features/reminders",
-                        "features/giveaways",
-                        "features/boards",
+                        "features/tickets",
+                        "features/help-desk",
+                        "features/suggestions",
                         "features/messages",
-                        "features/voice",
-                        "features/looking-for-group",
+                        "features/sticky-messages",
+                        "features/custom-responses",
+                        "features/link-previews",
+                        "features/command-rules",
                         "features/stream-alerts",
                         "features/free-games",
                         "features/feeds"
                     ]
                 },
                 {
-                    "title": "Server tools",
+                    "title": "Play",
                     "pages": [
-                        "features/custom-responses",
-                        "features/command-rules",
-                        "features/logs",
-                        "features/cleanup",
-                        "features/sticky-messages",
+                        "features/leveling",
+                        "features/events",
+                        "features/voice",
+                        "features/looking-for-group",
+                        "features/giveaways",
+                        "features/profiles",
+                        "features/birthdays",
+                        "features/boards",
                         "features/counters",
-                        "features/backup",
-                        "features/analytics",
+                        "features/reminders"
+                    ]
+                },
+                {
+                    "title": "Run",
+                    "pages": [
                         "features/structure-editor",
-                        "features/mcp",
-                        "features/your-data"
+                        "features/analytics",
+                        "features/backup",
+                        "features/your-data",
+                        "features/mcp"
                     ]
                 }
             ]
@@ -65,19 +77,15 @@
             "title": "Self-hosting",
             "groups": [
                 {
-                    "pages": ["self-hosting/overview"]
-                },
-                {
-                    "title": "Hosting guides",
-                    "pages": ["self-hosting/docker-compose", "self-hosting/portainer", "self-hosting/managed-cloud"]
-                },
-                {
-                    "title": "Components and manual setup",
-                    "pages": ["self-hosting/backend", "self-hosting/bot", "self-hosting/dashboard"]
-                },
-                {
-                    "title": "Run it",
+                    "title": "Host it",
                     "pages": [
+                        "self-hosting/overview",
+                        "self-hosting/docker-compose",
+                        "self-hosting/portainer",
+                        "self-hosting/managed-cloud",
+                        "self-hosting/backend",
+                        "self-hosting/bot",
+                        "self-hosting/dashboard",
                         "self-hosting/server-modes",
                         "self-hosting/optional-services",
                         "self-hosting/keeping-it-running"

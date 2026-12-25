@@ -1,119 +1,133 @@
 ---
-title: Voice
+title: Voice rooms
+searchTitle: Set up temporary voice channels on Fluxer
 description: Create temporary voice rooms when Fluxer members join a generator channel, with rename, lock, hide, limit and region controls and automatic cleanup
 ---
 
-A member who joins a generator voice channel gets a room of their own, and the bot moves them into it. The owner can rename the room, set a limit, lock or hide it, change its region and decide who can join, from chat, a reaction card or a web page. An empty room deletes itself
-
-## How it works
-
-Staff add one or more **generators**, which are voice channels that make rooms. Each member owns at most one room at a time. Joining a generator again moves them back to their room
-
-A room is deleted after it has been empty for 45 seconds. The bot deletes only rooms it created. Generators and other channels are never deleted automatically
-
-Settings of a generator apply to rooms created after the change
-
-### Room names and limits
-
-A generator has a name template for new rooms. `{owner}` becomes the owner's server nickname or username, so `{owner}'s room` gives names like `Rin's room`. A generator can also set a default member limit, a fixed voice region and the category where rooms appear
-
-### When a move is not possible
-
-Fluxer does not let bots move the server owner or members ranked at or above the bot. In that case the room is still created, and the bot posts a link to it in the generator's text chat
-
-### Locking a room
-
-`!voice lock` stops new members joining. The owner, NeonFlux, members inside when it locks and members allowed with `!voice allow` can still join, and a blocked member stays out. A role with its own Connect allow on the room also keeps it. Lock and hide are separate, so `!voice show` leaves a lock on and `!voice unlock` leaves a room hidden
-
-### Room controls card
-
-Each new room gets a card in its own chat, unless its generator's `panel` setting is off. The card links the room's web page when the bot knows the website
-
-| Reaction | Does                                    | Who                   |
-| -------- | --------------------------------------- | --------------------- |
-| 🔒       | Locks the room, or unlocks a locked one | Owner, staff          |
-| 🙈       | Hides the room, or shows a hidden one   | Owner, staff          |
-| 🔼       | Raises the member limit by one          | Owner, staff          |
-| 🔽       | Lowers the member limit by one          | Owner, staff          |
-| 👑       | Claims the room once its owner left     | A member in that room |
-
-A reaction follows the rule of the command it stands for. NeonFlux removes the member's reaction either way, and a refused reaction gets no reply
-
-### Your voice room page
-
-A member signs in on the dashboard and opens **Your voice room**. The page can lock, unlock, hide, show, rename, set the limit and region, allow, block and give the room to someone. Each action is a request that shows as pending until the bot has done it
+A member joins one voice channel, such as **Join to create**, and gets a room of their own there and then. They can name it, lock it or hide it, and it disappears when everyone has left. There are none until a channel that opens rooms is added
 
 ## Set it up
 
-1. Open the **Temporary voice** section of the dashboard for the server, or use `!voice generator add` to create a generator channel or `!voice generator attach #voice-channel` to use an existing voice channel
-2. Give a new generator a name and optionally a category for its rooms. An attached channel uses its current category by default
-3. Set the name template, member limit and region if wanted
-4. Give the bot the permissions in the table below
+### On the dashboard
 
-| Permission                                                | Used for                                                                            |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| View channel and Connect to voice                         | Seeing rooms and who is in them                                                     |
-| Manage channels                                           | Creating generators and rooms, renaming, limits, lock, unlock, deleting empty rooms |
-| Move members                                              | Moving members into their rooms                                                     |
-| Manage roles                                              | Hide, show, lock, unlock, allow and block                                           |
-| Set voice region                                          | Fixed regions                                                                       |
-| Send messages in generators                               | Notices when no room can be made                                                    |
-| Send messages, Add reactions and Manage messages in rooms | The room controls card                                                              |
+1. Open **Play**, **Voice rooms**
+2. Select **Create** in the form for new voice rooms. A voice channel named **Join to create** appears in the server
+3. Join it to get the first room
+
+### In chat
+
+1. Send `!voice generator add Join to create`. A voice channel of that name appears in the server
+2. Join it to get the first room
+
+In chat, this needs the server owner, an Administrator or a [moderation staff role](./moderation.md) with Manage channels. On the dashboard, Manage community is enough
 
 ## Example
 
 ```text
-Mod:   !voice generator add "Join to create" 123456789012345678
-Mod:   !voice generator set #join-to-create template "{owner}'s room"
-Mod:   !voice generator set #join-to-create limit 5
+Sam: !voice generator add Join to create
 
-Rin:   (joins "Join to create" and is moved into "Rin's room")
-Rin:   !voice rename "Study hall"
-Rin:   !voice hide
-Rin:   !voice allow @Sam
+Rin joins Join to create and is moved into Rin's room
+Rin: !voice rename Study hall
+Rin: !voice hide
+Rin: !voice allow @Sam
 ```
 
-Rin's room is now named Study hall and is hidden from everyone except Rin and Sam
+The room is now named Study hall, and only Rin and Sam see it
+
+## Control a room
+
+The owner can use reactions, commands or a web page. All three do the same
+
+**Reactions:** Every new room has a card in its own chat
+
+| Reaction | What it does                            | Who                |
+| -------- | --------------------------------------- | ------------------ |
+| 🔒       | Locks the room, or unlocks it           | Owner, staff       |
+| 🙈       | Hides the room, or shows it again       | Owner, staff       |
+| 🔼       | Makes room for one more                 | Owner, staff       |
+| 🔽       | Makes room for one less                 | Owner, staff       |
+| 👑       | Takes over the room once its owner left | Anyone in the room |
+
+**Commands:** `!voice rename Study hall`, `!voice limit 5`, `!voice lock`, `!voice hide`, `!voice allow @Sam` and the others [below](#commands)
+
+**Web page:** Members sign in on the dashboard and open **Your voice room**. Staff find it as **Control my voice room** at the end of **Play**, **Voice rooms**
+
+## Lock or hide a room
+
+- **Locked:** Nobody new can join. Members who were inside, and those let in with `!voice allow`, can still come back
+- **Hidden:** Nobody sees the room except its owner and those let in with `!voice allow`
+
+The two are separate. `!voice unlock` leaves a hidden room hidden, and `!voice show` leaves a locked room locked. `!voice block @member` keeps someone out, but does not remove a member who is already inside
+
+## How new rooms look
+
+- **Name:** `!voice generator set #join-to-create template "{owner}'s table"` turns Rin's rooms into Rin's table. `{owner}` is the member's name in the server
+- **Size:** `!voice generator set #join-to-create limit 5` lets five people in
+- **Place:** `!voice generator set #join-to-create category 123456789012345678` puts rooms in the channel category with that ID
+- **Region:** `!voice generator set #join-to-create region auto` lets Fluxer choose the voice server
+- **Card:** `!voice generator set #join-to-create panel off` leaves out the card
+
+On the dashboard, open the channel in the list for the same settings. They reach rooms made from then on. A server can have several such channels with settings of their own, and `!voice generator attach #lounge` uses a voice channel that exists already
+
+## How it works
+
+- A room is deleted after it has been empty for 45 seconds, together with its chat. NeonFlux deletes only rooms it made
+- A member owns one room at a time. Joining the channel again moves them back to it
+- When the owner leaves, the room stays while somebody is inside. `!voice claim` takes it over, and `!voice transfer @member` hands it to someone in it
+- Fluxer lets no bot move the server owner or members ranked at or above it. Their room is made all the same, and a link to it appears in the chat of the channel they joined
+- If no room opens, `!setup voice` names the permission NeonFlux is missing
+- Right after a restart, NeonFlux waits for the list of who is in a call. Claims then ask to try again in a minute, reactions on a card may do nothing, and an empty room lasts a little longer
 
 ## Commands
 
-Room commands act on the room the member owns. Staff add `#room` after the verb, such as `!voice limit #room 5`, to act on another room
+These act on the room the member owns:
 
-| Command                                                        | Who                | What it does                                                         |
-| -------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------- |
-| `!voice rename "name"`                                         | Owner, staff       | Rename the room                                                      |
-| `!voice hide`, `!voice show`                                   | Owner, staff       | Hide the room from everyone without access, or show it again         |
-| `!voice allow @member`, `!voice block @member`                 | Owner, staff       | Let a member see and join, or stop them                              |
-| `!voice limit <0-99>`                                          | Owner, staff       | Set the member limit, 0 for none                                     |
-| `!voice lock`, `!voice unlock`                                 | Owner, staff       | Stop new members joining, or let them join again                     |
-| `!voice region <region-ID\|auto>`                              | Owner, staff       | Give the room a fixed region, or use automatic routing               |
-| `!voice panel`                                                 | Owner, staff       | Post the controls card again and remove the old one                  |
-| `!voice claim`                                                 | Member in the room | Take over a room whose owner is not in it                            |
-| `!voice transfer @member`                                      | Owner, staff       | Give the room to a member who is in it                               |
-| `!voice generator add "name" [category-ID\|none]`              | Staff              | Create a generator, or attach one when given a channel mention or ID |
-| `!voice generator attach #voice-channel [category-ID\|none]`   | Staff              | Use an existing voice channel as a generator                         |
-| `!voice generator list`                                        | Staff              | Show each generator and its live rooms                               |
-| `!voice generator set #generator name "name"`                  | Staff              | Rename the generator                                                 |
-| `!voice generator set #generator category <category-ID\|none>` | Staff              | Choose where new rooms go                                            |
-| `!voice generator set #generator template "text"`              | Staff              | Name new rooms                                                       |
-| `!voice generator set #generator limit <1-99\|none>`           | Staff              | Set the default member limit                                         |
-| `!voice generator set #generator region <region-ID\|auto>`     | Staff              | Fix a voice region, or use automatic routing                         |
-| `!voice generator set #generator panel on\|off`                | Staff              | Choose whether new rooms get a controls card. It starts on           |
-| `!voice generator remove #generator`                           | Staff              | Stop using the channel as a generator, the channel stays             |
+| Command                                        | Who                | What it does                                     |
+| ---------------------------------------------- | ------------------ | ------------------------------------------------ |
+| `!voice rename <name>`                         | Owner, staff       | Renames the room                                 |
+| `!voice limit <0-99>`                          | Owner, staff       | Sets how many can join, 0 for no limit           |
+| `!voice lock`, `!voice unlock`                 | Owner, staff       | Stops new members joining, or lets them in again |
+| `!voice hide`, `!voice show`                   | Owner, staff       | Hides the room, or shows it again                |
+| `!voice allow @member`, `!voice block @member` | Owner, staff       | Lets a member see and join, or keeps them out    |
+| `!voice claim`                                 | Anyone in the room | Takes over the room when its owner is not in it  |
+| `!voice transfer @member`                      | Owner, staff       | Gives the room to a member who is in it          |
+| `!voice region <region-ID\|auto>`              | Owner, staff       | Chooses the voice server                         |
+| `!voice panel`                                 | Owner, staff       | Posts the card again                             |
 
-Staff means the server owner, an Administrator, or a member with a moderation staff role and Manage channels
+Staff put the room after the word, as in `!voice limit #room 5`. `claim` and `transfer` take no room, so staff without a room of their own use `transfer` while they are inside the one they mean
+
+For channels that open rooms, which the commands call generators:
+
+| Command                                                        | Who   | What it does                           |
+| -------------------------------------------------------------- | ----- | -------------------------------------- |
+| `!voice generator add <name> [category-ID\|none]`              | Staff | Makes a voice channel that opens rooms |
+| `!voice generator attach #voice-channel [category-ID\|none]`   | Staff | Uses a voice channel that exists       |
+| `!voice generator list`                                        | Staff | Shows them and the rooms in use        |
+| `!voice generator set #generator name <name>`                  | Staff | Renames the channel                    |
+| `!voice generator set #generator template "text"`              | Staff | Sets the name of new rooms             |
+| `!voice generator set #generator limit <1-99\|none>`           | Staff | Sets the size of new rooms             |
+| `!voice generator set #generator category <category-ID\|none>` | Staff | Sets where new rooms go                |
+| `!voice generator set #generator region <region-ID\|auto>`     | Staff | Sets the voice server of new rooms     |
+| `!voice generator set #generator panel on\|off`                | Staff | Chooses whether new rooms get a card   |
+| `!voice generator remove #generator`                           | Staff | Stops opening rooms. The channel stays |
+
+Staff are the server owner, Administrators and members who have both a moderation staff role and Manage channels
 
 ## Limits
 
-- Up to 10 generators and 50 live rooms per server, and at the room limit the bot posts a notice instead
-- Room names and templates have 1 to 100 characters, and `{owner}` is the only placeholder
-- Hiding keeps access for the owner and the bot, and neither can be blocked
-- Blocking does not disconnect a member who is already inside
-- Right after a restart the bot waits for Fluxer's list of who is in voice, so claims and transfers ask to try again in a minute and an empty room can last a little longer
-- A room made by [looking for group](./looking-for-group.md) can also be claimed and handed over
-- Deleting a room also deletes its text chat and disconnects anyone still inside
-- A fault on Fluxer's voice servers can make an occupied room look empty, and the bot could then delete it
-- Room commands pause while the server is at DEFCON 2
-- A reaction on the card right after a restart does nothing until the server's first voice event
-- Tested against Fluxer: Lock, unlock, allow and block on a room made from a simulated join, a refused unknown region and the card
-- Not tested against Fluxer yet: A member's own reaction, a person really joining a generator, and the page with a real sign-in and a real room
+- Up to 10 channels that open rooms and 50 rooms at once. When all are taken, a note appears in the chat of the channel
+- Names have up to 100 characters
+- Region IDs are Fluxer's own. A wrong one is refused, and the reply for a room-opening channel lists the right ones
+- The owner of a room and NeonFlux cannot be blocked
+- A role that is allowed to connect in the room's own permissions, for example through its category, can join a locked room
+- While [DEFCON](./moderation.md) is below 3, members cannot control rooms
+- A fault in Fluxer's voice servers can make a full room look empty, and NeonFlux could then delete it
+
+| NeonFlux needs                                            | For                                           |
+| --------------------------------------------------------- | --------------------------------------------- |
+| View channel and Connect                                  | Seeing the rooms and who is in them           |
+| Manage channels                                           | Making, renaming, resizing and deleting rooms |
+| Move members                                              | Moving members into their rooms               |
+| Manage roles                                              | Lock, hide, allow and block                   |
+| Set voice region                                          | A fixed voice server                          |
+| Send messages, Add reactions and Manage messages in rooms | The card                                      |

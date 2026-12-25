@@ -1,44 +1,25 @@
 ---
 title: Cleanup
+searchTitle: Delete old messages automatically on Fluxer
 description: Automatically delete unpinned member messages older than a configured age in selected Fluxer channels using per-channel cleanup policies and limits
 ---
 
-Cleanup deletes old messages in channels where they should not pile up, such as an announcement feed or a chat for passing questions. Staff pick the channels and an age for each. Everything starts off
-
-## How it works
-
-Each channel has its own **policy**, which is an age from one hour to 365 days. Ages are written like `60m`, `1h30m`, `30d` or `2w`
-
-The bot deletes a message only when all of these hold:
-
-- It was written by a person and is an ordinary message or a reply
-- It is not pinned
-- It is older than the age
-- It is not on the exclusion list and is not a publishing or role panel message that the bot protects
-
-Anything the bot cannot fully identify is kept. A policy also covers the channel's active threads. Archived threads are left alone until a new message makes them active again
-
-Cleanup runs in passes, so a message that has only now passed the age can wait a while, up to about 15 minutes, before it goes. Deleting a pinned message is possible when the pin was added moments before the pass read the channel
-
-### Excluding messages
-
-`!cleanup exclude` keeps the messages of chosen authors or particular messages from ever being deleted
-
-### What is stored
-
-Cleanup stores only IDs, authors, timestamps and outcomes. It never stores message text or attachments. Records expire after 30 days
-
-A deletion whose result is unknown is never retried. Those show in the **Recovery inbox** section of the dashboard for a week, so staff can check the messages themselves
+Cleanup deletes messages once they reach an age, in the channels staff pick. It suits a channel where nothing old matters, such as quick questions. It starts off
 
 ## Set it up
 
-1. Open the **Message cleanup** section of the dashboard for the server, or use the chat commands below
-2. Choose a text or announcement channel and an age, such as `!cleanup configure #announcements 30d`
-3. Check what would go with `!cleanup preview #announcements`, which deletes nothing
-4. Turn the module on with `!cleanup module on`
-5. Turn the channel on with `!cleanup enable #announcements`, and run the confirm command the bot prints
+### On the dashboard
 
-The bot needs View channel, Read message history and Manage messages in the channel. Enabling a policy deletes existing messages older than the age, which is why it asks for confirmation
+1. Open **Protect**, **Cleanup** and turn on the switch at the top
+2. Under **Add a channel**, choose the **Channel** and an age under **Delete messages older than**, and select **Add channel**
+3. Open the channel in the list, tick the box and select **Start cleaning**. Older messages go within about 15 minutes, for good
+
+### In chat
+
+1. Send `!cleanup configure #questions 7d`
+2. Send `!cleanup preview #questions`. It says how many messages would go and deletes nothing
+3. Send `!cleanup module on`
+4. Send `!cleanup enable #questions confirm`. Older messages start to go, for good
 
 ## Example
 
@@ -54,25 +35,45 @@ Mod:   !cleanup enable #questions confirm
 
 After the confirm, messages in `#questions` older than seven days start to go, except Helper's
 
+## What stays
+
+Pin a message to keep it. These stay too:
+
+- Messages by bots and webhooks, so an automatic feed is never cleaned, and system messages such as joins
+- Messages by people on the exclusion list, and single excluded messages. `!cleanup exclude #questions author add @Helper` adds someone, and on the dashboard it is **Never delete from these people** in the channel
+- Anything NeonFlux cannot fully identify
+
+## How it works
+
+- An age is one hour to 365 days, written like `60m`, `1h30m`, `30d` or `2w`
+- A message that has just passed the age can wait up to about 15 minutes
+- Active threads of the channel are cleaned too. An archived thread is left alone until a new message makes it active again
+- A message pinned a moment before a pass can still be deleted
+- A deletion Fluxer did not confirm is never tried again. It shows in **Run**, **History**, **Problems** on the dashboard for a week, so staff can check the message
+- Cleanup keeps only IDs, authors, times and outcomes for 30 days, never the text or attachments
+
+NeonFlux needs View channel, Read message history and Manage messages in the channel
+
 ## Commands
 
-These are for owners and Administrators. Run them in a text or announcement channel, since threads, forum posts and voice channels are refused when no channel is named
+The server owner and Administrators can use these. On the dashboard, Manage community is enough, except to remove a channel from the list. A thread, forum post or voice channel does not work as the place to send them
 
-| Command                                                              | What it does                                          |
-| -------------------------------------------------------------------- | ----------------------------------------------------- |
-| `!cleanup configure #channel <age>`                                  | Create or replace a channel's policy                  |
-| `!cleanup preview #channel`                                          | Check up to 50 older messages without deleting        |
-| `!cleanup show #channel`                                             | Show the policy                                       |
-| `!cleanup enable #channel [confirm]`                                 | Start deleting there                                  |
-| `!cleanup disable #channel`                                          | Stop deleting there and keep the settings             |
-| `!cleanup list [next]`                                               | List channels with cleanup                            |
-| `!cleanup status [#channel]`                                         | Show whether cleanup is on, or one channel's last run |
-| `!cleanup status #channel messages [next]`                           | List messages it handled, newest first                |
-| `!cleanup exclude #channel author\|message add\|remove <id> [id...]` | Keep these authors or messages                        |
-| `!cleanup module on\|off`                                            | Turn the module on or off                             |
+| Command                                                              | What it does                                           |
+| -------------------------------------------------------------------- | ------------------------------------------------------ |
+| `!cleanup configure #channel <age>`                                  | Adds a channel, or changes its age                     |
+| `!cleanup preview #channel`                                          | Checks up to 50 older messages without deleting        |
+| `!cleanup enable #channel [confirm]`                                 | Starts deleting there. Asks first without `confirm`    |
+| `!cleanup disable #channel`                                          | Stops deleting there and keeps the settings            |
+| `!cleanup module on\|off`                                            | Turns cleanup on or off for the server                 |
+| `!cleanup list [next]`                                               | Lists the channels                                     |
+| `!cleanup show #channel`                                             | Shows a channel's settings                             |
+| `!cleanup status [#channel]`                                         | Shows whether cleanup is on, or one channel's last run |
+| `!cleanup status #channel messages [next]`                           | Lists messages it handled, newest first                |
+| `!cleanup exclude #channel author\|message add\|remove <id> [id...]` | Keeps these authors' messages, or these messages       |
+| `!cleanup delete #channel [confirm]`                                 | Removes a channel that is turned off, with its history |
 
 ## Limits
 
-- Up to 500 channels with cleanup, and turning one off keeps its slot
+- Only text and announcement channels, up to 500. Turning a channel off keeps its place, and removing it frees it
 - Up to 8,192 excluded authors and 8,192 excluded messages per channel, and 20,000 across a server
 - Cleanup pauses at DEFCON 1

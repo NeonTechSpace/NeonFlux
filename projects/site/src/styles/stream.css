@@ -1,0 +1,68 @@
+/* The canvas that draws the current behind the homepage and the feature pages */
+.flux {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100lvh;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 260ms ease-out;
+}
+.flows .flux {
+    opacity: 1;
+}
+html[data-still] .flux {
+    display: none;
+}
+
+/* The current where no canvas draws it: A seamless piece of the same light, moved by the browser alone. --c gives the color.
+   A stream is as wide as its element, and its pattern is twice as long as it is wide */
+.stream {
+    position: absolute;
+    overflow: hidden;
+    pointer-events: none;
+    contain: strict;
+    container-type: inline-size;
+}
+.stream i {
+    position: absolute;
+    inset: -200cqw 0 0;
+    background: linear-gradient(90deg, #6ea0ff, var(--c) 42%, #a884ff 88%);
+    -webkit-mask: url("/art/flow.webp") center top / 100cqw 200cqw repeat-y;
+    mask: url("/art/flow.webp") center top / 100cqw 200cqw repeat-y;
+    animation: flow-on var(--pace, 34s) linear infinite;
+}
+.stream i + i {
+    opacity: 0.55;
+    background: linear-gradient(90deg, #a884ff, var(--c) 60%, #6ea0ff);
+    -webkit-mask-position: 0 74cqw;
+    mask-position: 0 74cqw;
+    scale: -1 1;
+    animation-duration: calc(var(--pace, 34s) * 1.7);
+}
+/* Pages with a canvas show this one only without motion or without WebGL */
+.still-run {
+    display: none;
+}
+html[data-still] .still-run {
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    z-index: -1;
+    display: block;
+    width: 298px;
+    translate: calc(min(34vw, 560px) - 50%) 0;
+    opacity: 0.6;
+    -webkit-mask-image: linear-gradient(transparent, #000 260px calc(100% - 200px), transparent);
+    mask-image: linear-gradient(transparent, #000 260px calc(100% - 200px), transparent);
+}
+@keyframes flow-on {
+    to {
+        transform: translateY(200cqw);
+    }
+}
+
+html[data-still] .stream i {
+    animation: none !important;
+}

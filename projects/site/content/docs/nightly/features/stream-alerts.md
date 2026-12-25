@@ -1,86 +1,92 @@
 ---
 title: Stream alerts
+searchTitle: YouTube and Twitch alerts on Fluxer
 description: Post channel alerts when followed YouTube channels upload videos or Twitch streamers go live, using push webhooks with no polling or YouTube API key
 ---
 
-Stream alerts post a card in a channel when a followed YouTube channel uploads a video or a followed Twitch streamer goes live. A server can follow up to 10 YouTube channels and up to 10 Twitch streamers
-
-## How it works
-
-Alerts come only from push notifications sent by YouTube and Twitch. The bot does not poll either site, and YouTube needs no API key. For Bluesky and X, see [feeds](./feeds.md)
-
-### YouTube
-
-- Livestreams, premieres and Shorts arrive as ordinary new videos, and upcoming streams are not announced
-- Adding a channel posts nothing for older videos, only later uploads
-- The first alert can take a few minutes while YouTube confirms the subscription
-- A video that changes later, such as a new title, is not posted again
-- A video published more than seven days before its notification is never announced
-
-### Twitch
-
-- Alerts arrive when the streamer starts their next live stream
-- Adding a streamer who is already live posts nothing until the next stream
-- The card shows the title, game and thumbnail when Twitch provides them in time
-- A stream alert not posted within two hours is dropped, since the stream may be over
-
-In a forum channel, each alert becomes its own post
-
-### Turned-off alerts
-
-The bot needs View channel, Send messages and Embed links in the alert channel. If the channel is gone or the permissions are missing, it turns that channel's alerts off and posts one note in the system channel. Adding the channel again with a working destination turns them back on
-
-Alerts wait while publishing is off or DEFCON is below 3
+NeonFlux posts a card when a followed YouTube channel uploads a video or a followed Twitch streamer goes live. Nothing is posted until the first channel is followed
 
 ## Set it up
 
-1. Open **YouTube alerts** or **Twitch alerts** under Messaging in the dashboard for the server, or use the chat commands below
-2. Enter the YouTube channel ID or the Twitch login, and pick the alert channel
-3. Run the test command to check the card and permissions
+### On the dashboard
 
-A YouTube channel ID starts with `UC` and has 24 characters. On YouTube, open the channel, select the more link in its description, then Share channel and Copy channel ID. A link with `/channel/UC...` works too. An `@handle` does not
+1. Open **Talk**, **Feeds**, then **Twitch** or **YouTube**
+2. Enter the **Twitch name or link**, or the ID of the YouTube channel, and choose the channel to **Post in**
+3. Select **Follow channel**. The next stream or video is announced there
 
-A Twitch login, `@login` or a `twitch.tv/<login>` link (including `m.twitch.tv` and channel tabs such as `/about` or `/videos`) names a streamer
+### In chat
 
-The host of the bot must set up the YouTube and Twitch connections first. See [optional services](../self-hosting/optional-services.md). Without them, adding a channel answers that alerts are not available
+1. For Twitch, send `!twitch add examplestreamer #live`
+2. For YouTube, send `!youtube add UCxxxxxxxxxxxxxxxxxxxxxx #uploads`, with the ID of the YouTube channel
+3. Send `!twitch test examplestreamer` to see a test card in the channel. `!youtube test` does the same with the channel's name
+
+This needs the server owner, an Administrator or Manage community
 
 ## Example
 
 ```text
-Mod:   !youtube add UCxxxxxxxxxxxxxxxxxxxxxx #uploads
-Mod:   !youtube test Example Channel
+Sam: !twitch add examplestreamer #live
+Sam: !twitch test examplestreamer
+#live: A card marked as a test, with a link to the Twitch channel
 
-Mod:   !twitch add examplestreamer #live
-Mod:   !twitch status
+examplestreamer goes live
+#live: A card with the title, the game and a picture of the stream
 ```
 
-The test posts a card marked as a test in the alert channel. `!twitch status` lists each followed streamer and whether alerts are on
+## Find the YouTube channel ID
+
+It starts with `UC` and has 24 characters. On the channel's page on YouTube, select **more** in its description, then **Share channel** and **Copy channel ID**
+
+A link with `/channel/UC...` works too. An `@handle` or a link with one does not
+
+## YouTube or Twitch is not connected
+
+When the page or the command says so, whoever hosts NeonFlux has to [set it up](../self-hosting/optional-services.md) first. The page has a message to copy for them
+
+## What is announced
+
+- **YouTube:** Every new video, and also livestreams, premieres and Shorts. Streams planned for later are not announced
+- **Twitch:** The start of a live stream
+- Videos and streams from before the follow are not posted, so a streamer who is live already is announced next time
+- A new title or another change to a video brings no second card
+- Titles notify nobody. In a forum channel, every card becomes a post of its own
+
+## Move, stop and restart alerts
+
+- `!twitch add examplestreamer #new-channel` moves the alerts of a streamer the server follows already. For YouTube, `!youtube add` does the same, and takes the channel's name as well
+- `!twitch remove examplestreamer` stops them. On the dashboard, that is **Stop following** in the row
+- If the channel was deleted or NeonFlux may not post there, the alerts turn off, and a note goes to the server's system channel. **Start again** in the row or the `add` command brings them back
+
+## An alert is missing
+
+`!twitch status` and `!youtube status` show whether alerts are on. With a name, they also show the last notice from the site, the last card and any problem. On the dashboard, that is **Is something missing?** in the row
+
+- The first alert of a YouTube channel can take a few minutes, because YouTube confirms the follow first
+- NeonFlux only knows what YouTube and Twitch report. It never searches the sites itself
+- Alerts wait while [DEFCON](./moderation.md) is below 3. A stream is dropped after two hours and a video after a day
+- A video that was published more than seven days earlier is not announced
+- A card whose sending was not confirmed is not sent again
 
 ## Commands
 
-The commands are for the server owner and members with Administrator or Manage community. They count as staff commands at DEFCON 2
+`!twitch` and `!youtube` take the same forms. A name is the one the site shows, in upper or lower case
 
-| Command                                | What it does                                                       |
-| -------------------------------------- | ------------------------------------------------------------------ |
-| `!youtube add <channel-ID> #channel`   | Follow a YouTube channel, or move its alerts and turn them back on |
-| `!youtube remove <name>`               | Stop following the channel                                         |
-| `!youtube status [name]`               | Show followed channels, or one channel in detail                   |
-| `!youtube test <name>`                 | Post a test alert now                                              |
-| `!twitch add <login-or-link> #channel` | Follow a streamer, or move and restart alerts                      |
-| `!twitch remove <name>`                | Stop following a streamer                                          |
-| `!twitch status [name]`                | Show followed streamers, or one streamer in detail                 |
-| `!twitch test <name>`                  | Post a test alert now                                              |
-
-A name is the name YouTube or Twitch gives the channel, in any letter case. The status commands show the last notification, the last post and any trouble reaching the site
+| Command                               | What it does                                                |
+| ------------------------------------- | ----------------------------------------------------------- |
+| `!twitch add <name-or-link> #channel` | Follows a streamer, or moves and restarts the alerts        |
+| `!youtube add <channel-ID> #channel`  | Follows a YouTube channel, or moves and restarts the alerts |
+| `!twitch status [name]`               | Shows the followed streamers, or one in detail              |
+| `!youtube status [name]`              | Shows the followed YouTube channels, or one in detail       |
+| `!twitch test <name>`                 | Posts a test card now                                       |
+| `!youtube test <name>`                | Posts a test card now                                       |
+| `!twitch remove <name>`               | Stops following a streamer                                  |
+| `!youtube remove <name>`              | Stops following a YouTube channel                           |
 
 ## Limits
 
-- Up to 10 YouTube channels and 10 Twitch streamers per server
-- Each server gets at most one alert per video and one per stream
-- Titles are posted with mentions broken up, so they notify nobody
-- An alert whose outcome is unknown is never sent again by itself
-- A YouTube alert not posted within a day is dropped
-- Alert records are forgotten after 30 days
-- Test alerts are sent directly and need the same permissions as real alerts
+- Up to 10 YouTube channels and 10 Twitch streamers
+- NeonFlux needs View channel, Send messages and Embed links in the channel, which can be a text, announcement or forum channel
+- One card per video and per stream
+- NeonFlux forgets an alert after 30 days. The card stays
 
-The dashboard sections link to YouTube's [Terms of Service](https://www.youtube.com/t/terms) and Google's [Privacy Policy](https://policies.google.com/privacy), and to Twitch's [Terms of Service](https://www.twitch.tv/p/en/legal/terms-of-service/) and [Privacy Notice](https://www.twitch.tv/p/en/legal/privacy-notice/)
+YouTube alerts fall under YouTube's [Terms of Service](https://www.youtube.com/t/terms) and Google's [Privacy Policy](https://policies.google.com/privacy), and Twitch alerts under Twitch's [Terms of Service](https://www.twitch.tv/p/en/legal/terms-of-service/) and [Privacy Notice](https://www.twitch.tv/p/en/legal/privacy-notice/)

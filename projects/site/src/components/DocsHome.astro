@@ -1,0 +1,114 @@
+---
+// The docs' first page: Who is reading decides which three steps show, then every guide by area. The choice is made of
+// plain radio buttons, so it works without a script. index.md holds the same steps for llms-full.txt and the search
+import { AREAS, areaStyle } from "../areas.js"
+import { FE, featurePath } from "../features.js"
+import { pageHref } from "../docs/versions.js"
+import Picture from "./Picture.astro"
+
+const { target, nav } = Astro.props
+const to = (slug) => pageHref(target, slug)
+const groups = nav.flatMap((section) => section.groups).filter((group) => group.title)
+const ways = [
+    {
+        id: "server",
+        who: "I run a server",
+        art: "/art/things/shield.avif",
+        steps: [
+            ["!setup", "What is on, and what still needs a step"],
+            ["!welcome set #welcome Hello!", "Greets everyone who joins from now on"],
+            ["!health permissions", "Each permission NeonFlux lacks"],
+        ],
+        href: to("features/first-steps"),
+        label: "First steps",
+    },
+    {
+        id: "member",
+        who: "I'm a member",
+        art: "/art/things/badge.avif",
+        steps: [
+            ["!help", "The commands a member can use"],
+            ["!ticket open", "Private help from staff"],
+            ["!mydata", "Everything stored about the sender, in a DM"],
+        ],
+        href: `${to("commands")}#everyone`,
+        label: "Member commands",
+    },
+    {
+        id: "host",
+        who: "I host the bot",
+        art: "/art/bot.webp",
+        steps: [
+            ["Docker Compose", "One computer, and no account besides Fluxer", to("self-hosting/docker-compose")],
+            ["Other ways", "Portainer, cloud accounts or the source code", to("self-hosting/overview")],
+            ["!ping", "Answers Pong! once it runs"],
+        ],
+        href: `${to("self-hosting/overview")}#install`,
+        label: "Plan an installation",
+    },
+]
+---
+
+<div class="ways">
+    <fieldset class="who-am-i">
+        <legend class="sr-only">Who is reading</legend>
+        {
+            ways.map((way, i) => (
+                <label>
+                    <input type="radio" name="reader" value={way.id} checked={i === 0} />
+                    <span>{way.who}</span>
+                </label>
+            ))
+        }
+    </fieldset>
+    {
+        ways.map((way) => (
+            <section class="way" data-way={way.id} aria-label={way.who}>
+                <ol>
+                    {way.steps.map(([what, result, href]) => (
+                        <li>
+                            {href ? <a href={href}>{what}</a> : <code>{what}</code>}
+                            <span>{result}</span>
+                        </li>
+                    ))}
+                </ol>
+                <a class="button" href={way.href}>{way.label}</a>
+                <Picture src={way.art} />
+            </section>
+        ))
+    }
+</div>
+
+<section class="shelves" aria-labelledby="guides" data-pagefind-ignore>
+    <h2 id="guides">Guides</h2>
+    <p class="quick"><a class="go" href={to("features/first-steps")}>First steps</a><a class="go" href={to("commands")}>All commands</a><a class="go" href={to("questions")}>Questions</a></p>
+    {
+        groups.map((group) => {
+            const area = AREAS.find((item) => item.name === group.title)
+            return (
+                <div class="shelf" style={area ? areaStyle(area) : "--c:#9dbcff;--c-rgb:157 188 255"}>
+                    <h3>{group.title}</h3>
+                    <ul>
+                        {group.pages.map((page) => (
+                            <li><a href={to(page.slug)}>{page.title}</a></li>
+                        ))}
+                    </ul>
+                </div>
+            )
+        })
+    }
+</section>
+
+<section class="trouble" aria-labelledby="trouble">
+    <h2 id="trouble">When something is wrong</h2>
+    <ul class="cmds">
+        <li><p class="cmd"><code>!health</code></p><p class="does">Whether NeonFlux reaches Fluxer and its data</p></li>
+        <li><p class="cmd"><code>!recovery</code></p><p class="does">What failed or waits for a decision</p></li>
+    </ul>
+    <a class="go" href={to("self-hosting/keeping-it-running")}>Updates, logs and restarts</a>
+</section>
+
+<section class="tryouts" aria-labelledby="try">
+    <h2 id="try">Working examples</h2>
+    <p>{FE.map((feature) => <a href={featurePath(feature)}>{feature.n}</a>)}</p>
+</section>

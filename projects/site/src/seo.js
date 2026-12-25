@@ -45,6 +45,8 @@ const software = {
     name: siteName,
     alternateName: ["NeonFlux Bot", "NeonFlux Fluxer Bot"],
     description: homeDescription,
+    // Other things are called NeonFlux too
+    disambiguatingDescription: "Open-source bot for the Fluxer chat platform",
     url: `${siteUrl}/`,
     image: absolute(shareImage.path),
     applicationCategory: "CommunicationApplication",
@@ -114,25 +116,6 @@ export function normalizeGraph(graph) {
         }
     }
     return nodes
-}
-
-/** Structured FAQPage node for pages that present direct question-and-answer lists */
-export function faqGraph(items) {
-    const clean = items
-        .map((item) => ({ question: item.question.trim(), answer: item.answer.trim() }))
-        .filter((item) => item.question && item.answer)
-    if (!clean.length) return undefined
-    return {
-        "@type": "FAQPage",
-        mainEntity: clean.map((item) => ({
-            "@type": "Question",
-            name: item.question,
-            acceptedAnswer: {
-                "@type": "Answer",
-                text: item.answer,
-            },
-        })),
-    }
 }
 
 export const homeGraph = [...sharedNodes]
@@ -207,6 +190,7 @@ export function featurePageGraph({ name, title, description, path }) {
         webPage,
         ...pageGraph([
             { name: "Home", path: "/" },
+            ...(path === "/features/" ? [] : [{ name: "Features", path: "/features/" }]),
             { name: name ?? title, path },
         ]),
         ...sharedNodes,

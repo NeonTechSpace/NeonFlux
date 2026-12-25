@@ -1,0 +1,9 @@
+---
+// The painted object of a feature: Small beside its name, or calm in size on its own page
+import { OBJECTS } from "../pictures.js"
+import Picture from "./Picture.astro"
+
+const { of: key, small = false, ...rest } = Astro.props
+---
+
+<Picture src={small ? `/art/small/${OBJECTS[key]}.webp` : `/art/big/${OBJECTS[key]}.webp`} {...rest} />

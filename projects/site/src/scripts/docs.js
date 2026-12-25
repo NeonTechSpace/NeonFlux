@@ -1,9 +1,16 @@
 import { enableLongCode } from "../docs/long-code.mjs"
-import { directGuide } from "../docs/search.js"
+import { directGuide, matchCommands } from "../docs/search.js"
+import { wakeConductor } from "./conductor.js"
+import { startDocsCurrent } from "./docs-current.js"
+import { keepPlace } from "./place.js"
 
 const $ = (id) => document.getElementById(id)
 const root = document.documentElement
 const still = () => root.hasAttribute("data-still")
+
+keepPlace()
+const syncCurrent = startDocsCurrent(still)
+wakeConductor()
 
 /* ---------- the same animations switch as the homepage, and the same remembered choice ---------- */
 const tog = $("tog")
@@ -12,6 +19,7 @@ tog.addEventListener("click", () => {
     const off = !still()
     root.toggleAttribute("data-still", off)
     tog.setAttribute("aria-checked", String(!off))
+    void syncCurrent()
     try {
         localStorage.setItem("nf.motion", off ? "off" : "on")
     } catch {
@@ -38,9 +46,11 @@ const menu = $("menu"),
     outlineNav = $("outline"),
     foot = document.querySelector(".foot")
 const inertTargets = () => [skip, main, outlineNav, foot, ...bar.children].filter((el) => el && el !== menu)
-const narrowQuery = matchMedia("(max-width: 900px)")
+// A phone that reports a hinge always shows the guides on one of its halves
+const narrowQuery = matchMedia("(max-width: 619px)"),
+    foldQuery = matchMedia("(horizontal-viewport-segments: 2), (vertical-viewport-segments: 2)")
 const syncSideInert = () => {
-    side.inert = narrowQuery.matches && !side.classList.contains("open")
+    side.inert = narrowQuery.matches && !foldQuery.matches && !side.classList.contains("open")
 }
 const setMenu = (open, restoreFocus = false) => {
     const wasOpen = side.classList.contains("open")
@@ -53,10 +63,7 @@ const setMenu = (open, restoreFocus = false) => {
     if (open) {
         setBar(false)
         side.getBoundingClientRect()
-        const target =
-            side.querySelector("[role=tab][aria-selected='true']") ??
-            side.querySelector("a[aria-current='page']") ??
-            side.querySelector("a, button")
+        const target = side.querySelector("a[aria-current='page']") ?? side.querySelector("a, button")
         target?.focus()
     } else if (wasOpen && restoreFocus) menu.focus()
 }
@@ -69,10 +76,11 @@ scrim?.addEventListener("click", () => setMenu(false, true))
 side.addEventListener("click", (event) => {
     if (event.target instanceof Element && event.target.closest("a")) setMenu(false)
 })
-narrowQuery.addEventListener("change", (event) => {
-    if (!event.matches && side.classList.contains("open")) setMenu(false)
-    syncSideInert()
-})
+for (const query of [narrowQuery, foldQuery])
+    query.addEventListener("change", () => {
+        if ((!narrowQuery.matches || foldQuery.matches) && side.classList.contains("open")) setMenu(false)
+        syncSideInert()
+    })
 document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return
     if (side.classList.contains("open")) {
@@ -96,47 +104,59 @@ const syncTables = () => {
     if (tableWraps.length === 0) return
     writeTableScrollable(readTableScrollable())
 }
-const scrollBox = $("scroll")
-window.addEventListener("pagehide", () => {
-    try {
-        sessionStorage.setItem("nf.side", String(scrollBox.scrollTop))
-        sessionStorage.setItem("nf.part", side.querySelector(".parts").dataset.at)
-    } catch {
-        // Storage is blocked, the list starts at its top
-    }
-})
-
-/* ---------- the two parts of the docs. Arrow keys move between the tabs ---------- */
-const partsBar = side.querySelector(".parts")
-const tabs = [...partsBar.querySelectorAll("[role=tab]")]
-const choosePart = (tab) => {
-    if (tab.getAttribute("aria-selected") === "true") return
-    for (const other of tabs) {
-        const selected = other === tab
-        other.setAttribute("aria-selected", String(selected))
-        other.tabIndex = selected ? 0 : -1
-        const panel = $(other.getAttribute("aria-controls"))
-        panel.hidden = !selected
-        if (selected) {
-            panel.removeAttribute("data-switched")
-            panel.getBoundingClientRect()
-            panel.setAttribute("data-switched", "")
-        }
-    }
-    partsBar.dataset.at = String(tabs.indexOf(tab))
-    scrollBox.scrollTop = 0
+/* ---------- command lists narrow to what is typed, and the full list also to who may use it ---------- */
+const fits = (row, words) => {
+    const text = row.textContent.toLowerCase()
+    return words.every((word) => text.includes(word))
 }
-for (const tab of tabs) {
-    tab.addEventListener("click", () => choosePart(tab))
-    tab.addEventListener("keydown", (event) => {
-        const at = tabs.indexOf(tab)
-        const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabs.length - 1 }[event.key]
-        if (to === undefined) return
-        event.preventDefault()
-        const next = tabs[(to + tabs.length) % tabs.length]
-        next.focus()
-        choosePart(next)
-    })
+const wordsOf = (input) => input.value.toLowerCase().split(/\s+/).filter(Boolean)
+const pageFind = document.querySelector(".cmd-find input")
+pageFind?.addEventListener("input", () => {
+    const words = wordsOf(pageFind)
+    for (const row of document.querySelectorAll(".prose .cmds > li")) row.hidden = !fits(row, words)
+})
+const commandList = document.querySelector("[data-commands]")
+if (commandList) {
+    const field = commandList.querySelector("input"),
+        chips = [...commandList.querySelectorAll(".who-chips button")],
+        none = commandList.querySelector("[data-none]"),
+        areas = [...commandList.querySelectorAll("section")],
+        sections = [...commandList.querySelectorAll("details")]
+    let who = ""
+    const narrow = () => {
+        const words = wordsOf(field)
+        let any = false
+        for (const section of sections) {
+            const title = section.querySelector("h3").textContent.toLowerCase()
+            let shown = 0
+            for (const row of section.querySelectorAll("li")) {
+                row.hidden =
+                    (who && row.dataset.who !== who) ||
+                    !(fits(row, words) || (words.length && words.every((w) => title.includes(w))))
+                if (!row.hidden) shown++
+            }
+            section.hidden = shown === 0
+            section.open = shown > 0 && Boolean(who || words.length)
+            any ||= shown > 0
+        }
+        for (const area of areas) area.hidden = !area.querySelector("details:not([hidden])")
+        none.hidden = any
+        scheduleMeasure()
+    }
+    const choose = (value) => {
+        who = value
+        for (const chip of chips) chip.setAttribute("aria-pressed", String(chip.value === who))
+        narrow()
+    }
+    field.addEventListener("input", narrow)
+    for (const chip of chips) chip.addEventListener("click", () => choose(chip.value === who ? "" : chip.value))
+    // The start page links straight to one group, such as #everyone
+    const fromAddress = () => {
+        const asked = location.hash.slice(1)
+        if (chips.some((chip) => chip.value === asked)) choose(asked)
+    }
+    addEventListener("hashchange", fromAddress)
+    queueMicrotask(fromAddress)
 }
 
 /* ---------- version menu closes on outside click or Escape, and moves with arrow keys ---------- */
@@ -176,6 +196,56 @@ if (ver) {
 const findKey = $("find-key")
 if (findKey && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
     findKey.textContent = "Cmd K"
+}
+
+/* ---------- dashboard or chat: Picked once, every guide opens that way ---------- */
+const wayChoices = [...document.querySelectorAll(".ways-to input")]
+if (wayChoices.length) {
+    const pick = (value) => {
+        for (const choice of wayChoices) if (choice.value === value) choice.checked = true
+    }
+    try {
+        pick(localStorage.getItem("nf.way"))
+    } catch {
+        // Storage is blocked, the page opens with the first way
+    }
+    for (const choice of wayChoices)
+        choice.addEventListener("change", () => {
+            // Every choice on the page moves along, and the one that was pressed stays under the pointer
+            keepInPlace(choice, () => pick(choice.value))
+            scheduleMeasure()
+            try {
+                localStorage.setItem("nf.way", choice.value)
+            } catch {
+                // The choice lasts for this page
+            }
+        })
+}
+
+/* ---------- a command in a step is copied with one press ---------- */
+for (const code of document.querySelectorAll(".prose ol code")) {
+    if (!/^[!@]/.test(code.textContent) || code.closest("a")) continue
+    const take = document.createElement("button")
+    take.type = "button"
+    take.className = "takes"
+    take.title = "Copy"
+    take.textContent = code.textContent
+    let timer = 0
+    take.addEventListener("click", () => {
+        navigator.clipboard
+            .writeText(code.textContent)
+            .then(() => {
+                take.dataset.state = "copied"
+                take.title = "Copied"
+                clearTimeout(timer)
+                timer = setTimeout(() => {
+                    delete take.dataset.state
+                    take.title = "Copy"
+                }, 1200)
+            })
+            .catch(() => getSelection().selectAllChildren(take))
+    })
+    code.replaceWith(take)
 }
 
 /* ---------- code blocks can be copied, and long ones open on request ---------- */
@@ -484,8 +554,8 @@ const openSearch = () => {
     if (fromDrawer) setMenu(false)
     dialog.showModal()
     input.select()
-    const list = cachedHitLinks
-    if (list.length > 0 && activeHit < 0) setActiveHit(0, false)
+    if (!input.value.trim()) showStart()
+    void loadCommands()
     loadEngine().catch(() => (state.textContent = "Search could not load right now. Reload the page and try again"))
 }
 $("find").addEventListener("click", openSearch)
@@ -583,66 +653,141 @@ hits.addEventListener(
     },
     { passive: true },
 )
-const guides = [...side.querySelectorAll(".course a[href]")].map((link) => ({
-    url: link.pathname,
-    slug: link.pathname.split("/").filter(Boolean).at(-1),
-    title: link.textContent.trim(),
-}))
+const guides = [...side.querySelectorAll("nav a[href]")].map((link) => {
+    const group = link.closest("details")
+    return {
+        url: link.pathname,
+        slug: link.pathname.split("/").filter(Boolean).at(-1),
+        title: link.textContent.trim(),
+        style: group?.getAttribute("style") ?? "",
+        area: group?.querySelector("summary").textContent.trim() ?? "",
+    }
+})
+const guideAt = (path) => guides.find((guide) => guide.url === path)
+let commandRows = null
+// The command list is only fetched once someone searches
+const loadCommands = () =>
+    (commandRows ??= fetch("/docs/commands.json").then(
+        (answer) => (answer.ok ? answer.json() : []),
+        () => [],
+    ))
 let latest = 0
 let renderedQuery = ""
 let pendingEnter = false
-const showResults = async (query) => {
-    const turn = ++latest
-    const trimmed = query.trim()
-    if (!trimmed) {
-        renderedQuery = ""
-        pendingEnter = false
-        hits.replaceChildren()
-        cachedHitLinks = []
-        state.textContent = ""
-        setActiveHit(-1, false)
-        return
-    }
-    const api = await loadEngine()
-    const found = await api.debouncedSearch(trimmed, { filters: { version } }, 150)
-    if (!found || turn !== latest) return
-    const direct = directGuide(trimmed, guides)
-    const data = await Promise.all(found.results.slice(0, 8).map((result) => result.data()))
-    if (direct) {
-        const index = data.findIndex((hit) => new URL(hit.url, location.href).pathname === direct.url)
-        const first =
-            index >= 0 ? data.splice(index, 1)[0] : { url: direct.url, meta: { title: direct.title }, excerpt: "" }
-        data.unshift(first)
-        data.splice(8)
-    }
-    if (turn !== latest) return
-    renderedQuery = trimmed
-    state.textContent = data.length ? "" : `Nothing found for "${trimmed}"`
-    const nextLinks = []
+const showHits = (list) => {
+    cachedHitLinks = list.map(({ href, title, command, text, html, note, style }, index) => {
+        const link = document.createElement("a"),
+            name = document.createElement("strong")
+        link.id = `hit-${index}`
+        link.setAttribute("role", "option")
+        link.href = href
+        if (style) link.setAttribute("style", style)
+        if (command) {
+            const code = document.createElement("code")
+            code.textContent = command
+            name.append(code)
+        } else name.textContent = title
+        link.append(name)
+        if (note) {
+            const side = document.createElement("em")
+            side.textContent = note
+            link.append(side)
+        }
+        if (text || html) {
+            const more = document.createElement("span")
+            // Pagefind escapes the page's text and marks the matching words itself
+            if (html) more.innerHTML = html
+            else more.textContent = text
+            link.append(more)
+        }
+        return link
+    })
     hits.replaceChildren(
-        ...data.map((hit, index) => {
+        ...cachedHitLinks.map((link) => {
             const item = document.createElement("li")
             item.setAttribute("role", "presentation")
-            const link = document.createElement("a")
-            const title = document.createElement("strong")
-            const excerpt = document.createElement("span")
-            link.id = `hit-${index}`
-            link.setAttribute("role", "option")
-            link.href = hit.url
-            title.textContent = hit.meta.title ?? hit.url
-            // Pagefind escapes the page's text and marks the matching words itself
-            excerpt.innerHTML = hit.excerpt
-            link.append(title, excerpt)
             item.append(link)
-            nextLinks.push(link)
             return item
         }),
     )
-    cachedHitLinks = nextLinks
-    setActiveHit(data.length > 0 ? 0 : -1, false)
+    setActiveHit(list.length > 0 ? 0 : -1, false)
+}
+// Before anything is typed, the box offers the pages people open most
+const showStart = () => {
+    renderedQuery = ""
+    pendingEnter = false
+    state.textContent = ""
+    showHits(
+        ["first-steps", "commands", "moderation", "welcome", "tickets", "overview"].flatMap((slug) => {
+            const guide = guides.find((item) => item.slug === slug)
+            return guide ? [{ href: guide.url, title: guide.title, note: guide.area, style: guide.style }] : []
+        }),
+    )
+}
+const pageHit = (data) => {
+    const path = new URL(data.url, location.href).pathname,
+        guide = guideAt(path)
+    // The part of the page with the most matches is where the answer is
+    const part = (data.sub_results ?? [])
+        .filter((item) => item.url.includes("#"))
+        .toSorted((a, b) => (b.locations?.length ?? 0) - (a.locations?.length ?? 0))[0]
+    const title = guide?.title ?? data.meta.title ?? data.url
+    return {
+        href: part?.url ?? data.url,
+        path,
+        title: part && part.title !== title ? `${title}: ${part.title}` : title,
+        html: part?.excerpt ?? data.excerpt,
+        note: guide?.area ?? "",
+        style: guide?.style ?? "",
+    }
+}
+const showResults = async (query) => {
+    const turn = ++latest
+    const trimmed = query.trim()
+    if (!trimmed) return showStart()
+    const [api, rows] = await Promise.all([loadEngine(), loadCommands()])
+    const found = await api.debouncedSearch(trimmed.replace(/^!/, ""), { filters: { version } }, 120)
+    if (!found || turn !== latest) return
+    let results = found.results.slice(0, 8)
+    // Few pages hold every word of a longer question, so its single words get a say too
+    const words = trimmed.split(/\s+/).filter((word) => word.length > 3)
+    if (results.length < 4 && words.length > 1) {
+        const more = await Promise.all(words.map((word) => api.search(word, { filters: { version } })))
+        const known = new Set(results.map((result) => result.id))
+        for (const result of more.flatMap((one) => one.results.slice(0, 3))) {
+            if (known.has(result.id)) continue
+            known.add(result.id)
+            results = [...results, result]
+        }
+    }
+    const data = await Promise.all(results.map((result) => result.data()))
+    if (turn !== latest) return
+    const pages = data.map(pageHit)
+    const direct =
+        directGuide(trimmed, guides) ??
+        (found.results.length < 4 ? words.map((word) => directGuide(word, guides)).find(Boolean) : undefined)
+    if (direct) {
+        const at = pages.findIndex((hit) => hit.path === direct.url)
+        const known = at >= 0 ? pages.splice(at, 1)[0] : { html: "" }
+        pages.unshift({ ...known, href: direct.url, title: direct.title, note: direct.area, style: direct.style })
+    }
+    const asCommand = trimmed.startsWith("!")
+    const commands = matchCommands(trimmed, rows, asCommand ? 6 : 3).map(([command, does, who, href]) => ({
+        href,
+        command,
+        text: does,
+        note: who,
+        style: guideAt(href)?.style ?? "",
+    }))
+    renderedQuery = trimmed
+    const list = asCommand
+        ? [...commands, ...pages.slice(0, 4)]
+        : [...pages.slice(0, 1), ...commands, ...pages.slice(1, 7)]
+    state.textContent = list.length ? "" : `Nothing found for "${trimmed}"`
+    showHits(list)
     if (pendingEnter) {
         pendingEnter = false
-        if (dialog.open && data.length > 0) cachedHitLinks[0]?.click()
+        if (dialog.open) cachedHitLinks[0]?.click()
     }
 }
 input.addEventListener("input", () => {

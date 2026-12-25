@@ -1,80 +1,103 @@
 ---
 title: Verification
+searchTitle: Set up verification on Fluxer
 description: Gate new Fluxer members behind a rules reaction or command before granting an access role, with an optional browser challenge and staff assistance
 ---
 
-Rules verification gives new members an access role once they accept the rules. A member reacts to a rules message or sends `!verify`. With advanced verification on, the member also passes a short challenge in the browser
-
-## How it works
-
-- Staff post a rules message and map a reaction on it to an access role
-- A member who reacts or sends `!verify` gets the role, or a private link to the challenge when advanced verification is on
-- `!verify status` shows whether the acceptance was saved and the role granted
-- The bot gives only ordinary roles, never the everyone role or a staff role, and needs Manage roles with a role above the access role
-- Autorole waits for verification when it is configured. See [Roles](./roles.md)
-
-Plain reaction verification is an acknowledgement, not a CAPTCHA. While the rules panel has a role or a published message, member features such as role grants, temporary roles, events and birthday consent wait until a member accepts the rules, even with verification off
-
-### Advanced verification
-
-Advanced verification replaces the plain reaction with a browser challenge called Guide the spark
-
-1. The member opens the private link, signs in and passes a Cloudflare Turnstile check
-2. The member presses Start
-3. The member drags the glowing spark, with a mouse, touch or arrow keys, along the current into the goal ring
-4. The bot gives the role once the server confirms the answer
-
-- A link expires after ten minutes
-- Start sets one 90-second deadline with two attempts, and reloading does not restart it
-- Cloudflare Turnstile loads only on the verification route with an upfront privacy notice, and a volatile per-server in-memory velocity guard routes repeated challenge bursts to staff assistance (`!verify review`) without storing raw IPs
-- A link opened under another Fluxer account says to sign out and sign in as the account that received it
-- The **Request staff assistance** block on the page shows a reference that staff use with `!verify review <reference>`
-
-> **Experimental:** The challenge targets solving from a single screenshot. It does not stop screen recordings, browser automation or scripts, and following a moving current can exclude some people. Keep staff assistance available
-
-Running the dashboard with this challenge needs a Turnstile key, as described in [dashboard setup](../self-hosting/dashboard.md)
+New members accept the rules with one reaction and get a role that opens the server. A short visual check in the browser can come on top. Verification starts off
 
 ## Set it up
 
-The page checks access after the challenge passes. Pending means the role has not been confirmed yet. Staff assistance is available before starting, and the review command uses the server prefix
+The server needs a role that lets members see its channels, such as **Member**, below the NeonFlux role
 
-1. Write the rules message as a draft with `!publish create rules`, then `!publish set rules content "Read and accept the current server rules"`
-2. Choose the access role and reaction with `!verify configure @Member ✅`
-3. Post the panel with `!verify publish #rules rules`
-4. Turn it on with `!verify module on`
-5. Run `!health` and `!setup` to check that NeonFlux has the permissions and the panel is published
+### On the dashboard
 
-The dashboard has the same settings under **Verification** in Moderation. Its **Advanced visual challenge** switch turns on the browser challenge
+1. Open **Welcome**, **Verification**. The form for the rules message is already open
+2. Choose the emoji, the role and the channel, and write the rules
+3. Select **Create and post**, and turn on the switch at the top if it is off. Members who react get the role
+
+### In chat
+
+1. Send `!verify set #rules @Member ✅ "Read the rules and react"`. NeonFlux posts the message, and members who react get the role
 
 ## Example
 
 ```text
-Sam: !verify configure @Member ✅
-Sam: !verify publish #rules rules
-Sam: !verify module on
+Sam: !verify set #rules @Member ✅ "Read the rules and react"
+NeonFlux: Rules verification is on
 
 Jo reacts with ✅ on the rules message
 Jo receives the Member role
 ```
 
-With advanced verification on, Jo instead receives a private link, signs in to the dashboard with the same Fluxer account and completes the challenge before the role is given
+## Add the web check
+
+A reaction alone shows that someone agreed, not that they are a person. With the web check on, members also pass a visual check in the browser before they get the role. It needs the dashboard and no other service. Members who only reacted before do it once too
+
+### On the dashboard
+
+1. Open **Welcome**, **Verification**
+2. Under **How people get in**, choose **A reaction and a web check** and select **Save**
+
+### In chat
+
+1. Send `!verify advanced on`
+
+### What a member does
+
+1. They react to the rules or send `!verify`, open the private link they get, sign in and select **Start**
+2. A glowing spark lies in a whirl of turning dots. Once it is taken, with a mouse, a finger, a pen or the arrow keys, the whirl wanders off
+3. They keep the spark in the whirl until its light is full, which takes about nine seconds. Outside the whirl the light drains fast, and without light the try is over
+4. The role arrives, and the page says so
+
+A link lasts ten minutes and works only for the account that got it. After **Start** there are 90 seconds and two tries, and reloading does not restart them
+
+### When someone cannot do it
+
+Following motion is not possible for everyone. **Let the staff decide instead** on the page shows a command with a reference. The member passes it on, and an Administrator lets them in by sending it, as in `!verify review <reference>`. Many starts from one connection are sent the same way, and no IP address is stored for that
+
+> **Experimental:** The check stops guessing, screenshots and recordings. It does not stop a script that reads the moving dots
+
+### Ask Cloudflare too
+
+Where the person hosting the bot set up [Cloudflare Turnstile](../self-hosting/optional-services.md#turnstile-for-verification), members also pass its browser check before **Start**. It is on until a server turns it off with **Ask Cloudflare too** on the dashboard or `!verify cloudflare off`. Without that setup the choice does not appear
+
+## Change the rules
+
+Sending `!verify set` again with `confirm` at the end posts a new message with the new text, role, emoji or channel. Every member then accepts the rules again, because an acceptance belongs to the exact text the member saw
+
+For rules with an embed, write a [saved message](./messages.md) first:
+
+1. Send `!publish create rules` and `!publish set rules title "Rules of the server"`
+2. Send `!verify configure @Member ✅`
+3. Send `!verify publish #rules rules`, and `!verify module on` if verification is off
+
+## How it works
+
+- Until a member accepts the rules, role grants, temporary roles, events and birthdays wait for them. That holds from the moment the panel has a role or a posted message, even with verification off
+- [Roles given on joining](./roles.md#autorole) wait for the rules too
+- `!verify status` tells a member whether the acceptance was saved and the role arrived
+- NeonFlux gives only ordinary roles, never the everyone role or a staff role. It needs Manage roles and a role above the access role
 
 ## Commands
 
-| Command                                 | What it does                                                                        |
-| --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `!verify`                               | Gives the next step to a member, whether to react, open the link or nothing is left |
-| `!verify status`                        | Shows whether the acceptance was saved and the role granted                         |
-| `!verify configure @role <emoji>`       | Chooses the access role and reaction. Owner or Administrator                        |
-| `!verify publish #channel <draft-name>` | Posts the rules panel from a draft                                                  |
-| `!verify module on\|off`                | Turns rules verification on or off                                                  |
-| `!verify review <reference>`            | Helps a member who cannot finish the challenge. Administrator                       |
-| `!verify reconcile [@user]`             | Checks access roles after an unconfirmed change. Administrator                      |
-| `!verify withdraw [@user]`              | Takes a member's access role back. Administrator                                    |
-| `!verify retire`                        | Retires the rules panel and takes back its roles. Administrator                     |
+| Command                                     | Who      | What it does                                                                                            |
+| ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `!verify`                                   | Everyone | Says what is left: react, open the link or nothing                                                      |
+| `!verify status`                            | Everyone | Shows whether the acceptance was saved and the role arrived                                             |
+| `!verify set #channel @role <emoji> "text"` | Admins   | Posts the rules and turns verification on. A final `confirm` replaces a posted message                  |
+| `!verify module on\|off`                    | Admins   | Turns verification on or off                                                                            |
+| `!verify advanced on\|off`                  | Admins   | Turns the web check on or off                                                                           |
+| `!verify cloudflare on\|off`                | Admins   | Asks Cloudflare too, or not, where the host set it up                                                   |
+| `!verify review <reference>`                | Admins   | Lets in a member who cannot do the web check                                                            |
+| `!verify configure @role <emoji>`           | Admins   | Chooses the role and the emoji without posting                                                          |
+| `!verify publish #channel <name>`           | Admins   | Posts the rules from a saved draft                                                                      |
+| `!verify reconcile [@user] [next]`          | Admins   | Checks access roles again after a change Fluxer did not confirm                                         |
+| `!verify withdraw [@user]`                  | Admins   | Takes a member's access role back                                                                       |
+| `!verify retire`                            | Admins   | Takes the rules message out of use and takes its roles back. `!verify retire next` goes on after a stop |
 
 ## Limits
 
-- Each server issues at most 500 new challenge links an hour
+- Each server hands out at most 500 new web check links an hour
 - A role change Fluxer does not confirm is never repeated, so staff check it with `!verify reconcile`
 - `!health` warns when a role feature is on while the server has a Fluxer verification level, since Fluxer skips that level for any member who holds a role

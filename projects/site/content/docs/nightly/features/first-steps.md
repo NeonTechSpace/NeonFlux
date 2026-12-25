@@ -1,23 +1,67 @@
 ---
 title: First steps
-description: Check permissions, set a command prefix, inspect feature states and configure NeonFlux on a new Fluxer server with !setup and !health
+searchTitle: First steps with NeonFlux on a server
+description: From the moment NeonFlux joins a Fluxer server to a first working feature, then permissions, the prefix, who may use what and the dashboard
 ---
 
-NeonFlux answers commands that start with a prefix, `!` by default. Most features start off, so a new server needs a few minutes of setup before much happens. [Analytics](./analytics.md) and [Publishing](./messages.md) both start off. Enable counting with `!stats on` or posting from drafts with `!publish module on` only when needed. The steps below show how to find out what is on, what is missing and where to change it, and the [documentation overview](../index.md) links every feature and self-hosting guide
+NeonFlux does very little when it joins, because most features start off. A welcome for new members is the quickest one to turn on. In chat, the server owner or an Administrator can send every command below
 
-## Direct messages
+## Set it up
 
-A direct message (DM) uses `!` even with a custom server prefix. In [multi mode](../self-hosting/server-modes.md), put `--server <server ID>` immediately after the command name on every server-specific DM command, including confirmations. For example, use `!ticket --server 123456789012345678 review 1` with the actual server and intake IDs
+### On the dashboard
 
-Omit the selector in single mode and server channels. [Personal data](./your-data.md) commands always use `!mydata` without `--server`
+1. Open the dashboard link in the note NeonFlux posted when it joined, and sign in with Fluxer. A note without a link means that the host set up no dashboard, and chat does the same
+2. Open **Welcome**, **Greetings** and turn on **Welcome in a channel**
+3. Choose the channel and select **Save** in the bar at the bottom. Whoever joins from now on is greeted
 
-## How it works
+### In chat
 
-- Commands start with the server's prefix. Examples on these pages use `!`
-- Members who do not know the prefix can mention the bot, as in `@NeonFlux help`
-- Replies appear in the channel where the command was sent, so use a staff channel for setup
-- Replies do not notify anyone, except the `!escalate` reply, which notifies the post's author
-- The same settings exist in the dashboard, and a change made in either place shows in the other
+1. Send `!help` in a channel for staff. NeonFlux answers with the commands the sender can use
+2. Send `!welcome set #welcome Hi {user.mention}`. Whoever joins from now on is greeted
+3. Send `!welcome preview` to see the greeting
+4. Send `!setup` to see what else there is, sorted by what is on, what still needs a step and what is off
+
+`!setup tickets`, or any other feature in place of tickets, names the next step for that feature
+
+## Example
+
+```text
+Mara: !setup tickets
+NeonFlux: Tickets
+          Off
+          Next: Turn it on with `!ticket module on`
+```
+
+## What to turn on next
+
+- **Warn, time out, kick and ban:** `!mod module on`, see [Moderation](./moderation.md)
+- **Stop spam and bad links:** `!automod create spam spam delete`, see [Automod](./automod.md)
+- **Let members pick roles:** `!roles post #roles "Pick a color" 🔵 @Blue 🟢 @Green`, see [Roles](./roles.md)
+- **Have the rules accepted first:** `!verify set #rules @Member ✅ "Read the rules and react"`, see [Verification](./verification.md)
+- **Give private help:** `!ticket category create support private none none`, see [Tickets](./tickets.md)
+- **Reward activity with levels:** `!level module on`, see [Leveling](./leveling.md)
+- **Count joins and messages:** `!stats on`, see [Statistics](./analytics.md)
+
+A preset turns on several features at once, see [Presets](#presets)
+
+## When NeonFlux does not answer
+
+- **In one channel:** The NeonFlux role needs View channel, Send messages, Embed links and Read message history there
+- **In every channel:** Somebody may have changed the prefix. `@NeonFlux help` answers with any prefix, and so does `!prefix`
+- **Not even to those:** The bot is offline or set to another server. Its host finds the reason in [the bot's log](../self-hosting/bot.md#what-the-startup-log-says)
+- **With a refusal:** The command needs a right the sender lacks, see [Who can use what](#who-can-use-what)
+
+## Permissions NeonFlux needs
+
+1. Send `!health permissions`. It names each permission NeonFlux lacks for the features that are on, and each role it should give but cannot
+2. Turn those permissions on for the NeonFlux role in the server's role settings
+3. Move the NeonFlux role above every role it gives out. A bot can only give roles that rank below its own
+
+`!health` alone sums it up in three lines: Connection, Permissions and Safety. `!health safety` lists risky role settings, such as a dangerous permission that every member holds, each with its fix
+
+## The prefix
+
+Commands start with `!` until it is changed, for example with `!prefix ?`. A prefix is one to five of these characters: `! $ % & * + , . ? ~ ^ | : / -`. `!prefix` keeps working whatever the prefix is, so a forgotten one can be looked up. These guides write every command with `!`
 
 ## Who can use what
 
@@ -27,63 +71,68 @@ Omit the selector in single mode and server channels. [Personal data](./your-dat
 | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | Everyone                                                                                                      | Member commands such as `!help`, `!ping`, `!afk` and `!ticket`            |
 | Kick members, Ban members, Time out members, Manage messages, Manage channels, Manage roles or Manage threads | Staff commands as well. Staff roles are still checked when a command runs |
-| Manage community                                                                                              | `!setup`, `!health`, `!recovery`, `!preset` and `!stats`                  |
+| Manage community                                                                                              | Commands such as `!setup`, `!health`, `!recovery` and `!stats`            |
 | Server owner and Administrators                                                                               | Every command                                                             |
 
-Changing configuration usually needs the server owner or an Administrator. Each feature page names the exception
+In chat, changing settings usually needs the server owner or an Administrator, and each guide names the exceptions. On the dashboard, Manage community is enough for most settings. The owner or an Administrator is needed there too for the DEFCON level, staff and support roles, anti-nuke, jail, the newcomer checklist, presets and the action of a security alert. Only the owner gives [bot-only staff rights](./staff-rights.md)
 
-## Set it up
+## The dashboard
 
-Search accepts tasks such as welcome, birthday or token. Overview links to setup work and the matching starter kits. The draft bar lists changed forms separately, including changes made by presets. It keeps up to 50 drafts in the tab and warns when an edit cannot be stored
+**Home** lists what still needs a step and marks every feature that runs. Five areas hold the features: **Protect**, **Welcome**, **Talk**, **Play** and **Run**. A feature with several parts shows them as tabs. **Search** (Ctrl K, Cmd K or `/`) also finds a page by another word or by its chat command, such as birthday or token
 
-1. Send `!help` to see the groups of commands. Send `!help moderation`, or any feature name such as `!help tickets`, to open one
-2. Send `!setup` to see which features are on, which are on but need a step and which are off
-3. Send `!setup tickets`, or another feature name, to see that feature's state and its next step. If a dashboard link appears, it points to this installation
-4. Send `!health` to check that NeonFlux reaches Fluxer and its data service
-5. Grant the permissions `!health permissions` names to the NeonFlux role, and move that role above the roles it should give out
-6. Send `!health safety` to see risky role settings, each with its fix
-7. If a dashboard is installed, open the address supplied by the bot operator and look at **Overview**. It shows the same check under **Permission check**, with every section grouped by feature
+- A switch that turns something on or off saves at once
+- Every other change to settings waits in the bar at the bottom until **Save**. The text of the bar opens a list of what changes
+- Creating, sending and deleting have a button of their own
+- Unsaved changes stay in the browser tab, for up to 50 forms. The bar warns when an edit would be lost
 
-In multi mode, the note NeonFlux posts when it joins a server names `!help`, `!setup` and the dashboard link. It goes to the server's system channel, or the first channel the bot can send in
+Chat and dashboard hold the same settings, and a change made in either place shows in the other
 
-Use `!recovery` to find work that needs attention, then inspect an area with `!recovery tickets` or `!recovery publishing`. Check the destination before retrying an uncertain post. [Keeping it running](../self-hosting/keeping-it-running.md#check-the-installation) covers connection failures and recovery
+## Presets
 
-Presets set several settings at once as a starting point. `!preset list` shows them, and applying one needs the server owner or an Administrator. The dashboard has the same list under **Setup presets**
+A preset sets several features at once as a starting point: `gaming`, `support` and `creator` by kind of community, `relaxed`, `balanced` and `strict` by how closely NeonFlux watches. It deletes nothing and leaves channels and roles alone
 
-## Example
+1. Send `!preset show gaming`. The answer counts the changes and ends with a code. `!preset show gaming all` lists each change
+2. Send `!preset apply gaming` with that code at the end
 
-```text
-Mara: !setup tickets
-NeonFlux: Tickets
-          On, but it needs a step before it works
-          Next: Create a private category with `!ticket category create support private none none`
-```
+Applying one needs the server owner or an Administrator. On the dashboard, presets are in **Run**, **Presets**, and each shows its changes first
 
-`!health` answers with a Health check card that has a Connection, Permissions and Safety line. A note under it names `!health permissions` or `!health safety` when there is something to list
+## Direct messages
+
+A few commands work in a direct message (DM) with NeonFlux, such as `!ticket`, `!appeal` and `!backup`. There they always start with `!`, whatever the server's prefix is
+
+On a bot that serves many servers, called [multi mode](../self-hosting/server-modes.md), a DM command has to name the server. `--server` and the server ID stand right after the command name every time, confirmations included, as in `!ticket --server 123456789012345678 review 1`. The [personal data](./your-data.md) commands never take it, because `!mydata` covers every server
+
+## How it works
+
+- NeonFlux answers in the channel where the command was sent, so a staff channel keeps setup private
+- Answers notify nobody, except the one to `!escalate`, which notifies the author of the help post
+- A mistyped command such as `!halp` gets one answer with up to five close matches
+- The note on joining goes to the server's system channel, or to the first text channel NeonFlux can send in
+- `!recovery` counts what failed or waits for a decision. `!recovery tickets` lists one area, and `!recovery tickets 1` shows how to fix one entry. Before a post is sent again, a look into its channel shows whether it arrived after all
 
 ## Commands
 
-| Command                    | What it does                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------- |
-| `!help`                    | Lists the groups with a command the member can use                                    |
-| `!help <group or feature>` | Lists that group's commands, such as `!help support`                                  |
-| `!<command> help`          | Shows a command's most used forms, such as `!custom help`                             |
-| `!setup`                   | Shows which features are on, need a step or are off                                   |
-| `!setup <feature>`         | Shows one feature's state and next step                                               |
-| `!health`                  | Sums up the connection, missing permissions and safety warnings                       |
-| `!health permissions`      | Lists each missing permission and each role that ranks too high                       |
-| `!health safety`           | Lists each safety warning with its fix                                                |
-| `!recovery`                | Counts work that failed or needs a step in each area                                  |
-| `!recovery <area> [next]`  | Lists problems in one area and the next step for each                                 |
-| `!prefix`                  | Shows the prefix. The owner and Manage community can change it with `!prefix <value>` |
-| `!preset list`             | Lists the setup presets                                                               |
-
-A prefix is one to five of these characters: `! $ % & * + , . ? ~ ^ | : / -`. `!prefix` always works, so a forgotten prefix can be recovered
-
-A mistyped command gets one reply naming up to five close matches, such as `!halp` pointing to `!help`
+| Command                       | What it does                                                                                 |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `!help`                       | Lists the groups with a command the member can use                                           |
+| `!help <group or feature>`    | Lists that group's commands, such as `!help support`                                         |
+| `!<command> help`             | Shows a command's most used forms, such as `!custom help`. `!custom help all` lists the rest |
+| `!setup`                      | Shows which features are on, need a step or are off                                          |
+| `!setup <feature>`            | Shows one feature's state and next step                                                      |
+| `!health`                     | Sums up the connection, missing permissions and safety warnings                              |
+| `!health permissions`         | Lists each missing permission and each role that ranks too high                              |
+| `!health safety`              | Lists each safety warning with its fix                                                       |
+| `!recovery`                   | Counts work that failed or needs a step in each area                                         |
+| `!recovery <area> [next]`     | Lists the problems in one area                                                               |
+| `!recovery <area> <number>`   | Shows one problem with its next step                                                         |
+| `!prefix`                     | Shows the prefix. The owner and Manage community can change it with `!prefix <value>`        |
+| `!preset list`                | Lists the presets                                                                            |
+| `!preset show <name> [all]`   | Counts what a preset would change now, or lists each change                                  |
+| `!preset apply <name> <code>` | Applies the changes that were shown                                                          |
 
 ## Limits
 
-- `!setup`, `!health` and `!recovery` need the server owner, Administrator or Manage community
-- A list with more pages ends with a `Next` line. Send the same command with `next` at the end for the following page
-- After a restart, lists start again from their first page
+- `!setup`, `!health`, `!recovery` and `!preset` need the server owner, an Administrator or Manage community
+- A list with more pages ends with a `Next` line. The same command with `next` at the end shows the following page
+- After a restart of the bot, lists start again from their first page
+- A preset's code is good only for the changes it was shown with. When a setting changes in between, `!preset show` gives a new one

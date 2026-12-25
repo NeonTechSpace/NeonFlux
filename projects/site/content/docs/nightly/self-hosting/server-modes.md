@@ -1,51 +1,59 @@
 ---
 title: Server modes
-description: Configure NeonFlux in single mode for one dedicated Fluxer community or multi mode for a public bot serving many servers from one Convex backend
+searchTitle: One Fluxer server or many
+description: Run NeonFlux in single mode for one Fluxer community or in multi mode as a bot for many servers, switch between the two and see what differs
 ---
 
-A deployment runs in single mode or multi mode. The Convex deployment owns this choice, and the bot adopts it at startup
+NeonFlux serves either one server or every server it is invited to. One server, called single mode, is the default. Many servers, called multi mode, suits a bot that others may add to their servers too
 
-## How to choose
+The choice is a setting of the database, Convex, and the bot reads it when it starts
 
-- **Single mode:** For one community running its own bot. The bot answers only in the named server. This is the default
-- **Multi mode:** For a public bot that anyone can add. It serves every server it is in, with no server list and no server limit
+## Set it up
 
-## Set single mode
+### One server
 
-In the Convex deployment:
+```sh
+pnpm --dir backend exec convex env set NEONFLUX_SERVER_ID
+docker compose restart bot
+```
 
-1. Set `NEONFLUX_SERVER_ID` to the server's decimal ID
-2. Leave `NEONFLUX_SERVER_MODE` unset, or set it to `single`
-3. Restart the bot
+The first command asks for the server ID: In Fluxer, right-click the server's icon and choose **Copy community ID**
 
-## Set multi mode
+### Many servers
 
-In the Convex deployment:
+```sh
+pnpm --dir backend exec convex env remove NEONFLUX_SERVER_ID
+pnpm --dir backend exec convex env set NEONFLUX_SERVER_MODE multi
+docker compose restart bot
+```
 
-1. Remove `NEONFLUX_SERVER_ID`
-2. Set `NEONFLUX_SERVER_MODE` to `multi`
-3. Restart the bot
+The log then says `NeonFlux started in multi mode for` and the number of servers. `convex env remove NEONFLUX_SERVER_MODE` and a server ID lead back to one server
 
-The bot refuses to start while its own environment sets either variable
+The commands run in `NeonFlux/projects` and fit [Docker Compose](./docker-compose.md). With Portainer or cloud accounts, the same names are changed under **Settings**, **Environment Variables** in Convex, and the bot is restarted there
 
 ## What differs
 
-|                           | Single mode                                           | Multi mode                                                                                              |
-| ------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Servers                   | The one in `NEONFLUX_SERVER_ID`                       | Every server the bot is in                                                                              |
-| Adding the bot            | [Invite link](./bot.md#create-the-fluxer-application) | The dashboard's **Add NeonFlux to a server**, or the same link                                          |
-| Dashboard opens on        | The configured server                                 | A server picker                                                                                         |
-| Note on joining           | None                                                  | One short note naming `!help`, `!setup` and the dashboard link                                          |
-| Bot presence              | DEFCON level, and the custom status at DEFCON 3       | Only the custom status                                                                                  |
-| Commands in a DM          | Sent as they are                                      | Add `--server <server ID>` after the command name, such as `!backup --server 123456789012345678 status` |
-| Bot removed from a server | Data is never purged                                  | Data stays for 30 days, then the backend deletes it                                                     |
+|                           | One server                                            | Many servers                                                                                                 |
+| ------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Servers                   | The one in `NEONFLUX_SERVER_ID`                       | Every server the bot is in, without a list or a limit                                                        |
+| Adding the bot            | [Invite link](./bot.md#create-the-fluxer-application) | The same link, or **Add NeonFlux to a server** on the dashboard                                              |
+| Dashboard opens on        | The server                                            | A choice of servers                                                                                          |
+| Status of the bot         | The DEFCON level, and the custom status at DEFCON 3   | Only the custom status                                                                                       |
+| Commands in a DM          | Sent as they are                                      | Need `--server` and the server ID after the command name, as in `!backup --server 123456789012345678 status` |
+| Bot removed from a server | The data stays                                        | The data stays for 30 days, then it is deleted                                                               |
 
-Use the fixed `!` prefix for [direct messages](../features/first-steps.md#direct-messages). The `!mydata` commands span all servers and never accept `--server`
+[Direct messages](../features/first-steps.md#direct-messages) has more on `--server`
 
-## What stays the same in multi mode
+## What stays the same
 
-One bot token, one process and one backend serve every server. Each server still has its own settings, queues and DEFCON level, and membership or permissions in one server grant nothing in another
+One bot token, one bot and one database serve every server. Each server still has its own settings, waiting work and DEFCON level. Being staff in one server grants nothing in another
 
-Adding the bot back within the 30 days restores the server's data. After that it starts with no data
+In both modes, NeonFlux posts one short note in a server it is new to, with `!help`, `!setup` and the dashboard link
 
-All servers share one bot API secret, so anyone holding that secret can reach every server's data. Server administrators cannot change credentials or registrations
+## Good to know
+
+- `NEONFLUX_SERVER_ID` has to be gone in multi mode. Setting it to nothing is not enough
+- The bot refuses to start while `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE` stands among its own settings, such as in `bot/.env`
+- A server that adds the bot back within the 30 days has its data again. Later it starts empty
+- All servers share the secret between bot and database. Whoever holds it can reach the data of every server, so server staff never get it, and they cannot change it either
+- Multi mode starts servers a few at a time. A DM command may get `This server is still starting. Try again in a moment`

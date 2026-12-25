@@ -1,0 +1,18 @@
+---
+// One chat line. The examples' scripts write the same markup in scripts/examples/kit.js
+import Picture from "./Picture.astro"
+
+const { who, hue = 240, kind } = Astro.props
+const bot = who === "NeonFlux"
+---
+
+<div class:list={["say", kind]}>
+    {
+        who && (
+            <i class:list={["av", { bot }]} style={`--h:${hue}`} aria-hidden="true">
+                {bot ? <Picture src="/art/neonflux-bot.webp" /> : who[0]}
+            </i>
+        )
+    }
+    <p>{who && <b>{who}</b>}<span><slot /></span></p>
+</div>

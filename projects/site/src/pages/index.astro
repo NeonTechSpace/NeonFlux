@@ -1,7 +1,122 @@
 ---
-import { homeDescription, homeTitle } from "../features.js"
+// The homepage is one place with four moments: A sealed box opens, its things drift around it, an evening on a server plays
+// with the bot at work, and the code lies open. The current from the box runs behind all of it into the footer
+import { areaStyle } from "../areas.js"
+import Code from "../components/Code.astro"
+import Conductor from "../components/Conductor.astro"
+import Evening from "../components/Evening.astro"
+import Picture from "../components/Picture.astro"
+import Stream from "../components/Stream.astro"
+import { BOX, featureArea, featureOf, featurePath, homeDescription, homeTitle } from "../features.js"
 import Home from "../layouts/Home.astro"
+import { limitOf, OBJECTS, sizeOf } from "../pictures.js"
+import { fieldFor, float, lanes } from "../scripts/flux/things.js"
 import { homeGraph } from "../seo.js"
+
+// Without the canvas the same things stand still around the open box, at one moment of the same rounds
+const order = lanes(BOX.length)
+const still = ([width, height]) => {
+    const field = fieldFor({ width, height })
+    return float({
+        things: BOX.map((thing, i) => ({ ...thing, lane: order[i] })),
+        field,
+        mouth: { x: 0, y: 0, wide: 0 },
+        inside: () => ({ x: 0, y: 0, size: 0, depth: 0 }),
+        out: 1,
+        clock: 9,
+        time: 0,
+    }).map(({ x, y, size, depth }) => ({ x: (x / width) * 100, y: (y / height) * 100, size: (size / Math.min(width, height)) * 100, depth }))
+}
+const wide = still([1600, 800]),
+    tall = still([400, 700])
+const things = BOX.map(({ k, size }, i) => {
+    const feature = featureOf(k),
+        area = featureArea(feature),
+        art = `/art/things/${OBJECTS[k]}.avif`
+    const at = (place, name) => `--${name}x:${place.x.toFixed(1)}%;--${name}y:${place.y.toFixed(1)}%;--${name}s:${place.size.toFixed(1)}`
+    return {
+        k,
+        size,
+        art,
+        name: feature.n,
+        href: featurePath(feature),
+        rgb: area.rgb,
+        pixels: sizeOf(art),
+        most: Math.max(...limitOf(art)),
+        style: `${areaStyle(area)};${at(wide[i], "w")};${at(tall[i], "t")};--z:${Math.round(20 + wide[i].depth * 18)};--tz:${Math.round(20 + tall[i].depth * 18)};--dim:${(1 - Math.max(0, -wide[i].depth) * 0.42).toFixed(2)}`,
+        left: wide[i].x > 84 || (wide[i].x > 16 && wide[i].x < 50),
+    }
+})
 ---
 
-<Home title={homeTitle} description={homeDescription} graph={homeGraph} />
+<Home title={homeTitle} description={homeDescription} graph={homeGraph} hero>
+    <canvas id="flux" class="flux" aria-hidden="true"></canvas>
+    <section class="pin" id="pin">
+        <div class="stage" id="stage">
+            <div class="lines">
+                <p class="phrase" id="claim">Most bots just say "trust me"</p>
+                <h1 class="phrase" id="answer">NeonFlux is a Fluxer bot you can look inside</h1>
+                <div class="phrase private" id="private" hidden>
+                    <p>You can look, but this one's private</p>
+                    <p class="small">It runs for one community. Join its server, or ask for permission to manage it</p>
+                    <a class="alt" href="/">Back to the homepage</a>
+                </div>
+            </div>
+            <div class="field" id="field">
+                <div class="shut"><Picture src="/art/box-shut.avif" eager decoding="sync" /></div>
+                <button class="open-it" id="box" type="button" aria-label="Open the box"></button>
+                <Picture class="wide-open" src="/art/box-open.avif" alt="The same box made of glass, open and full of light" />
+                <ul class="things" id="things" aria-label="What is inside">
+                    {
+                        things.map((thing) => (
+                            <li>
+                                <a
+                                    href={thing.href}
+                                    style={thing.style}
+                                    data-key={thing.k}
+                                    data-art={thing.art}
+                                    data-wide={thing.pixels[0]}
+                                    data-high={thing.pixels[1]}
+                                    data-size={thing.size}
+                                    data-most={thing.most}
+                                    data-rgb={thing.rgb}
+                                    data-left={thing.left ? "" : undefined}
+                                >
+                                    <Picture src={thing.art} />
+                                    <span>{thing.name}</span>
+                                </a>
+                            </li>
+                        ))
+                    }
+                </ul>
+            </div>
+            <p class="answered" id="answered" aria-live="polite"></p>
+        </div>
+    </section>
+
+    <div class="rest" id="rest">
+        <Stream class="still-run" />
+        <Evening />
+
+        <section class="proof pad" id="proof">
+            <h2>Don't trust it. <span class="g">Check it</span></h2>
+            <Code />
+        </section>
+
+        <section class="run pad" id="run">
+            <div class="tell">
+                <h2>Take the box home</h2>
+                <p>NeonFlux is free and open source. There is no public one to invite, everyone runs their own, on one computer with Docker or in the cloud</p>
+                <div class="acts">
+                    <a class="main" href="/docs/self-hosting/overview/#install">Run your own</a>
+                    <a class="alt" href="/docs/">Read the docs</a>
+                </div>
+            </div>
+            <div class="friends">
+                <Picture class="glass-box" src="/art/box-open.avif" />
+                <Picture class="keeper" src="/art/bot.webp" />
+                <Conductor />
+            </div>
+        </section>
+    </div>
+</Home>

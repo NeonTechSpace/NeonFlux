@@ -1,18 +1,6 @@
-const root = document.documentElement
-const tog = document.getElementById("tog")
-const still = () => root.hasAttribute("data-still")
+import { startSite } from "./site.js"
 
-tog.setAttribute("aria-checked", String(!still()))
-tog.addEventListener("click", () => {
-    const off = !still()
-    root.toggleAttribute("data-still", off)
-    tog.setAttribute("aria-checked", String(!off))
-    try {
-        localStorage.setItem("nf.motion", off ? "off" : "on")
-    } catch {
-        // Storage is blocked, the choice lasts for this page
-    }
-})
+startSite()
 
 const replies = ["Nobody home", "Still empty", "It was empty last time too", "The homepage has more in it"]
 const knock = document.getElementById("knock")

@@ -1,57 +1,67 @@
 ---
-title: Personal reminders
+title: Reminders
+searchTitle: Set reminders on Fluxer
 description: Set personal timed reminders from one minute to one year that NeonFlux delivers privately by direct message, with commands to list or cancel them
 ---
 
-A member asks NeonFlux to send them a reminder later, and it arrives by DM. The feature is on by default, since it needs no setup and posts nothing while the member's DMs are open
-
-Staff see nothing about a member's reminders
-
-## How it works
-
-A duration is written like other durations, such as `30m`, `12h` or `1d12h`, from 1 minute to 1 year. Each member's reminders have numbers of their own, and `!remind list` goes by DM because the text is the member's
-
-- A reminder goes out a few seconds after its time while the bot runs. One that comes due while the bot is down goes out once it is back
-- A member who left is skipped and the reminder is deleted
-- A reminder is claimed before it is sent and is never sent twice. An unknown outcome stays listed as not confirmed
-- While reminders are off or DEFCON is below 3, delivery waits and resumes after. While off, members cannot set new ones and can still list and cancel theirs
-
-### When the DM is refused
-
-When Fluxer refuses the DM, NeonFlux posts one message in the channel the reminder was set in, naming the member with a mention that does not notify. It does so only when the channel still exists, it can post there and the [automod](./automod.md) content rules would let the text through. Otherwise the reminder stays listed as undelivered
-
-A rate limit or a connection failure sends nothing to the channel, and the reminder is tried again a minute later
+Members ask NeonFlux to remind them of something, and get a DM when the time comes. Staff never see what a reminder says. Reminders start off
 
 ## Set it up
 
-There is nothing to set up. The server owner, Administrators and members with Manage community can turn it off or change the limit, and the dashboard has the same settings under **Personal reminders** in Community
+### On the dashboard
+
+1. Open **Play**, **Counters and reminders**, **Reminders**
+2. Turn on the switch at the top. It saves at once, and members can use `!remind`
+
+### In chat
+
+1. Send `!remind module on`. Members can use `!remind`
+
+This needs the server owner, an Administrator or Manage community
 
 ## Example
 
 ```text
 Rin: !remind 2h take out the bins
-Rin: !remind list
-Rin: !remind cancel 1
+NeonFlux: Reminder #1 set. NeonFlux will DM you
+
+(two hours later)
+NeonFlux (DM): Reminder from Pixel Camp: take out the bins
 ```
+
+## Set, list and cancel
+
+- `!remind 30m check the oven` counts from now. A time is written like `30m`, `12h`, `7d` or `1d12h`, from a minute to a year
+- `!remind list` sends the member their own list by DM
+- `!remind cancel 1` cancels reminder 1. Every member's numbers start at 1
+
+The commands work in the server, not in a DM
+
+## When a DM is not possible
+
+A member who does not accept DMs gets the reminder in the channel where they set it, with a mention that notifies nobody. That happens only while NeonFlux can write there and the [automod](./automod.md) word rules allow the text. Otherwise the reminder stays in `!remind list` as not delivered
+
+## How it works
+
+- A reminder arrives a few seconds after its time. If NeonFlux was offline then, it follows as soon as NeonFlux is back
+- NeonFlux never sends one twice. When it cannot tell whether a reminder arrived, the list says so
+- A member who left the server gets none, and the reminder is deleted
+- While reminders are off or [DEFCON](./moderation.md) is below 3, they wait. While they are off, members can still list and cancel theirs
 
 ## Commands
 
-| Command                     | What it does                                           |
-| --------------------------- | ------------------------------------------------------ |
-| `!remind <duration> <text>` | Set a reminder                                         |
-| `!remind list [next]`       | List your reminders on this server, by DM              |
-| `!remind cancel <number>`   | Cancel one                                             |
-| `!remind settings`          | See whether reminders are on and the limit             |
-| `!remind module on\|off`    | Turn reminders on or off                               |
-| `!remind limit <number>`    | Set how many reminders each member keeps, from 1 to 25 |
-
-Commands work in a server channel, and a DM gets one line saying so
+| Command                   | Who      | What it does                                                  |
+| ------------------------- | -------- | ------------------------------------------------------------- |
+| `!remind <time> <text>`   | Everyone | Sets a reminder                                               |
+| `!remind list [next]`     | Everyone | Sends the member's reminders of this server by DM             |
+| `!remind cancel <number>` | Everyone | Cancels one                                                   |
+| `!remind settings`        | Everyone | Shows whether reminders are on and how many a member can keep |
+| `!remind module on\|off`  | Managers | Turns reminders on or off                                     |
+| `!remind limit <1-25>`    | Managers | Sets how many reminders each member can keep, 25 by default   |
 
 ## Limits
 
-- Text holds up to 500 characters, and is sent with no ping
-- Up to 25 reminders per member on a server, and 5,000 per server. Uncertain and undelivered ones count until they go
-- Delivered and cancelled reminders are deleted. Uncertain and undelivered ones expire after 30 days, and so does a reminder held for 30 days past its time
-- A member can delete them with [`!mydata`](./your-data.md)
-- Tested against Fluxer: Delivery by DM, the list by DM and cancelling
-- Not tested against Fluxer yet: A refused DM's post in the channel
+- A text has up to 500 characters
+- Up to 25 reminders per member and 5,000 per server. Those that could not be delivered count too
+- Delivered and cancelled reminders are deleted at once, all others 30 days after their time
+- Members can delete theirs with [`!mydata`](./your-data.md)

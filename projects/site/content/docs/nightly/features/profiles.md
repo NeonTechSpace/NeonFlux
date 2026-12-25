@@ -1,75 +1,95 @@
 ---
-title: Showcases and profiles
-navTitle: Profiles
+title: Profiles and showcases
+searchTitle: Set up member profiles on Fluxer
 description: Members share what they made and describe themselves on the website, and NeonFlux posts and shows it in chat
 ---
 
-Showcases let members post a project in a channel, and profiles let them keep a short bio. Members write both on the website, and NeonFlux posts the showcases itself. Both start off
-
-## How it works
-
-- A showcase has a title of up to 100 characters, text of up to 1,000 and up to 3 links
-- NeonFlux posts it as an embed in the showcase channel with the member's server nickname or username. In a forum or media channel, each showcase becomes its own post titled with the showcase title
-- The first HTTPS link to a PNG, JPEG, GIF or WebP image becomes the embed image. NeonFlux never fetches the image or hosts files
-- Members edit and delete their own showcases on the website. An edit changes the posted message and renames a forum or media post when the title changes, and a deletion deletes the message or forum post
-- A profile has a bio of up to 300 characters, up to 3 links and an optional accent color
-- `!profile` shows the member's own profile and `!profile @member` shows someone else's
-- While leveling is on, a member with XP also shows their level and rank
-- A member who signed up for a birthday post can choose to show its month and day on the profile. A profile never shows a year or an age
-
-The server's automod rules for words, domains, invites and deceptive links read showcase and profile text before it is posted or saved, even in dry run. A match blocks it, and the member's request names the rule. See [Automod](./automod.md)
+A profile is a short text about a member that `!profile` shows in chat. A showcase is a post about something a member made, with links and a picture, in a channel for it. Members write both on the website. Both start off
 
 ## Set it up
 
-A showcase remains pending while the bot checks it. A rejected submission can be corrected without retyping the original post. A post with an uncertain result needs a check before another attempt
+### On the dashboard
 
-1. Choose a text, announcement, forum or media channel with `!showcase channel #showcase`. NeonFlux needs View channel, Send messages and Embed links there, and Manage threads to delete forum posts
-2. Optionally limit showcases a member may have with `!showcase limit 3`
-3. Turn showcases on with `!showcase on`
-4. Turn profiles on with `!profile on`
-5. Tell members to open the dashboard for the server and use **Showcases** or **Your profile**
+1. Open **Play**, **Profiles** and turn on the switch at the top. Members can fill in their profile
+2. For showcases, open **Play**, **Highlights**, **Showcases**, choose the **Channel** and select **Save** in the bar at the bottom
+3. Turn on the switch at the top of that page
 
-The dashboard has the same settings under **Showcases** and **Profiles** in the Community group. Setup needs the server owner or Manage community
+### In chat
+
+1. Send `!profile on`. Members can fill in their profile
+2. For showcases, send `!showcase channel #showcase`
+3. Send `!showcase on`
+
+This needs the server owner, an Administrator or Manage community
 
 ## Example
 
 ```text
 Sam: !showcase channel #showcase
-Sam: !showcase limit 3
 Sam: !showcase on
 Sam: !profile on
 
 Jo posts a showcase on the website
-#showcase: NeonFlux posts an embed with Jo's title, text and image
+#showcase: A card with Jo's title, text and picture
 
 Alex: !profile @Jo
-NeonFlux: Shows Jo's bio, links and level in Jo's accent color
+NeonFlux: Shows what Jo wrote, the links and the level, in Jo's color
 ```
+
+## Write a profile or showcase
+
+Members sign in on the dashboard, choose the server and open **Your profile** or **Showcases**. Staff who manage the server find their own as **My own profile** and **My own showcases** at the end of the two pages
+
+| In a showcase                                     | In a profile                   |
+| ------------------------------------------------- | ------------------------------ |
+| A title of up to 100 characters                   | A text of up to 300 characters |
+| A text of up to 1,000 characters                  | Up to 3 links                  |
+| Up to 3 links. The first picture among them shows | A color                        |
+
+- The picture has to be a link that starts with `https://` and leads to a PNG, JPEG, GIF or WebP file. NeonFlux stores no files
+- Members change and delete their showcases on the website, and the post in the channel follows
+- A profile also shows the member's [level](./leveling.md) and rank while levels are on. A member who signed up for a [birthday post](./birthdays.md) can choose to show the day and month, never a year or age
+
+In a forum or media channel, every showcase becomes a post of its own
+
+## Limit how often and who
+
+- `!showcase limit 3` lets every member have three showcases at a time, and `!showcase interval 1d` makes them wait a day between two
+- `!profile cooldown 30s` makes a member wait before sending `!profile` again
+- `!showcase access allow role @Artist` lets only that role post, and `!showcase access block user @Alex` keeps one member out. A block counts more than an allow. `!profile access` works the same way, for who may have a profile, use `!profile` and be shown by it
+
+There is no limit and no wait until one is set
+
+## Texts nobody wants to read
+
+The server's [automod](./automod.md) rules for words, addresses, invites and deceptive links check a showcase or profile before it appears, also while automod is only in dry run. A text that breaks a rule is refused, and the website tells the member which rule it was. They can correct it without starting over
+
+NeonFlux notifies nobody with these texts, whatever is written in them
 
 ## Commands
 
-| Command                                                                        | What it does                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| `!showcase list [@member]`                                                     | Lists showcases, or one member's. For everyone                      |
-| `!showcase`, `!showcase help`                                                  | Shows the status or the help                                        |
-| `!showcase on\|off`                                                            | Turns showcases on or off                                           |
-| `!showcase channel #channel\|none`                                             | Chooses the channel                                                 |
-| `!showcase limit <1-50>\|none`                                                 | Limits showcases per member                                         |
-| `!showcase interval <30m, 2h or 1d>\|none`                                     | Sets the time between a member's showcases, from 1 minute to 7 days |
-| `!showcase access allow\|block\|unallow\|unblock role\|user <mentions or IDs>` | Controls who may post                                               |
-| `!profile [@member]`                                                           | Shows a profile. For everyone                                       |
-| `!profile status`, `!profile help`                                             | Shows the status or the help                                        |
-| `!profile on\|off`                                                             | Turns profiles on or off                                            |
-| `!profile cooldown <seconds, or 30s, 5m or 1h>\|none`                          | Sets the time between a member's `!profile` commands                |
-| `!profile access allow\|block\|unallow\|unblock role\|user <mentions or IDs>`  | Controls who may use profiles                                       |
+| Command                                                                        | Who      | What it does                                                 |
+| ------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------ |
+| `!profile [@member]`                                                           | Everyone | Shows a profile                                              |
+| `!showcase list [@member]`                                                     | Everyone | Lists the showcases, or those of one member                  |
+| `!profile on\|off`, `!showcase on\|off`                                        | Managers | Turns profiles or showcases on or off                        |
+| `!profile status`, `!showcase`                                                 | Managers | Shows the settings                                           |
+| `!profile cooldown <time>\|none`                                               | Managers | Sets the wait between two `!profile` commands, up to an hour |
+| `!showcase channel #channel\|none`                                             | Managers | Sets the channel                                             |
+| `!showcase limit <1-50>\|none`                                                 | Managers | Limits the showcases of each member                          |
+| `!showcase interval <time>\|none`                                              | Managers | Sets the wait between two showcases, from a minute to 7 days |
+| `!showcase access allow\|block\|unallow\|unblock role\|user <mentions or IDs>` | Managers | Changes who may post                                         |
+| `!showcase access`, `!showcase access allowed\|blocked [next]`                 | Managers | Shows who may post                                           |
+| `!profile access allow\|block\|unallow\|unblock role\|user <mentions or IDs>`  | Managers | Changes who may use profiles                                 |
+| `!profile access`, `!profile access allowed\|blocked [next]`                   | Managers | Shows who may use profiles                                   |
+
+A time is written like `30s`, `5m`, `2h` or `1d`
 
 ## Limits
 
-- A block always wins over an allow in the access lists. With no allowed roles or users, every member who is not blocked may use the feature
-- The access lists decide who may save a profile, run `!profile` and whose profile it shows
-- Members can send 5 requests a minute for each feature, with up to 2 pending at once. Requests expire after two minutes
-- A showcase waits if Fluxer does not confirm it, and is never sent again. Staff check it with `!publish reconcile <post>`
-- `!publish edit` and `!publish forget` refuse a showcase post, so only its author changes it
-- Showcases already posted stay in their channel when the channel changes
-- The profile cooldown is kept in memory, so a restart clears it
-- Posting or editing a showcase needs DEFCON 3 and publishing on, which it is by default
+- For showcases, NeonFlux needs View channel, Send messages and Embed links in the channel. To delete a forum post, it needs Manage threads
+- A member can send five requests a minute from the website, two at a time. One that NeonFlux does not get to within two minutes is dropped
+- Showcases are posted and changed only while [DEFCON](./moderation.md) is at 3
+- A showcase whose sending was not confirmed is never sent again. Staff check it with [`!publish reconcile`](./messages.md)
+- Only the member can change their showcase, so `!publish edit` and `!publish forget` refuse it
+- After a change of the channel, older showcases stay where they are
