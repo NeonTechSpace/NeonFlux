@@ -1,13 +1,14 @@
 import type { DashboardCatalog, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
-import { colors } from "@neontechspace/fluxerly/core"
 import { useEffect, useRef, useState } from "react"
 import type { CSSProperties, DragEvent } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { FluxerDragGrip, readableRoleColor } from "./fluxer-glyphs"
 import { canAnimateUi, useFlipOrder } from "./neonflux-art"
+import { Empty } from "./page-parts"
 import { SectionSkeleton } from "./section-skeleton"
 import { FormInputError } from "./settings-form"
+import { roleColor } from "./welcome-parts"
 
 export { readableRoleColor }
 
@@ -16,7 +17,7 @@ type RoleWithOptionalColor = Role & { color?: number | string | null | undefined
 type RoleStyle = CSSProperties & { "--fx-role-color": string }
 
 const ROLE_ACCENTS = ["#78a8ff", "#b88cff", "#5de0b2", "#ff82c4", "#f5c25e", "#66d9ff"] as const
-const SAMPLE_MEMBERS = ["Alex", "Maya", "Devon", "Sora", "Toby", "Nadia"] as const
+const SAMPLE_MEMBERS = ["Alex", "Maya", "Devon", "Sora", "Toby", "Nadia", "Kai", "Lena", "Omar", "Ivy"] as const
 
 const display = (role: Role) => role.hoistPosition ?? role.position
 
@@ -49,21 +50,12 @@ function stableIndex(id: string, modulo: number) {
     return hash % modulo
 }
 
-function roleAccentColor(role: RoleWithOptionalColor | undefined, id: string): string {
-    const raw = role?.color
-    if (typeof raw === "number" && raw > 0 && colors.tryParse(raw).ok) return readableRoleColor(colors.toHex(raw))
-    if (typeof raw === "string" && raw.trim().startsWith("#") && colors.tryParse(raw.trim()).ok)
-        return readableRoleColor(raw.trim())
-    return ROLE_ACCENTS[stableIndex(id, ROLE_ACCENTS.length)] ?? ROLE_ACCENTS[0]
-}
+const accentOf = (role: RoleWithOptionalColor | undefined, id: string) =>
+    roleColor(role) ?? ROLE_ACCENTS[stableIndex(id, ROLE_ACCENTS.length)]!
 
-function sampleMemberName(id: string): string {
-    return SAMPLE_MEMBERS[stableIndex(id, SAMPLE_MEMBERS.length)] ?? SAMPLE_MEMBERS[0]
-}
-
-function roleMonogram(name: string): string {
-    const match = /[a-z0-9]/i.exec(name)
-    return (match?.[0] ?? name.trim()[0] ?? "M").toUpperCase()
+/** A made-up person for each group, who stays with it when it moves */
+function samplePeople(order: readonly string[]) {
+    return new Map([...order].sort().map((id, index) => [id, SAMPLE_MEMBERS[index % SAMPLE_MEMBERS.length]!]))
 }
 
 const ids = (value: string | boolean | undefined) => JSON.parse(String(value)) as string[]
@@ -179,80 +171,88 @@ function MemberOrderList({
     }
 
     return (
-        <div className="fx-memberlist">
-            <div className="fx-memberlist-chrome">
-                <span className="fx-memberlist-chrome-title">Member list preview</span>
-                <span className="fx-memberlist-chrome-hint">Drag groups or use buttons</span>
-            </div>
-            <ol ref={listRef} className="fx-memberlist-list">
-                {order.map((id, index) => {
-                    const name = nameOf(id)
-                    const color = roleAccentColor(roleOf(id), id)
-                    const style: RoleStyle = { "--fx-role-color": color }
-                    const memberName = sampleMemberName(id)
-                    return (
-                        <li
-                            key={id}
-                            className="fx-memberlist-group"
-                            style={style}
-                            draggable={!disabled}
-                            data-flip-id={id}
-                            data-disabled={disabled ? "true" : undefined}
-                            data-moved={movedId === id ? "true" : undefined}
-                            data-dragging={draggedId === id ? "true" : undefined}
-                            data-drop-edge={dropTarget?.id === id ? dropTarget.edge : undefined}
-                            onDragStart={(event) => handleDragStart(id, event)}
-                            onDragOver={(event) => handleDragOver(id, index, event)}
-                            onDragLeave={(event) => handleDragLeave(id, event)}
-                            onDrop={(event) => handleDrop(id, index, event)}
-                            onDragEnd={handleDragEnd}
-                        >
-                            <div className="fx-memberlist-header">
-                                <FluxerDragGrip size={14} className="fx-memberlist-grip" />
-                                <span className="fx-memberlist-rank">{index + 1}</span>
-                                <span className="fx-memberlist-role-heading">
-                                    <span className="fx-memberlist-role-dot" aria-hidden="true" />
-                                    <strong className="fx-memberlist-role-name">{name}</strong>
-                                    <span className="fx-memberlist-count" aria-hidden="true">
-                                        - 1
-                                    </span>
-                                </span>
-                                <div className="fx-memberlist-actions">
-                                    <button
-                                        type="button"
-                                        className="secondary fx-memberlist-btn"
-                                        aria-label={`Move ${name} up`}
-                                        disabled={disabled || index === 0}
-                                        onClick={() => move(index, -1)}
-                                    >
-                                        Up
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="secondary fx-memberlist-btn"
-                                        aria-label={`Move ${name} down`}
-                                        disabled={disabled || index === order.length - 1}
-                                        onClick={() => move(index, 1)}
-                                    >
-                                        Down
-                                    </button>
-                                </div>
-                            </div>
-                            <div className="fx-memberlist-member" aria-hidden="true">
-                                <span className="fx-memberlist-avatar">
-                                    {roleMonogram(name)}
-                                    <span className="fx-memberlist-status" />
-                                </span>
-                                <span className="fx-memberlist-member-meta">
-                                    <span className="fx-memberlist-member-name">{memberName}</span>
-                                    <span className="fx-memberlist-member-sub">Online</span>
-                                </span>
-                            </div>
-                        </li>
-                    )
-                })}
-            </ol>
-        </div>
+        <ol ref={listRef} className="order-list">
+            {order.map((id, index) => {
+                const name = nameOf(id)
+                const style: RoleStyle = { "--fx-role-color": accentOf(roleOf(id), id) }
+                return (
+                    <li
+                        key={id}
+                        className="order-row"
+                        style={style}
+                        draggable={!disabled}
+                        data-flip-id={id}
+                        data-disabled={disabled ? "true" : undefined}
+                        data-moved={movedId === id ? "true" : undefined}
+                        data-dragging={draggedId === id ? "true" : undefined}
+                        data-drop-edge={dropTarget?.id === id ? dropTarget.edge : undefined}
+                        onDragStart={(event) => handleDragStart(id, event)}
+                        onDragOver={(event) => handleDragOver(id, index, event)}
+                        onDragLeave={(event) => handleDragLeave(id, event)}
+                        onDrop={(event) => handleDrop(id, index, event)}
+                        onDragEnd={handleDragEnd}
+                    >
+                        <FluxerDragGrip size={18} className="order-grip" />
+                        <strong className="order-name">{name}</strong>
+                        <span className="order-moves">
+                            {([-1, 1] as const).map((step) => (
+                                <button
+                                    key={step}
+                                    type="button"
+                                    className="quiet"
+                                    aria-label={`Move ${name} ${step < 0 ? "up" : "down"}`}
+                                    disabled={disabled || (step < 0 ? index === 0 : index === order.length - 1)}
+                                    onClick={() => move(index, step)}
+                                >
+                                    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d={step < 0 ? "M6 14l6-6 6 6" : "M6 10l6 6 6-6"} />
+                                    </svg>
+                                </button>
+                            ))}
+                        </span>
+                    </li>
+                )
+            })}
+        </ol>
+    )
+}
+
+/** The member list as it stands in Fluxer, with made-up people. The groups follow the order of the list beside it */
+function MemberListPreview({
+    order,
+    roleOf,
+    nameOf,
+}: {
+    order: string[]
+    roleOf: (id: string) => RoleWithOptionalColor | undefined
+    nameOf: (id: string) => string
+}) {
+    const listRef = useRef<HTMLUListElement | null>(null),
+        people = samplePeople(order)
+    useFlipOrder(listRef, order.join(","))
+    return (
+        <ul ref={listRef} className="fx-memberlist" aria-hidden="true">
+            {order.map((id) => {
+                const person = people.get(id)!
+                return (
+                    <li
+                        key={id}
+                        className="fx-memberlist-group"
+                        data-flip-id={id}
+                        style={{ "--fx-role-color": accentOf(roleOf(id), id) } as RoleStyle}
+                    >
+                        <span className="fx-memberlist-role">{`${nameOf(id)} · 1`}</span>
+                        <span className="fx-memberlist-member">
+                            <span className="fx-memberlist-avatar">
+                                {person.slice(0, 1)}
+                                <span className="fx-memberlist-status" />
+                            </span>
+                            <span className="fx-memberlist-name">{person}</span>
+                        </span>
+                    </li>
+                )
+            })}
+        </ul>
     )
 }
 
@@ -349,31 +349,19 @@ export function MemberListSettings(
     const displayedOrderIds = heldStillValid && candidateHeld ? candidateHeld.roleIds : catalogOrderIds
     const snapshot = JSON.stringify(displayedOrderIds)
     return (
-        <div className="role-section">
-            <section className="panel">
-                <h2>Member list order</h2>
-                {order.length > 0 && (
-                    <p className="muted">
-                        The order of the role groups in the member list, separate from the role hierarchy and its
-                        permissions. Only roles set to show separately appear here. The chat command !memberlist changes
-                        the same settings
-                    </p>
-                )}
-            </section>
+        <div className="role-section own-heads">
             {props.catalogLoading && !props.catalog ? (
-                <SectionSkeleton variant="form" label="Loading roles…" />
+                <SectionSkeleton label="Loading roles…" />
             ) : !order.length ? (
-                <section className="panel">
-                    {props.catalogError || !props.catalog ? (
-                        <p>Refresh the role list to check which groups can be moved</p>
-                    ) : (
-                        <>
-                            <h3>Show a role separately in Fluxer first</h3>
-                            <p>
-                                Open the role in server settings and turn on separate display in the member list.
-                                Refresh the list here to start ordering groups
-                            </p>
-                        </>
+                <Empty
+                    title={
+                        props.catalogError || !props.catalog
+                            ? "The roles could not be loaded"
+                            : "Show a role separately in Fluxer first"
+                    }
+                >
+                    {!props.catalogError && props.catalog && (
+                        <p>Open a role in the server settings in Fluxer and turn on its own group in the member list</p>
                     )}
                     {refreshCatalog && (
                         <button
@@ -382,16 +370,17 @@ export function MemberListSettings(
                             onClick={refreshCatalog}
                             disabled={props.catalogLoading}
                         >
-                            Refresh role list
+                            Load the roles again
                         </button>
                     )}
-                </section>
+                </Empty>
             ) : (
                 <ConfigForm<"memberlist">
                     {...common}
                     title="Display order"
-                    description="Drag role groups or move them up and down, top first. NeonFlux moves only roles below its own top role and yours, and fits the others around roles above them"
+                    description=""
                     submitLabel="Save order"
+                    fieldLabels={{ order: "Order" }}
                     snapshot={{ revision, values: { order: snapshot } }}
                     operation={(values) => {
                         const roleIds = ids(values.order)
@@ -400,38 +389,42 @@ export function MemberListSettings(
                         return { type: "set", roleIds }
                     }}
                     fields={(values, edit, disabled) => (
-                        <MemberOrderList
-                            order={ids(values.order)}
-                            roleOf={roleOf}
-                            nameOf={nameOf}
-                            disabled={disabled}
-                            onChange={(next) => edit("order", JSON.stringify(next))}
-                        />
+                        <div className="with-preview order-fields">
+                            <MemberOrderList
+                                order={ids(values.order)}
+                                roleOf={roleOf}
+                                nameOf={nameOf}
+                                disabled={disabled}
+                                onChange={(next) => edit("order", JSON.stringify(next))}
+                            />
+                            <MemberListPreview order={ids(values.order)} roleOf={roleOf} nameOf={nameOf} />
+                        </div>
                     )}
                 />
             )}
             <details>
-                <summary>Reset all display positions · Owner or Administrator</summary>
-                <ConfigForm<"memberlist">
-                    {...common}
-                    title="Reset member list order"
-                    description="Clears every display position, including roles above yours, so the member list follows the role hierarchy again. Needs the server owner or an Administrator"
-                    submitLabel="Reset order"
-                    snapshot={{ revision, values: { confirm: false } }}
-                    operation={() => ({ type: "reset" })}
-                    fields={(values, edit, disabled) => (
-                        <label>
-                            <input
-                                type="checkbox"
-                                className="confirm-check"
-                                checked={Boolean(values.confirm)}
-                                disabled={disabled}
-                                onChange={(event) => edit("confirm", event.target.checked)}
-                            />
-                            Confirm resetting the member list order
-                        </label>
-                    )}
-                />
+                <summary>Go back to the order of the roles</summary>
+                <div className="own-heads">
+                    <ConfigForm<"memberlist">
+                        {...common}
+                        title="Reset member list order"
+                        description=""
+                        submitLabel="Reset order"
+                        snapshot={{ revision, values: { confirm: false } }}
+                        operation={() => ({ type: "reset" })}
+                        fields={(values, edit, disabled) => (
+                            <label className="confirm-check">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values.confirm)}
+                                    disabled={disabled}
+                                    onChange={(event) => edit("confirm", event.target.checked)}
+                                />
+                                Reset every role, also those above yours
+                            </label>
+                        )}
+                    />
+                </div>
             </details>
         </div>
     )

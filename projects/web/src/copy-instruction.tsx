@@ -1,25 +1,29 @@
 import { useState } from "react"
 
-/** Keep the selectable instructions visible even when the clipboard is unavailable */
+/** A command to copy. It stays selectable, so it can be used even when the clipboard is unavailable */
 export function CopyInstruction({ text, label }: { text: string; label: string }) {
     const [result, setResult] = useState<{ text: string; message: string }>()
+    const current = result?.text === text ? result.message : ""
     async function copy() {
         try {
             await navigator.clipboard.writeText(text)
             setResult({ text, message: "Copied" })
         } catch {
-            setResult({ text, message: "Select the text above to copy it manually" })
+            setResult({ text, message: "Select the command to copy it manually" })
         }
     }
     return (
-        <div>
+        <div className="command">
             <code>{text}</code>
-            <div className="actions">
-                <button type="button" className="secondary" onClick={copy}>
-                    {label}
-                </button>
-                <span aria-live="polite">{result?.text === text && result.message}</span>
-            </div>
+            <button type="button" className="secondary" aria-label={label} onClick={copy}>
+                {current === "Copied" ? "Copied" : "Copy"}
+            </button>
+            <span
+                className={current === "Copied" ? "visually-hidden" : current ? "field-help" : undefined}
+                aria-live="polite"
+            >
+                {current}
+            </span>
         </div>
     )
 }

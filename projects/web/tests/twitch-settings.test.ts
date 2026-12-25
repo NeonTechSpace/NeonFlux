@@ -6,7 +6,7 @@ import type { TwitchSubscription, TwitchView } from "@neonflux/contracts/twitch"
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
 import { TwitchSettings } from "../src/twitch-settings.tsx"
-import { localTime } from "../src/time.ts"
+import { shortTime } from "../src/form-parts.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -64,6 +64,15 @@ function setup(data: TwitchView) {
     return { ui, calls, update }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+/** Items and folds mount what they hold once they open */
+async function openAll(ui: ReturnType<typeof render>) {
+    for (let round = 0; round < 3; round++)
+        for (const details of ui.container.querySelectorAll<HTMLDetailsElement>("details:not([open])"))
+            await act(async () => {
+                details.open = true
+                fireEvent(details, new window.Event("toggle"))
+            })
+}
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
         fireEvent.submit(
@@ -84,15 +93,13 @@ async function clickOnce(form: ReturnType<typeof within>, name: string) {
     })
 }
 function pick(form: ReturnType<typeof within>, channel: string) {
-    const picker = form.getByRole("combobox", { name: "Alert channel", hidden: true })
+    const picker = form.getByRole("combobox", { name: "Post in", hidden: true })
     fireEvent.change(picker, { target: { value: channel } })
     fireEvent.keyDown(picker, { key: "Enter" })
 }
 
 test("Following accepts a Twitch login or link and only channels that hold alerts", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [] })
-    assert.ok(ui.getByText(/Twitch channels 0\/10/))
-    assert.ok(ui.getByText(/Posts live notifications for followed channels/))
     assert.equal(
         ui.getByRole("link", { name: "Twitch's Terms of Service" }).getAttribute("href"),
         "https://www.twitch.tv/p/en/legal/terms-of-service/",
@@ -102,7 +109,7 @@ test("Following accepts a Twitch login or link and only channels that hold alert
         "https://www.twitch.tv/p/en/legal/privacy-notice/",
     )
     const form = section(ui, "Follow a Twitch channel")
-    const picker = form.getByRole("combobox", { name: "Alert channel", hidden: true })
+    const picker = form.getByRole("combobox", { name: "Post in", hidden: true })
     fireEvent.focus(picker)
     fireEvent.change(picker, { target: { value: "Lounge" } })
     assert.equal(form.queryByRole("option", { name: /Lounge/, hidden: true }) === null, true)
@@ -114,7 +121,7 @@ test("Following accepts a Twitch login or link and only channels that hold alert
         `https://twitch.tv/${LOGIN}/clip/ExampleClip`,
         "<@12345>",
     ]) {
-        fireEvent.change(form.getByLabelText("Twitch login or link"), { target: { value: invalid } })
+        fireEvent.change(form.getByLabelText("Twitch name or link"), { target: { value: invalid } })
         await submit(form)
     }
     assert.equal(calls.length, 0)
@@ -129,7 +136,7 @@ test("Following accepts a Twitch login or link and only channels that hold alert
         cleanup()
         const next = setup({ configured: true, subscriptions: [] })
         const add = section(next.ui, "Follow a Twitch channel")
-        fireEvent.change(add.getByLabelText("Twitch login or link"), { target: { value: input } })
+        fireEvent.change(add.getByLabelText("Twitch name or link"), { target: { value: input } })
         pick(add, "uploads")
         await submit(add)
         assert.deepEqual(next.calls, [{ type: "add", twitchChannelId: expected, channelId: "125" }], input)
@@ -138,16 +145,15 @@ test("Following accepts a Twitch login or link and only channels that hold alert
 
 test("Saving the same alert channel turns a stopped subscription back on, while a running one has nothing to save", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [followed] })
-    const form = section(ui, `Alert channel for Synthetic Channel (${LOGIN})`)
-    assert.equal(
-        (form.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
-        false,
-    )
+    await openAll(ui)
+    const form = section(ui, "Alert channel for Synthetic Channel")
+    assert.equal((form.getByRole("button", { name: "Start again", hidden: true }) as HTMLButtonElement).disabled, false)
     await submit(form)
     assert.deepEqual(calls, [{ type: "add", twitchChannelId: LOGIN, channelId: "123" }])
     cleanup()
-    const running = setup({ configured: true, subscriptions: [{ ...followed, enabled: true }] }),
-        again = section(running.ui, `Alert channel for Synthetic Channel (${LOGIN})`)
+    const running = setup({ configured: true, subscriptions: [{ ...followed, enabled: true }] })
+    await openAll(running.ui)
+    const again = section(running.ui, "Alert channel for Synthetic Channel")
     assert.equal(
         (again.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
         true,
@@ -195,18 +201,22 @@ test("Collapsed summaries surface connection errors and stopped sources allow re
         status: { title: "Disabled Channel", connected: false },
     }
     const { ui, calls } = setup({ configured: true, subscriptions: [healthy, retryingError, stoppedSource, disabled] })
-    assert.ok(ui.getByText("Healthy Channel (healthy) in general: On"))
-    assert.ok(ui.getByText(`Synthetic Channel (${LOGIN}) in general: On · error`))
-    assert.ok(ui.getByText(`Stopped Channel (${OTHER}) in general: On · stopped`))
-    assert.ok(ui.getByText("Disabled Channel (paused) in general: Off"))
-    const retryingForm = section(ui, `Alert channel for Synthetic Channel (${LOGIN})`)
+    const entry = (name: string) => ui.getByText(name).closest("summary")!.textContent ?? ""
+    assert.match(entry("Healthy Channel"), /On$/)
+    assert.match(entry("Synthetic Channel"), /Not reached$/)
+    assert.match(entry("Stopped Channel"), /Twitch stopped.*Needs setup$/)
+    assert.match(entry("Disabled Channel"), /Needs setup$/)
+    await openAll(ui)
+    assert.ok(ui.getByText(/had an error\. NeonFlux tries again by itself/))
+    assert.ok(ui.getByText("Twitch returned no user for that login"))
+    const retryingForm = section(ui, "Alert channel for Synthetic Channel")
     assert.equal(
         (retryingForm.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
         true,
     )
-    const stoppedForm = section(ui, `Alert channel for Stopped Channel (${OTHER})`)
+    const stoppedForm = section(ui, "Alert channel for Stopped Channel")
     assert.equal(
-        (stoppedForm.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
+        (stoppedForm.getByRole("button", { name: "Start again", hidden: true }) as HTMLButtonElement).disabled,
         false,
     )
     await submit(stoppedForm)
@@ -215,28 +225,22 @@ test("Collapsed summaries surface connection errors and stopped sources allow re
 
 test("A followed channel shows its status and problem, moves its alerts and is removed on the first click", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [followed] })
-    const status = section(ui, `Status of Synthetic Channel (${LOGIN})`)
-    assert.ok(status.getByText(/Off: NeonFlux cannot post in its alert channel/))
+    assert.match(ui.container.querySelector("summary")?.textContent ?? "", /in #general.*may not post/)
+    await openAll(ui)
+    assert.ok(ui.getByText(/NeonFlux may not post in this channel/))
     assert.deepEqual(
-        status
-            .getAllByRole("listitem")
-            .slice(1)
-            .map((item) => item.textContent),
-        [
-            "Twitch subscription: Confirmed",
-            `Last notification: ${localTime(at)}`,
-            "Last post: None yet",
-            `Latest stream: Synthetic stream, started ${localTime(at)}`,
-        ],
+        [...ui.container.querySelectorAll(".feed-facts dd")].map((value) => value.textContent),
+        ["Yes", shortTime(at), `Synthetic stream, ${shortTime(at)}`, LOGIN],
     )
-    assert.equal(
-        status.getByRole("link", { name: "Synthetic stream" }).getAttribute("href"),
-        "https://www.twitch.tv/synthetic",
+    // The preview and the facts both lead to it
+    assert.deepEqual(
+        ui.getAllByRole("link", { name: "Synthetic stream", hidden: true }).map((link) => link.getAttribute("href")),
+        ["https://www.twitch.tv/synthetic", "https://www.twitch.tv/synthetic"],
     )
-    const move = section(ui, `Alert channel for Synthetic Channel (${LOGIN})`)
+    const move = section(ui, "Alert channel for Synthetic Channel")
     pick(move, "news")
     await submit(move)
-    const remove = section(ui, `Stop alerts for Synthetic Channel (${LOGIN})`)
+    const remove = section(ui, "Stop alerts for Synthetic Channel")
     await clickOnce(remove, "Remove channel")
     assert.deepEqual(calls, [
         { type: "add", twitchChannelId: LOGIN, channelId: "124" },
@@ -244,7 +248,7 @@ test("A followed channel shows its status and problem, moves its alerts and is r
     ])
     // Following the same channel again is caught before queueing
     const add = section(ui, "Follow a Twitch channel")
-    fireEvent.change(add.getByLabelText("Twitch login or link"), { target: { value: LOGIN } })
+    fireEvent.change(add.getByLabelText("Twitch name or link"), { target: { value: LOGIN } })
     pick(add, "general")
     await submit(add)
     assert.equal(calls.length, 2)
@@ -253,8 +257,9 @@ test("A followed channel shows its status and problem, moves its alerts and is r
 
 test("A removal after a change elsewhere removes the current subscription without a review", async () => {
     const { ui, calls, update } = setup({ configured: true, subscriptions: [followed] })
+    await openAll(ui)
     update({ configured: true, subscriptions: [{ ...followed, channelId: "124", enabled: true }] })
-    const remove = section(ui, `Stop alerts for Synthetic Channel (${LOGIN})`)
+    const remove = section(ui, "Stop alerts for Synthetic Channel")
     assert.equal(remove.queryByText("Changed elsewhere") === null, true)
     await clickOnce(remove, "Remove channel")
     assert.deepEqual(calls, [{ type: "remove", twitchChannelId: LOGIN }])
@@ -271,8 +276,6 @@ test("A full server or a deployment without Twitch alerts offers no add form", (
     assert.ok(full.ui.getByText(/follows the maximum of 10 Twitch channels/))
     cleanup()
     const off = setup({ configured: false, subscriptions: [{ ...followed, twitchChannelId: OTHER }] })
-    const notice = off.ui.getByRole("status")
-    assert.equal(notice.className, "notice")
-    assert.match(notice.textContent ?? "", /The bot operator has not set up Twitch alerts yet/)
+    assert.ok(off.ui.getByText("Twitch is not connected yet"))
     assert.ok(off.ui.queryByRole("region", { name: "Follow a Twitch channel", hidden: true }) === null)
 })

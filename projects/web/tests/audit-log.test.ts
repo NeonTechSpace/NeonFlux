@@ -15,9 +15,9 @@ import type {
     DashboardTimelinePage,
     DashboardTimelineStream,
 } from "@neonflux/backend/dashboard-contracts"
-import { AuditLogSection, auditFeatures } from "../src/audit-log.tsx"
+import { AuditLogSection, auditFeatures, auditSentence } from "../src/audit-log.tsx"
+import { areas } from "../src/dashboard-location.ts"
 import type { SectionProps } from "../src/dashboard-sections.tsx"
-import { localTime } from "../src/time.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -58,7 +58,7 @@ const caseEntry = (caseNo: number, changes: Partial<DashboardTimelineCaseEntry> 
     summary: `Case #${caseNo} · warn (manual): Private details hidden`,
     ...changes,
 })
-const shown = localTime(Date.UTC(2026, 0, 2, 3, 4))
+const shown = new Date(Date.UTC(2026, 0, 2, 3, 4)).toLocaleTimeString(undefined, { timeStyle: "short" })
 
 interface SetupOptions {
     failing?: boolean
@@ -227,51 +227,87 @@ function setup(options: SetupOptions = {}) {
     return { ui: render(createElement(AuditLogSection, props)), asked, details, privateCalls, setAccess }
 }
 
+// Every event as its time, its sentence and the values under it
 const rows = (ui: ReturnType<typeof render>) =>
-    within(ui.getAllByRole("table")[0]!)
-        .getAllByRole("row")
-        .slice(1)
-        .map((row) =>
-            within(row)
-                .getAllByRole("cell")
-                .map((cell) => cell.textContent),
-        )
+    [...ui.container.querySelectorAll(".event-row")].map((row) => [
+        row.querySelector("time")!.textContent,
+        row.querySelector(".event-text > span")!.textContent!.replace(/\s+/g, " "),
+        ...[...row.querySelectorAll(".event-value")].map((value) => value.textContent),
+    ])
 
-test("The audit log shows who changed what and from where, newest first", () => {
+test("The history says who changed what and from where, newest first", () => {
     const { ui } = setup()
     assert.deepEqual(rows(ui), [
-        [shown, "Manager (20)", "Dashboard", "Prefix", "prefix", "prefix: ! → ?"],
-        [shown, "99", "Chat", "Moderation and safety", "Private data viewed", "case 4. Viewed a private case"],
+        [shown, "Manager changed Prefix on the dashboard", "Prefix: ! → ?"],
+        [shown, "Member 99 looked at private cases in chat", "case 4: Viewed a private case"],
     ])
 })
 
-test("Older and Newer page with the cursor, and stream, source and feature filters start again from the newest entries", async () => {
+test("A change reads as a sentence: What was done, to what, in which feature and with which values", () => {
+    const catalog = {
+        channels: [{ id: "1500000000000000050", name: "general" }],
+        roles: [{ id: "1500000000000000040", name: "Member" }],
+    }
+    const said = (setting: string, summary: string, feature: "moderation" | "structure" | "tickets" = "moderation") => {
+        const { deed, feature: name, values } = auditSentence({ kind: "setting", feature, setting, summary }, catalog)
+        return [`${deed} ${name}`.trim(), ...values]
+    }
+    assert.deepEqual(said("settings", "enabled: off → on; warnLimit: 3 → 2"), [
+        "turned on Moderation",
+        "Warn limit: 3 → 2",
+    ])
+    assert.deepEqual(said("switch", "enabled: on → off"), ["turned off Moderation"])
+    // The sentence names the item, so the line that only repeats it goes, and any other line stays
+    assert.deepEqual(said("rule-update spam", "rules: changed spam; rules: added links"), [
+        "changed the rule spam in Moderation",
+        "Rules: added links",
+    ])
+    assert.deepEqual(said("category-create Support", "categories: added Support", "tickets"), [
+        "added the category Support in Tickets",
+    ])
+    assert.deepEqual(said("rename news", "name: news → updates", "structure"), [
+        "renamed news in Channels",
+        "Name: news → updates",
+    ])
+    assert.deepEqual(said("preset support", "enabled: off → on; and 4 more", "tickets"), [
+        "turned on Tickets",
+        "And 4 more",
+    ])
+    assert.deepEqual(said("preset support", "historyDays: 30 → 90", "tickets"), [
+        "used the support preset for Tickets",
+        "History days: 30 → 90",
+    ])
+    assert.deepEqual(said("settings", "Saved"), ["changed Moderation"])
+    // IDs of channels and roles the server lists show as names, and unknown ones stay
+    assert.deepEqual(
+        said(
+            "settings",
+            "logChannelId: none → 1500000000000000050; staffRoleIds: added 1500000000000000040; userId: none → 77001",
+        ),
+        ["changed Moderation", "Log channel: none → #general", "Staff roles: added @Member", "User: none → 77001"],
+    )
+})
+
+test("Older and Newer page with the cursor, and the filters for kind, source and feature start again from the newest entries", async () => {
     const { ui, asked } = setup()
     const newer = ui.getByRole("button", { name: "Newer" }) as HTMLButtonElement
     assert.equal(newer.disabled, true)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Older" }))
     })
-    assert.deepEqual(rows(ui), [[shown, "99", "Chat", "Leveling", "settings", "enabled: off → on"]])
+    assert.deepEqual(rows(ui), [[shown, "Member 99 turned on Levels in chat"]])
     assert.equal((ui.getByRole("button", { name: "Older" }) as HTMLButtonElement).disabled, true)
     await act(async () => {
         fireEvent.change(ui.getByRole("combobox", { name: "Feature" }), { target: { value: "member-data" } })
     })
     assert.deepEqual(rows(ui), [
-        [
-            shown,
-            "70",
-            "Chat",
-            "Member data",
-            "Member deleted their own data",
-            "Deleted 2 records: AFK status 1, Leveling XP 1",
-        ],
+        [shown, "Member 70 deleted their own data in chat", "Deleted 2 records: AFK status 1, Leveling XP 1"],
     ])
     await act(async () => {
-        fireEvent.change(ui.getByRole("combobox", { name: "Source" }), { target: { value: "mcp" } })
+        fireEvent.change(ui.getByRole("combobox", { name: "Made from" }), { target: { value: "mcp" } })
     })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Moderation" }))
+        fireEvent.change(ui.getByRole("combobox", { name: "Kind" }), { target: { value: "moderation" } })
     })
     assert.deepEqual(asked, [
         { cursor: null },
@@ -288,7 +324,7 @@ test("A failed audit log query shows its error and no loading message", () => {
     assert.ok(ui.queryByRole("status") === null)
 })
 
-test("Details opens the before and after values of one entry, with channel and role names and notes on what was not stored", async () => {
+test("A click opens the before and after values of one entry, with channel and role names and notes on what was not stored", async () => {
     const long = "Synthetic authored reply ".repeat(10)
     const { ui, details } = setup({
         detail: (entryId) =>
@@ -308,16 +344,18 @@ test("Details opens the before and after values of one entry, with channel and r
                   }
                 : null,
     })
-    // Only entries with stored values offer Details, and nothing is read before it opens
-    assert.equal(ui.getAllByRole("button", { name: "Details" }).length, 1)
+    // Only entries with stored values open, and nothing is read before one does
+    const openers = [...ui.container.querySelectorAll<HTMLButtonElement>("button.event-row")]
+    assert.equal(openers.length, 1)
     assert.deepEqual(details, [])
-    const toggle = ui.getByRole("button", { name: "Details" })
+    const toggle = openers[0]!
+    assert.equal(toggle.getAttribute("aria-expanded"), "false")
     await act(async () => {
         fireEvent.click(toggle)
     })
     assert.equal(toggle.getAttribute("aria-expanded"), "true")
     assert.deepEqual(details, ["1"])
-    const table = ui.getAllByRole("table")[1]!
+    const table = ui.getByRole("table")
     assert.deepEqual(
         within(table)
             .getAllByRole("row")
@@ -325,14 +363,14 @@ test("Details opens the before and after values of one entry, with channel and r
             .map((row) =>
                 within(row)
                     .getAllByRole("cell")
-                    .slice(0, 3)
+                    .slice(0, 2)
                     .map((cell) => cell.textContent),
             ),
         [
-            ["~ Changed", "Log channel ID", "#general"],
-            ["+ Added", "Role IDs[0]", "none"],
-            ["~ Changed", "Definitions[rules].reply.textShows the first 8,000 of 9,000 characters", "Hi"],
-            ["~ Changed", "Permissions for @Member", "Allow View channel. Deny none"],
+            ["Log channel", "#general"],
+            ["Roles 1", "none"],
+            ["Definitions rules, reply, textShows the first 8,000 of 9,000 characters", "Hi"],
+            ["Permissions for @Member", "Allow View channel. Deny none"],
         ],
     )
     assert.ok(within(table).getByText("@Member"))
@@ -343,7 +381,7 @@ test("Details opens the before and after values of one entry, with channel and r
     await act(async () => {
         fireEvent.click(toggle)
     })
-    assert.equal(ui.getAllByRole("table").length, 1)
+    assert.equal(ui.queryByRole("table"), null)
 })
 
 test("Masked moderation cases reveal details only after a live passed check, open the case drawer, and re-mask on demand or access loss", async () => {
@@ -412,7 +450,7 @@ test("Masked moderation cases reveal details only after a live passed check, ope
     })
 
     // Initially masked with zero target or reason text on screen
-    assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+    assert.ok(ui.getByText(/^Case 12$/))
     assert.equal(ui.queryByText(/Synthetic spam warning/), null)
 
     // Clicking Unmask runs a live check, then completes once access updates to passed
@@ -433,10 +471,10 @@ test("Masked moderation cases reveal details only after a live passed check, ope
 
     // Opening the inline Case details drawer fetches the case and shows corrections
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Case details" }))
+        fireEvent.click(ui.container.querySelector("button.event-row")!)
     })
     assert.ok(ui.getByRole("region", { name: "Case 12 details" }))
-    assert.ok(ui.getByText("Corrections (1)"))
+    assert.ok(ui.getByRole("heading", { name: "Corrections" }))
 
     // Losing passed access auto-remasks and closes the drawer immediately
     await setAccess({
@@ -446,7 +484,7 @@ test("Masked moderation cases reveal details only after a live passed check, ope
     })
     assert.equal(ui.queryByText(/Synthetic spam warning/), null)
     assert.equal(ui.queryByRole("region", { name: "Case 12 details" }), null)
-    assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+    assert.ok(ui.getByText(/^Case 12$/))
 })
 
 test("Unauthorized manager unmask attempt shows a refusal alert and leaves cases masked", async () => {
@@ -458,7 +496,7 @@ test("Unauthorized manager unmask attempt shows a refusal alert and leaves cases
         fireEvent.click(ui.getByRole("button", { name: "Show private cases" }))
     })
     assert.match(ui.getByRole("alert").textContent ?? "", /private data role/)
-    assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+    assert.ok(ui.getByText(/^Case 12$/))
 })
 
 test("Paging to older cases while unmasked enters checking before Convex pushes queued access, then unmasks the new page once fresh check passes", async () => {
@@ -734,7 +772,7 @@ test("Access refusal clears an open case drawer even after switching to a zero-c
             })
         })
         await act(async () => {
-            fireEvent.click(ui.getByRole("button", { name: "Case details" }))
+            fireEvent.click(ui.container.querySelector("button.event-row")!)
         })
         assert.ok(ui.getByRole("region", { name: "Case 12 details" }))
 
@@ -746,7 +784,7 @@ test("Access refusal clears an open case drawer even after switching to a zero-c
         if (mode === "refused-on-config-stream") {
             // Switch to Bot Config (zero cases visible) while the fresh check is pending, then refuse access
             await act(async () => {
-                fireEvent.click(ui.getByRole("button", { name: "Bot Config" }))
+                fireEvent.change(ui.getByRole("combobox", { name: "Kind" }), { target: { value: "config" } })
             })
             await act(async () => {
                 emitAccess({
@@ -769,23 +807,25 @@ test("Access refusal clears an open case drawer even after switching to a zero-c
                 fireEvent.click(ui.getByRole("button", { name: "Newer" }))
             })
             assert.equal(ui.queryByText(/Secret case 12 reason/), null)
-            assert.ok(ui.getByText("Case #12 · warn (manual): Private details hidden"))
+            assert.ok(ui.getByText(/^Case 12$/))
         }
         cleanup()
     }
 })
 
-test("Feature filter groups all features under the six navigation categories", () => {
+test("The feature filter lists every feature once, under the areas of the navigation", () => {
     const { ui } = setup()
     const select = ui.getByRole("combobox", { name: "Feature" })
     const labels = [...select.querySelectorAll("optgroup")].map((group) => group.getAttribute("label"))
-    assert.deepEqual(labels, ["Basics", "Moderation", "Roles", "Messaging", "Community", "Insights"])
+    assert.deepEqual(
+        labels,
+        areas.map((area) => area.name),
+    )
     const optionValues = [...select.querySelectorAll("optgroup option")].map((option) => option.getAttribute("value"))
-    assert.equal(optionValues.length, Object.keys(auditFeatures).length)
-    assert.equal(new Set(optionValues).size, Object.keys(auditFeatures).length)
+    assert.deepEqual(optionValues.toSorted(), Object.keys(auditFeatures).toSorted())
 })
 
-test("AuditLogSection keeps rendered tbody stable while the next page loads, delays dim by 150ms, and swaps tbody when new rows arrive", async (context) => {
+test("The shown entries stay while the next page loads, dim after 150ms, and give way when the new ones arrive", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] })
     let page2Ready = false
     let page2Listener: (() => void) | undefined
@@ -857,31 +897,31 @@ test("AuditLogSection keeps rendered tbody stable while the next page loads, del
             openSection: () => {},
         }),
     )
-    const tbodyBefore = ui.container.querySelector("tbody.audit-tbody")
-    assert.ok(tbodyBefore)
-    assert.equal(tbodyBefore.getAttribute("data-loading"), null)
+    const listBefore = ui.container.querySelector(".history-days")
+    assert.ok(listBefore)
+    assert.equal(listBefore.getAttribute("data-loading"), null)
 
     fireEvent.click(ui.getByRole("button", { name: "Older" }))
-    // Same tbody DOM node stays mounted while page 2 is still pending, with no immediate dim flash
-    const tbodyPending = ui.container.querySelector("tbody.audit-tbody")
-    assert.equal(tbodyPending, tbodyBefore)
-    assert.equal(tbodyPending?.getAttribute("data-loading"), null)
+    // The same list stays mounted while page 2 is still pending, with no immediate dim flash
+    const listPending = ui.container.querySelector(".history-days")
+    assert.equal(listPending, listBefore)
+    assert.equal(listPending?.getAttribute("data-loading"), null)
 
     // After 150ms still pending, subtle data-loading dim activates
     await act(async () => {
         context.mock.timers.tick(150)
     })
-    assert.equal(ui.container.querySelector("tbody.audit-tbody")?.getAttribute("data-loading"), "true")
+    assert.equal(ui.container.querySelector(".history-days")?.getAttribute("data-loading"), "true")
 
-    // Once page 2 arrives, tbody remounts for the newly arrived rows and clears data-loading
+    // Once page 2 arrives, the list remounts for the newly arrived rows and clears data-loading
     await act(async () => {
         page2Ready = true
         page2Listener?.()
     })
-    const tbodyAfter = ui.container.querySelector("tbody.audit-tbody")
-    assert.ok(tbodyAfter)
-    assert.notEqual(tbodyAfter, tbodyBefore)
-    assert.equal(tbodyAfter.getAttribute("data-loading"), null)
+    const listAfter = ui.container.querySelector(".history-days")
+    assert.ok(listAfter)
+    assert.notEqual(listAfter, listBefore)
+    assert.equal(listAfter.getAttribute("data-loading"), null)
     assert.ok(ui.getByText("Changed prefix to !"))
 })
 
@@ -896,6 +936,6 @@ test("An explicit search jumps to an older matching page without loading private
     assert.equal(asked.at(-1)?.cursor, "older")
     assert.equal(rows(ui).length, 1)
     assert.equal(privateCalls.length, 0)
-    fireEvent.change(ui.getByLabelText("Through date"), { target: { value: "2020-01-01" } })
-    assert.equal(ui.queryByRole("table"), null)
+    fireEvent.change(ui.getByLabelText("Until"), { target: { value: "2020-01-01" } })
+    assert.deepEqual(rows(ui), [])
 })

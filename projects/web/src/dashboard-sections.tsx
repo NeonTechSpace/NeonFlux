@@ -1,8 +1,8 @@
 import type { ConvexReactClient } from "convex/react"
-import type { ComponentType } from "react"
+import type { ComponentType, MouseEvent } from "react"
 import { memo, useEffect, useState } from "react"
 import type { DashboardCatalog, DashboardMemberFeature } from "@neonflux/backend/dashboard-contracts"
-import { isSectionId, navigation, sectionNames, type SectionId } from "./dashboard-location"
+import { isSectionId, navigation, sectionNames, type AreaId, type SectionId } from "./dashboard-location"
 import type { ConnectionStatus } from "./live-client"
 import { OverviewSection } from "./overview"
 
@@ -13,6 +13,8 @@ export const sectionIcons: Record<SectionId, string> = {
     custom: "M4 17l6-5-6-5M12 19h8",
     auto: "M13 2L4 14h7l-1 8 9-12h-7z",
     moderation: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z",
+    reports: "M5 21V4M5 4h13l-3 4.5 3 4.5H5",
+    links: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
     private: "M6 11h12v10H6zM8 11V8a4 4 0 0 1 8 0v3M12 15v2",
     cleanup: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6",
     logs: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
@@ -90,6 +92,10 @@ export interface SectionProps {
     /** The link to another section of the same server, and navigation to it */
     sectionHref: (section: SectionId) => string
     openSection: (section: SectionId, target?: string) => void
+    /** The props of a link to an area's own page */
+    openArea?: (area: AreaId) => { href: string; onClick: (event: MouseEvent) => void }
+    openSearch?: (() => void) | undefined
+    searchKey?: string | undefined
 }
 type Section = ComponentType<SectionProps>
 // Sections load their code the first time they open. Each configuration section kicks off configuration-section and
@@ -103,10 +109,10 @@ const configFormModules = {
     tickets: () => import("./ticket-settings"),
     leveling: () => import("./community-settings"),
     milestones: () => import("./community-settings"),
-    suggestions: () => import("./community-settings"),
+    suggestions: () => import("./suggestion-settings"),
     cleanup: () => import("./cleanup-settings"),
     events: () => import("./calendar-settings"),
-    schedules: () => import("./calendar-settings"),
+    schedules: () => import("./schedule-settings"),
     voice: () => import("./voice-settings"),
     lfg: () => import("./lfg-settings"),
     rolepicker: () => import("./role-picker-settings"),
@@ -129,6 +135,8 @@ const configFormModules = {
     commandrules: () => import("./command-rules-settings"),
     freegames: () => import("./feed-settings"),
     feeds: () => import("./feed-settings"),
+    links: () => import("./link-previews-settings"),
+    reports: () => import("./report-settings"),
     counters: () => import("./counter-settings"),
     boards: () => import("./board-settings"),
     reminders: () => import("./reminder-settings"),
@@ -180,6 +188,8 @@ const loaders: Record<SectionId, () => Promise<Section>> = {
     twitch: configurationFor("twitch"),
     freegames: configurationFor("freegames"),
     feeds: configurationFor("feeds"),
+    links: configurationFor("links"),
+    reports: configurationFor("reports"),
     counters: configurationFor("counters"),
     boards: configurationFor("boards"),
     reminders: configurationFor("reminders"),

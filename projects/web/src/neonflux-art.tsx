@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import type { CSSProperties, ReactNode, RefObject, TransitionEvent } from "react"
-import type { SectionId } from "./dashboard-location"
+import type { CSSProperties, PointerEvent, ReactNode, RefObject, TransitionEvent } from "react"
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
@@ -190,144 +189,9 @@ export function useFlipOrder(listRef: RefObject<HTMLElement | null>, orderKey: s
     }, [listRef, orderKey])
 }
 
-/** Measures the active button in a segmented control and writes --thumb-x / --thumb-w for its sliding thumb */
-export function useSlidingThumb(
-    containerRef: RefObject<HTMLElement | null>,
-    activeKey: string | number | boolean,
-): void {
-    const observerRef = useRef<ResizeObserver | null>(null)
-    const observedContainerRef = useRef<HTMLElement | null>(null)
-    const observedChildrenRef = useRef<WeakSet<Element>>(new WeakSet())
-
-    const syncContainer = useCallback((container: HTMLElement) => {
-        const active = container.querySelector<HTMLElement>('[aria-pressed="true"], .is-active')
-        const first = container.firstElementChild as HTMLElement | null
-        const last = container.lastElementChild as HTMLElement | null
-        const wrapped = first !== null && last !== null && Math.abs(last.offsetTop - first.offsetTop) > 4
-        if (!active || active.offsetWidth <= 0 || wrapped) {
-            container.removeAttribute("data-thumb-ready")
-            return
-        }
-        container.style.setProperty("--thumb-x", `${active.offsetLeft}px`)
-        container.style.setProperty("--thumb-w", `${active.offsetWidth}px`)
-        container.setAttribute("data-thumb-ready", "1")
-    }, [])
-
-    useIsomorphicLayoutEffect(() => {
-        const container = containerRef.current
-        if (!container) {
-            if (observerRef.current) {
-                observerRef.current.disconnect()
-                observerRef.current = null
-                observedContainerRef.current = null
-                observedChildrenRef.current = new WeakSet()
-            }
-            return
-        }
-
-        syncContainer(container)
-
-        if (observedContainerRef.current !== container) {
-            observerRef.current?.disconnect()
-            observedContainerRef.current = container
-            observedChildrenRef.current = new WeakSet()
-            if (typeof ResizeObserver !== "undefined") {
-                const observer = new ResizeObserver(() => {
-                    if (containerRef.current) syncContainer(containerRef.current)
-                })
-                observer.observe(container)
-                observerRef.current = observer
-            }
-        }
-        if (observerRef.current) {
-            for (const child of Array.from(container.children)) {
-                if (!observedChildrenRef.current.has(child)) {
-                    observedChildrenRef.current.add(child)
-                    observerRef.current.observe(child)
-                }
-            }
-        }
-    }, [containerRef, activeKey, syncContainer])
-
-    useEffect(() => {
-        const onResize = () => {
-            if (containerRef.current) syncContainer(containerRef.current)
-        }
-        window.addEventListener("resize", onResize)
-        return () => {
-            window.removeEventListener("resize", onResize)
-            observerRef.current?.disconnect()
-            observerRef.current = null
-            observedContainerRef.current = null
-            observedChildrenRef.current = new WeakSet()
-        }
-    }, [containerRef, syncContainer])
-}
-
 export type EmblemMotion = "lift" | "swing" | "strike" | "spin"
 
 export type LiveObjectName = "toolbox" | "logs-scroll" | "testing-flask" | "data-database"
-
-export interface SectionArtSpec {
-    src: string
-    motion: EmblemMotion
-}
-
-export const SECTION_ART: Record<Exclude<SectionId, "overview">, SectionArtSpec> = {
-    general: { src: "/art/b-24-config-sliders.webp", motion: "lift" },
-    presets: { src: "/art/b-37-admin-crown.webp", motion: "lift" },
-    sidebar: { src: "/art/b-36-permission-lock.webp", motion: "lift" },
-    structure: { src: "/art/b-24-config-sliders.webp", motion: "lift" },
-    custom: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    auto: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    moderation: { src: "/art/b-38-moderation-gavel.webp", motion: "strike" },
-    alerts: { src: "/art/b-25-errors-beacon.webp", motion: "swing" },
-    lockdown: { src: "/art/b-25-errors-beacon.webp", motion: "swing" },
-    antinuke: { src: "/art/b-25-errors-beacon.webp", motion: "swing" },
-    jail: { src: "/art/b-38-moderation-gavel.webp", motion: "strike" },
-    rights: { src: "/art/b-37-admin-crown.webp", motion: "lift" },
-    private: { src: "/art/b-38-moderation-gavel.webp", motion: "strike" },
-    cleanup: { src: "/art/b-38-moderation-gavel.webp", motion: "strike" },
-    logs: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    reaction: { src: "/art/b-51-roles-tags.webp", motion: "swing" },
-    autorole: { src: "/art/b-51-roles-tags.webp", motion: "swing" },
-    verification: { src: "/art/b-36-permission-lock.webp", motion: "strike" },
-    rolepicker: { src: "/art/b-51-roles-tags.webp", motion: "swing" },
-    temproles: { src: "/art/b-51-roles-tags.webp", motion: "swing" },
-    onboarding: { src: "/art/b-34-welcome-door.webp", motion: "lift" },
-    memberlist: { src: "/art/b-35-member-badge.webp", motion: "lift" },
-    messages: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
-    sticky: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
-    publishing: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
-    greetings: { src: "/art/b-34-welcome-door.webp", motion: "lift" },
-    schedules: { src: "/art/b-13-events-bell.webp", motion: "swing" },
-    youtube: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
-    twitch: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
-    freegames: { src: "/art/b-46-levels-trophy.webp", motion: "lift" },
-    feeds: { src: "/art/b-32-announce-megaphone.webp", motion: "swing" },
-    tickets: { src: "/art/b-39-support-lifebuoy.webp", motion: "spin" },
-    helpdesk: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    showcase: { src: "/art/b-35-member-badge.webp", motion: "lift" },
-    profile: { src: "/art/b-35-member-badge.webp", motion: "lift" },
-    leveling: { src: "/art/b-46-levels-trophy.webp", motion: "swing" },
-    milestones: { src: "/art/b-46-levels-trophy.webp", motion: "swing" },
-    suggestions: { src: "/art/b-35-member-badge.webp", motion: "lift" },
-    events: { src: "/art/b-13-events-bell.webp", motion: "swing" },
-    counters: { src: "/art/b-24-config-sliders.webp", motion: "lift" },
-    boards: { src: "/art/b-46-levels-trophy.webp", motion: "swing" },
-    reminders: { src: "/art/b-13-events-bell.webp", motion: "swing" },
-    giveaways: { src: "/art/b-46-levels-trophy.webp", motion: "swing" },
-    voice: { src: "/art/b-42-music-headphones.webp", motion: "swing" },
-    lfg: { src: "/art/b-42-music-headphones.webp", motion: "swing" },
-    commandrules: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    analytics: { src: "/art/b-24-config-sliders.webp", motion: "lift" },
-    recovery: { src: "/art/b-25-errors-beacon.webp", motion: "swing" },
-    audit: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    backup: { src: "/art/b-15-guard-shield.webp", motion: "lift" },
-    export: { src: "/art/b-15-guard-shield.webp", motion: "lift" },
-    templates: { src: "/art/b-18-api-book.webp", motion: "lift" },
-    mcp: { src: "/art/b-18-api-book.webp", motion: "lift" },
-}
 
 const LIVE_OBJECTS: Record<LiveObjectName, { dir: string; layers: readonly string[] }> = {
     toolbox: {
@@ -346,6 +210,15 @@ const LIVE_OBJECTS: Record<LiveObjectName, { dir: string; layers: readonly strin
         dir: "/art/parts/12-data-database",
         layers: ["outline", "base", "bottom", "third", "second", "top", "stars"],
     },
+}
+
+/** Moves the light of the living card under the pointer to where the pointer is. One handler serves every card inside */
+export function lightFollows(event: PointerEvent<HTMLElement>) {
+    const card = (event.target as Element).closest<HTMLElement>(".living")
+    if (!card || event.pointerType === "touch") return
+    const box = card.getBoundingClientRect()
+    card.style.setProperty("--mx", `${((event.clientX - box.left) / box.width) * 100}%`)
+    card.style.setProperty("--my", `${((event.clientY - box.top) / box.height) * 100}%`)
 }
 
 /** Hand-painted section emblem with hover motion class */

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { DraftScopeProvider } from "../src/drafts.ts"
 import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
@@ -144,10 +145,10 @@ test("Members post, edit and delete their showcases, each as a request for the b
             connected: true,
         }),
     )
-    const post = within(ui.getByRole("region", { name: "Post a showcase" }))
+    const post = within(ui.getByRole("region", { name: "Post a showcase", hidden: true }))
     fireEvent.change(post.getByLabelText("Title"), { target: { value: " New game " } })
     fireEvent.change(post.getByLabelText("Text"), { target: { value: "Text" } })
-    fireEvent.change(post.getByLabelText("Links, one per line"), {
+    fireEvent.change(post.getByLabelText(/^Links, one per line/), {
         target: { value: "https://example.org/a.png\n\nhttps://example.org/b" },
     })
     await act(async () => {
@@ -210,7 +211,7 @@ test("Members post, edit and delete their showcases, each as a request for the b
             { type: "delete", showcaseNo: 1 },
         ],
     )
-    assert.match(ui.getByText(/This server allows/).textContent!, /up to 3 showcases per member/)
+    assert.equal(ui.queryByText(/at once/), null, "a limit shows only once it is reached")
 })
 
 test("Members page through older showcases, each with its edit and delete controls", async () => {
@@ -280,17 +281,17 @@ test("The birthday choice shows only with a birthday sign-up, follows its saved 
                 connected: true,
             }),
         )
-        return { live, ui, box: () => ui.queryByLabelText("Show my birthday (month and day) on my profile") }
+        return { live, ui, box: () => ui.queryByLabelText(/^Show my birthday \(month and day\) on my profile/) }
     }
     const none = open(profile)
     assert.ok(!none.box(), "No birthday choice without a birthday sign-up")
-    assert.ok(none.ui.getByText(/You have no birthday saved in this server\. Save one with !milestone in a DM/))
+    assert.ok(none.ui.getByText(/save it with !milestone in a direct message/))
     cleanup()
     const off = open({ ...profile, birthday: { show: false } })
     const box = off.box() as HTMLInputElement
     assert.equal(box.checked, false)
-    // Without a saved profile there is nothing to show it on yet, which the help says
-    assert.ok(off.ui.getByText(/Anyone who can see your profile sees the month and day, once you have saved a profile/))
+    // Without a saved profile there is nothing to show it on yet, which the choice says
+    assert.ok(off.ui.getByLabelText(/once it is saved/))
     const releaseBirthday = off.live.holdNextMutation()
     fireEvent.click(box)
     assert.deepEqual(off.live.requests, [{ name: "profiles:birthday", show: true }])
@@ -329,7 +330,7 @@ test("The birthday choice shows only with a birthday sign-up, follows its saved 
     assert.ok(!on.box(), "No birthday choice once the sign-up is gone")
 })
 
-test("Profile preview surfaces roles and members blocked by both saved lists", () => {
+test("The profile page names roles and members blocked by both saved lists", () => {
     const access = { allowRoleIds: ["88"], blockRoleIds: ["88"], allowUserIds: ["99"], blockUserIds: ["99"] }
     const ui = render(
         createElement(ProfileSettings, {
@@ -348,7 +349,7 @@ test("Profile preview surfaces roles and members blocked by both saved lists", (
         }),
     )
     assert.ok(ui.getByRole("region", { name: "Message preview" }))
-    assert.ok(ui.getByText(/Blocked.*Guests.*99/))
+    assert.ok(ui.getByText(/On both lists, so blocked.*Guests.*99/))
 })
 
 test("The showcase section saves the channel, limits and access lists", async () => {
@@ -370,17 +371,31 @@ test("The showcase section saves the channel, limits and access lists", async ()
         },
     } as unknown as ConfigSectionProps<"showcase">
     const ui = render(createElement(ShowcaseSettings, props))
-    const form = within(ui.getByRole("region", { name: "Showcases", hidden: true }))
-    fireEvent.click(form.getByLabelText("Showcases enabled"))
-    const picker = form.getByRole("combobox", { name: "Showcase channel", hidden: true })
+    const power = within(ui.getByRole("region", { name: "Showcases", hidden: true }))
+    fireEvent.click(power.getByRole("checkbox", { name: "Showcases", hidden: true }))
+    await act(async () => {
+        fireEvent.click(power.getByRole("button", { name: "Save changes", hidden: true }))
+    })
+    // The switch carries the other settings as they are saved
+    assert.deepEqual(calls.splice(0), [
+        { type: "settings", enabled: true, channelId: null, maxPerMember: null, intervalMinutes: null },
+    ])
+    const form = within(ui.getByRole("region", { name: "Posting", hidden: true }))
+    const picker = form.getByRole("combobox", { name: "Channel", hidden: true })
     fireEvent.change(picker, { target: { value: "show" } })
     fireEvent.keyDown(picker, { key: "Enter" })
-    fireEvent.change(form.getByLabelText("Showcases per member"), { target: { value: "2" } })
+    fireEvent.click(
+        within(form.getByRole("group", { name: "Showcases per member", hidden: true })).getByRole("radio", {
+            name: "Other",
+            hidden: true,
+        }),
+    )
+    fireEvent.change(form.getByLabelText("Most showcases"), { target: { value: "2" } })
     await act(async () => {
-        fireEvent.submit(form.getByLabelText("Showcases per member").closest("form")!)
+        fireEvent.submit(form.getByRole("combobox", { name: "Channel", hidden: true }).closest("form")!)
     })
     assert.deepEqual(calls, [
-        { type: "settings", enabled: true, channelId: "40", maxPerMember: 2, intervalMinutes: null },
+        { type: "settings", enabled: false, channelId: "40", maxPerMember: 2, intervalMinutes: null },
     ])
 })
 
@@ -412,8 +427,8 @@ test("The showcase channel picker offers forum and media channels alongside text
         },
     } as unknown as ConfigSectionProps<"showcase">
     const ui = render(createElement(ShowcaseSettings, props))
-    const form = within(ui.getByRole("region", { name: "Showcases", hidden: true }))
-    const picker = form.getByRole("combobox", { name: "Showcase channel", hidden: true })
+    const form = within(ui.getByRole("region", { name: "Posting", hidden: true }))
+    const picker = form.getByRole("combobox", { name: "Channel", hidden: true })
     fireEvent.change(picker, { target: { value: "showcase-voice" } })
     assert.ok(form.queryByRole("option", { name: /showcase-voice/, hidden: true }) === null)
     fireEvent.change(picker, { target: { value: "showcase-media" } })
@@ -421,7 +436,7 @@ test("The showcase channel picker offers forum and media channels alongside text
     fireEvent.change(picker, { target: { value: "showcase-forum" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     await act(async () => {
-        fireEvent.submit(form.getByLabelText("Showcases per member").closest("form")!)
+        fireEvent.submit(form.getByRole("combobox", { name: "Channel", hidden: true }).closest("form")!)
     })
     assert.deepEqual(calls, [
         { type: "settings", enabled: true, channelId: "41", maxPerMember: null, intervalMinutes: null },
@@ -438,7 +453,7 @@ test("Showcase requests keep the draft until confirmed and restore rejected chan
             connected,
         })
     const ui = render(page())
-    const form = () => within(ui.getByRole("region", { name: "Post a showcase" }))
+    const form = () => within(ui.getByRole("region", { name: "Post a showcase", hidden: true }))
     const title = () => form().getByLabelText("Title") as HTMLInputElement
     const post = () => form().getByRole("button", { name: "Post showcase" }) as HTMLButtonElement
     fireEvent.change(title(), { target: { value: "Arcade" } })
@@ -529,4 +544,65 @@ test("A rejected showcase edit stays open and can be corrected beside its error"
     })
     assert.equal(live.requests.length, 2)
     assert.equal((live.requests[1]!.operation as { text: string }).text, "Corrected")
+})
+
+test("A manager's own page loads nothing until it is opened, and folding it keeps what was typed", async () => {
+    const live = liveClient()
+    const ui = render(
+        createElement(
+            DraftScopeProvider,
+            { value: { userId: "1", serverId: "5", section: "showcase" } },
+            createElement(ShowcaseMember, {
+                client: live.client,
+                sessionToken: "synthetic-session",
+                serverId: "5",
+                connected: true,
+            }),
+        ),
+    )
+    assert.deepEqual(live.watched, [])
+    const fold = ui.container.querySelector("details")!,
+        toggle = (open: boolean) =>
+            act(async () => {
+                fold.open = open
+                fireEvent(fold, new window.Event("toggle"))
+            })
+    await toggle(true)
+    assert.deepEqual(live.watched, ["showcases:member"])
+    const title = () => ui.getByLabelText("Title") as HTMLInputElement
+    fireEvent.change(title(), { target: { value: "Half written" } })
+    await toggle(false)
+    await toggle(true)
+    assert.equal(title().value, "Half written")
+})
+
+test("A reached limit says when or how the next showcase can go out", async () => {
+    const day = 1440
+    for (const [settings, createdAt, told] of [
+        [{ maxPerMember: 1, intervalMinutes: null }, 1, /Only 1 showcase at once/],
+        [{ maxPerMember: 3, intervalMinutes: day }, Date.now(), /The next one can go out/],
+        [{ maxPerMember: 3, intervalMinutes: day }, 1, null],
+    ] as const) {
+        const live = liveClient()
+        const view = showcases()
+        live.publish("showcases:member", {
+            ...view,
+            settings: { ...view.settings, ...settings },
+            showcases: view.showcases.map((row) => ({ ...row, createdAt })),
+        })
+        const ui = render(
+            createElement(ShowcaseMember, {
+                client: live.client,
+                sessionToken: "synthetic-session",
+                serverId: "5",
+                connected: true,
+            }),
+        )
+        assert.equal(
+            ui.queryByText(/Only 1 showcase at once|The next one can go out/)?.textContent !== undefined,
+            told !== null,
+        )
+        if (told) assert.ok(ui.getByText(told))
+        cleanup()
+    }
 })

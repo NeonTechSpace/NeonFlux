@@ -1,219 +1,146 @@
 /* Fluxer-native chat message and embed preview styles */
 
-/* Side-by-side message builder layout on wide containers with sticky Fluxer preview */
-.message-builder {
-    container-type: inline-size;
-    container-name: message-builder;
-    min-width: 0;
-}
-.message-builder-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-    align-items: start;
-}
-.message-builder-editor,
-.message-builder-preview {
-    min-width: 0;
-}
-.message-builder-editor > label:first-child {
-    margin-top: 0;
-}
-.message-builder-editor label > input:not([type="checkbox"]):not([type="color"]),
-.message-builder-editor label > textarea,
-.message-builder-editor label > select,
-.message-builder-editor fieldset {
-    width: 100%;
-    max-width: none;
-    box-sizing: border-box;
-}
-.message-builder-preview > .message-preview.fx-preview-shell {
-    margin-top: 0;
-}
-@container message-builder (min-width: 900px) {
-    .message-builder-layout {
-        grid-template-columns: minmax(0, 1.06fr) minmax(360px, 0.94fr);
-        gap: 24px;
-    }
-    .message-builder-preview {
-        position: sticky;
-        top: calc(var(--topbar-height, 56px) + 20px);
-        max-height: calc(100dvh - var(--topbar-height, 56px) - 36px);
-        overflow-y: auto;
-        scrollbar-width: thin;
-        scrollbar-color: rgb(157 188 255 / 26%) transparent;
-    }
-}
-@media (max-width: 900px) {
-    .message-builder-layout {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .message-builder-preview {
-        position: static;
-        max-height: none;
-        overflow-y: visible;
-    }
-}
-
-/* Fluxer chat preview frame */
-.message-preview.fx-preview-shell {
-    margin-top: 20px;
-    padding: 0;
-    background: #111320;
-    border: 1px solid rgb(157 188 255 / 18%);
-    border-radius: 14px;
-    overflow: hidden;
+/* What a message looks like in Fluxer. Its colors are Fluxer's, not the dashboard's */
+.message-preview {
+    padding: 20px;
+    border-radius: 18px;
+    background: var(--well);
     overflow-wrap: anywhere;
-    box-shadow:
-        0 2px 6px rgb(0 0 0 / 48%),
-        0 14px 32px -18px rgb(0 0 0 / 72%),
-        inset 0 1px 0 rgb(206 226 255 / 10%);
-    container-type: inline-size;
-    container-name: fx-preview;
+}
+.message-preview.fx-preview-shell {
+    container: fx-preview / inline-size;
+    display: block;
+    padding: 0;
+    overflow: hidden;
+    background: #111320;
 }
 .message-preview.fx-preview-shell.is-embedded {
-    margin-top: 0;
-    border: 0;
     border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-}
-.message-preview.fx-preview-shell.is-embedded .fx-chat-stage {
-    padding: 14px 16px;
-    background: transparent;
-    box-shadow: none;
+    background: none;
 }
 .fx-preview-chrome {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 16px;
-    background: linear-gradient(180deg, #171a2d 0%, #141728 100%);
-    border-bottom: 1px solid rgb(157 188 255 / 11%);
+    min-height: 50px;
+    padding: 8px 20px;
+    border-bottom: 1px solid rgb(157 188 255 / 9%);
 }
 .fx-preview-channel {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
 }
 .fx-channel-hash {
-    width: 16px;
-    height: 16px;
-    color: #9ba5cc;
+    width: 18px;
+    height: 18px;
     flex: none;
-}
-.fx-channel-hash.is-muted {
     color: #8e97bd;
 }
 .fx-channel-prefix {
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1;
-    color: #9ba5cc;
     flex: none;
+    color: #9ba5cc;
+    font-weight: 700;
 }
 .fx-preview-title {
-    margin: 0;
-    font-family: var(--font-sans);
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1.3;
-    letter-spacing: -0.005em;
-    color: #f2f5ff;
     overflow: hidden;
+    color: #f2f5ff;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: 0;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .fx-preview-badge {
     flex: none;
-    padding: 2px 9px;
-    border-radius: 999px;
-    background: rgb(157 188 255 / 8%);
-    border: 1px solid rgb(157 188 255 / 14%);
     color: #9ea6c4;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    line-height: 1.45;
-    white-space: nowrap;
+    font-size: 14px;
 }
 
 /* Dark Fluxer chat stage */
 .fx-chat-stage {
-    padding: 16px 18px 18px;
-    background: #111320;
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
+    display: grid;
+    gap: 18px;
+    padding: 20px;
 }
 .fx-msg {
     display: grid;
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 42px minmax(0, 1fr);
     gap: 14px;
     align-items: start;
 }
 .fx-msg-avatar {
-    display: block;
-    width: 40px;
-    height: 40px;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
     border-radius: 50%;
-    overflow: hidden;
-    flex: none;
-    margin-top: 1px;
-    box-shadow:
-        0 2px 8px rgb(0 0 0 / 46%),
-        inset 0 1px 0 rgb(255 255 255 / 18%);
+    background: #26306b url("/art/neonflux-bot.webp") center 5px / 30px no-repeat;
 }
-.fx-msg-avatar svg {
-    display: block;
-    width: 100%;
-    height: 100%;
+.fx-msg-member > .fx-msg-avatar {
+    background: #3b3f63;
+    color: #e6e8f7;
+    font-size: 18px;
+    font-weight: 700;
 }
 .fx-msg-body {
-    min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+    gap: 5px;
+    min-width: 0;
 }
 .fx-msg-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px 7px;
-    line-height: 1.25;
+    gap: 2px 8px;
+    line-height: 1.3;
 }
 .fx-msg-author {
-    font-size: 15px;
-    font-weight: 600;
     color: #f2f5ff;
-    letter-spacing: -0.005em;
+    font-weight: 650;
 }
 .fx-bot-badge {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    flex: none;
-    white-space: nowrap;
-    padding: 1.5px 5.5px 1.5px 4.5px;
-    border-radius: 4px;
+    padding: 1px 6px 1px 4px;
+    border-radius: 5px;
     background: #4f5ce6;
-    color: #ffffff;
-    font-size: 10px;
+    color: #fff;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    line-height: 1.35;
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
-}
-.fx-bot-badge-check {
-    display: block;
-    flex: none;
+    line-height: 1.4;
 }
 .fx-msg-time {
-    font-size: 12px;
-    font-weight: 400;
     color: #8e95b2;
-    margin-left: 1px;
+    font-size: 13px;
+}
+.fx-reactions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+}
+.fx-reactions > span {
+    padding: 3px 10px;
+    border-radius: 9px;
+    background: rgb(88 101 242 / 24%);
+    color: #ccd4ff;
+}
+.fx-reactions b {
+    font-weight: 600;
+}
+
+.fx-composer {
+    margin: 0 20px 20px;
+    padding: 12px 18px;
+    border-radius: 12px;
+    background: rgb(157 188 255 / 7%);
+    color: #8e95b2;
 }
 
 /* Safe Fluxer markdown typography */
@@ -225,8 +152,8 @@
     line-height: 1.48;
 }
 .fx-preview-shell .fx-msg-content {
-    font-size: 14.5px;
-    line-height: 1.48;
+    font-size: 16px;
+    line-height: 1.45;
     color: #e2e6f5;
 }
 .fx-md > * + * {
@@ -274,7 +201,7 @@
     display: block;
     padding: 4px 10px 3px;
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: lowercase;
     color: #8c94b5;
@@ -285,8 +212,8 @@
     margin: 0;
     padding: 9px 12px;
     font-family: var(--font-mono);
-    font-size: 12.5px;
-    line-height: 1.48;
+    font-size: 14px;
+    line-height: 1.5;
     color: #dbe2fa;
     overflow-x: auto;
     white-space: pre;
@@ -314,16 +241,16 @@
     line-height: 1.28;
 }
 .fx-md-h1 {
-    font-size: 19px;
+    font-size: 23px;
 }
 .fx-md-h2 {
-    font-size: 16.5px;
+    font-size: 20px;
 }
 .fx-md-h3 {
-    font-size: 15px;
+    font-size: 17px;
 }
 .fx-md-subtext {
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.4;
     color: #8e95b2;
 }
@@ -455,7 +382,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 600;
     line-height: 1.35;
     color: #eef1ff;
@@ -478,7 +405,7 @@
     }
 }
 .fx-embed-title {
-    font-size: 15.5px;
+    font-size: 17px;
     font-weight: 700;
     line-height: 1.32;
     letter-spacing: -0.005em;
@@ -495,7 +422,7 @@
     }
 }
 .fx-preview-shell .fx-embed-desc {
-    font-size: 13.75px;
+    font-size: 15px;
     line-height: 1.46;
     color: #d7dcf0;
 }
@@ -521,14 +448,14 @@
     grid-column: auto;
 }
 .fx-field-name {
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 700;
     line-height: 1.32;
     color: #f2f5ff;
     overflow-wrap: anywhere;
 }
 .fx-preview-shell .fx-field-value {
-    font-size: 13.5px;
+    font-size: 15px;
     line-height: 1.42;
     color: #d5dbf0;
     overflow-wrap: anywhere;
@@ -556,7 +483,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.35;
     color: #9ea6c4;
 }
@@ -575,46 +502,46 @@
     color: #9ea6c4;
 }
 
-/* Quiet empty placeholder and validation strip */
-.fx-empty {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 4px 2px;
+.fx-sample {
+    border-bottom: 1.5px dotted rgb(184 211 255 / 60%);
 }
-.fx-empty-hash {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    background: rgb(157 188 255 / 7%);
-    border: 1px solid rgb(157 188 255 / 12%);
-    color: #8c95ba;
-    font-weight: 700;
-    font-size: 16px;
-    flex: none;
-}
-.fx-empty-text {
-    margin: 0;
-    font-size: 13.5px;
-    color: #9ea6c4;
-    line-height: 1.45;
-}
-.fx-preview-shell .fx-preview-warning {
-    margin: 0;
-    padding: 10px 16px;
-    border-top: 1px solid rgb(255 143 156 / 22%);
-    background: rgb(226 80 95 / 11%);
-    color: var(--danger);
-    font-size: 13px;
-    line-height: 1.45;
+.fx-mention.fx-sample {
+    border-bottom: 0;
 }
 
-/* Compact preview scaling inside narrow panels or mobile viewports */
-@container fx-preview (max-width: 390px) {
+.fx-picture {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 8;
+    padding: 12px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #232a52, #3a2a5e);
+    color: #b9c1e6;
+    text-align: center;
+}
+
+/* Nothing written yet, and what is wrong with what is written */
+.fx-empty-text {
+    color: #9ea6c4;
+}
+.fx-blank {
+    width: min(100%, 220px);
+    height: 38px;
+    background:
+        linear-gradient(rgb(157 188 255 / 10%) 0 0) 0 4px / 100% 11px no-repeat,
+        linear-gradient(rgb(157 188 255 / 10%) 0 0) 0 25px / 62% 11px no-repeat;
+}
+.fx-preview-shell .fx-preview-warning {
+    padding: 12px 20px;
+    background: rgb(255 143 156 / 12%);
+    color: #ffc4cb;
+    font-size: 15px;
+}
+
+/* Narrow previews. The picture and the gaps shrink, the text does not */
+@container fx-preview (max-width: 420px) {
     .fx-chat-stage {
-        padding: 14px;
+        padding: 16px;
     }
     .fx-msg {
         grid-template-columns: 34px minmax(0, 1fr);
@@ -623,6 +550,8 @@
     .fx-msg-avatar {
         width: 34px;
         height: 34px;
+        background-position: center 4px;
+        background-size: 24px;
     }
     .fx-embed-grid.has-thumbnail {
         grid-template-columns: minmax(0, 1fr) 64px;
@@ -631,17 +560,5 @@
     .fx-preview-shell .fx-embed-thumb.preview-thumbnail {
         width: 64px;
         height: 64px;
-    }
-    .fx-preview-shell .preview-fields {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .fx-preview-shell .preview-field.inline {
-        grid-column: 1 / -1;
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    html:not([data-motion="on"]) .fx-spoiler,
-    html:not([data-motion="on"]) .fx-spoiler-text {
-        transition: none;
     }
 }

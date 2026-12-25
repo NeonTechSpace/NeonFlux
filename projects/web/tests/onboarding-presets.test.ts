@@ -59,35 +59,46 @@ test("The checklist steps save as one ordered list, and incomplete steps never r
         settings: { enabled: true, delivery: "welcome", steps: [{ type: "rules" }], completionRoleId: null },
         completions: 4,
     })
-    assert.ok(ui.getByText("Members who finished it in the last 7 days: 4"))
-    const form = section(ui, "Steps")
-    fireEvent.click(form.getByRole("button", { name: "Add step", hidden: true }))
-    fireEvent.change(form.getByLabelText("Step 2"), { target: { value: "panel" } })
+    assert.ok(ui.getByText("4 members finished it in the last 7 days"))
+    const form = section(ui, "Checklist")
+    const add = () => fireEvent.click(form.getByRole("button", { name: "Add a step" }))
+    const kind = (step: number, value: string) =>
+        fireEvent.change(form.getByRole("combobox", { name: `Step ${step}` }), { target: { value } })
+    add()
+    kind(2, "panel")
     await submit(form)
-    assert.ok(form.getByRole("alert").textContent?.includes("Step 2: Enter the panel name"))
+    assert.ok(form.getByRole("alert").textContent?.includes("Step 2: Choose the message with the roles"))
     assert.equal(calls.length, 0)
-    fireEvent.change(form.getByLabelText("Panel name"), { target: { value: "Colors" } })
-    fireEvent.click(form.getByRole("button", { name: "Add step", hidden: true }))
-    fireEvent.change(form.getByLabelText("Step 3"), { target: { value: "link" } })
-    const picker = form.getByRole("combobox", { name: "Step 3 channel", hidden: true })
-    fireEvent.change(picker, { target: { value: "intro" } })
-    fireEvent.keyDown(picker, { key: "Enter" })
-    fireEvent.change(form.getByLabelText("Line"), { target: { value: " Say hello " } })
+    // The names could not be loaded here, so one is typed
+    fireEvent.change(form.getByLabelText("Message with the roles"), { target: { value: "Colors" } })
+    add()
+    kind(3, "link")
+    fireEvent.change(form.getByRole("combobox", { name: "Channel" }), { target: { value: "31" } })
+    fireEvent.change(form.getByLabelText("What to do there"), { target: { value: " Say hello " } })
+    fireEvent.click(form.getByRole("button", { name: "Move step 3 up" }))
     await submit(form)
+    // Only what changed is sent, and the switch, the greeting and the role stay as saved
     assert.deepEqual(calls, [
         {
             operation: {
                 type: "steps",
                 steps: [
                     { type: "rules" },
-                    { type: "panel", name: "colors" },
                     { type: "link", channelId: "31", text: "Say hello" },
+                    { type: "panel", name: "colors" },
                 ],
             },
             revision: 3,
         },
     ])
 })
+
+const changes = (ui: ReturnType<typeof render>, name: string) =>
+    within(ui.getByRole("list", { name, hidden: true }))
+        .getAllByRole("listitem", { hidden: true })
+        .map((item) => item.textContent)
+const gains = (card: Element) =>
+    [...card.querySelectorAll(".preset-gains li")].map((item) => [item.textContent, item.getAttribute("data-group")])
 
 test("A preset lists the exact changes and applies only after confirmation, with the token of that preview", async () => {
     const token = "0a1b2c3d"
@@ -103,18 +114,18 @@ test("A preset lists the exact changes and applies only after confirmation, with
             { name: "strict", kind: "security", description: "Strict automod", token: "ffffffff", changes: [] },
         ],
     })
-    assert.ok(ui.getByText("strict (security level): Already matches"))
+    assert.ok(within(ui.getByRole("article", { name: "Strict" })).getByText("Already set up"))
     assert.ok(ui.queryByRole("region", { name: "Apply strict", hidden: true }) === null)
-    assert.ok(within(ui.getByRole("list", { name: "Changes of gaming", hidden: true })).getByText("leveling: off → on"))
+    assert.deepEqual(changes(ui, "Levels changes of Gaming community"), ["leveling off → on"])
     const form = section(ui, "Apply gaming")
     // Nothing is applied until the manager confirms the listed changes
     assert.equal((form.getByRole("button", { name: "Apply preset", hidden: true }) as HTMLButtonElement).disabled, true)
-    fireEvent.click(form.getByLabelText("Confirm the 1 change"))
+    fireEvent.click(form.getByLabelText("Make this 1 change"))
     await submit(form)
     assert.deepEqual(calls, [{ operation: { type: "apply", name: "gaming", token }, revision: 3 }])
 })
 
-test("Multi-family preset plans show unique family scope chips and group changes by family", async () => {
+test("A preset shows what it brings before it is applied, and groups its exact changes by feature", async () => {
     const token = "1a2b3c4d"
     const { ui, calls } = setup("presets", {
         presets: [
@@ -138,38 +149,30 @@ test("Multi-family preset plans show unique family scope chips and group changes
     const cards = [...ui.container.querySelectorAll(".preset-card")]
     assert.equal(cards.length, 2)
     const [supportCard, matchedCard] = cards as [HTMLElement, HTMLElement]
-    assert.equal(matchedCard.querySelector(".preset-families"), null)
-
-    const chips = [...supportCard.querySelectorAll(".preset-families .preset-family-chip")].map(
-        (node) => node.textContent,
-    )
-    assert.deepEqual(chips, ["Tickets", "Help desk", "Profiles", "Reminders"])
-
-    const diffScroll = supportCard.querySelector(".preset-diff .preset-diff-scroll")
-    assert.ok(diffScroll)
-    const groupsRegion = within(supportCard).getByRole("group", { name: "Changes of support", hidden: true })
-    assert.ok(groupsRegion.classList.contains("preset-diff-groups"))
-    const groupLabels = [...groupsRegion.querySelectorAll(".preset-diff-group-label")].map((node) => node.textContent)
-    assert.deepEqual(groupLabels, ["Tickets", "Help desk", "Profiles", "Reminders"])
-
-    const ticketList = within(groupsRegion).getByRole("list", { name: "Tickets changes of support", hidden: true })
+    assert.equal(matchedCard.querySelector(".preset-gains"), null)
+    assert.deepEqual(gains(supportCard), [
+        ["Tickets", "talk"],
+        ["Help desk", "talk"],
+        ["Profiles", "play"],
+        ["Reminders", "play"],
+    ])
     assert.deepEqual(
-        [...ticketList.querySelectorAll("li")].map((node) => node.textContent),
-        ["tickets: off → on", "ticket history days: 30 → 90"],
+        [...supportCard.querySelectorAll(".preset-list h4")].map((node) => node.textContent),
+        ["Tickets", "Help desk", "Profiles", "Reminders"],
     )
-    const helpdeskList = within(groupsRegion).getByRole("list", { name: "Help desk changes of support", hidden: true })
-    assert.deepEqual(
-        [...helpdeskList.querySelectorAll("li")].map((node) => node.textContent),
-        ["help desk reply reminder hours: 24 → 12"],
-    )
+    assert.deepEqual(changes(ui, "Tickets changes of Support server"), [
+        "tickets off → on",
+        "ticket history days 30 → 90",
+    ])
+    assert.deepEqual(changes(ui, "Help desk changes of Support server"), ["help desk reply reminder hours 24 → 12"])
 
     const form = section(ui, "Apply support")
-    fireEvent.click(form.getByLabelText("Confirm the 5 changes"))
+    fireEvent.click(form.getByLabelText("Make these 5 changes"))
     await submit(form)
     assert.deepEqual(calls, [{ operation: { type: "apply", name: "support", token }, revision: 3 }])
 })
 
-test("Preset confirmation resets immediately when plan.token changes, scope chips carry data-group, balanced tier reads Standard, and the preset fragment opens its exact preview", async () => {
+test("A preset confirmation resets at once when the preview changes, and a link to a preset opens its exact changes", async () => {
     window.history.replaceState(null, "", "/presets#preset-balanced")
     const scrolledIds: string[] = []
     const originalScroll = window.HTMLElement.prototype.scrollIntoView
@@ -192,8 +195,8 @@ test("Preset confirmation resets immediately when plan.token changes, scope chip
                             description: "Layered automod",
                             token,
                             changes: [
-                                { family: "moderation", setting: "automod", from: "off", to: "on" },
-                                { family: "publishing", setting: "publishing", from: "off", to: "on" },
+                                { family: "moderation", setting: "rule preset-spam", from: "none", to: "spam, delete" },
+                                { family: "helpdesk", setting: "help desk reply reminder hours", from: "24", to: "12" },
                                 { family: "analytics", setting: "analytics", from: "off", to: "on" },
                                 { family: "tickets", setting: "tickets", from: "off", to: "on" },
                             ],
@@ -214,27 +217,17 @@ test("Preset confirmation resets immediately when plan.token changes, scope chip
         assert.deepEqual(scrolledIds, ["preset-balanced"])
         assert.equal(document.activeElement?.id, "preset-balanced")
         assert.equal(ui.container.querySelector("details")?.open, true)
-        // PresetSettings delegates section-stage rendering to ActiveSectionView (no duplicate header)
-        assert.equal(ui.container.querySelector("header.section-stage"), null)
-
-        // Balanced security tier label reads Standard (not repeating Balanced)
-        assert.equal(ui.container.querySelector(".security-meter-label")?.textContent, "Standard")
-
-        // Scope chips carry unified navigation group colors
-        const chipGroups = [...ui.container.querySelectorAll(".preset-family-chip")].map((node) => [
-            node.textContent,
-            node.getAttribute("data-group"),
-        ])
-        assert.deepEqual(chipGroups, [
-            ["Moderation", "moderation"],
-            ["Publishing", "messaging"],
-            ["Analytics", "insights"],
-            ["Tickets", "community"],
+        // A safety level names what it protects from, and a feature without such a word names itself
+        assert.deepEqual(gains(ui.container), [
+            ["Spam", "protect"],
+            ["Help desk", "talk"],
+            ["Statistics", "run"],
+            ["Tickets", "talk"],
         ])
 
         // H3: checking Confirm then receiving a new token resets checkbox immediately and blocks apply
         const formBefore = section(ui, "Apply balanced")
-        const checkboxBefore = formBefore.getByLabelText("Confirm the 4 changes") as HTMLInputElement
+        const checkboxBefore = formBefore.getByLabelText("Make these 4 changes") as HTMLInputElement
         fireEvent.click(checkboxBefore)
         assert.equal(checkboxBefore.checked, true)
         assert.equal(
@@ -244,7 +237,7 @@ test("Preset confirmation resets immediately when plan.token changes, scope chip
 
         ui.rerender(createElement(PresetSettings as never, makeProps("tok-2", 4) as never))
         const formAfter = section(ui, "Apply balanced")
-        const checkboxAfter = formAfter.getByLabelText("Confirm the 4 changes") as HTMLInputElement
+        const checkboxAfter = formAfter.getByLabelText("Make these 4 changes") as HTMLInputElement
         assert.equal(checkboxAfter.checked, false)
         assert.equal(
             (formAfter.getByRole("button", { name: "Apply preset", hidden: true }) as HTMLButtonElement).disabled,

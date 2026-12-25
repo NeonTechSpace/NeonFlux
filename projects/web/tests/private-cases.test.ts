@@ -171,27 +171,32 @@ test("Private cases wait for the live check, then list cases newest first, open 
     await live.publish({ state: "queued", requestedAt: 1 })
     await live.publish(passed)
     assert.equal(live.views.length, 2)
-    const rows = () =>
-        within(ui.getByRole("table"))
-            .getAllByRole("row")
-            .slice(1)
-            .map((row) => row.textContent)
-    assert.match(rows()[0]!, /^Case 3.*Synthetic reason 3$/)
-    assert.match(rows()[1]!, /Erased by the server owner$/)
+    const files = () =>
+        within(ui.getByRole("list", { name: "Cases" }))
+            .getAllByRole("listitem")
+            .map((file) => file.textContent!)
+    assert.match(files()[0]!, /^Warning, case 3.*Synthetic reason 3/)
+    assert.match(files()[1]!, /case 2.*Erased by the server owner/)
     assert.ok(ui.queryByText(/\[Erased by owner\]/) === null)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Case 3" }))
     })
-    assert.ok(ui.getByRole("heading", { name: "Case 3" }))
-    assert.ok(ui.getByText(/Reason corrected by 99.*First reason → Corrected reason/))
-    assert.ok(ui.getByText(/Reason corrected by 99.*No reason given → First reason/))
+    assert.ok(ui.getByRole("heading", { name: /case 3/ }))
+    // The story starts with who opened the case and goes on with each correction, oldest first
+    const story = () =>
+        within(ui.getByRole("list", { name: "What happened" }))
+            .getAllByRole("listitem")
+            .map((step) => step.textContent!)
+    assert.match(story()[0]!, /Opened by staff member 99/)
+    assert.match(story()[1]!, /Reason corrected by 99.*No reason given.*First reason/)
+    assert.match(story()[2]!, /Reason corrected by 99.*First reason.*Corrected reason/)
     assert.ok(ui.getByText("Synthetic appeal"))
     // Corrections past the first page open from their own button, and Back returns to the first page
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Later corrections" }))
     })
-    assert.ok(ui.getByText(/Reason corrected by 98.*Corrected reason → Last reason/))
-    assert.ok(ui.queryByText(/First reason → Corrected reason/) === null)
+    assert.match(story()[1]!, /Reason corrected by 98.*Corrected reason.*Last reason/)
+    assert.ok(ui.queryByText("First reason") === null)
     assert.ok(ui.queryByRole("button", { name: "Later corrections" }) === null)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Back" }))
@@ -202,10 +207,8 @@ test("Private cases wait for the live check, then list cases newest first, open 
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Older cases" }))
     })
-    assert.deepEqual(
-        rows().map((row) => row.slice(0, 6)),
-        ["Case 1"],
-    )
+    assert.equal(files().length, 1)
+    assert.match(files()[0]!, /case 1/)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "History of member 21" }))
     })
@@ -279,7 +282,42 @@ test("A case taken without a reason reads No reason given in the list and in its
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Case 7" }))
     })
-    assert.ok(ui.getByText("Reason: No reason given"))
+    assert.ok(ui.getByRole("article"))
+    assert.equal(within(ui.getByRole("article")).getAllByText("No reason given").length, 1)
+})
+
+test("A case opened by replying to a message links to that message in Fluxer, and any other case has no link", async () => {
+    const live = liveClient((view) => ({
+        status: "ok",
+        data:
+            view.type === "case"
+                ? {
+                      type: "case",
+                      case: record(
+                          view.caseNo,
+                          view.caseNo === 7 ? { message: { channelId: "30", messageId: "40" } } : {},
+                      ),
+                      corrections: [],
+                      appeals: [],
+                  }
+                : { type: "cases", cases: [record(7), record(6)] },
+    }))
+    await live.publish(passed)
+    const ui = render(
+        createElement(PrivateCasesSection, { client: live.client, sessionToken: "synthetic-session", serverId: "2" }),
+    )
+    await act(async () => {})
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Case 7" }))
+    })
+    assert.match(ui.getByRole("link", { name: "See the message" }).getAttribute("href")!, /\/channels\/2\/30\/40$/)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Back" }))
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Case 6" }))
+    })
+    assert.equal(ui.queryByRole("link", { name: "See the message" }) === null, true)
 })
 
 test("An accepted appeal shows the command that reverses its case, and nothing when the case is voided, the appeal is not accepted or nothing can be reversed", async () => {
@@ -303,7 +341,7 @@ test("An accepted appeal shows the command that reverses its case, and nothing w
         await act(async () => {
             fireEvent.click(ui.getByRole("button", { name: "Case 7" }))
         })
-        const block = ui.queryByRole("heading", { name: "Next step" })
+        const block = ui.queryByRole("heading", { name: /^It still stands/ })
         const text = block ? ui.container.querySelector("section")!.textContent! : ""
         const commands = [...ui.container.querySelectorAll("code")].map((code) => code.textContent)
         cleanup()
@@ -314,11 +352,8 @@ test("An accepted appeal shows the command that reverses its case, and nothing w
     assert.deepEqual((await reverse({ action: "quarantine" })).commands, ["!security release 21 case 7"])
     const warned = await reverse({ action: "warn" })
     assert.deepEqual(warned.commands, ["!mod void 7"])
-    assert.match(warned.text, /Check the member's current restrictions first/)
-    assert.match(warned.text, /the prefix may differ if the server changed it/)
-    const kicked = await reverse({ action: "kick" })
-    assert.deepEqual([kicked.block, kicked.commands], [true, []])
-    assert.match(kicked.text, /A kick has nothing to reverse/)
+    // A kick cannot be undone, so there is nothing to offer
+    assert.equal((await reverse({ action: "kick" })).block, false)
     assert.equal((await reverse({ action: "delete" })).block, false)
     assert.equal((await reverse({ action: "ban", voided: true })).block, false)
     assert.equal((await reverse({ action: "ban" }, "rejected")).block, false)
@@ -336,7 +371,7 @@ test("An idle tab does not ask for its view again when the answered check row is
     assert.equal(live.views.length, 2)
     await live.publish(null)
     assert.equal(live.views.length, 2)
-    assert.ok(ui.getByRole("table"))
+    assert.ok(ui.getByRole("list", { name: "Cases" }))
 })
 
 test("Opening the section while a passed check still stands asks for its view once", async () => {
@@ -363,7 +398,7 @@ test("A refused check says what grants access, and Check again asks once more", 
         fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     })
     assert.deepEqual(live.views, [{ type: "cases" }, { type: "cases" }])
-    assert.equal(auditFeatures["private-data"], "Private cases")
+    assert.equal(auditFeatures["private-data"], "Cases")
 })
 
 test("A member without Manage community reaches private cases only through the member view, never a manager section", async () => {
@@ -497,9 +532,9 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     assert.equal(ui.queryByRole("button", { name: "Erase case" }), null)
 
     // Edit reason
-    fireEvent.change(ui.getByLabelText("New case reason"), { target: { value: "Clarified reason" } })
+    fireEvent.change(ui.getByLabelText("New reason"), { target: { value: "Clarified reason" } })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Edit reason" }))
+        fireEvent.click(ui.getByRole("button", { name: "Save reason" }))
     })
     assert.deepEqual(queuedActions[0], { type: "case-reason", caseNo: 3, reason: "Clarified reason" })
 
@@ -525,8 +560,8 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     })
     assert.deepEqual(queuedActions[1], { type: "case-void", caseNo: 3 })
     assert.equal((ui.getByRole("button", { name: "Void warning" }) as HTMLButtonElement).disabled, true)
-    assert.equal((ui.getByLabelText("Decision reason for appeal #7") as HTMLInputElement).disabled, true)
-    assert.equal((ui.getByRole("button", { name: "Approve appeal #7" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByLabelText("Answer to appeal 7") as HTMLInputElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Accept appeal 7" }) as HTMLButtonElement).disabled, true)
     await publish({
         actions: [
             {
@@ -541,11 +576,11 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     })
 
     // Appeal decision requires reason and queues accept/reject
-    const acceptBtn = ui.getByRole("button", { name: "Approve appeal #7" }) as HTMLButtonElement
+    const acceptBtn = ui.getByRole("button", { name: "Accept appeal 7" }) as HTMLButtonElement
     assert.equal(acceptBtn.disabled, true)
-    fireEvent.change(ui.getByLabelText("Decision reason for appeal #7"), { target: { value: "Reviewed evidence" } })
+    fireEvent.change(ui.getByLabelText("Answer to appeal 7"), { target: { value: "Reviewed evidence" } })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Approve appeal #7" }))
+        fireEvent.click(ui.getByRole("button", { name: "Accept appeal 7" }))
     })
     assert.deepEqual(queuedActions[2], {
         type: "appeal-approve",
@@ -556,7 +591,7 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     // Owner sees Erase case locked while job-3 is pending, then unlocked once settled and requiring ERASE
     await publish({ check: { ...passed, owner: true } })
     const eraseBtn = ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement
-    assert.equal((ui.getByLabelText("Type ERASE to erase case text") as HTMLInputElement).disabled, true)
+    assert.equal((ui.getByLabelText("Type ERASE to confirm") as HTMLInputElement).disabled, true)
     assert.equal(eraseBtn.disabled, true)
     await publish({
         actions: [
@@ -570,9 +605,9 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
             },
         ],
     })
-    assert.equal((ui.getByLabelText("Type ERASE to erase case text") as HTMLInputElement).disabled, false)
+    assert.equal((ui.getByLabelText("Type ERASE to confirm") as HTMLInputElement).disabled, false)
     assert.equal(eraseBtn.disabled, true)
-    fireEvent.change(ui.getByLabelText("Type ERASE to erase case text"), { target: { value: "ERASE" } })
+    fireEvent.change(ui.getByLabelText("Type ERASE to confirm"), { target: { value: "ERASE" } })
     assert.equal(eraseBtn.disabled, false)
     await act(async () => {
         fireEvent.click(eraseBtn)
@@ -632,7 +667,7 @@ test("Switching tabs in PrivateCasesSection keeps previous rows visible and debo
     await act(async () => {})
     assert.ok(ui.getByRole("button", { name: "Case 10" }))
 
-    fireEvent.click(ui.getByRole("button", { name: "Appeals" }))
+    fireEvent.click(ui.getByRole("button", { name: "All appeals" }))
     // Previous table stays visible at 0ms without flashing Loading… or Updating… before the 150ms debounce
     assert.ok(ui.getByRole("button", { name: "Case 10" }))
     assert.equal(ui.container.querySelector(".panel-heading .panel-heading-status"), null)
@@ -685,7 +720,7 @@ test("Failed tab switch in PrivateCasesSection clears Updating status and stale 
     await act(async () => {})
     assert.ok(ui.getByRole("button", { name: "Case 10" }))
 
-    fireEvent.click(ui.getByRole("button", { name: "Appeals" }))
+    fireEvent.click(ui.getByRole("button", { name: "All appeals" }))
     await act(async () => {
         context.mock.timers.tick(200)
     })

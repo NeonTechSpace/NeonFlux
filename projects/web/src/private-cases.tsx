@@ -1,13 +1,18 @@
+import { plainName } from "./form-parts"
 import type { Appeal } from "@neonflux/contracts/appeal"
+import { metadataMessageLink } from "@neonflux/contracts/metadata-logs"
 import type { ModerationCase } from "@neonflux/contracts/moderation"
 import type { PrivateDataActionJob, PrivateDataActionOperation } from "@neonflux/contracts/private-data"
 import type { DashboardPrivateResult, DashboardPrivateView } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import { AntiNukeIncidents } from "./antinuke-incidents"
+import { CopyInstruction } from "./copy-instruction"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
+import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
@@ -47,14 +52,65 @@ function actionSummary(job: PrivateDataActionJob) {
 
 const caseViews: ReadonlyArray<{ type: "cases" | "appeals" | "open-appeals" | "incidents"; label: string }> = [
     { type: "cases", label: "Cases" },
-    { type: "appeals", label: "Appeals" },
     { type: "open-appeals", label: "Waiting appeals" },
-    { type: "incidents", label: "Anti-nuke incidents" },
+    { type: "appeals", label: "All appeals" },
+    { type: "incidents", label: "Anti-nuke" },
 ]
 
 const erased = <em>Erased by the server owner</em>
 /** A case's reason. Staff may act without giving one */
 const reasonOf = (row: ModerationCase) => (row.erased ? erased : row.reason || "No reason given")
+/** What happened, in a word or two, and how heavy it was */
+const actions: Record<ModerationCase["action"], { name: string; weight: "heavy" | "firm" | "light" | "undone" }> = {
+    ban: { name: "Ban", weight: "heavy" },
+    kick: { name: "Kick", weight: "heavy" },
+    jail: { name: "Jail", weight: "heavy" },
+    timeout: { name: "Time-out", weight: "firm" },
+    quarantine: { name: "Quarantine", weight: "firm" },
+    warn: { name: "Warning", weight: "firm" },
+    delete: { name: "Message deleted", weight: "light" },
+    purge: { name: "Messages deleted", weight: "light" },
+    slowmode: { name: "Slow mode", weight: "light" },
+    lock: { name: "Channel locked", weight: "light" },
+    log: { name: "Written down", weight: "light" },
+    unban: { name: "Ban lifted", weight: "undone" },
+    untimeout: { name: "Time-out lifted", weight: "undone" },
+    release: { name: "Quarantine lifted", weight: "undone" },
+    unjail: { name: "Out of jail", weight: "undone" },
+    unlock: { name: "Channel opened", weight: "undone" },
+}
+const origins: Record<ModerationCase["origin"], string> = {
+    manual: "staff",
+    automod: "a filter",
+    security: "a join check",
+    penalty: "the warning limit",
+    jail: "the end of a jail",
+}
+/** Who opened a case: The viewer, staff, a named filter, or what NeonFlux did by itself. The open file names staff by ID */
+const openedBy = (row: ModerationCase, viewer: string | undefined, full = false) =>
+    row.actorId
+        ? row.actorId === viewer
+            ? "you"
+            : full
+              ? `staff member ${row.actorId}`
+              : "staff"
+        : row.ruleName
+          ? `the filter ${plainName(row.ruleName)}`
+          : origins[row.origin]
+/** What is special about a case. One that simply worked says nothing */
+const caseMarks = (row: ModerationCase) =>
+    [
+        row.voided && "Voided",
+        row.outcome === "pending" && "Still running",
+        row.outcome === "failed" && "Failed",
+        row.outcome === "uncertain" && "Not confirmed",
+    ].filter((mark) => mark !== false)
+const appealStates: Record<Appeal["status"], string> = {
+    open: "Waiting",
+    accepted: "Accepted",
+    rejected: "Rejected",
+    withdrawn: "Withdrawn",
+}
 
 /** What staff run to undo a sanction after one of its appeals was accepted, which never undoes it. The case link makes the
  *  backend check the target, so a command pasted for the wrong member fails */
@@ -78,25 +134,12 @@ function reversal(row: ModerationCase) {
 function nextStep(row: ModerationCase, appeals: Appeal[]) {
     if (row.voided || !appeals.some((appeal) => appeal.status === "accepted")) return null
     const command = reversal(row)
-    if (!command && row.action !== "kick") return null
-    return (
-        <>
-            <h3>Next step</h3>
-            {command ? (
-                <>
-                    <p>
-                        Approving an appeal does not undo the sanction. To reverse it, run <code>{command}</code>
-                    </p>
-                    <p className="muted">
-                        Check the member's current restrictions first, since a later case may replace this one. The
-                        command needs moderation permission, and the prefix may differ if the server changed it
-                    </p>
-                </>
-            ) : (
-                <p>A kick has nothing to reverse</p>
-            )}
-        </>
-    )
+    return command ? (
+        <div className="case-next">
+            <h2>It still stands. This undoes it in chat</h2>
+            <CopyInstruction text={command} label="Copy the command" />
+        </div>
+    ) : null
 }
 
 /** Private cases, appeals and member history. Every view asks the backend, which needs a live access check the bot answered,
@@ -105,8 +148,9 @@ export function PrivateCasesSection({
     client,
     sessionToken,
     serverId,
+    userId,
     connected = true,
-}: Pick<SectionProps, "client" | "sessionToken" | "serverId"> & Partial<Pick<SectionProps, "connected">>) {
+}: Pick<SectionProps, "client" | "sessionToken" | "serverId"> & Partial<Pick<SectionProps, "connected" | "userId">>) {
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const [view, setView] = useState<DashboardPrivateView>({ type: "cases" }),
         [trail, setTrail] = useState<DashboardPrivateView[]>([]),
@@ -325,123 +369,129 @@ export function PrivateCasesSection({
         const timer = window.setTimeout(() => setDimView(true), 150)
         return () => window.clearTimeout(timer)
     }, [updatingView, viewKey])
-    const caseRows = (cases: ModerationCase[]) => (
-        <table className="audit-table">
-            <thead>
-                <tr>
-                    <th>Case</th>
-                    <th>When</th>
-                    <th>Action</th>
-                    <th>Member</th>
-                    <th>Moderator</th>
-                    <th>Outcome</th>
-                    <th>Reason</th>
-                </tr>
-            </thead>
-            <tbody>
-                {cases.map((row) => (
-                    <tr key={row.caseNo}>
-                        <td data-label="Case">
-                            <button
-                                type="button"
-                                className="secondary"
-                                onClick={() => open({ type: "case", caseNo: row.caseNo })}
-                            >
-                                Case {row.caseNo}
-                            </button>
-                        </td>
-                        <td data-label="When">{localTime(row.createdAt)}</td>
-                        <td data-label="Action">
-                            {row.action}
-                            {row.voided ? ", voided" : ""}
-                        </td>
-                        <td data-label="Member">
-                            {row.targetId ? (
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    aria-label={`History of member ${row.targetId}`}
-                                    onClick={() => open({ type: "history", userId: row.targetId! })}
-                                >
-                                    {row.targetId}
-                                </button>
-                            ) : (
-                                "None"
-                            )}
-                        </td>
-                        <td data-label="Moderator">{row.actorId ?? row.origin}</td>
-                        <td data-label="Outcome">{row.outcome}</td>
-                        <td data-label="Reason">{reasonOf(row)}</td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
+    const memberLink = (memberId: string, label = memberId) => (
+        <button
+            type="button"
+            className="case-member"
+            aria-label={`History of member ${memberId}`}
+            onClick={() => open({ type: "history", userId: memberId })}
+        >
+            {label}
+        </button>
     )
-    const appealRows = (appeals: Appeal[]) =>
-        appeals.length ? (
-            <ul className="request-list">
-                {appeals.map((row) => {
-                    const decisionText = appealReasons[row.appealNo] ?? ""
-                    const canDecide = decisionText.trim().length > 0 && decisionText.trim().length <= 500
-                    return (
-                        <li key={row.appealNo}>
-                            <strong>Appeal {row.appealNo}</strong>, case {row.caseNo}, member {row.userId}: {row.status}
-                            , {localTime(row.createdAt)}
-                            <p>{row.erased ? erased : row.text}</p>
-                            {!row.erased && row.decisionReason && <p>Decision: {row.decisionReason}</p>}
-                            {row.status === "open" && (
-                                <div className="field-row">
-                                    <label>
-                                        Decision reason for appeal #{row.appealNo}
-                                        <input
-                                            maxLength={500}
-                                            value={decisionText}
-                                            disabled={actionsDisabled}
-                                            onChange={(event) =>
-                                                setAppealReasons((prev) => ({
-                                                    ...prev,
-                                                    [row.appealNo]: event.target.value,
-                                                }))
-                                            }
-                                        />
-                                    </label>
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={actionsDisabled || !canDecide}
-                                        onClick={() =>
-                                            submitPrivateAction({
-                                                type: "appeal-approve",
-                                                appealNo: row.appealNo,
-                                                reason: decisionText.trim(),
-                                            })
-                                        }
-                                    >
-                                        Approve appeal #{row.appealNo}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={actionsDisabled || !canDecide}
-                                        onClick={() =>
-                                            submitPrivateAction({
-                                                type: "appeal-reject",
-                                                appealNo: row.appealNo,
-                                                reason: decisionText.trim(),
-                                            })
-                                        }
-                                    >
-                                        Reject appeal #{row.appealNo}
-                                    </button>
-                                </div>
-                            )}
-                        </li>
-                    )
-                })}
+    const caseRows = (cases: ModerationCase[]) =>
+        cases.length ? (
+            <ul className="case-files" aria-label="Cases">
+                {cases.map((row) => (
+                    <li key={row.caseNo} data-weight={row.voided ? "undone" : actions[row.action].weight}>
+                        <button
+                            type="button"
+                            className="case-open"
+                            aria-label={`Case ${row.caseNo}`}
+                            aria-describedby={`case-${row.caseNo}`}
+                            onClick={() => open({ type: "case", caseNo: row.caseNo })}
+                        />
+                        <div id={`case-${row.caseNo}`}>
+                            <strong>
+                                {actions[row.action].name}, case {row.caseNo}
+                                {caseMarks(row).map((mark) => (
+                                    <span key={mark} className="case-mark">
+                                        {mark}
+                                    </span>
+                                ))}
+                            </strong>
+                            <p>{reasonOf(row)}</p>
+                        </div>
+                        <div>
+                            <time dateTime={new Date(row.createdAt).toISOString()}>{localTime(row.createdAt)}</time>
+                            {row.targetId && memberLink(row.targetId, `Member ${row.targetId}`)}
+                        </div>
+                    </li>
+                ))}
             </ul>
         ) : (
-            <p className="muted">No appeals</p>
+            <Empty title="No cases" />
         )
+    const decision = (row: Appeal) => {
+        const text = appealReasons[row.appealNo] ?? "",
+            ready = text.trim().length > 0 && text.trim().length <= 500
+        const decide = (type: "appeal-approve" | "appeal-reject", label: string, className: string) => (
+            <button
+                type="button"
+                className={className}
+                aria-label={`${label} appeal ${row.appealNo}`}
+                disabled={actionsDisabled || !ready}
+                onClick={() => submitPrivateAction({ type, appealNo: row.appealNo, reason: text.trim() })}
+            >
+                {label}
+            </button>
+        )
+        return (
+            <div className="case-decision">
+                <label>
+                    Answer to the member
+                    <textarea
+                        aria-label={`Answer to appeal ${row.appealNo}`}
+                        rows={2}
+                        maxLength={500}
+                        value={text}
+                        disabled={actionsDisabled}
+                        onChange={(event) =>
+                            setAppealReasons((prev) => ({ ...prev, [row.appealNo]: event.target.value }))
+                        }
+                    />
+                </label>
+                <div className="actions">
+                    {decide("appeal-approve", "Accept", "button")}
+                    {decide("appeal-reject", "Reject", "secondary")}
+                </div>
+            </div>
+        )
+    }
+    const appealRows = (appeals: Appeal[], empty: string, inCase = false) =>
+        appeals.length ? (
+            <ul className="case-appeals" aria-label="Appeals">
+                {appeals.map((row) => (
+                    <li key={row.appealNo} data-status={row.status}>
+                        <strong>
+                            Appeal {row.appealNo}
+                            <span className="case-mark">{appealStates[row.status]}</span>
+                        </strong>
+                        <blockquote>{row.erased ? erased : row.text}</blockquote>
+                        <small>
+                            {localTime(row.createdAt)}
+                            {!inCase && (
+                                <>
+                                    , by {memberLink(row.userId)} about{" "}
+                                    <button
+                                        type="button"
+                                        className="case-member"
+                                        onClick={() => open({ type: "case", caseNo: row.caseNo })}
+                                    >
+                                        case {row.caseNo}
+                                    </button>
+                                </>
+                            )}
+                        </small>
+                        {!row.erased && row.decisionReason && (
+                            <p>
+                                <strong>Answer:</strong> {row.decisionReason}
+                            </p>
+                        )}
+                        {row.status === "open" && decision(row)}
+                    </li>
+                ))}
+            </ul>
+        ) : (
+            <p className="muted">{empty}</p>
+        )
+    /** A step in a case's story */
+    const step = (key: string, at: number, what: ReactNode) => (
+        <li key={key}>
+            <time dateTime={new Date(at).toISOString()}>{localTime(at)}</time>
+            <div>{what}</div>
+        </li>
+    )
     const refused = access.data?.roleConfigured
         ? "You need this server's private data role to view private cases. Administrator permission alone is not enough"
         : "Only the server owner can view private cases until the owner names a private data role"
@@ -452,27 +502,18 @@ export function PrivateCasesSection({
         (data?.type === "history" && Boolean(data.nextBeforeCaseNo)) ||
         (data?.type === "case" && data.nextCorrectionsAfter !== undefined) ||
         (data?.type === "appeals" && Boolean(data.nextBeforeAppealNo)) ||
-        (data?.type === "open-appeals" && Boolean(data.nextAfterAppealNo)) ||
-        (check?.validUntil !== undefined && check.state === "passed")
+        (data?.type === "open-appeals" && Boolean(data.nextAfterAppealNo))
+    const file = data?.type === "case" ? data.case : undefined
     return (
-        <section className="panel" aria-labelledby="private-title">
-            <div className="panel-heading">
-                <div className="panel-heading-title">
-                    <h2 id="private-title">Private cases</h2>
-                    {dimView && (
-                        <span className="muted panel-heading-status" role="status">
-                            Updating…
-                        </span>
-                    )}
-                </div>
-                <div className="actions" style={{ flexWrap: "wrap", minWidth: 0 }} role="group" aria-label="Case views">
+        <section className="cases" aria-label="Private cases">
+            <div className="cases-bar panel-heading">
+                <div className="case-views" role="group" aria-label="Case views">
                     {caseViews.map((item) => {
                         const active = view.type === item.type
                         return (
                             <button
                                 key={item.type}
                                 type="button"
-                                className={`filter-tab${active ? " is-active" : ""}`}
                                 aria-pressed={active}
                                 disabled={active && loadingView}
                                 onClick={() => top({ type: item.type })}
@@ -482,31 +523,31 @@ export function PrivateCasesSection({
                         )
                     })}
                 </div>
-            </div>
-            <p className="muted">
-                Moderation cases, appeals, member history, and anti-nuke incidents. Only the server owner and members
-                with the private data role can view them, and every view is logged
-            </p>
-            <form
-                className="inline-field"
-                onSubmit={(event) => {
-                    event.preventDefault()
-                    if (memberValid && !loadingView) top({ type: "history", userId: member })
-                }}
-            >
-                <label className="inline-field">
-                    Member ID
+                <form
+                    className="cases-find"
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        if (memberValid && !loadingView) top({ type: "history", userId: member })
+                    }}
+                >
                     <input
+                        aria-label="Member ID"
+                        placeholder="Member ID"
                         inputMode="numeric"
                         maxLength={19}
                         value={member}
                         onChange={(event) => setMember(event.target.value.trim())}
                     />
-                </label>
-                <button type="submit" className="secondary" disabled={!memberValid || loadingView}>
-                    Show history
-                </button>
-            </form>
+                    <button type="submit" className="secondary" disabled={!memberValid || loadingView}>
+                        Show history
+                    </button>
+                </form>
+                {dimView && (
+                    <span className="muted panel-heading-status" role="status">
+                        Updating…
+                    </span>
+                )}
+            </div>
             {access.error && (
                 <p className="notice error" role="alert">
                     Private cases are not available to you in this server. Refresh your sign-in
@@ -538,9 +579,9 @@ export function PrivateCasesSection({
             {!access.error &&
                 !failure &&
                 (!result ? (
-                    <SectionSkeleton inline variant="table" label="Loading…" />
+                    <SectionSkeleton inline label="Loading…" />
                 ) : result.status === "checking" ? (
-                    <SectionSkeleton inline variant="table" label="Checking your access with NeonFlux…" />
+                    <SectionSkeleton inline label="Checking your access with NeonFlux…" />
                 ) : null)}
             {recheckNoticePresence.mounted && (
                 <div
@@ -594,15 +635,9 @@ export function PrivateCasesSection({
                     data-dir={dir}
                     data-stale={dimView ? "true" : undefined}
                 >
-                    {data.type === "cases" &&
-                        (data.cases.length ? caseRows(data.cases) : <p className="muted">No cases</p>)}
-                    {data.type === "appeals" && appealRows(data.appeals)}
-                    {data.type === "open-appeals" &&
-                        (data.appeals.length ? (
-                            appealRows(data.appeals)
-                        ) : (
-                            <p className="muted">No appeals wait for review</p>
-                        ))}
+                    {data.type === "cases" && caseRows(data.cases)}
+                    {data.type === "appeals" && appealRows(data.appeals, "No appeals")}
+                    {data.type === "open-appeals" && appealRows(data.appeals, "No appeals wait for an answer")}
                     {data.type === "incidents" && (
                         <AntiNukeIncidents
                             client={client}
@@ -615,133 +650,181 @@ export function PrivateCasesSection({
                     )}
                     {data.type === "history" && (
                         <>
-                            <h3>Member {data.userId}</h3>
-                            {data.cases.length ? caseRows(data.cases) : <p className="muted">No cases</p>}
-                            <h3>Appeals</h3>
-                            {appealRows(data.appeals)}
+                            <h2 className="case-title">Member {data.userId}</h2>
+                            {caseRows(data.cases)}
+                            <h2>Appeals</h2>
+                            {appealRows(data.appeals, "No appeals")}
                         </>
                     )}
-                    {data.type === "case" && (
-                        <>
-                            <h3>Case {data.case.caseNo}</h3>
-                            <ul className="request-list">
-                                <li>
-                                    {data.case.action}, {data.case.outcome}
-                                    {data.case.voided ? ", voided" : ""}, {localTime(data.case.createdAt)}
-                                </li>
-                                <li>
-                                    Member: {data.case.targetId ?? "None"}
-                                    {data.case.channelId ? `, channel ${data.case.channelId}` : ""}
-                                </li>
-                                <li>
-                                    Moderator: {data.case.actorId ?? data.case.origin}
-                                    {data.case.ruleName ? `, rule ${data.case.ruleName}` : ""}
-                                    {data.case.linkedCaseNo ? `, linked to case ${data.case.linkedCaseNo}` : ""}
-                                </li>
-                                <li>Reason: {reasonOf(data.case)}</li>
-                            </ul>
-                            {!data.case.erased && (
-                                <div className="role-section">
-                                    <form
-                                        className="field-row"
-                                        onSubmit={(event) => {
-                                            event.preventDefault()
-                                            const reason = editReason.trim()
-                                            if (reason && reason.length <= 500)
-                                                submitPrivateAction({
-                                                    type: "case-reason",
-                                                    caseNo: data.case.caseNo,
-                                                    reason,
-                                                })
-                                        }}
-                                    >
-                                        <label>
-                                            New case reason
-                                            <input
-                                                maxLength={500}
-                                                value={editReason}
-                                                disabled={actionsDisabled}
-                                                onChange={(event) => setEditReason(event.target.value)}
-                                            />
-                                        </label>
-                                        <button
-                                            type="submit"
-                                            className="secondary"
-                                            disabled={
-                                                actionsDisabled || !editReason.trim() || editReason.trim().length > 500
-                                            }
+                    {data.type === "case" && file && (
+                        <article
+                            className="case-file"
+                            data-weight={file.voided ? "undone" : actions[file.action].weight}
+                        >
+                            <header>
+                                <h2 className="case-title">
+                                    {actions[file.action].name}, case {file.caseNo}
+                                    {caseMarks(file).map((mark) => (
+                                        <span key={mark} className="case-mark">
+                                            {mark}
+                                        </span>
+                                    ))}
+                                </h2>
+                                {file.targetId && <p>Member {memberLink(file.targetId)}</p>}
+                                <blockquote>{reasonOf(file)}</blockquote>
+                                {file.message && (
+                                    <p>
+                                        <a
+                                            href={metadataMessageLink(
+                                                serverId,
+                                                file.message.channelId,
+                                                file.message.messageId,
+                                            )}
+                                            target="_blank"
+                                            rel="noreferrer"
                                         >
-                                            Edit reason
-                                        </button>
-                                    </form>
-                                    {data.case.action === "warn" && !data.case.voided && (
-                                        <div className="actions">
-                                            <button
-                                                type="button"
-                                                className="secondary"
-                                                disabled={actionsDisabled}
-                                                onClick={() =>
-                                                    submitPrivateAction({ type: "case-void", caseNo: data.case.caseNo })
-                                                }
-                                            >
-                                                Void warning
-                                            </button>
-                                        </div>
-                                    )}
-                                    {check?.owner === true && (
+                                            See the message
+                                        </a>
+                                    </p>
+                                )}
+                            </header>
+                            <ol className="case-story" aria-label="What happened">
+                                {step(
+                                    "opened",
+                                    file.createdAt,
+                                    <>
+                                        Opened by {openedBy(file, userId, true)}
+                                        {file.actorId && file.ruleName ? `, filter ${plainName(file.ruleName)}` : ""}
+                                        {file.channelId ? `, in channel ${file.channelId}` : ""}
+                                        {file.linkedCaseNo && (
+                                            <>
+                                                , after{" "}
+                                                <button
+                                                    type="button"
+                                                    className="case-member"
+                                                    onClick={() => open({ type: "case", caseNo: file.linkedCaseNo! })}
+                                                >
+                                                    case {file.linkedCaseNo}
+                                                </button>
+                                            </>
+                                        )}
+                                    </>,
+                                )}
+                                {data.corrections.map((row, index) =>
+                                    step(
+                                        `${row.createdAt}-${index}`,
+                                        row.createdAt,
+                                        <>
+                                            {row.type === "void" ? "Voided" : "Reason corrected"} by {row.actorId}
+                                            {row.previousReason !== row.reason && (
+                                                <p>
+                                                    <del>{row.previousReason || "No reason given"}</del>{" "}
+                                                    <ins>{row.reason || "No reason given"}</ins>
+                                                </p>
+                                            )}
+                                        </>,
+                                    ),
+                                )}
+                            </ol>
+                            {data.appeals.length > 0 && (
+                                <>
+                                    <h2>Appeals</h2>
+                                    {appealRows(data.appeals, "No appeals", true)}
+                                </>
+                            )}
+                            {nextStep(file, data.appeals)}
+                            {!file.erased && (
+                                <div className="case-actions">
+                                    <details>
+                                        <summary>Correct the reason</summary>
                                         <form
-                                            className="field-row"
                                             onSubmit={(event) => {
                                                 event.preventDefault()
-                                                if (eraseConfirm.trim() === "ERASE")
+                                                const reason = editReason.trim()
+                                                if (reason && reason.length <= 500)
                                                     submitPrivateAction({
-                                                        type: "case-erase",
-                                                        caseNo: data.case.caseNo,
-                                                        confirm: "erase",
+                                                        type: "case-reason",
+                                                        caseNo: file.caseNo,
+                                                        reason,
                                                     })
                                             }}
                                         >
                                             <label>
-                                                Type ERASE to erase case text
-                                                <input
-                                                    maxLength={16}
-                                                    value={eraseConfirm}
+                                                New reason
+                                                <textarea
+                                                    rows={2}
+                                                    maxLength={500}
+                                                    value={editReason}
                                                     disabled={actionsDisabled}
-                                                    onChange={(event) => setEraseConfirm(event.target.value)}
+                                                    onChange={(event) => setEditReason(event.target.value)}
                                                 />
                                             </label>
                                             <button
                                                 type="submit"
-                                                className="danger-button"
-                                                data-armed={
-                                                    connected && eraseConfirm.trim() === "ERASE" ? "true" : undefined
+                                                disabled={
+                                                    actionsDisabled ||
+                                                    !editReason.trim() ||
+                                                    editReason.trim().length > 500
                                                 }
-                                                disabled={actionsDisabled || eraseConfirm.trim() !== "ERASE"}
                                             >
-                                                Erase case
+                                                Save reason
                                             </button>
                                         </form>
+                                    </details>
+                                    {file.action === "warn" && !file.voided && (
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            disabled={actionsDisabled}
+                                            onClick={() =>
+                                                submitPrivateAction({ type: "case-void", caseNo: file.caseNo })
+                                            }
+                                        >
+                                            Void warning
+                                        </button>
+                                    )}
+                                    {check?.owner === true && (
+                                        <details>
+                                            <summary>Erase this case</summary>
+                                            <form
+                                                onSubmit={(event) => {
+                                                    event.preventDefault()
+                                                    if (eraseConfirm.trim() === "ERASE")
+                                                        submitPrivateAction({
+                                                            type: "case-erase",
+                                                            caseNo: file.caseNo,
+                                                            confirm: "erase",
+                                                        })
+                                                }}
+                                            >
+                                                <p>Its text and that of its appeals is gone for good. The case stays</p>
+                                                <label>
+                                                    Type ERASE to confirm
+                                                    <input
+                                                        maxLength={16}
+                                                        value={eraseConfirm}
+                                                        disabled={actionsDisabled}
+                                                        onChange={(event) => setEraseConfirm(event.target.value)}
+                                                    />
+                                                </label>
+                                                <button
+                                                    type="submit"
+                                                    className="danger-button"
+                                                    data-armed={
+                                                        connected && eraseConfirm.trim() === "ERASE"
+                                                            ? "true"
+                                                            : undefined
+                                                    }
+                                                    disabled={actionsDisabled || eraseConfirm.trim() !== "ERASE"}
+                                                >
+                                                    Erase case
+                                                </button>
+                                            </form>
+                                        </details>
                                     )}
                                 </div>
                             )}
-                            <h3>Corrections</h3>
-                            {data.corrections.length ? (
-                                <ul className="request-list">
-                                    {data.corrections.map((row, index) => (
-                                        <li key={`${row.createdAt}-${row.type}-${row.actorId}-${index}`}>
-                                            {row.type === "void" ? "Voided" : "Reason corrected"} by {row.actorId},{" "}
-                                            {localTime(row.createdAt)}: {row.previousReason || "No reason given"} →{" "}
-                                            {row.reason || "No reason given"}
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : (
-                                <p className="muted">No corrections</p>
-                            )}
-                            <h3>Appeals</h3>
-                            {appealRows(data.appeals)}
-                            {nextStep(data.case, data.appeals)}
-                        </>
+                        </article>
                     )}
                 </div>
             )}
@@ -819,12 +902,6 @@ export function PrivateCasesSection({
                         >
                             More
                         </button>
-                    )}
-                    {check?.validUntil !== undefined && check.state === "passed" && (
-                        <span className="muted">
-                            Access checked {localTime(check.checkedAt!)}. NeonFlux checks again after{" "}
-                            {localTime(check.validUntil)}
-                        </span>
                     )}
                 </div>
             )}

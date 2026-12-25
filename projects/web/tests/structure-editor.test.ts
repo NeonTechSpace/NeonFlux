@@ -12,7 +12,6 @@ import type {
 } from "@neonflux/backend/dashboard-contracts"
 import type { SectionProps } from "../src/dashboard-sections.tsx"
 import {
-    FluxerBotBadge,
     FluxerChannelGlyph,
     FluxerDragGrip,
     FluxerLockIcon,
@@ -20,7 +19,6 @@ import {
 } from "../src/fluxer-glyphs.tsx"
 import { StructureSection } from "../src/structure-editor.tsx"
 import { DraftScopeProvider, readDraft } from "../src/drafts.ts"
-import { localTime } from "../src/time.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -176,7 +174,6 @@ test("Fluxer shared glyphs render every channel kind, collapsed state, lock, gri
             createElement(FluxerChannelGlyph, { key: "cat-collapsed", kind: "category", collapsed: true, size: 14 }),
             createElement(FluxerLockIcon, { key: "lock", size: 13 }),
             createElement(FluxerDragGrip, { key: "grip", size: 14 }),
-            createElement(FluxerBotBadge, { key: "bot", label: "APP" }),
         ),
     )
     for (const kind of allKinds) {
@@ -188,7 +185,6 @@ test("Fluxer shared glyphs render every channel kind, collapsed state, lock, gri
     assert.equal(collapsedChevron?.style.transition, "")
     assert.ok(ui.container.querySelector("svg.fx-lock-icon"))
     assert.ok(ui.container.querySelector("svg.fx-drag-grip"))
-    assert.equal(ui.container.querySelector(".fx-bot-badge")?.textContent, "APP")
 })
 
 test("The workbench opens with a fresh read, renders nested non-draggable threads, locks unmanageable channels, and loads closed threads from Inspector", async () => {
@@ -234,7 +230,7 @@ test("The workbench opens with a fresh read, renders nested non-draggable thread
             .getAllByRole("status")
             .map((item) => item.textContent)
             .join(" "),
-        /The server changed after this read/,
+        /The channels changed on the server in the meantime/,
     )
 
     // Select general to inspect threads and load closed threads with instant Loading feedback
@@ -366,10 +362,7 @@ test("Names and order change via Inspector, inline rename, buttons, keyboard sho
         fireEvent.drop(rowById(ui, "200"), { dataTransfer })
     })
     assert.deepEqual(treeNames(ui), ["Info", "rules", "lounge", "Chat", "chat", "welcome"])
-    assert.equal(
-        ui.getByText(/^Unsaved draft/).textContent,
-        `Unsaved draft, started from the read of ${localTime(Date.UTC(2026, 9, 1, 9, 0))}`,
-    )
+    assert.ok(ui.getByRole("heading", { name: /^\d+ unsaved changes$/ }))
 
     const draft = [
         { id: "100", type: "category", name: "Info", parentId: null },
@@ -388,13 +381,13 @@ test("Names and order change via Inspector, inline rename, buttons, keyboard sho
         [
             "lounge",
             "moved from Chat, after general to Info, after rules",
-            "Move: Conflicts (It was moved since your draft started)",
+            "Move: Changed elsewhere (It was moved since your draft started)",
         ],
         ["Chat", "moved from the top level, first to the top level, after Info"],
         ["chat", "was general", "Rename: Will be saved"],
     ])
     assert.ok(ui.getByText("Will be saved: 1"))
-    assert.ok(ui.getByText("Conflicts: 1"))
+    assert.ok(ui.getByText("Changed elsewhere: 1"))
 
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Save changes" }))
@@ -503,7 +496,7 @@ test("Precise drag-and-drop handles before, into, after, and the top-level drop 
     await act(async () => {
         fireEvent.dragStart(rowById(ui, "202"), { dataTransfer })
     })
-    const topZone = ui.getByText("Drop here for top level (no category)")
+    const topZone = ui.getByText("Drop here to take it out of its category")
     await act(async () => {
         fireEvent.dragOver(topZone, { dataTransfer })
     })
@@ -526,7 +519,7 @@ test("Keyboard shortcuts navigate tree, reorder with Alt+Arrows, collapse catego
         fireEvent.keyDown(tree, { key: "ArrowLeft" })
     })
     assert.deepEqual(treeNames(ui), ["Chat", "Info", "rules", "welcome"])
-    assert.equal(rowById(ui, "200").querySelector(".fx-count-pill")?.textContent, "2")
+    assert.equal(rowById(ui, "200").querySelector(".fx-count")?.textContent, "2")
 
     // ArrowRight expands Chat again
     await act(async () => {
@@ -573,15 +566,15 @@ test("Quick search filters channels while expanding matching categories, and Col
     assert.deepEqual(treeNames(ui), ["Chat", "Info", "welcome"])
 
     // Searching for "lounge" reveals Chat and lounge even while collapsed
-    const search = ui.getByRole("searchbox", { name: "Filter channels" }) as HTMLInputElement
+    const search = ui.getByRole("searchbox", { name: "Search channels" }) as HTMLInputElement
     await act(async () => {
         fireEvent.change(search, { target: { value: "lounge" } })
     })
     assert.deepEqual(treeNames(ui), ["Chat", "lounge"])
 
-    // Clear filter restores the collapsed view, then Expand all restores everything
+    // Clear search restores the collapsed view, then Expand all restores everything
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Clear filter" }))
+        fireEvent.click(ui.getByRole("button", { name: "Clear search" }))
     })
     assert.deepEqual(treeNames(ui), ["Chat", "Info", "welcome"])
     await act(async () => {
@@ -740,7 +733,7 @@ test("Changes only shows where a move lands, and ends with Discard draft", async
     assert.deepEqual(stagedNotes(ui), [["lounge", "moved from Chat, after general to Info, first"]])
 
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Discard draft" }))
+        fireEvent.click(ui.getByRole("button", { name: "Discard all" }))
     })
     await selectRow(ui, "300")
     await act(async () => {
@@ -793,7 +786,7 @@ test("A review that answers after an edit is ignored", async () => {
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Review changes" }))
     })
-    assert.equal((ui.getByRole("button", { name: "Reviewing…" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled, true)
     await act(async () => {
         fireEvent.change(ui.getByRole("textbox", { name: "Name of text general" }), { target: { value: "talk" } })
     })
@@ -824,22 +817,22 @@ test("Leaving the section keeps the draft with its start, and Discard draft clea
     await act(async () => {})
     assert.deepEqual(treeNames(ui), ["Chat", "chat", "lounge", "Info", "rules", "welcome"])
     assert.deepEqual(stagedNotes(ui), [["chat", "was general"]])
-    assert.ok(ui.getByText(/^Unsaved draft/))
+    assert.ok(ui.getByRole("heading", { name: /unsaved change/ }))
 
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Discard draft" }))
+        fireEvent.click(ui.getByRole("button", { name: "Discard all" }))
     })
     assert.equal(readDraft(scope, "draft"), undefined)
     assert.equal(readDraft(scope, "base"), undefined)
     assert.deepEqual(treeNames(ui), ["Chat", "general", "lounge", "Info", "rules", "welcome"])
     assert.deepEqual(stagedNotes(ui), [])
-    assert.equal(ui.queryByText(/^Unsaved draft/), null)
+    assert.equal(ui.queryByRole("heading", { name: /unsaved change/ }), null)
 
     ui.unmount()
     ui = open()
     await act(async () => {})
     assert.deepEqual(treeNames(ui), ["Chat", "general", "lounge", "Info", "rules", "welcome"])
-    assert.equal(ui.queryByText(/^Unsaved draft/), null)
+    assert.equal(ui.queryByRole("heading", { name: /unsaved change/ }), null)
 })
 
 test("Stage channels render the stage glyph and badge, offer no threads section, and edit cleanly", async () => {
@@ -911,12 +904,11 @@ test("Stage channels render the stage glyph and badge, offer no threads section,
     ])
 })
 
-test("Rows carry data-kind, loading renders the structure skeleton, and disconnected mount skips initial request", () => {
+test("Rows carry data-kind, loading says so without rows, and a disconnected mount skips the first request", () => {
     const loading = client(undefined)
     const loadingUi = render(createElement(StructureSection, props(loading.convex)))
-    assert.ok(loadingUi.getByText("Loading server structure…"))
-    assert.ok(loadingUi.container.querySelector(".section-skeleton.is-structure.is-inline"))
-    assert.equal(loadingUi.container.querySelector(".skeleton-structure-toolbar"), null)
+    assert.ok(loadingUi.getByText("Loading channels…"))
+    assert.equal(loadingUi.container.querySelector(".fx-row"), null)
     loadingUi.unmount()
 
     const { calls, convex } = client(view())
@@ -927,7 +919,7 @@ test("Rows carry data-kind, loading renders the structure skeleton, and disconne
     assert.ok(rows.some((row) => row.getAttribute("data-kind") === "text"))
 })
 
-test("Check again and Load the current structure give 0ms instant Checking feedback, spin icon, block duplicates, and show Checked just now on cooldown", async () => {
+test("Load again and the button of the stale notice answer at once, spin icon, block duplicates, and show Checked just now on cooldown", async () => {
     let resolveMutation: (value: unknown) => void = () => {}
     const calls: string[] = []
     const listeners: Array<() => void> = []
@@ -957,14 +949,14 @@ test("Check again and Load the current structure give 0ms instant Checking feedb
     assert.equal(calls.length, 0)
 
     // Frame 0: clicking Check again synchronously flips to Checking… with data-refreshing="true" and disables duplicate clicks
-    const checkBtn = ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    const checkBtn = ui.getByRole("button", { name: "Load again" }) as HTMLButtonElement
     await act(async () => {
         fireEvent.click(checkBtn)
     })
     assert.equal(calls.length, 1)
     assert.equal(checkBtn.getAttribute("data-refreshing"), "true")
     assert.equal(checkBtn.disabled, true)
-    assert.match(checkBtn.textContent ?? "", /Checking…/)
+    assert.match(checkBtn.textContent ?? "", /Loading…/)
     assert.ok(checkBtn.querySelector(".inline-refresh-icon"))
     // Stale banner button also reflects Checking… immediately
     const staleBtn = ui.container.querySelector<HTMLButtonElement>(".fx-stale-btn")!
@@ -983,16 +975,16 @@ test("Check again and Load the current structure give 0ms instant Checking feedb
     })
     assert.equal(checkBtn.getAttribute("data-refreshing"), null)
     assert.equal(checkBtn.disabled, false)
-    assert.match(checkBtn.textContent ?? "", /Check again/)
+    assert.match(checkBtn.textContent ?? "", /Load again/)
     assert.ok(ui.getByText("Checked just now"))
 
-    // Clicking Load the current structure also triggers 0ms optimistic checking and settles when readAt advances
+    // Clicking Show them as they are now also triggers 0ms optimistic checking and settles when readAt advances
     await act(async () => {
         fireEvent.click(staleBtn)
     })
     assert.equal(calls.length, 2)
     assert.equal(staleBtn.getAttribute("data-refreshing"), "true")
-    assert.match(staleBtn.textContent ?? "", /Checking…/)
+    assert.match(staleBtn.textContent ?? "", /Loading…/)
     await act(async () => {
         resolveMutation({ status: "queued" })
     })
@@ -1013,7 +1005,7 @@ test("Auto-read respects 60s client cooldown, bypasses on failed state, never bu
     assert.equal(recent.calls.length, 0)
 
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+        fireEvent.click(ui.getByRole("button", { name: "Load again" }))
     })
     assert.equal(recent.calls.length, 1)
     assert.equal(recent.calls[0]?.[0], "structure:request")
@@ -1193,7 +1185,7 @@ test("Dropping a channel onto the lower half of a category moves it into that ca
         fireEvent.dragStart(rowById(ui, "300"), { dataTransfer })
     })
     // Top-level dropzone sits inside .fx-sidebar-head so .fx-tree never shifts vertically
-    const topZone = ui.getByText("Drop here for top level (no category)")
+    const topZone = ui.getByText("Drop here to take it out of its category")
     assert.ok(topZone.closest(".fx-sidebar-head"))
     assert.equal(topZone.closest(".fx-sidebar-body"), null)
     await act(async () => {
@@ -1228,7 +1220,7 @@ test("Rapid double-click on Check again fires only one mutation and server switc
     await act(async () => {})
     assert.equal(calls.length, 0)
 
-    const checkBtn = ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement
+    const checkBtn = ui.getByRole("button", { name: "Load again" }) as HTMLButtonElement
     // Two synchronous clicks in the same tick before React re-renders only fire one mutation
     await act(async () => {
         fireEvent.click(checkBtn)
@@ -1280,7 +1272,7 @@ test("Channel tree remains reachable via Tab when the selected row is hidden by 
     await selectRow(ui, "201")
     assert.equal(rowById(ui, "201").tabIndex, 0)
 
-    const search = ui.getByRole("searchbox", { name: "Filter channels" })
+    const search = ui.getByRole("searchbox", { name: "Search channels" })
     await act(async () => {
         fireEvent.change(search, { target: { value: "welcome" } })
     })

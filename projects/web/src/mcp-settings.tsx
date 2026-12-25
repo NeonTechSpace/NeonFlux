@@ -15,10 +15,10 @@ import type { PickerOption } from "./fuzzy"
 import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import { useAnimatedMount } from "./neonflux-art"
+import { NewItem } from "./page-parts"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
 import { SectionSkeleton } from "./section-skeleton"
-import { localTime } from "./time"
 
 const TTL_CHOICES = [7, 30, 60, 90] as const
 const READABLE_CHANNEL_TYPES = new Set([0, 5, 15, 16])
@@ -28,28 +28,20 @@ type TokenMode = "read-write" | "read" | "read-messages"
 interface TokenModeOption {
     readonly id: TokenMode
     readonly title: string
-    readonly description: string
-    readonly submitLabel: string
 }
 
 const TOKEN_MODES: readonly TokenModeOption[] = [
     {
         id: "read",
-        title: "Read only",
-        description: "Inspect settings, channels, roles and reports. No edits or chat history",
-        submitLabel: "Create read-only token",
+        title: "See settings",
     },
     {
         id: "read-messages",
-        title: "Read settings and chat",
-        description: "Also read messages in allowed channels and threads. No edits or sending messages",
-        submitLabel: "Create message-reading token",
+        title: "See settings and read chat",
     },
     {
         id: "read-write",
-        title: "Read and edit",
-        description: "Change settings, send messages and reorganize channels. No chat history",
-        submitLabel: "Create read-and-edit token",
+        title: "Change settings and send messages",
     },
 ]
 
@@ -90,6 +82,8 @@ function tokenStatus(row: McpTokenSummary, now: number): "active" | "revoked" | 
     return "active"
 }
 
+const day = (at: number) => new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" })
+
 function tokenModeLabel(token: Pick<RevealedToken, "scope" | "readMessages">): string {
     const mode = token.readMessages ? "read-messages" : token.scope
     return TOKEN_MODES.find((option) => option.id === mode)!.title
@@ -108,9 +102,9 @@ function channelFilterOptions(catalog?: DashboardCatalog): PickerOption[] {
 
 function tokenMessageBadge(row: McpTokenSummary): string | null {
     if (!row.readMessages) return null
-    if (row.channelIds.length === 0) return "All readable channels"
-    const label = row.channelFilterMode === "denylist" ? "Except selected" : "Only selected"
-    return `${label} (${row.channelIds.length})`
+    if (row.channelIds.length === 0) return "in every channel"
+    const count = `${row.channelIds.length} ${row.channelIds.length === 1 ? "channel" : "channels"}`
+    return row.channelFilterMode === "denylist" ? `except in ${count}` : `in ${count}`
 }
 
 function TokenActions({
@@ -163,7 +157,7 @@ function TokenActions({
             else await client.action(dashboardApi.mcpRevoke, args)
             close()
         } catch (err) {
-            setError(requestError(err, editing ? "Could not rename MCP token" : "Could not revoke MCP token"))
+            setError(requestError(err, editing ? "The key could not be renamed" : "The key could not be removed"))
         } finally {
             setPending(false)
         }
@@ -187,12 +181,12 @@ function TokenActions({
                     </button>
                     <button
                         type="button"
-                        className="secondary danger-secondary"
+                        className="danger-secondary"
                         ref={revoke}
                         disabled={!connected || pending}
                         onClick={() => setConfirming(true)}
                     >
-                        Revoke
+                        Remove
                     </button>
                 </span>
             )}
@@ -200,7 +194,7 @@ function TokenActions({
                 <div
                     className="notice"
                     role="group"
-                    aria-label={`Revoke ${row.name}`}
+                    aria-label={`Remove ${row.name}`}
                     onKeyDown={(event) => {
                         if (event.key === "Escape" && !pending) {
                             event.preventDefault()
@@ -209,7 +203,8 @@ function TokenActions({
                     }}
                 >
                     <p>
-                        Revoke <strong>{row.name}</strong>? Clients using this token will lose access immediately
+                        Remove <strong>{row.name}</strong>? Whatever uses <code>{row.tokenPrefix}…</code> stops working
+                        right away
                     </p>
                     <div className="mcp-token-actions">
                         <button
@@ -223,12 +218,12 @@ function TokenActions({
                         </button>
                         <button
                             type="button"
-                            className="secondary danger-secondary"
+                            className="danger-button"
                             disabled={!connected || pending}
                             data-saving={pending ? "true" : undefined}
                             onClick={() => void submit("revoke")}
                         >
-                            {pending ? "Revoking…" : "Confirm revoke"}
+                            {pending ? "Removing…" : "Remove the key"}
                         </button>
                     </div>
                 </div>
@@ -248,7 +243,7 @@ function TokenActions({
                     }}
                 >
                     <label>
-                        Token label
+                        Name of the key
                         <input
                             ref={input}
                             value={draft}
@@ -280,7 +275,7 @@ function TokenActions({
     )
 }
 
-/** Dashboard section for creating, copying, renaming and revoking scoped per-server MCP bearer tokens */
+/** The keys that let an assistant use this server over MCP. A key is shown once, when it is created */
 export function McpSection(props: SectionProps) {
     return <ServerTokens key={props.serverId} {...props} />
 }
@@ -332,7 +327,6 @@ function ServerTokens({
 
     const readMessages = mode === "read-messages"
     const effectiveScope: McpTokenScope = mode === "read-write" ? "read-write" : "read"
-    const activeMode = TOKEN_MODES.find((option) => option.id === mode) ?? TOKEN_MODES[0]!
     const needsConfirmation = readMessages && channelIds.length === 0 && !allReadable
     const filterPresence = useAnimatedMount(readMessages, 260)
     const shownToken = revealedToken ?? lastTokenRef.current
@@ -382,7 +376,7 @@ function ServerTokens({
         setFormError(null)
         const trimmed = name.trim()
         if (!trimmed) {
-            setFormError("Enter a token label first")
+            setFormError("Give the key a name first")
             return
         }
         if (readMessages && channelIds.length > MCP_MAX_FILTER_CHANNELS) {
@@ -412,7 +406,7 @@ function ServerTokens({
             setChannelIds([])
             setAllReadable(false)
         } catch (err) {
-            if (mountedRef.current) setFormError(requestError(err, "Could not create MCP token"))
+            if (mountedRef.current) setFormError(requestError(err, "The key could not be created"))
         } finally {
             creatingRef.current = false
             if (mountedRef.current) setCreating(false)
@@ -420,25 +414,27 @@ function ServerTokens({
     }
 
     const tokenList = (rows: McpTokenSummary[]) => (
-        <ul className="list mcp-tokens">
+        <ul className="keys">
             {rows.map((row) => {
-                const status = tokenStatus(row, now)
-                const statusClass =
-                    status === "active" ? "state-tag on" : status === "revoked" ? "state-tag danger" : "state-tag off"
-                const statusLabel = status[0]!.toUpperCase() + status.slice(1)
-                const msgBadge = tokenMessageBadge(row)
+                const status = tokenStatus(row, now),
+                    channels = tokenMessageBadge(row)
                 return (
-                    <li key={row.id} className="list-row">
-                        <div>
-                            <strong>{row.name}</strong> <code>{row.tokenPrefix}…</code>{" "}
-                            <span className="meta-tag">{tokenModeLabel(row)}</span>{" "}
-                            {msgBadge && <span className="meta-tag">{msgBadge}</span>}{" "}
-                            <span className={statusClass}>{statusLabel}</span>
-                            <div className="muted">
-                                Created by {row.createdByUserName} on {localTime(row.createdAt)} · Expires{" "}
-                                {localTime(row.expiresAt)}
-                                {row.lastUsedAt !== undefined ? ` · Last used ${localTime(row.lastUsedAt)}` : ""}
-                            </div>
+                    <li key={row.id} data-ended={status === "active" ? undefined : "true"}>
+                        <div className="key-text">
+                            <strong>{row.name}</strong>
+                            <span>
+                                {[
+                                    tokenModeLabel(row) + (channels ? ` ${channels}` : ""),
+                                    `made by ${row.createdByUserName}`,
+                                    status === "revoked"
+                                        ? "removed"
+                                        : `${status === "expired" ? "ended" : "ends"} ${day(row.expiresAt)}`,
+                                    row.lastUsedAt === undefined ? "never used" : `used ${day(row.lastUsedAt)}`,
+                                ].join(", ")}
+                            </span>
+                            {status === "active" && row.creatorManages === false && (
+                                <span className="key-refused">Its creator no longer manages this server</span>
+                            )}
                         </div>
                         {status === "active" && (
                             <TokenActions
@@ -454,173 +450,122 @@ function ServerTokens({
             })}
         </ul>
     )
+    const full = activeCount >= MCP_MAX_TOKENS_PER_SERVER
+    const copyButton = (kind: "endpoint" | "card-endpoint" | "token" | "snippet", value: string, label: string) => (
+        <button
+            type="button"
+            className={kind === "token" ? "button" : "secondary"}
+            onClick={() => void copyText(kind, value)}
+        >
+            {copied === kind ? "Copied" : label}
+        </button>
+    )
 
     return (
         <>
             {error && (
                 <p className="notice error" role="alert">
-                    Live MCP token data is unavailable. Refresh sign-in or check server permissions
+                    The keys could not be loaded. Refresh your sign-in or check your server permission
                 </p>
             )}
-
-            <section
-                className="panel"
-                aria-labelledby="mcp-tokens-title"
-                data-connecting={isConnecting ? "true" : undefined}
-            >
-                <h2 id="mcp-tokens-title">Tokens for this server</h2>
-                {!view ? (
-                    !error && <SectionSkeleton inline variant="compact" label="Loading MCP tokens…" />
-                ) : (
-                    <>
-                        <p className="muted">
-                            {activeCount} of {MCP_MAX_TOKENS_PER_SERVER} active
-                            {activeCount >= MCP_MAX_TOKENS_PER_SERVER &&
-                                ". Revoke an unused token before creating another"}
-                        </p>
-                        {activeCount > 0 && tokenList(active)}
-                        {inactive.length > 0 && (
+            {tokenPresence.mounted && shownToken && (
+                <div
+                    className="disclosure-collapse"
+                    data-state={tokenPresence.state}
+                    aria-hidden={tokenPresence.isClosing || undefined}
+                    inert={tokenPresence.isClosing ? true : undefined}
+                    onTransitionEnd={tokenPresence.onTransitionEnd}
+                >
+                    <div className="disclosure-collapse-inner">
+                        <div className="panel sheet-stack new-key" role="status" aria-live="polite">
+                            <h2>
+                                {tokens.find((row) => row.id === shownToken.id)?.name ?? shownToken.name} has its key
+                            </h2>
+                            <p>
+                                Copy it now, it is <strong>never shown again</strong>
+                            </p>
+                            <div className="key-value">
+                                <input
+                                    readOnly
+                                    ref={tokenInput}
+                                    value={shownToken.token}
+                                    aria-label="The new key"
+                                    onFocus={(event) => event.target.select()}
+                                />
+                                {copyButton("token", shownToken.token, "Copy key")}
+                            </div>
                             <details>
-                                <summary>Expired and revoked tokens ({inactive.length})</summary>
-                                {tokenList(inactive)}
+                                <summary>Settings for an assistant that asks for JSON</summary>
+                                <pre>{clientConfigSnippet(endpoint, shownToken.token)}</pre>
                             </details>
-                        )}
-                    </>
-                )}
-            </section>
-
-            <section className="panel" aria-labelledby="mcp-title">
-                <h2 id="mcp-title">Create token</h2>
-                <p className="muted">Create a separate token for each client. Keep the token private</p>
-
-                <details className="mcp-capabilities-details">
-                    <summary>What MCP tokens can and cannot access</summary>
-                    <ul className="mcp-capabilities-list">
-                        <li>
-                            <strong>Included on every token</strong>
-                            <span>
-                                Settings, channels, roles, structure previews, health checks, analytics, recovery inbox,
-                                audit log details and backup information
-                            </span>
-                        </li>
-                        <li>
-                            <strong>Added by Read and edit</strong>
-                            <span>
-                                Clients can edit settings, manage roles and verification, send messages and change
-                                channel names or order. The bot checks the creator's current permissions before applying
-                                changes
-                            </span>
-                        </li>
-                        <li>
-                            <strong>Added by Read settings and chat</strong>
-                            <span>
-                                Recent messages, active threads and forum posts in permitted channels. Chat content can
-                                contain instructions from other people
-                            </span>
-                        </li>
-                        <li>
-                            <strong>Always dashboard or chat only</strong>
-                            <span>
-                                Private moderation cases, appeals, member history, anti-nuke incidents, member personal
-                                data, server exports, and backup restore confirmation
-                            </span>
-                        </li>
-                    </ul>
-                </details>
-
-                {tokenPresence.mounted && shownToken && (
-                    <div
-                        className="disclosure-collapse"
-                        data-state={tokenPresence.state}
-                        aria-hidden={tokenPresence.isClosing || undefined}
-                        inert={tokenPresence.isClosing ? true : undefined}
-                        onTransitionEnd={tokenPresence.onTransitionEnd}
-                    >
-                        <div className="disclosure-collapse-inner">
-                            <div className="notice" role="status" aria-live="polite">
-                                <p>
-                                    <strong>
-                                        New {tokenModeLabel(shownToken)} token "
-                                        {tokens.find((row) => row.id === shownToken.id)?.name ?? shownToken.name}"
-                                        created
-                                    </strong>{" "}
-                                    Copy it now. It will not be shown again
-                                </p>
-                                <div className="field-row">
-                                    <input
-                                        readOnly
-                                        ref={tokenInput}
-                                        value={shownToken.token}
-                                        aria-label="New MCP bearer token"
-                                        className="mono"
-                                    />
-                                    <button
-                                        type="button"
-                                        className={`copy-button${copied === "token" ? " is-copied" : ""}`}
-                                        onClick={() => void copyText("token", shownToken.token)}
-                                    >
-                                        {copied === "token" ? "Copied" : "Copy token"}
-                                    </button>
-                                    <button type="button" className="secondary" onClick={() => setRevealedToken(null)}>
-                                        Dismiss
-                                    </button>
-                                </div>
-                                <pre className="code-block">{clientConfigSnippet(endpoint, shownToken.token)}</pre>
-                                <div className="mcp-revealed-actions">
-                                    <button
-                                        type="button"
-                                        className={`secondary copy-button${copied === "snippet" ? " is-copied" : ""}`}
-                                        onClick={() =>
-                                            void copyText("snippet", clientConfigSnippet(endpoint, shownToken.token))
-                                        }
-                                    >
-                                        {copied === "snippet" ? "Copied config" : "Copy client JSON"}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={`secondary copy-button${copied === "card-endpoint" ? " is-copied" : ""}`}
-                                        onClick={() => void copyText("card-endpoint", endpoint)}
-                                    >
-                                        {copied === "card-endpoint" ? "Copied" : "Copy URL"}
-                                    </button>
-                                </div>
+                            <div className="actions">
+                                {copyButton(
+                                    "snippet",
+                                    clientConfigSnippet(endpoint, shownToken.token),
+                                    "Copy the JSON",
+                                )}
+                                {copyButton("card-endpoint", endpoint, "Copy the address")}
+                                <button type="button" className="quiet" onClick={() => setRevealedToken(null)}>
+                                    I saved it
+                                </button>
                             </div>
                         </div>
                     </div>
-                )}
+                </div>
+            )}
 
-                {formError && (
-                    <p className="notice error" role="alert">
-                        {formError}
-                    </p>
-                )}
-
-                <form
+            {!view && !error && <SectionSkeleton inline label="Loading keys…" />}
+            {view && tokens.length > 0 && (
+                <section
+                    className="panel sheet-stack"
+                    aria-label="Keys for this server"
                     data-connecting={isConnecting ? "true" : undefined}
-                    onSubmit={(event) => void handleCreate(event)}
                 >
-                    <label>
-                        Label
-                        <input
-                            required
-                            maxLength={MCP_NAME_MAX_LENGTH}
-                            placeholder="Claude Desktop or T3 Code"
-                            value={name}
-                            disabled={creating || !connected || activeCount >= MCP_MAX_TOKENS_PER_SERVER}
-                            onChange={(event) => setName(event.target.value)}
-                        />
-                        <span className="field-help">Shown in the audit log when the token makes a change</span>
-                    </label>
+                    {activeCount > 0 && tokenList(active)}
+                    {full && (
+                        <p className="notice" role="status">
+                            {MCP_MAX_TOKENS_PER_SERVER} keys are in use, which is the most a server can have. Remove one
+                            to create another
+                        </p>
+                    )}
+                    {inactive.length > 0 && (
+                        <details>
+                            <summary>Keys that no longer work ({inactive.length})</summary>
+                            {tokenList(inactive)}
+                        </details>
+                    )}
+                </section>
+            )}
 
-                    <div className="mcp-mode-fieldset">
-                        <span className="mcp-mode-label" id="mcp-mode-label">
-                            Token access mode
-                        </span>
-                        <div className="mcp-mode-grid" role="radiogroup" aria-label="Token access mode">
+            {(view || error) && !full && (
+                <NewItem
+                    key={revealedToken?.id ?? "new"}
+                    label="Create a key"
+                    open={!revealedToken && activeCount === 0}
+                    draftKey="mcp-key"
+                >
+                    <form
+                        className="key-form"
+                        aria-label="Create a key"
+                        data-connecting={isConnecting ? "true" : undefined}
+                        onSubmit={(event) => void handleCreate(event)}
+                    >
+                        <label>
+                            Name
+                            <input
+                                required
+                                maxLength={MCP_NAME_MAX_LENGTH}
+                                placeholder="Assistant on my laptop"
+                                value={name}
+                                disabled={creating || !connected || full}
+                                onChange={(event) => setName(event.target.value)}
+                            />
+                        </label>
+
+                        <div className="modes" role="radiogroup" aria-label="What it may do">
                             {TOKEN_MODES.map((option, index) => {
                                 const selected = mode === option.id
                                 const titleId = `mcp-mode-${option.id}-title`
-                                const descId = `mcp-mode-${option.id}-desc`
                                 return (
                                     <button
                                         key={option.id}
@@ -631,10 +576,9 @@ function ServerTokens({
                                         role="radio"
                                         aria-checked={selected}
                                         aria-labelledby={titleId}
-                                        aria-describedby={descId}
                                         data-mode={option.id}
                                         disabled={creating || !connected}
-                                        className={`mcp-mode-card${selected ? " is-selected" : ""}`}
+                                        className="mode"
                                         tabIndex={selected ? 0 : -1}
                                         onClick={() => {
                                             if (!selected) setAllReadable(false)
@@ -642,172 +586,131 @@ function ServerTokens({
                                         }}
                                         onKeyDown={(event) => handleModeKeyDown(event, index)}
                                     >
-                                        <span className="mcp-mode-card-head">
-                                            <span className="mcp-mode-card-title-row">
-                                                <span className="mcp-mode-radio" aria-hidden="true" />
-                                                <span id={titleId} className="mcp-mode-title">
-                                                    {option.title}
-                                                </span>
-                                            </span>
-                                        </span>
-                                        <span id={descId} className="mcp-mode-desc">
-                                            {option.description}
-                                        </span>
+                                        <strong id={titleId}>{option.title}</strong>
                                     </button>
                                 )
                             })}
                         </div>
-                    </div>
 
-                    {filterPresence.mounted && (
-                        <div
-                            className="disclosure-collapse"
-                            data-state={filterPresence.state}
-                            aria-hidden={filterPresence.isClosing || undefined}
-                            inert={filterPresence.isClosing ? true : undefined}
-                            onTransitionEnd={filterPresence.onTransitionEnd}
-                        >
-                            <div className="disclosure-collapse-inner">
-                                <div className="mcp-message-box">
-                                    <div className="mcp-filter-controls">
-                                        <div className="mcp-filter-header">
-                                            <span className="mcp-filter-label" id="mcp-filter-mode-label">
-                                                Channel filter mode
-                                            </span>
-                                            <div
-                                                className="mcp-filter-switch"
-                                                data-active={channelFilterMode}
-                                                role="radiogroup"
-                                                aria-labelledby="mcp-filter-mode-label"
+                        {filterPresence.mounted && (
+                            <div
+                                className="disclosure-collapse"
+                                data-state={filterPresence.state}
+                                aria-hidden={filterPresence.isClosing || undefined}
+                                inert={filterPresence.isClosing ? true : undefined}
+                                onTransitionEnd={filterPresence.onTransitionEnd}
+                            >
+                                <div className="disclosure-collapse-inner">
+                                    <div className="segmented-bar" role="radiogroup" aria-label="Channels it may read">
+                                        {(
+                                            [
+                                                ["allowlist", "Only these"],
+                                                ["denylist", "All but these"],
+                                            ] as const
+                                        ).map(([id, label]) => (
+                                            <button
+                                                key={id}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={channelFilterMode === id}
+                                                disabled={creating || !connected}
+                                                className={channelFilterMode === id ? "seg-btn is-active" : "seg-btn"}
+                                                onClick={() => {
+                                                    setChannelFilterMode(id)
+                                                    setAllReadable(false)
+                                                }}
                                             >
-                                                <button
-                                                    type="button"
-                                                    role="radio"
-                                                    aria-checked={channelFilterMode === "allowlist"}
-                                                    disabled={creating || !connected}
-                                                    className={`mcp-mode-btn is-allow ${
-                                                        channelFilterMode === "allowlist" ? "is-active" : "is-muted"
-                                                    }`}
-                                                    onClick={() => {
-                                                        setChannelFilterMode("allowlist")
-                                                        setAllReadable(false)
-                                                    }}
-                                                >
-                                                    Only selected
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    role="radio"
-                                                    aria-checked={channelFilterMode === "denylist"}
-                                                    disabled={creating || !connected}
-                                                    className={`mcp-mode-btn is-deny ${
-                                                        channelFilterMode === "denylist" ? "is-active" : "is-muted"
-                                                    }`}
-                                                    onClick={() => {
-                                                        setChannelFilterMode("denylist")
-                                                        setAllReadable(false)
-                                                    }}
-                                                >
-                                                    Except selected
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        <SearchPicker
-                                            label={
-                                                channelFilterMode === "allowlist"
-                                                    ? "Channels and categories to include"
-                                                    : "Channels and categories to exclude"
-                                            }
-                                            options={filterOptions}
-                                            value={channelIds}
-                                            onChange={(next) => {
-                                                setChannelIds(next.slice(0, MCP_MAX_FILTER_CHANNELS))
-                                                setAllReadable(false)
-                                            }}
-                                            multiple
-                                            catalog
-                                            allowManual
-                                            loading={catalogLoading}
-                                            disabled={creating || !connected}
-                                        />
-                                        {channelIds.length === 0 ? (
-                                            <label>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={allReadable}
-                                                    disabled={creating || !connected}
-                                                    onChange={(event) => setAllReadable(event.target.checked)}
-                                                />
-                                                Allow all readable channels, including future channels
-                                            </label>
-                                        ) : (
-                                            <span className="field-help">
-                                                {channelFilterMode === "allowlist"
-                                                    ? "Only selected channels and categories"
-                                                    : "All readable channels except the selection"}
-                                            </span>
-                                        )}
-                                        <span className="field-help">
-                                            Both NeonFlux and the token creator need View channel and Read message
-                                            history. Category filters apply to the channels and threads inside them
-                                        </span>
+                                                {label}
+                                            </button>
+                                        ))}
                                     </div>
+                                    <SearchPicker
+                                        label={
+                                            channelFilterMode === "allowlist"
+                                                ? "Channels and categories it may read"
+                                                : "Channels and categories it may not read"
+                                        }
+                                        options={filterOptions}
+                                        value={channelIds}
+                                        onChange={(next) => {
+                                            setChannelIds(next.slice(0, MCP_MAX_FILTER_CHANNELS))
+                                            setAllReadable(false)
+                                        }}
+                                        multiple
+                                        catalog
+                                        allowManual
+                                        loading={catalogLoading}
+                                        disabled={creating || !connected}
+                                    />
+                                    {channelIds.length === 0 && (
+                                        <label>
+                                            <input
+                                                type="checkbox"
+                                                checked={allReadable}
+                                                disabled={creating || !connected}
+                                                onChange={(event) => setAllReadable(event.target.checked)}
+                                            />
+                                            Let it read every channel, also new ones
+                                        </label>
+                                    )}
                                 </div>
                             </div>
+                        )}
+
+                        <label>
+                            Works for
+                            <select
+                                value={ttlDays}
+                                disabled={creating || !connected}
+                                onChange={(event) => setTtlDays(Number(event.target.value))}
+                            >
+                                {TTL_CHOICES.map((days) => (
+                                    <option key={days} value={days}>
+                                        {days} days
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        {formError && (
+                            <p className="notice error" role="alert">
+                                {formError}
+                            </p>
+                        )}
+                        <div className="actions">
+                            <button
+                                type="submit"
+                                data-saving={creating ? "true" : undefined}
+                                disabled={creating || !connected || needsConfirmation || full}
+                            >
+                                {creating ? "Creating…" : "Create key"}
+                            </button>
+                            {needsConfirmation && (
+                                <span className="muted">Choose channels first, or let it read every channel</span>
+                            )}
                         </div>
-                    )}
+                    </form>
+                </NewItem>
+            )}
 
-                    <label>
-                        Expires after
-                        <select
-                            value={ttlDays}
-                            disabled={creating || !connected}
-                            onChange={(event) => setTtlDays(Number(event.target.value))}
-                        >
-                            {TTL_CHOICES.map((days) => (
-                                <option key={days} value={days}>
-                                    {days} days
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    <div className="actions">
-                        <button
-                            type="submit"
-                            data-saving={creating ? "true" : undefined}
-                            disabled={
-                                creating || !connected || needsConfirmation || activeCount >= MCP_MAX_TOKENS_PER_SERVER
-                            }
-                        >
-                            {creating ? "Creating…" : activeMode.submitLabel}
-                        </button>
+            <details>
+                <summary>MCP address</summary>
+                <div className="fold-body">
+                    <div className="key-value">
+                        <input readOnly value={endpoint} aria-label="MCP address" />
+                        {copyButton("endpoint", endpoint, "Copy address")}
                     </div>
-                </form>
-            </section>
-
-            <section className="panel" aria-labelledby="mcp-client-title">
-                <h2 id="mcp-client-title">Client setup</h2>
-                <div className="field-row">
-                    <label>
-                        MCP endpoint
-                        <input readOnly value={endpoint} aria-label="MCP endpoint URL" />
-                    </label>
-                    <button
-                        type="button"
-                        className={`secondary copy-button${copied === "endpoint" ? " is-copied" : ""}`}
-                        onClick={() => void copyText("endpoint", endpoint)}
-                    >
-                        {copied === "endpoint" ? "Copied" : "Copy URL"}
-                    </button>
+                    <pre>{clientConfigSnippet(endpoint, "<your-key>")}</pre>
                 </div>
-
-                <details>
-                    <summary>Client JSON example</summary>
-                    <p className="muted">Replace the placeholder with the token in the client configuration</p>
-                    <pre className="code-block">{clientConfigSnippet(endpoint, "<your-mcp-token>")}</pre>
-                </details>
-            </section>
+            </details>
+            <details>
+                <summary>What no key ever gets</summary>
+                <div className="fold-body">
+                    <p>
+                        Private cases, appeals, member history, anti-nuke incidents, personal data, downloads of the
+                        server's data and restoring a backup
+                    </p>
+                </div>
+            </details>
         </>
     )
 }

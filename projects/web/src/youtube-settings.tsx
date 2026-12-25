@@ -1,23 +1,31 @@
-import { CopyInstruction } from "./copy-instruction"
-import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import {
     YOUTUBE_LIMIT,
     isYoutubeChannelId,
     youtubeLink,
     type YoutubeSubscription,
-    YOUTUBE_CHANNEL_ID_HINT,
     YOUTUBE_FIND_CHANNEL_ID,
 } from "@neonflux/contracts/youtube"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import {
+    channelValue,
+    FeedFacts,
+    FeedFull,
+    feedPlace,
+    FeedPost,
+    feedMark,
+    feedState,
+    feedStop,
+    FeedTrouble,
+    momentOf,
+    NotConnected,
+    PostChannel,
+} from "./feed-parts"
+import { Item, Items } from "./page-parts"
+import { Adder, shortTime, Split, DraftFold, Gone, Named } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
-import { SearchPicker } from "./search-picker"
-import { localTime } from "./time"
 
-// Text, announcement and forum channels. In a forum each alert becomes its own post
-const alertChannels = (catalog?: DashboardCatalog) =>
-    catalog?.channels.filter((channel) => [0, 5, 15].includes(channel.type)) ?? []
 /** A channel ID, or a link with /channel/ that holds one. Handles need YouTube's API, which NeonFlux does not use */
 function youtubeChannelValue(value: string | boolean | undefined) {
     const text = typeof value === "string" ? value.trim() : ""
@@ -28,71 +36,189 @@ function youtubeChannelValue(value: string | boolean | undefined) {
         )
     return id
 }
-function channelValue(values: FormValues) {
-    if (typeof values.channelId !== "string" || !values.channelId)
-        throw new FormInputError("Choose a channel for the alerts")
-    return values.channelId
+/** Something is typed that is no channel yet, such as an @handle */
+function typed(value: FormValues[string] | undefined) {
+    if (!value) return false
+    try {
+        youtubeChannelValue(value)
+        return false
+    } catch {
+        return true
+    }
 }
-const name = (row: YoutubeSubscription) =>
-    row.status.title ? `${row.status.title} (${row.youtubeChannelId})` : row.youtubeChannelId
-const problems = {
-    channel:
-        "Off: Its alert channel is gone or cannot hold alerts. Choose a text, announcement or forum channel below to turn the alerts back on",
-    permission:
-        "Off: NeonFlux cannot post in its alert channel. Give NeonFlux View channel, Send messages and Embed links there, then save the channel below to turn the alerts back on",
-}
+const nameOf = (row: YoutubeSubscription) => row.status.title ?? row.youtubeChannelId
 
 export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
-    const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
-    const picker = (values: FormValues, edit: (key: string, value: string | boolean) => void, disabled: boolean) => (
-        <SearchPicker
-            catalog
-            label="Alert channel"
-            options={alertChannels(props.catalog)}
-            loading={props.catalogLoading}
-            allowManual={props.catalogError}
-            value={values.channelId ? [String(values.channelId)] : []}
-            disabled={disabled}
-            onChange={(ids) => edit("channelId", ids[0] ?? "")}
-        />
-    )
-    const help = (
-        <p className="field-help">
-            NeonFlux needs View channel, Send messages and Embed links in the alert channel. If they go missing, or the
-            channel is removed, NeonFlux turns that channel's alerts off and says so in the server's system channel and
-            the recovery inbox
-        </p>
-    )
     const saved = savedRows(data.subscriptions, props.removedDefinitions, (row) => `youtube:${row.youtubeChannelId}`),
         used = new Set(saved.map((row) => row.youtubeChannelId))
+    const post = (values: FormValues, row?: YoutubeSubscription) => (
+        <FeedPost
+            catalog={props.catalog}
+            channelId={values.channelId}
+            embed={{
+                title: row?.status.latestVideo?.title ?? "The title of the new video",
+                url: row?.status.latestVideo
+                    ? `https://www.youtube.com/watch?v=${row.status.latestVideo.videoId}`
+                    : "https://www.youtube.com",
+                color: 0xff0000,
+                author: { name: row?.status.title ?? "The channel" },
+                footer: { text: "YouTube" },
+            }}
+            picture="The video's picture"
+        />
+    )
     return (
         <div className="role-section">
-            <section className="panel">
-                <h2>YouTube alerts</h2>
-                {!data.configured && (
-                    <>
-                        <p className="notice" role="status">
-                            The bot operator has not set up YouTube alerts yet, so channels cannot be added
-                        </p>
-                        <CopyInstruction
-                            label="Copy request for operator"
-                            text={
-                                "Please set up YouTube alerts for NeonFlux on server " +
-                                props.remote.serverId +
-                                " and let me know when I can add channels"
-                            }
-                        />
-                    </>
-                )}
-
-                <p className="muted">
-                    YouTube channels {saved.length}/{YOUTUBE_LIMIT}. Posts new uploads from followed channels with
-                    title, thumbnail, and link. Older videos are skipped
-                </p>
+            {data.subscriptions.length > 0 && (
+                <Items label="YouTube channels">
+                    {data.subscriptions.map((row) => {
+                        const key = `youtube:${row.youtubeChannelId}`,
+                            { missing, card } = rowCard(common, props.removedDefinitions, key)
+                        return (
+                            <Item
+                                key={row.youtubeChannelId}
+                                row={key}
+                                name={<Named fact={feedPlace(props.catalog, row)}>{nameOf(row)}</Named>}
+                                about={feedStop(row)}
+                                mark={feedMark(row, Boolean(row.status.hubError))}
+                                state={feedState(row)}
+                            >
+                                {() => (
+                                    <>
+                                        <Gone missing={missing} />
+                                        <FeedTrouble problem={row.problem} error={row.status.hubError} retrying />
+                                        <ConfigForm<"youtube">
+                                            {...card}
+                                            embedded
+                                            draftKey={key}
+                                            title={`Alert channel for ${nameOf(row)}`}
+                                            description=""
+                                            submitLabel={row.enabled ? "Save channel" : "Start again"}
+                                            submitUnchanged={!row.enabled}
+                                            snapshot={{ revision, values: { channelId: row.channelId } }}
+                                            operation={(values) => ({
+                                                type: "add",
+                                                youtubeChannelId: row.youtubeChannelId,
+                                                channelId: channelValue(values),
+                                            })}
+                                            fields={(values, edit, disabled) => (
+                                                <Split preview={post(values, row)}>
+                                                    <PostChannel
+                                                        section={props}
+                                                        values={values}
+                                                        edit={edit}
+                                                        disabled={disabled}
+                                                    />
+                                                </Split>
+                                            )}
+                                        />
+                                        <FeedFacts
+                                            facts={[
+                                                [
+                                                    "YouTube tells NeonFlux about new videos",
+                                                    row.status.subscribedUntil !== undefined
+                                                        ? `Yes, renewed before ${shortTime(row.status.subscribedUntil)}`
+                                                        : "Waiting for YouTube to confirm",
+                                                ],
+                                                ["Last heard from YouTube", momentOf(row.status.lastNotificationAt)],
+                                                [
+                                                    "Newest video",
+                                                    row.status.latestVideo ? (
+                                                        <a
+                                                            href={`https://www.youtube.com/watch?v=${row.status.latestVideo.videoId}`}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                        >
+                                                            {row.status.latestVideo.title}
+                                                        </a>
+                                                    ) : (
+                                                        "Nothing yet"
+                                                    ),
+                                                ],
+                                                ["Channel ID", <code key="id">{row.youtubeChannelId}</code>],
+                                            ]}
+                                        />
+                                        <DraftFold summary="Stop following">
+                                            {() => (
+                                                <ConfigForm<"youtube">
+                                                    {...card}
+                                                    embedded
+                                                    draftKey={`youtube-remove:${row.youtubeChannelId}`}
+                                                    title={`Stop alerts for ${nameOf(row)}`}
+                                                    description=""
+                                                    submitLabel="Remove channel"
+                                                    submitUnchanged
+                                                    snapshot={{
+                                                        revision,
+                                                        values: {},
+                                                        context: { channelId: row.channelId, enabled: row.enabled },
+                                                    }}
+                                                    operation={() => ({
+                                                        type: "remove",
+                                                        youtubeChannelId: row.youtubeChannelId,
+                                                    })}
+                                                    fields={() => null}
+                                                />
+                                            )}
+                                        </DraftFold>
+                                    </>
+                                )}
+                            </Item>
+                        )
+                    })}
+                </Items>
+            )}
+            {!data.configured ? (
+                <NotConnected service="YouTube" serverId={props.remote.serverId} />
+            ) : saved.length < YOUTUBE_LIMIT ? (
+                <Adder
+                    label="Follow a YouTube channel"
+                    draftKey="Follow a YouTube channel"
+                    made={saved.length}
+                    open={!data.subscriptions.length}
+                >
+                    <ConfigForm<"youtube">
+                        {...common}
+                        embedded
+                        title="Follow a YouTube channel"
+                        description=""
+                        submitLabel="Follow channel"
+                        snapshot={{ revision, values: { youtubeChannelId: "", channelId: "" } }}
+                        operation={(values) => {
+                            const youtubeChannelId = youtubeChannelValue(values.youtubeChannelId)
+                            if (used.has(youtubeChannelId))
+                                throw new FormInputError("This server already follows that YouTube channel")
+                            return { type: "add", youtubeChannelId, channelId: channelValue(values) }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <Split preview={post(values)}>
+                                <label>
+                                    YouTube channel ID
+                                    <input
+                                        value={String(values.youtubeChannelId)}
+                                        placeholder="UC…"
+                                        maxLength={200}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("youtubeChannelId", event.target.value)}
+                                    />
+                                </label>
+                                {typed(values.youtubeChannelId) && (
+                                    <p className="field-help">
+                                        On the channel's page: more, Share channel, Copy channel ID
+                                    </p>
+                                )}
+                                <PostChannel section={props} values={values} edit={edit} disabled={disabled} />
+                            </Split>
+                        )}
+                    />
+                </Adder>
+            ) : (
+                <FeedFull limit={YOUTUBE_LIMIT} unit="YouTube channels" />
+            )}
+            {data.configured && (
                 <p className="field-help">
-                    Alerts show content from YouTube. See{" "}
                     <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">
                         YouTube's Terms of Service
                     </a>{" "}
@@ -101,131 +227,6 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
                         Google's Privacy Policy
                     </a>
                 </p>
-            </section>
-            {data.subscriptions.map((row) => {
-                const { card } = rowCard(common, props.removedDefinitions, `youtube:${row.youtubeChannelId}`)
-                return (
-                    <details key={row.youtubeChannelId}>
-                        <summary>
-                            {name(row)} in {nameOf(row.channelId)}: {row.enabled ? "On" : "Off"}
-                        </summary>
-                        <div className="role-section">
-                            <section className="panel" aria-label={`Status of ${name(row)}`}>
-                                <ul className="panel-list">
-                                    {row.problem && <li>{problems[row.problem]}</li>}
-                                    <li>
-                                        YouTube subscription:{" "}
-                                        {row.status.hubError
-                                            ? `${row.status.hubError}. NeonFlux tries again on its own`
-                                            : row.status.subscribedUntil !== undefined
-                                              ? `Confirmed until ${localTime(row.status.subscribedUntil)}`
-                                              : "Waiting for YouTube to confirm"}
-                                    </li>
-                                    <li>
-                                        Last notification:{" "}
-                                        {row.status.lastNotificationAt !== undefined
-                                            ? localTime(row.status.lastNotificationAt)
-                                            : "None yet"}
-                                    </li>
-                                    <li>
-                                        Last post:{" "}
-                                        {row.status.lastPostAt !== undefined
-                                            ? localTime(row.status.lastPostAt)
-                                            : "None yet"}
-                                    </li>
-                                    {row.status.latestVideo && (
-                                        <li>
-                                            Newest video:{" "}
-                                            <a
-                                                href={`https://www.youtube.com/watch?v=${row.status.latestVideo.videoId}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                            >
-                                                {row.status.latestVideo.title}
-                                            </a>
-                                            , published {localTime(row.status.latestVideo.publishedAt)}
-                                        </li>
-                                    )}
-                                </ul>
-                            </section>
-                            <ConfigForm<"youtube">
-                                {...card}
-                                draftKey={`youtube:${row.youtubeChannelId}`}
-                                title={`Alert channel for ${name(row)}`}
-                                description="Saving moves the alerts and turns them back on if NeonFlux turned them off"
-                                submitLabel="Save channel"
-                                submitUnchanged={!row.enabled}
-                                snapshot={{ revision, values: { channelId: row.channelId } }}
-                                operation={(values) => ({
-                                    type: "add",
-                                    youtubeChannelId: row.youtubeChannelId,
-                                    channelId: channelValue(values),
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        {picker(values, edit, disabled)}
-                                        {help}
-                                    </>
-                                )}
-                            />
-                            <ConfigForm<"youtube">
-                                {...card}
-                                draftKey={`youtube-remove:${row.youtubeChannelId}`}
-                                title={`Stop alerts for ${name(row)}`}
-                                description="NeonFlux stops posting this channel's uploads"
-                                submitLabel="Remove channel"
-                                submitUnchanged
-                                snapshot={{
-                                    revision,
-                                    values: {},
-                                    context: { channelId: row.channelId, enabled: row.enabled },
-                                }}
-                                operation={() => ({ type: "remove", youtubeChannelId: row.youtubeChannelId })}
-                                fields={() => null}
-                            />
-                        </div>
-                    </details>
-                )
-            })}
-            {!data.configured ? null : saved.length < YOUTUBE_LIMIT ? (
-                <ConfigForm<"youtube">
-                    {...common}
-                    title="Follow a YouTube channel"
-                    description={`${YOUTUBE_CHANNEL_ID_HINT}. A link with /channel/UC… works too`}
-                    submitLabel="Follow channel"
-                    snapshot={{ revision, values: { youtubeChannelId: "", channelId: "" } }}
-                    operation={(values) => {
-                        const youtubeChannelId = youtubeChannelValue(values.youtubeChannelId)
-                        if (used.has(youtubeChannelId))
-                            throw new FormInputError(
-                                "This server already follows that YouTube channel. Change its alert channel above",
-                            )
-                        return { type: "add", youtubeChannelId, channelId: channelValue(values) }
-                    }}
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <label>
-                                YouTube channel ID
-                                <input
-                                    value={String(values.youtubeChannelId)}
-                                    maxLength={200}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("youtubeChannelId", event.target.value)}
-                                />
-                            </label>
-                            {picker(values, edit, disabled)}
-                            {help}
-                        </>
-                    )}
-                />
-            ) : (
-                <section className="panel">
-                    <h2>Follow a YouTube channel</h2>
-                    <p className="muted">
-                        This server follows the maximum of {YOUTUBE_LIMIT} YouTube channels. Remove one to follow
-                        another
-                    </p>
-                </section>
             )}
         </div>
     )

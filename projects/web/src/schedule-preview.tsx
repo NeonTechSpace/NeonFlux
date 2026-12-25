@@ -1,42 +1,13 @@
-import { useEffect, useState } from "react"
-import { calendarValue, templateValue } from "./configuration-values"
-import type { FormValues } from "./settings-form"
-import type { SchedulesDefinition, SchedulesResolvedDate } from "@neonflux/contracts/schedules"
-import { CIVIL_HORIZON_DAYS, civilRepeatText } from "@neonflux/contracts/civil"
+import { calendarValue } from "./configuration-values"
+import type { SchedulesResolvedDate } from "@neonflux/contracts/schedules"
+import { CIVIL_HORIZON_DAYS } from "@neonflux/contracts/civil"
+import type { PublishingContent } from "@neonflux/contracts/publishing-base"
+import type { MentionNames } from "./mentions"
 import { MessagePreview } from "./message-builder"
-import { useAnimatedMount } from "./neonflux-art"
-import { localTime } from "./time"
-
-/** A UTC offset in minutes as shown beside a local time, such as UTC+02:00 or UTC-05:30 */
-const offsetName = (minutes: number) =>
-    `UTC${minutes < 0 ? "-" : "+"}${String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0")}:${String(Math.abs(minutes) % 60).padStart(2, "0")}`
-function ScheduleDates({ dates, zone }: { dates: readonly SchedulesResolvedDate[]; zone: string }) {
-    if (!dates.length) return <p className="muted">No upcoming dates</p>
-    return (
-        <table className="audit-table">
-            <caption>Upcoming dates in {zone}</caption>
-            <thead>
-                <tr>
-                    <th>Schedule time</th>
-                    <th>Your time</th>
-                </tr>
-            </thead>
-            <tbody>
-                {dates.map((date) => (
-                    <tr key={date.dueAt}>
-                        <td data-label="Schedule time">
-                            {date.localMinute.replace("T", " ")} ({offsetName(date.offsetMinutes)})
-                        </td>
-                        <td data-label="Your time">{localTime(date.dueAt)}</td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
-    )
-}
+import { shortTime } from "./form-parts"
 
 // Estimates only. The save still submits the original civil time and the bot resolves the authoritative dates.
-function sampleDates(calendar: ReturnType<typeof calendarValue>) {
+export function sampleDates(calendar: ReturnType<typeof calendarValue>) {
     const { recurrence, zone, localMinute, fold } = calendar
     const formatter = new Intl.DateTimeFormat("en-GB", {
         timeZone: zone,
@@ -75,83 +46,58 @@ function sampleDates(calendar: ReturnType<typeof calendarValue>) {
     }
     return dates
 }
-export function ScheduleDraftPreview({ values, enabled }: { values: FormValues; enabled: boolean }) {
-    let source, calendar, dates
-    try {
-        source = values.source ? templateValue(values.source) : undefined
-        calendar = calendarValue(values.calendar)
-        dates = sampleDates(calendar)
-    } catch {
-        return null
-    }
+
+/** The next posts, each in the viewer's own time and, when that differs, in the schedule's */
+export function ScheduleDates({ dates, zone }: { dates: readonly SchedulesResolvedDate[]; zone: string }) {
+    const elsewhere = ({ dueAt, offsetMinutes }: SchedulesResolvedDate) =>
+        -new Date(dueAt).getTimezoneOffset() !== offsetMinutes
     return (
-        <div aria-live="polite">
-            {source && (
-                <p>
-                    Saved copy · {source.name} v{source.revision}
-                </p>
-            )}
-            {dates.length ? (
-                <ScheduleDates dates={dates} zone={calendar.zone} />
-            ) : (
-                <p>Check the end date and clock change options</p>
-            )}
-            <p className="field-help">
-                Estimated first dates. After saving, enable {enabled ? "this schedule" : "Schedules and this schedule"}{" "}
-                to start posting
-            </p>
-        </div>
+        <ol className="next-posts" aria-label="Next posts">
+            {dates.map((date) => (
+                <li key={date.dueAt}>
+                    <time dateTime={new Date(date.dueAt).toISOString()}>{shortTime(date.dueAt)}</time>
+                    {elsewhere(date) && (
+                        <small>
+                            {date.localMinute.slice(11)} in {zone.split("/").at(-1)!.replaceAll("_", " ")}
+                        </small>
+                    )}
+                </li>
+            ))}
+        </ol>
     )
 }
 
-/** What a saved schedule posts and when, read from its own copied content and its stored upcoming dates, never from the
- *  source's latest version. It mounts only when opened, so the saved message's images load on request */
-export function SchedulePreview({ schedule }: { schedule: SchedulesDefinition }) {
-    const [open, setOpen] = useState(false),
-        [openedAt, setOpenedAt] = useState<number | null>(null),
-        presence = useAnimatedMount(open, 260)
-    useEffect(() => {
-        if (open) setOpenedAt(Date.now())
-    }, [open])
-    const dates =
-            schedule.upcoming ??
-            (openedAt === null ? [] : schedule.calendar.dates.filter((date) => date.dueAt > openedAt)),
-        nextPostTime = dates[0] ? localTime(dates[0].dueAt) : "Scheduled post"
+/** What a schedule posts and when. A saved schedule shows its own copy of the message, never the message's latest version */
+export function SchedulePreview({
+    content,
+    channel,
+    dates,
+    zone,
+    problem,
+    names,
+}: {
+    content: PublishingContent | undefined
+    channel: string | undefined
+    dates: readonly SchedulesResolvedDate[]
+    zone: string
+    problem?: string | undefined
+    names?: MentionNames | undefined
+}) {
     return (
-        <details
-            open={presence.mounted}
-            onToggle={(event) => {
-                if (presence.isClosing) return
-                setOpen(event.currentTarget.open)
-            }}
-        >
-            <summary
-                onClick={(event) => {
-                    event.preventDefault()
-                    setOpen((value) => !value)
-                }}
-            >
-                What it posts and when
-            </summary>
-            {presence.mounted && (
-                <div
-                    className="disclosure-collapse"
-                    data-state={presence.state}
-                    aria-hidden={presence.isClosing || undefined}
-                    inert={presence.isClosing ? true : undefined}
-                    onTransitionEnd={presence.onTransitionEnd}
-                >
-                    <div className="disclosure-collapse-inner">
-                        <MessagePreview
-                            message={schedule.content}
-                            heading="Saved message"
-                            timestampLabel={nextPostTime}
-                        />
-                        <p className="muted">{civilRepeatText(schedule.calendar.recurrence)}</p>
-                        <ScheduleDates dates={dates} zone={schedule.calendar.zone} />
-                    </div>
-                </div>
+        <div className="schedule-preview">
+            <MessagePreview
+                message={content ?? { content: "" }}
+                channelLabel={channel}
+                timestampLabel={dates[0] ? shortTime(dates[0].dueAt) : "Not planned yet"}
+                names={names}
+                warning=""
+            />
+            {dates.length > 0 && <ScheduleDates dates={dates} zone={zone} />}
+            {problem && (
+                <p className="notice" role="status">
+                    {problem}
+                </p>
             )}
-        </details>
+        </div>
     )
 }

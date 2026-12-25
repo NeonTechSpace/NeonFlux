@@ -17,7 +17,7 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
-const { render, fireEvent, cleanup, act } = await import("@testing-library/react")
+const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
 afterEach(cleanup)
 const at = Date.parse("2026-10-01T12:30:00Z")
 const catalog = {
@@ -55,6 +55,16 @@ const save = async (ui: ReturnType<typeof render>, label: string) => {
         fireEvent.submit(button.closest("form")!)
     })
 }
+const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+const send = (form: ReturnType<typeof within>) =>
+    act(async () => {
+        fireEvent.submit(
+            form
+                .getAllByRole("button", { hidden: true })
+                .find((item: HTMLElement) => item.closest("form"))!
+                .closest("form")!,
+        )
+    })
 const jailView = (fields: Partial<JailView> = {}): JailView => ({
     settings: defaultJailSettings(),
     setup: null,
@@ -67,7 +77,7 @@ const rightsView = (fields: Partial<RightsView> = {}): RightsView => ({
     ...fields,
 })
 
-test("The jail section states its limits, shows setup problems and runs setup, with no way to jail a member from here", async () => {
+test("The jail page counts who is in jail, shows the channels it could not close and closes them again, with no way to jail from here", async () => {
     const { ui, calls } = setup(
         "jail",
         jailView({
@@ -83,26 +93,33 @@ test("The jail section states its limits, shows setup problems and runs setup, w
             count: 1,
         }),
     )
-    assert.ok(ui.getByText(/swap a member's roles for the jail role/))
-    assert.ok(ui.getByText("Role: Jailed"))
-    assert.ok(ui.getByText("Setup: 3 of 4 channels"))
-    assert.ok(ui.getByText("general: Failed"))
-    assert.ok(ui.getByText(/Jailed: 1\./))
+    assert.ok(ui.getByRole("heading", { name: "1 member in jail" }))
+    assert.ok(ui.getByText("Jailed", { selector: ".guard-value" }))
+    assert.ok(ui.getByText("1 still open"))
+    assert.ok(ui.getByText("#general: Failed"))
     assert.equal(ui.queryByText(/Member 30/) === null, true)
-    await save(ui, "Run setup")
+    await save(ui, "Close the channels again")
     assert.deepEqual(calls, [{ type: "setup" }])
     assert.equal(ui.queryByRole("button", { name: /^Jail member/, hidden: true }) === null, true)
 })
 
-test("With no jail the section reads off and asks for nothing", () => {
-    const { ui } = setup("jail", jailView())
-    assert.ok(ui.getByText("Off. Members already jailed stay jailed"))
-    assert.ok(ui.getByText("Role: None"))
+test("Without a jail there is one thing to do, and turning it off keeps members inside", async () => {
+    const { ui, calls } = setup("jail", jailView())
+    assert.equal(ui.queryByRole("region", { name: "Jail role", hidden: true }) === null, true)
+    await save(ui, "Set up jail")
+    assert.deepEqual(calls, [{ type: "setup" }])
+    cleanup()
+    const off = setup("jail", jailView({ settings: { enabled: false, roleId: "60", channelId: "123" }, count: 2 }))
+    assert.ok(off.ui.getByRole("heading", { name: "2 members in jail, also while this is off" }))
+    const power = section(off.ui, "Jail")
+    fireEvent.click(power.getByRole("checkbox"))
+    await send(power)
+    assert.deepEqual(off.calls, [{ type: "module", enabled: true }])
 })
 
 test("Jail channel pickers offer only text and announcement channels", () => {
-    const props = {
-        remote: { family: "jail" as const, serverId: "2", configRevision: 4, jobs: [], data: jailView() },
+    const props = (data: JailView) => ({
+        remote: { family: "jail" as const, serverId: "2", configRevision: 4, jobs: [], data },
         connected: true,
         catalog: {
             serverId: "2",
@@ -119,17 +136,22 @@ test("Jail channel pickers offer only text and announcement channels", () => {
             ],
         },
         queue: async () => ({ queued: true, conflict: false, revision: 4, jobId: "job1" }),
-    }
-    const ui = render(createElement(JailSettings, props as unknown as ConfigSectionProps<"jail">))
-    for (const label of ["Jail channel (optional)", "Jail channel"]) {
-        fireEvent.focus(ui.getByRole("combobox", { name: label }))
-        const listbox = ui.getByRole("listbox", { name: label })
+    })
+    const ready = { enabled: true, roleId: "60", channelId: "999" }
+    for (const [label, data] of [
+        ["Jail channel (optional)", jailView()],
+        ["Jail channel", jailView({ settings: ready })],
+    ] as const) {
+        const ui = render(createElement(JailSettings, props(data) as unknown as ConfigSectionProps<"jail">))
+        fireEvent.focus(ui.getByRole("combobox", { name: label, hidden: true }))
+        const listbox = ui.getByRole("listbox", { name: label, hidden: true })
         const names = Array.from(listbox.querySelectorAll('[role="option"]')).map((node) => node.textContent ?? "")
-        assert.deepEqual(names, ["jail-chat101", "jail-news102"])
+        assert.deepEqual(names, ["jail-chat", "jail-news"])
+        cleanup()
     }
 })
 
-test("The rights section states what it cannot limit and sends each change as one operation", async () => {
+test("The rights page names each role's rights, counts who is suspended without naming anyone and takes everything back", async () => {
     const { ui, calls } = setup(
         "rights",
         rightsView({
@@ -141,75 +163,63 @@ test("The rights section states what it cannot limit and sends each change as on
             suspendedCount: 2,
         }),
     )
-    assert.ok(ui.getByText(/without giving them real Fluxer permissions/))
-    assert.ok(ui.getByText(/Only the server owner can turn this on/))
-    assert.ok(ui.getByText("Staff: Kick, Ban and unban"))
-    // Any manager reads this section, so it counts who is suspended and names nobody
-    assert.ok(ui.getByText("2"))
+    assert.ok(ui.getByText(/Only the server owner can change this/))
+    assert.ok(ui.getByText("Kick and 1 more"))
+    // Any manager reads this page, so it counts who is suspended and names nobody
+    assert.ok(ui.getByText("2", { selector: ".guard-value" }))
     assert.equal(ui.queryByText(/Member \d+/) === null, true)
-    await save(ui, "Revoke")
+    await save(ui, "Revoke everything")
     assert.deepEqual(calls, [{ type: "revoke", roleId: "50" }])
 })
 
-test("Revoking rights lets staff uncheck rights to keep or keep all checked to revoke every right", async () => {
+test("A role's right is one switch, which grants or revokes that right alone", async () => {
     const { ui, calls } = setup(
         "rights",
         rightsView({
             settings: {
                 ...defaultRightsSettings(),
                 enabled: true,
-                grants: [{ roleId: "50", rights: ["kick", "ban", "timeout"] }],
+                grants: [{ roleId: "50", rights: ["kick", "ban"] }],
             },
         }),
     )
-    const form = ui.getByRole("region", { name: "Revoke from Staff", hidden: true })
-    const boxes = Array.from(form.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
-    assert.equal(boxes.length, 3)
-    assert.ok(boxes.every((box) => box.checked))
-    // Unchecking every right refuses to queue
-    fireEvent.click(boxes[0]!)
-    fireEvent.click(boxes[1]!)
-    fireEvent.click(boxes[2]!)
-    await save(ui, "Revoke")
-    assert.equal(calls.length, 0)
-    assert.match(form.textContent ?? "", /Choose at least one right to revoke/)
-    // Checking two rights revokes only those rights
-    fireEvent.click(boxes[0]!)
-    fireEvent.click(boxes[2]!)
-    await save(ui, "Revoke")
-    assert.deepEqual(calls, [{ type: "revoke", roleId: "50", rights: ["kick", "timeout"] }])
+    const held = (name: string) => section(ui, name).getByRole("checkbox", { hidden: true }) as HTMLInputElement
+    assert.deepEqual([held("Staff: Kick").checked, held("Staff: Time out").checked], [true, false])
+    for (const name of ["Staff: Kick", "Staff: Time out"]) {
+        fireEvent.click(held(name))
+        await send(section(ui, name))
+    }
+    assert.deepEqual(calls, [
+        { type: "revoke", roleId: "50", rights: ["kick"] },
+        { type: "grant", roleId: "50", rights: ["timeout"] },
+    ])
 })
 
 test("A member is cleared by ID, and a bad ID is not sent", async () => {
     const { ui, calls } = setup("rights", rightsView())
-    await save(ui, "Clear member")
+    await save(ui, "Give rights back")
     assert.deepEqual(calls, [])
     fireEvent.change(ui.getByLabelText("Member ID"), { target: { value: "12345" } })
-    await save(ui, "Clear member")
+    await save(ui, "Give rights back")
     assert.deepEqual(calls, [{ type: "clear", userId: "12345" }])
 })
 
-test("A grant needs a role and a right, and a limit outside its range is not sent", async () => {
+test("A limit outside its range is not sent, and one inside is", async () => {
     const { ui, calls } = setup("rights", rightsView())
-    assert.ok(ui.getByText("Off. Staff roles need the real Fluxer permission"))
-    assert.ok(ui.getByText("No role holds a right"))
-    await save(ui, "Grant")
+    const limit = section(ui, "Limit: Kick")
+    fireEvent.change(limit.getByLabelText("Kick"), { target: { value: "51" } })
+    await send(limit)
     assert.deepEqual(calls, [])
-    const count = ui.getAllByLabelText("Count")[0] as HTMLInputElement
-    fireEvent.change(count, { target: { value: "51" } })
-    await save(ui, "Save limit")
-    assert.deepEqual(calls, [])
-    fireEvent.change(count, { target: { value: "2" } })
-    await save(ui, "Save limit")
+    fireEvent.change(limit.getByLabelText("Kick"), { target: { value: "2" } })
+    await send(limit)
     assert.deepEqual(calls, [{ type: "limit", right: "kick", count: 2, minutes: 10 }])
-    assert.ok(ui.getByRole("heading", { level: 2, name: "Suspended members" }))
 })
 
 test("Rights grant validation reports FormInputError directly and jail role/channel forms reject cleared IDs", async () => {
     const rights = setup("rights", rightsView())
     const grantForm = rights.ui.getByRole("region", { name: "Grant rights to a role", hidden: true })
     fireEvent.click(grantForm.querySelector('input[type="checkbox"]')!)
-    await save(rights.ui, "Grant")
+    await save(rights.ui, "Grant rights")
     assert.equal(rights.calls.length, 0)
     assert.equal(grantForm.querySelector('[role="alert"]')?.textContent, "Choose a role and at least one right")
     cleanup()
@@ -217,7 +227,7 @@ test("Rights grant validation reports FormInputError directly and jail role/chan
     const jail = setup("jail", jailView({ settings: { enabled: true, roleId: "60", channelId: "123" } }))
     const roleForm = jail.ui.getByRole("region", { name: "Jail role", hidden: true })
     fireEvent.click(roleForm.querySelector('button[aria-label="Remove Jailed"]')!)
-    await save(jail.ui, "Save role")
+    await send(section(jail.ui, "Jail role"))
     assert.equal(jail.calls.length, 0)
     assert.match(roleForm.querySelector('[role="alert"]')?.textContent ?? "", /Enter a valid jail role/)
 })

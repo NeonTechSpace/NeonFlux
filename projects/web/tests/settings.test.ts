@@ -226,7 +226,7 @@ test("A draft the server now matches is up to date instead of conflicting", () =
     fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "$" } })
     ui.rerender(createElement(SettingsForm, { ...initial, snapshot: { revision: 3, values: { prefix: "$" } } }))
     assert.ok(!ui.queryByText("Changed elsewhere"), "a matching server value is no conflict")
-    assert.ok(ui.getByText("Up to date"))
+    assert.equal(ui.container.querySelector("[data-dirty]"), null, "nothing is left to save")
 })
 test("Destructive confirmation forms style their submit button as danger-button while Apply preset stays primary", () => {
     const confirmForm = (submitLabel: string) =>
@@ -419,7 +419,7 @@ test("Phase 3: convergent identical edits with fieldMeta clear dirty cleanly wit
     const ui = render(createElement(SettingsForm, initial))
     // Local admin changes "!" -> "?"
     fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "?" } })
-    assert.ok(ui.getByText("Unsaved changes"))
+    assert.ok(ui.container.querySelector("[data-dirty]"))
 
     // Remote admin makes the identical edit "!" -> "?" at rev 2 (with fieldMeta present)
     ui.rerender(
@@ -433,7 +433,7 @@ test("Phase 3: convergent identical edits with fieldMeta clear dirty cleanly wit
         }),
     )
     assert.equal(ui.queryByText("Changed elsewhere"), null)
-    assert.ok(ui.getByText("Up to date"))
+    assert.equal(ui.container.querySelector("[data-dirty]"), null, "nothing is left to save")
     assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "?")
 })
 
@@ -546,8 +546,6 @@ test("Destructive confirmation keys never persist to sessionStorage, Reset label
             ),
         ),
     )
-    const statusLabel = noPersist.getByText("Up to date")
-    assert.equal(statusLabel.getAttribute("data-status-tone"), "idle")
     assert.equal(
         noPersist.getByRole("button", { name: "Refresh invite list" }).classList.contains("danger-button"),
         false,

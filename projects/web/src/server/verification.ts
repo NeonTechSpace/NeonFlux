@@ -1,4 +1,4 @@
-import { isSparkPath } from "@neonflux/contracts/motion-captcha"
+import { MOTION_CAPTCHA_VERSION, isSparkPath } from "@neonflux/contracts/motion-captcha"
 import { anyApi, type FunctionArgs, type FunctionReturnType } from "convex/server"
 import type { VerificationApi } from "@neonflux/backend/verification-contracts"
 import { cookieValue, sameOrigin, sessionCookieName } from "./auth.ts"
@@ -15,7 +15,7 @@ import { apiSecurityHeaders } from "./security-headers.ts"
 // The backend functions behind each operation, typed by their own definitions
 const verification = (anyApi as unknown as { verification: VerificationApi }).verification
 type VerificationBridge = {
-    [K in "inspect" | "start" | "answer"]: (
+    [K in "inspect" | "start" | "ride"]: (
         args: FunctionArgs<VerificationApi[K]>,
     ) => Promise<FunctionReturnType<VerificationApi[K]>>
 }
@@ -154,11 +154,15 @@ export function createVerificationVelocityGuard(
 
 export interface VerificationHandlerOptions {
     rateLimiter?: RateLimiter
+    /** A ride sends up to three checks a second, so it has a limit of its own */
+    rideLimiter?: RateLimiter
     velocityGuard?: VerificationVelocityGuard
     now?: () => number
     trustProxy?: TrustProxyMode
 }
+const RIDE_LIMIT = { limit: 600, windowMs: 60_000 }
 const defaultVerificationRateLimiter = createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
+const defaultRideLimiter = createSlidingWindowRateLimiter(RIDE_LIMIT)
 const defaultVerificationVelocityGuard = createVerificationVelocityGuard()
 
 /** Clears the process-wide verification velocity guard state, mainly for deterministic tests */
@@ -173,13 +177,17 @@ export function createVerificationHandler(
     options: VerificationHandlerOptions = {},
 ) {
     const headers = apiSecurityHeaders(origin)
-    const rateLimiter = options.rateLimiter ?? createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
+    const requestLimiter = options.rateLimiter ?? createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
+    const rideLimiter = options.rideLimiter ?? createSlidingWindowRateLimiter(RIDE_LIMIT)
     const velocityGuard = options.velocityGuard ?? createVerificationVelocityGuard()
     const now = options.now ?? Date.now
     const trustProxy = options.trustProxy ?? false
     return async (request: Request): Promise<Response> => {
         const sessionToken = cookieValue(request, sessionCookieName(origin))
         const checkedAt = now()
+        // Named in the address, so the limit is known before the body is read. A body of the other kind is refused below
+        const riding = new URL(request.url).searchParams.has("ride"),
+            rateLimiter = riding ? rideLimiter : requestLimiter
         const ip = clientIpKey(request, trustProxy)
         if (ip) {
             const ipCheck = rateLimiter.check(`verification:ip:${ip}`, checkedAt)
@@ -214,6 +222,14 @@ export function createVerificationHandler(
         if (!body || typeof body !== "object")
             return Response.json({ error: "Invalid request" }, { status: 400, headers })
         const data = body as Record<string, unknown>
+        // A page that was open during an update still offers the check it was loaded with
+        if (data.operation === "answer" || (data.operation === "start" && data.version !== MOTION_CAPTCHA_VERSION))
+            return Response.json(
+                { error: "This page is out of date. Reload it to go on", final: true },
+                { status: 409, headers },
+            )
+        if (riding !== (data.operation === "ride"))
+            return Response.json({ error: "Invalid request" }, { status: 400, headers })
         try {
             if (
                 (data.operation === "inspect" || data.operation === "start") &&
@@ -222,12 +238,13 @@ export function createVerificationHandler(
             ) {
                 if (
                     data.operation === "start" &&
+                    data.turnstileToken !== undefined &&
                     (typeof data.turnstileToken !== "string" ||
                         !data.turnstileToken.trim() ||
                         data.turnstileToken.length > 2048)
                 )
                     return Response.json(
-                        { error: "Complete the browser check before starting" },
+                        { error: "Complete Cloudflare's check before starting" },
                         { status: 400, headers },
                     )
                 let releaseVelocity: (() => void) | undefined
@@ -250,7 +267,10 @@ export function createVerificationHandler(
                             ? await bridge.start({
                                   sessionToken,
                                   linkToken: data.linkToken,
-                                  turnstileToken: data.turnstileToken as string,
+                                  version: MOTION_CAPTCHA_VERSION,
+                                  ...(typeof data.turnstileToken === "string"
+                                      ? { turnstileToken: data.turnstileToken }
+                                      : {}),
                               })
                             : await bridge.inspect({ sessionToken, linkToken: data.linkToken })
                 } catch (startError) {
@@ -258,21 +278,23 @@ export function createVerificationHandler(
                     throw startError
                 }
                 return Response.json(
-                    { ...view, ...(view.status === "issued" && turnstileSiteKey ? { turnstileSiteKey } : {}) },
+                    { ...view, ...(view.turnstile && turnstileSiteKey ? { turnstileSiteKey } : {}) },
                     { headers },
                 )
             }
             if (
-                data.operation === "answer" &&
+                data.operation === "ride" &&
                 typeof data.challengeId === "string" &&
                 data.challengeId.length > 0 &&
-                data.challengeId.length <= 128 &&
-                isSparkPath(data.path)
+                data.challengeId.length <= 128
             ) {
-                return Response.json(
-                    await bridge.answer({ sessionToken, challengeId: data.challengeId, path: data.path }),
-                    { headers },
-                )
+                const { challengeId, from, ride, frames, path } = data
+                if (typeof from === "number")
+                    return Response.json(await bridge.ride({ sessionToken, challengeId, from }), { headers })
+                if (typeof ride === "number" && typeof frames === "number" && isSparkPath(path))
+                    return Response.json(await bridge.ride({ sessionToken, challengeId, ride, frames, path }), {
+                        headers,
+                    })
             }
             return Response.json({ error: "Invalid request" }, { status: 400, headers })
         } catch (error) {
@@ -287,8 +309,12 @@ export function createVerificationHandler(
                 typeof data?.error === "string" &&
                 data.error.includes("Turnstile")
             )
+                // The key lets a page that did not ask Cloudflare yet do so, when the server just turned it on
                 return Response.json(
-                    { error: "The browser check was not accepted. Complete it again, then start the challenge" },
+                    {
+                        error: "Cloudflare did not accept this browser. Try its check again",
+                        ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
+                    },
                     { status, headers },
                 )
             if (status === 401)
@@ -333,11 +359,12 @@ export async function verificationRoute(request: Request): Promise<Response> {
             {
                 inspect: (args) => client.action(verification.inspect, args),
                 start: (args) => client.action(verification.start, args),
-                answer: (args) => client.action(verification.answer, args),
+                ride: (args) => client.mutation(verification.ride, args),
             },
             settings.turnstileSiteKey,
             {
                 rateLimiter: defaultVerificationRateLimiter,
+                rideLimiter: defaultRideLimiter,
                 velocityGuard: defaultVerificationVelocityGuard,
                 trustProxy: settings.trustProxy,
             },

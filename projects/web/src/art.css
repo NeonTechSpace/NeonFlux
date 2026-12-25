@@ -1,0 +1,586 @@
+/* Living 7-layer NeonFlux mascot, multi-layer LiveObject art, and floating ArtEmblem illustrations */
+button.mascot-stage,
+.mascot-stage {
+    --mascot-breathe-y: -6px;
+    position: relative;
+    display: inline-block;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    text-shadow: none;
+    color: inherit;
+    overflow: visible;
+    isolation: isolate;
+}
+button.mascot-stage.mascot-interactive,
+.mascot-interactive {
+    cursor: pointer;
+    border-radius: 20px;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mascot-rig {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    transform-origin: 50% 88%;
+    will-change: transform;
+    filter: drop-shadow(0 12px 20px rgb(3 4 14 / 66%));
+    transition:
+        transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+        filter 360ms var(--ease-out);
+}
+.mascot-upper {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transform-origin: 50% 76%;
+    will-change: transform;
+    animation: nf-mascot-breathe 2.8s ease-in-out infinite;
+}
+.mascot-head-rig {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transform-origin: 50% 52%;
+    will-change: transform;
+    animation: nf-mascot-head-tilt 3.6s ease-in-out infinite;
+}
+.mascot-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+    will-change: transform;
+}
+.mascot-layer-left-arm {
+    transform-origin: 33% 57%;
+    animation: nf-arm-wave 2.5s ease-in-out infinite;
+}
+.mascot-layer-right-arm {
+    transform-origin: 63% 60%;
+    animation: nf-right-arm-swing 2.8s ease-in-out -0.7s infinite;
+}
+.mascot-layer-antenna-star {
+    transform-origin: 57% 11%;
+    animation: nf-star-gleam 2.1s ease-in-out infinite;
+}
+.mascot-layer-key {
+    transform-origin: 78% 37%;
+    animation: nf-key-crank 2.4s ease-in-out infinite;
+}
+@media (hover: hover) {
+    button.mascot-stage:hover:not(:disabled),
+    .mascot-stage.mascot-interactive:hover:not(:disabled) {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        box-shadow: none;
+    }
+    html:not([data-still]) button.mascot-stage.mascot-interactive:hover:not(:disabled) .mascot-rig,
+    html:not([data-still]) .mascot-stage.mascot-interactive:hover:not(:disabled) .mascot-rig {
+        transform: translateY(-7px) scale(1.035) rotate(-2.5deg);
+        filter: drop-shadow(0 16px 26px rgb(3 4 14 / 72%));
+    }
+}
+button.mascot-stage:active:not(:disabled),
+.mascot-stage.mascot-interactive:active:not(:disabled) {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    box-shadow: none;
+    transform: none;
+}
+html:not([data-still]) button.mascot-stage.mascot-interactive:active:not(:disabled) .mascot-rig,
+html:not([data-still]) .mascot-stage.mascot-interactive:active:not(:disabled) .mascot-rig {
+    transform: translateY(-1px) scale(0.97);
+    transition-duration: 120ms;
+}
+button.mascot-stage:focus-visible,
+.mascot-interactive:focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 4px;
+    border-radius: 20px;
+}
+.mascot-stage.is-boing .mascot-rig,
+.mascot-stage.mascot-interactive.is-boing .mascot-rig {
+    animation: nf-mascot-boing 760ms var(--ease-spring);
+}
+.mascot-stage.is-boing .mascot-layer-key,
+.mascot-stage.mascot-interactive.is-boing .mascot-layer-key {
+    animation: nf-key-boing-crank 740ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mascot-stage.is-boing .mascot-layer-antenna-star,
+.mascot-stage.mascot-interactive.is-boing .mascot-layer-antenna-star {
+    animation: nf-star-boing 740ms var(--ease-spring);
+}
+.mascot-stage.is-boing .mascot-layer-left-arm,
+.mascot-stage.mascot-interactive.is-boing .mascot-layer-left-arm {
+    animation: nf-left-arm-cheer 740ms var(--ease-spring);
+}
+.mascot-stage.is-boing .mascot-layer-right-arm,
+.mascot-stage.mascot-interactive.is-boing .mascot-layer-right-arm {
+    animation: nf-right-arm-cheer 740ms var(--ease-spring);
+}
+@keyframes nf-mascot-breathe {
+    0%,
+    100% {
+        transform: translateY(0) scale(1, 1);
+    }
+    50% {
+        transform: translateY(var(--mascot-breathe-y, -6px)) scale(1.018, 0.985);
+    }
+}
+@keyframes nf-mascot-head-tilt {
+    0%,
+    100% {
+        transform: rotate(-3deg);
+    }
+    50% {
+        transform: rotate(3.5deg);
+    }
+}
+@keyframes nf-key-crank {
+    0%,
+    100% {
+        transform: perspective(260px) rotateX(0deg) scaleY(1);
+    }
+    28% {
+        transform: perspective(260px) rotateX(24deg) scaleY(0.84);
+    }
+    56% {
+        transform: perspective(260px) rotateX(-18deg) scaleY(0.92);
+    }
+}
+@keyframes nf-key-boing-crank {
+    0% {
+        transform: perspective(260px) rotateX(0deg);
+    }
+    100% {
+        transform: perspective(260px) rotateX(720deg);
+    }
+}
+@keyframes nf-arm-wave {
+    0%,
+    100% {
+        transform: rotate(-10deg);
+    }
+    50% {
+        transform: rotate(16deg);
+    }
+}
+@keyframes nf-right-arm-swing {
+    0%,
+    100% {
+        transform: rotate(-8deg);
+    }
+    50% {
+        transform: rotate(10deg);
+    }
+}
+@keyframes nf-left-arm-cheer {
+    0%,
+    100% {
+        transform: rotate(0deg);
+    }
+    22% {
+        transform: rotate(-14deg);
+    }
+    50% {
+        transform: rotate(34deg);
+    }
+    76% {
+        transform: rotate(18deg);
+    }
+}
+@keyframes nf-right-arm-cheer {
+    0%,
+    100% {
+        transform: rotate(0deg);
+    }
+    22% {
+        transform: rotate(10deg);
+    }
+    50% {
+        transform: rotate(-30deg);
+    }
+    76% {
+        transform: rotate(-14deg);
+    }
+}
+@keyframes nf-star-gleam {
+    0%,
+    100% {
+        transform: scale(0.92) rotate(-10deg);
+        filter: brightness(1.02);
+    }
+    50% {
+        transform: scale(1.16) rotate(12deg);
+        filter: brightness(1.18);
+    }
+}
+@keyframes nf-star-boing {
+    0% {
+        transform: scale(1) rotate(0deg);
+        filter: brightness(1.08);
+    }
+    48% {
+        transform: scale(1.38) rotate(180deg);
+        filter: brightness(1.28);
+    }
+    100% {
+        transform: scale(1) rotate(360deg);
+        filter: brightness(1.04);
+    }
+}
+@keyframes nf-mascot-boing {
+    0% {
+        transform: scale(1, 1) translateY(0) rotate(0deg);
+    }
+    16% {
+        transform: scale(1.14, 0.84) translateY(5px) rotate(2deg);
+    }
+    44% {
+        transform: scale(0.9, 1.14) translateY(-18px) rotate(-4deg);
+    }
+    68% {
+        transform: scale(1.06, 0.94) translateY(3px) rotate(1.5deg);
+    }
+    84% {
+        transform: scale(0.98, 1.03) translateY(-3px) rotate(-0.8deg);
+    }
+    100% {
+        transform: scale(1, 1) translateY(0) rotate(0deg);
+    }
+}
+
+.live-object {
+    position: relative;
+    display: inline-block;
+    flex: none;
+    width: var(--live-size, 56px);
+    height: var(--live-size, 56px);
+    aspect-ratio: 1;
+    filter: drop-shadow(0 6px 12px rgb(3 4 14 / 58%));
+    transition:
+        transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+        filter 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.live-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    object-position: center;
+    pointer-events: none;
+    will-change: transform;
+}
+/* data-database: 4 out-of-phase floating platters + twinkling stars */
+.live-layer-bottom {
+    animation: nf-db-bottom 3.4s ease-in-out infinite;
+}
+.live-layer-third {
+    animation: nf-db-third 2.9s ease-in-out -0.5s infinite;
+}
+.live-layer-second {
+    animation: nf-db-second 3.8s ease-in-out -1.1s infinite;
+}
+.live-layer-top {
+    animation: nf-db-top 2.6s ease-in-out -0.3s infinite;
+}
+.live-layer-stars {
+    transform-origin: 50% 44%;
+    animation: nf-stars-twinkle 2.2s ease-in-out infinite;
+}
+/* logs-scroll: unfurling parchment paper */
+.live-layer-paper {
+    transform-origin: 54% 25%;
+    animation: nf-scroll-unfurl 3.1s ease-in-out infinite;
+}
+/* testing-flask: sloshing liquid, buoyant check glow, simmering stopper */
+.live-layer-water {
+    transform-origin: 50% 76%;
+    animation: nf-flask-slosh 2.3s ease-in-out infinite;
+}
+.live-layer-check {
+    transform-origin: 50% 54%;
+    animation: nf-flask-check 2.2s ease-in-out infinite;
+}
+.live-layer-stopper {
+    transform-origin: 50% 21%;
+    animation: nf-flask-stopper 2.7s ease-in-out -0.4s infinite;
+}
+/* toolbox: hinged lid peek, playful wrench rock, bouncy vial tilt */
+.live-layer-lid {
+    transform-origin: 58% 49%;
+    animation: nf-toolbox-lid 3.5s ease-in-out infinite;
+}
+.live-layer-wrench {
+    transform-origin: 46% 55%;
+    animation: nf-toolbox-wrench 2.5s ease-in-out infinite;
+}
+.live-layer-vial {
+    transform-origin: 63% 58%;
+    animation: nf-toolbox-vial 2.9s ease-in-out -0.6s infinite;
+}
+@media (hover: hover) {
+    .living:hover .live-object {
+        transform: translateY(-5px) scale(1.08);
+        filter: drop-shadow(0 10px 18px rgb(3 4 14 / 64%)) drop-shadow(0 0 12px rgb(var(--tone-rgb, 110 160 255) / 28%));
+    }
+}
+@keyframes nf-db-bottom {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(3%);
+    }
+}
+@keyframes nf-db-third {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-3.5%);
+    }
+}
+@keyframes nf-db-second {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(4%);
+    }
+}
+@keyframes nf-db-top {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-5.5%);
+    }
+}
+@keyframes nf-stars-twinkle {
+    0%,
+    100% {
+        transform: scale(0.88);
+        opacity: 0.35;
+        filter: drop-shadow(0 0 2px rgb(255 214 110 / 24%));
+    }
+    50% {
+        transform: scale(1.15);
+        opacity: 1;
+        filter: drop-shadow(0 0 8px rgb(255 214 110 / 70%));
+    }
+}
+@keyframes nf-scroll-unfurl {
+    0%,
+    100% {
+        transform: translateY(0) rotate(-2.5deg);
+    }
+    50% {
+        transform: translateY(5%) rotate(3deg);
+    }
+}
+@keyframes nf-flask-slosh {
+    0%,
+    100% {
+        transform: rotate(-7deg) translateX(-4%);
+    }
+    50% {
+        transform: rotate(7deg) translateX(4%);
+    }
+}
+@keyframes nf-flask-check {
+    0%,
+    100% {
+        transform: translateY(0) rotate(-5deg);
+        filter: drop-shadow(0 0 3px rgb(127 227 166 / 26%));
+    }
+    50% {
+        transform: translateY(-9%) rotate(6deg);
+        filter: drop-shadow(0 0 7px rgb(127 227 166 / 55%));
+    }
+}
+@keyframes nf-flask-stopper {
+    0%,
+    100% {
+        transform: translateY(0) rotate(-5deg);
+    }
+    50% {
+        transform: translateY(-6%) rotate(5deg);
+    }
+}
+@keyframes nf-toolbox-lid {
+    0%,
+    100% {
+        transform: rotate(0deg);
+    }
+    50% {
+        transform: rotate(-5.5deg);
+    }
+}
+@keyframes nf-toolbox-wrench {
+    0%,
+    100% {
+        transform: translateY(0) rotate(-10deg);
+    }
+    50% {
+        transform: translateY(-7%) rotate(11deg);
+    }
+}
+@keyframes nf-toolbox-vial {
+    0%,
+    100% {
+        transform: translateY(0) rotate(-7deg);
+    }
+    50% {
+        transform: translateY(-10%) rotate(6deg);
+    }
+}
+
+.art-emblem {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--emblem-size, 56px);
+    height: var(--emblem-size, 56px);
+    flex: none;
+    isolation: isolate;
+}
+.art-emblem::before {
+    content: "";
+    position: absolute;
+    left: 6%;
+    right: 6%;
+    bottom: -3px;
+    height: 28%;
+    border-radius: 50%;
+    z-index: 0;
+    pointer-events: none;
+    background: radial-gradient(
+        closest-side,
+        rgb(var(--tone-rgb, 110 160 255) / 22%) 0%,
+        rgb(4 6 18 / 42%) 62%,
+        transparent 100%
+    );
+    filter: blur(5px);
+    transition:
+        transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.art-emblem img {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+    object-position: center;
+    will-change: transform;
+    filter: drop-shadow(0 8px 14px rgb(3 4 14 / 62%));
+    transition:
+        transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+        filter 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.art-emblem.art-motion-swing img,
+.art-emblem img.art-motion-swing {
+    transform-origin: 50% 14%;
+    transition-duration: 480ms, 380ms;
+}
+.art-emblem.art-motion-strike img,
+.art-emblem img.art-motion-strike {
+    transform-origin: 62% 72%;
+    transition-duration: 440ms, 380ms;
+}
+.art-emblem.art-motion-spin img,
+.art-emblem img.art-motion-spin {
+    transform-origin: 50% 50%;
+    transition-duration: 540ms, 380ms;
+}
+@media (hover: hover) {
+    html:not([data-still]) .living:hover :is(.art-emblem.art-motion-lift img, .art-emblem img.art-motion-lift) {
+        transform: translateY(-6px) scale(1.06);
+        filter: drop-shadow(0 14px 20px rgb(3 4 14 / 62%)) drop-shadow(0 0 14px rgb(var(--tone-rgb, 110 160 255) / 34%));
+    }
+    html:not([data-still]) .living:hover :is(.art-emblem.art-motion-spin img, .art-emblem img.art-motion-spin) {
+        transform: translateY(-5px) rotate(18deg) scale(1.06);
+        filter: drop-shadow(0 14px 20px rgb(3 4 14 / 62%)) drop-shadow(0 0 14px rgb(var(--tone-rgb, 110 160 255) / 34%));
+    }
+    html:not([data-still]) .living:hover :is(.art-emblem.art-motion-swing img, .art-emblem img.art-motion-swing) {
+        transform: translateY(-4px) rotate(-10deg) scale(1.06);
+        filter: drop-shadow(0 14px 20px rgb(3 4 14 / 62%)) drop-shadow(0 0 14px rgb(var(--tone-rgb, 110 160 255) / 34%));
+    }
+    html:not([data-still]) .living:hover :is(.art-emblem.art-motion-strike img, .art-emblem img.art-motion-strike) {
+        transform: translateY(-5px) rotate(-13deg) scale(1.06);
+        filter: drop-shadow(0 14px 20px rgb(3 4 14 / 62%)) drop-shadow(0 0 14px rgb(var(--tone-rgb, 110 160 255) / 34%));
+    }
+    html:not([data-still]) .living:active :is(.art-emblem.art-motion-strike img, .art-emblem img.art-motion-strike) {
+        transform: translateY(-1px) rotate(3deg) scale(1.02);
+        transition-duration: 140ms, 180ms;
+    }
+    html:not([data-still]) .living:hover .art-emblem::before {
+        transform: scale(0.84);
+        opacity: 0.62;
+    }
+}
+
+/* A card that leads somewhere wakes up under the pointer: It rises, its object moves, and light follows the hand */
+.living {
+    position: relative;
+    isolation: isolate;
+    transition:
+        translate 320ms var(--ease-spring),
+        box-shadow 320ms var(--ease-out);
+}
+.living::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: radial-gradient(
+        460px circle at var(--mx, 50%) var(--my, 0%),
+        rgb(var(--area-rgb, 122 165 255) / 42%),
+        rgb(var(--area-rgb, 122 165 255) / 10%) 46%,
+        transparent 74%
+    );
+    opacity: 0;
+    transition: opacity 320ms var(--ease-out);
+    pointer-events: none;
+}
+.living:has(:focus-visible)::before,
+.living:focus-visible::before {
+    opacity: 1;
+}
+@media (hover: hover) {
+    .living:hover {
+        translate: 0 -6px;
+        box-shadow: 0 26px 50px -26px rgb(var(--area-rgb, 122 165 255) / 60%);
+    }
+    .living:hover::before {
+        opacity: 1;
+    }
+    .living:active {
+        translate: 0 -2px;
+        transition-duration: 120ms;
+    }
+}

@@ -11,7 +11,6 @@ import type {
     MetadataLogsCategory,
     MetadataLogsEventSelector,
     MetadataLogsGroupCategory,
-    MetadataLogsPreset,
     MetadataLogsSettings,
 } from "@neonflux/contracts/metadata-logs"
 import type {
@@ -20,19 +19,20 @@ import type {
     DashboardMetadataQueueResult,
     DashboardMetadataSnapshot,
 } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi } from "./dashboard-api"
-import type { SectionProps } from "./dashboard-sections"
-import { useLiveQuery } from "./live-query"
-import { JobStatus } from "./job-status"
-import { FormInputError } from "./settings-form"
-import type { FormValues } from "./settings-form"
+import { messageChannels, publicationChannels } from "./catalog-options"
 import { QueuedForm } from "./configuration-form"
 import { idValue, idsValue } from "./configuration-values"
+import { dashboardApi } from "./dashboard-api"
+import type { SectionProps } from "./dashboard-sections"
+import { FluxerMessagePreview } from "./fluxer-preview"
+import { JobStatus } from "./job-status"
+import { useLiveQuery } from "./live-query"
+import { NewItem } from "./page-parts"
+import { Check, Choices, Guard, Guards, switchField } from "./protect-parts"
 import { SearchPicker } from "./search-picker"
-import { ChoiceField } from "./configuration-fields"
-import { DisclosureCollapse } from "./neonflux-art"
 import { SectionSkeleton } from "./section-skeleton"
-import { messageChannels, publicationChannels } from "./catalog-options"
+import { FormInputError } from "./settings-form"
+import type { FormValues } from "./settings-form"
 
 type LogSettingsQueue = (
     operation: DashboardMetadataOperation,
@@ -53,77 +53,35 @@ export interface LogSettingsProps {
     defaultOwnerId?: string | undefined
 }
 
-interface GroupMeta {
+type Edit = (key: string, value: string | boolean) => void
+interface Topic {
     title: string
-    tier: "staff" | "activity"
-    summary: string
-    colors: string[]
-    optIn?: boolean
+    /** What its channel receives, as the name of the field that picks it */
+    holds: string
+    /** The color of its posts */
+    color: string
 }
-
-const groups: Record<MetadataLogsGroupCategory, GroupMeta> = {
-    settings: {
-        title: "Bot Config",
-        tier: "staff",
-        summary: "Setting changes, presets, and backup restores",
-        colors: ["#fbbf24", "#f59e0b", "#d97706", "#b45309"],
-    },
-    moderation: {
-        title: "Moderation",
-        tier: "staff",
-        summary: "Moderation cases, appeals, kicks, bans and unbans",
-        colors: ["#f87171", "#ef4444", "#dc2626", "#b91c1c"],
-    },
+const topics: Record<MetadataLogsGroupCategory, Topic> = {
+    messages: { title: "Messages", holds: "Edited and deleted messages", color: "#0891b2" },
+    membership: { title: "Members", holds: "Members who join, leave or change", color: "#16a34a" },
+    resources: { title: "Server", holds: "Changed channels, roles and settings", color: "#2563eb" },
+    voice: { title: "Voice", holds: "Voice channels", color: "#059669" },
+    moderation: { title: "Moderation", holds: "Cases, kicks and bans", color: "#dc2626" },
     security: {
         title: "Security",
-        tier: "staff",
-        summary: "Invites, unexpected bots or webhooks, privilege grants, lockdowns and anti-nuke",
-        colors: ["#f472b6", "#ec4899", "#db2777", "#be185d"],
+        holds: "Alerts and invite codes, for staff only",
+        color: "#db2777",
     },
+    settings: { title: "NeonFlux settings", holds: "Changes to NeonFlux", color: "#d97706" },
     operations: {
-        title: "Bot Health",
-        tier: "staff",
-        summary: "Bot connection and delivery issues (at most one per minute)",
-        colors: ["#fb7f6b", "#f25d50", "#dc443c", "#b92f2d"],
-    },
-    messages: {
-        title: "Messages",
-        tier: "activity",
-        summary: "Message edits, deletions, bulk deletes and webhook messages",
-        colors: ["#22d3ee", "#06b6d4", "#0891b2", "#0e7490"],
-    },
-    membership: {
-        title: "Members",
-        tier: "activity",
-        summary: "Joins, departures, nickname and role changes, prunes and bot additions",
-        colors: ["#4ade80", "#22c55e", "#16a34a", "#15803d"],
-    },
-    resources: {
-        title: "Server",
-        tier: "activity",
-        summary: "Channel, role, thread, stage, emoji, sticker and server configuration changes",
-        colors: ["#60a5fa", "#3b82f6", "#2563eb", "#1d4ed8"],
-    },
-    voice: {
-        title: "Voice",
-        tier: "activity",
-        summary: "Opt-in voice joins, leaves, channel moves and server mute or deafen changes",
-        colors: ["#34d399", "#10b981", "#059669", "#047857"],
-        optIn: true,
+        title: "NeonFlux health",
+        holds: "Problems of NeonFlux",
+        color: "#dc443c",
     },
 }
-
-const staffCategories: readonly MetadataLogsGroupCategory[] = ["settings", "moderation", "security", "operations"]
-const activityCategories: readonly MetadataLogsGroupCategory[] = ["messages", "membership", "resources", "voice"]
-const defaultPresetCategories: readonly MetadataLogsGroupCategory[] = [
-    "settings",
-    "moderation",
-    "security",
-    "operations",
-    "messages",
-    "membership",
-    "resources",
-]
+const topicOrder = Object.keys(topics) as MetadataLogsGroupCategory[]
+/** What one channel for everything holds. Voice fills a channel fast, so it is asked for on its own */
+const usual = metadataGroupCategories.filter((category) => category !== "voice")
 
 const auditActionEvents = Object.fromEntries(
     metadataAuditActions.map((action) => [`audit-entry:${action}`, { category: auditActionCategory(action) }]),
@@ -180,183 +138,75 @@ const events = {
 } satisfies Record<MetadataLogsEventSelector, { category: MetadataLogsGroupCategory }>
 
 const eventTypes = Object.keys(events) as MetadataLogsEventSelector[]
+
 const LogForm = QueuedForm<DashboardMetadataOperation>
-
-function groupLabel(category: MetadataLogsCategory): string {
-    return category === "audit" ? "Audit" : groups[category].title
+const topicTitle = (category: MetadataLogsCategory) => (category === "audit" ? "Audit log" : topics[category].title)
+const listOf = (value: FormValues[string] | undefined) => JSON.parse(String(value)) as string[]
+const channelName = (id: string, catalog?: DashboardCatalog) => {
+    const name = catalog?.channels.find((channel) => channel.id === id)?.name
+    return name ? `#${name}` : `Channel ${id}`
 }
-
-function channelName(channelId: string, catalog?: DashboardCatalog): string {
-    return catalog?.channels.find((channel) => channel.id === channelId)?.name ?? `Channel ${channelId}`
-}
-
-function routeChannel(settings: MetadataLogsSettings, category: MetadataLogsGroupCategory): string {
+function topicChannel(settings: MetadataLogsSettings, category: MetadataLogsGroupCategory): string {
     const route = settings.routes.find((item) => item.category === category)
     return route?.enabled && route.channelId ? route.channelId : ""
 }
 
-function inferPresetValues(settings: MetadataLogsSettings): FormValues {
-    const byCategory = Object.fromEntries(
-        metadataGroupCategories.map((category) => [category, routeChannel(settings, category)]),
-    ) as Record<MetadataLogsGroupCategory, string>
-    const coreChannels = defaultPresetCategories.map((category) => byCategory[category])
-    const allCoreSet = coreChannels.every(Boolean)
-    const singleChannel = allCoreSet && new Set(coreChannels).size === 1 ? coreChannels[0]! : ""
-    const modChannel =
-        byCategory.moderation && byCategory.moderation === byCategory.security ? byCategory.moderation : ""
-    const configChannel =
-        byCategory.settings && byCategory.settings === byCategory.operations ? byCategory.settings : ""
-    const serverChannel =
-        byCategory.messages &&
-        byCategory.messages === byCategory.membership &&
-        byCategory.messages === byCategory.resources
-            ? byCategory.messages
-            : ""
-    const hasAnyRoute = metadataGroupCategories.some((category) => Boolean(byCategory[category]))
-    const isThreeChannel = Boolean(modChannel && configChannel && serverChannel && !singleChannel)
-    const preset: MetadataLogsPreset =
-        singleChannel || !hasAnyRoute ? "single" : isThreeChannel ? "three-channel" : "custom"
+/** One channel holds everything, or each topic has its own. The words are the values, so the save bar reads well */
+const ONE = "One channel",
+    EACH = "A channel for each topic"
+function placeValues(settings: MetadataLogsSettings): FormValues {
+    const chosen = usual.map((category) => topicChannel(settings, category)),
+        single = chosen.every((id) => id && id === chosen[0])
     return {
-        preset,
-        singleChannelId: singleChannel || byCategory.settings || byCategory.moderation || "",
-        modChannelId: modChannel || byCategory.moderation || byCategory.security || "",
-        configChannelId: configChannel || byCategory.settings || byCategory.operations || "",
-        serverChannelId: serverChannel || byCategory.messages || byCategory.membership || byCategory.resources || "",
-        voiceOptIn: Boolean(byCategory.voice),
-        ...Object.fromEntries(metadataGroupCategories.map((category) => [`route:${category}`, byCategory[category]])),
+        way: single || !metadataGroupCategories.some((category) => topicChannel(settings, category)) ? ONE : EACH,
+        channelId: single ? chosen[0]! : "",
+        voice: Boolean(topicChannel(settings, "voice")),
+        ...Object.fromEntries(
+            metadataGroupCategories.map((category) => [`route:${category}`, topicChannel(settings, category)]),
+        ),
     }
 }
-
-function buildBatchRoutes(values: FormValues): {
-    preset: MetadataLogsPreset
-    routes: MetadataLogsBatchRouteInput[]
-} {
-    const preset = (values.preset as MetadataLogsPreset) || "custom"
-    const voiceOptIn = Boolean(values.voiceOptIn)
-    if (preset === "single") {
-        const channelId = idValue(values.singleChannelId, "log channel")
-        return {
-            preset,
-            routes: [
-                ...defaultPresetCategories.map((category) => ({ category, enabled: true, channelId })),
-                voiceOptIn
-                    ? { category: "voice" as const, enabled: true, channelId }
-                    : { category: "voice" as const, enabled: false },
-            ],
-        }
+function placeRoutes(values: FormValues): MetadataLogsBatchRouteInput[] {
+    if (values.way === ONE) {
+        const channelId = idValue(values.channelId, "log channel")
+        return metadataGroupCategories.map((category) =>
+            category === "voice" && !values.voice
+                ? { category, enabled: false }
+                : { category, enabled: true, channelId },
+        )
     }
-    if (preset === "three-channel") {
-        const modChannelId = idValue(values.modChannelId, "moderation and security channel")
-        const configChannelId = idValue(values.configChannelId, "bot config and health channel")
-        const serverChannelId = idValue(values.serverChannelId, "server activity channel")
-        return {
-            preset,
-            routes: [
-                { category: "settings", enabled: true, channelId: configChannelId },
-                { category: "operations", enabled: true, channelId: configChannelId },
-                { category: "moderation", enabled: true, channelId: modChannelId },
-                { category: "security", enabled: true, channelId: modChannelId },
-                { category: "messages", enabled: true, channelId: serverChannelId },
-                { category: "membership", enabled: true, channelId: serverChannelId },
-                { category: "resources", enabled: true, channelId: serverChannelId },
-                voiceOptIn
-                    ? { category: "voice", enabled: true, channelId: serverChannelId }
-                    : { category: "voice", enabled: false },
-            ],
-        }
-    }
-    const routes: MetadataLogsBatchRouteInput[] = metadataGroupCategories.map((category) => {
+    return metadataGroupCategories.map((category) => {
         const raw = String(values[`route:${category}`] ?? "").trim()
-        if (!raw) return { category, enabled: false }
-        return { category, enabled: true, channelId: idValue(raw, `${groups[category].title} channel`) }
+        return raw
+            ? { category, enabled: true, channelId: idValue(raw, `channel for ${topics[category].title}`) }
+            : { category, enabled: false }
     })
-    return { preset: "custom", routes }
 }
 
-function destination(
-    settings: MetadataLogsSettings,
-    category: MetadataLogsGroupCategory,
-    eventType: MetadataLogsEventSelector | undefined,
-    catalog?: DashboardCatalog,
-): string {
-    const override = eventType ? settings.eventRoutes.find((route) => route.eventType === eventType) : undefined
-    const auditDefault = eventType?.startsWith("audit-entry:")
-        ? settings.eventRoutes.find((route) => route.eventType === "audit-entry")
-        : undefined
-    const route = override ?? auditDefault ?? settings.routes.find((route) => route.category === category)
-    const source = override
-        ? "Event override"
-        : auditDefault
-          ? metadataEventLabel("audit-entry")
-          : `${groups[category].title} group`
-    if (!route?.enabled || !route.channelId) return `${source}: Disabled`
-    return `${source}: ${channelName(route.channelId, catalog)}${settings.enabled ? "" : " (logging is disabled)"}`
+/** Where an event goes while it has no place of its own. An audit entry follows the audit log's own place first, then its topic */
+function inherited(settings: MetadataLogsSettings, eventType: MetadataLogsEventSelector, catalog?: DashboardCatalog) {
+    const category = events[eventType].category,
+        audit = eventType.startsWith("audit-entry:")
+            ? settings.eventRoutes.find((route) => route.eventType === "audit-entry")
+            : undefined,
+        route = audit ?? settings.routes.find((item) => item.category === category),
+        follows = audit ? metadataEventLabel("audit-entry") : topicTitle(category)
+    return `Like ${follows}: ${route?.enabled && route.channelId ? channelName(route.channelId, catalog) : "Not logged"}`
 }
-
 function optionalOwnerId(raw: unknown, defaultOwnerId?: string): string | undefined {
     const trimmed = typeof raw === "string" ? raw.trim() : ""
-    if (trimmed) return idValue(trimmed, "owner ID")
-    return defaultOwnerId ? idValue(defaultOwnerId, "owner ID") : undefined
+    if (trimmed) return idValue(trimmed, "member ID")
+    return defaultOwnerId ? idValue(defaultOwnerId, "member ID") : undefined
 }
-
-function DestinationFields({
-    values,
-    edit,
-    disabled,
-    label,
-    props,
-}: {
-    values: FormValues
-    edit: (key: string, value: string | boolean) => void
-    disabled: boolean
-    label: string
-    props: LogSettingsProps
-}) {
-    return (
-        <>
-            <SearchPicker
-                catalog
-                label={`${label} destination`}
-                options={publicationChannels(props.catalog)}
-                loading={props.catalogLoading}
-                allowManual={props.catalogError}
-                disabled={disabled}
-                value={values.channelId ? [String(values.channelId)] : []}
-                onChange={(selected) => edit("channelId", selected[0] ?? "")}
-            />
-            <label>
-                {label} owner ID (optional)
-                <input
-                    inputMode="numeric"
-                    pattern="[1-9][0-9]{0,18}"
-                    maxLength={19}
-                    placeholder={props.defaultOwnerId || "Server owner (automatic)"}
-                    value={String(values.ownerId)}
-                    disabled={disabled}
-                    onChange={(event) => edit("ownerId", event.target.value)}
-                />
-            </label>
-            <p className="field-help">
-                Leave blank to use the server owner, or enter another admin's ID. The bot checks permissions before
-                applying
-            </p>
-        </>
-    )
-}
+const FOLLOW = "Like its topic",
+    NEVER = "Not logged",
+    OWN = "Its own channel"
 
 function requestName(operation: DashboardMetadataOperation): string {
-    if (operation.type === "routes-batch") {
-        if (operation.preset === "single") return "1-channel log preset"
-        if (operation.preset === "three-channel") return "3-channel log preset"
-        return "Log routes"
-    }
+    if (operation.type === "routes-batch") return "Log channels"
     if ("eventType" in operation) return metadataEventLabel(operation.eventType)
-    if ("category" in operation) return `${groupLabel(operation.category)} group`
-    return operation.type === "module"
-        ? "Logging enabled"
-        : operation.type === "webhook-posts"
-          ? "Webhook posts"
-          : "Channel filters"
+    if ("category" in operation) return topicTitle(operation.category)
+    return operation.type === "module" ? "Logs" : operation.type === "webhook-posts" ? "Webhook posts" : "Message logs"
 }
 
 export function LogsSection({
@@ -378,10 +228,10 @@ export function LogsSection({
         <>
             {error && (
                 <p role="alert" className="notice error">
-                    Live logging settings are unavailable. Your draft has been kept. Refresh your sign-in before saving
+                    The log settings could not be loaded. Unsaved changes are kept. Refresh your sign-in before saving
                 </p>
             )}
-            {!remote && !error && <SectionSkeleton variant="form" label="Loading logging settings…" />}
+            {!remote && !error && <SectionSkeleton label="Loading logs…" />}
             {remote && (
                 <LogSettings
                     remote={remote}
@@ -409,34 +259,6 @@ export function LogsSection({
     )
 }
 
-function GroupColorLegend() {
-    const shades = ["#bfdbfe", "#93c5fd", "#60a5fa", "#2563eb"]
-    return (
-        <ul aria-label="Log color legend" className="request-list">
-            {["Addition", "Neutral", "Change", "Deletion or failure"].map((label, index) => (
-                <li key={label}>
-                    <span className="role-swatch-label">
-                        <span
-                            aria-hidden="true"
-                            style={{
-                                display: "inline-block",
-                                width: 14,
-                                height: 14,
-                                flexShrink: 0,
-                                verticalAlign: "middle",
-                                backgroundColor: shades[index],
-                                borderRadius: 3,
-                                boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 22%)",
-                            }}
-                        />
-                        <span>{label}</span>
-                    </span>
-                </li>
-            ))}
-        </ul>
-    )
-}
-
 export function LogSettings(props: LogSettingsProps) {
     const { settings, jobs } = props.remote
     const { configRevision: revision } = settings
@@ -444,514 +266,432 @@ export function LogSettings(props: LogSettingsProps) {
     moduleRevByConfigRev.current.set(settings.configRevision, settings.revision)
     const moduleRevisionFor = (baseRevision: number) =>
         moduleRevByConfigRev.current.get(baseRevision) ?? settings.revision
-    const common = { connected: props.connected, fresh: props.fresh ?? true, jobs, queue: props.queue }
-    const picker = {
-        options: messageChannels(props.catalog),
-        loading: props.catalogLoading,
-        allowManual: props.catalogError,
-        catalog: true,
-    }
-    const destinationPicker = {
-        options: publicationChannels(props.catalog),
-        loading: props.catalogLoading,
-        allowManual: props.catalogError,
-        catalog: true,
-    }
-    const routing = useRef<HTMLDivElement>(null)
-    const routeValues = inferPresetValues(settings)
-    const renderTierGroup = (
-        category: MetadataLogsGroupCategory,
-        values: FormValues,
-        edit: (key: string, value: string | boolean) => void,
-        disabled: boolean,
-    ) => {
-        const group = groups[category]
-        const selectedChannel = String(values[`route:${category}`] ?? "")
+    const common = { connected: props.connected, fresh: props.fresh ?? true, jobs, queue: props.queue, description: "" }
+    const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true }
+    const places = { ...picks, options: publicationChannels(props.catalog) }
+    // A saved channel that is gone, or cannot take a post, is worth a word beside its topic
+    const lost = (id: string) =>
+        Boolean(
+            id &&
+            props.catalog &&
+            !props.catalogLoading &&
+            !props.catalogError &&
+            !places.options.some((channel) => channel.id === id),
+        )
+    const waiting = jobs.filter((job) => job.state !== "applied").slice(0, 3)
+    const taken = new Set(settings.eventRoutes.map((route) => route.eventType))
+    /** The form of one event's own place. A new one names its event, a saved one keeps it */
+    const eventForm = (eventType?: MetadataLogsEventSelector) => {
+        const own = eventType && settings.eventRoutes.find((route) => route.eventType === eventType)
+        const title = eventType ? metadataEventLabel(eventType) : "One event of its own"
         return (
-            <div key={category} className="role-section" data-preset="custom" data-category={category}>
-                <SearchPicker
-                    {...destinationPicker}
-                    label={`${group.title} destination`}
-                    disabled={disabled}
-                    value={selectedChannel ? [selectedChannel] : []}
-                    onChange={(selected) => edit(`route:${category}`, selected[0] ?? "")}
-                />
-                <p className="field-help">
-                    {group.summary}. Current: {destination(settings, category, undefined, props.catalog)}
-                </p>
-            </div>
+            <LogForm
+                {...common}
+                title={title}
+                draftKey={eventType ? `event:${eventType}` : "new-event"}
+                {...(eventType ? { row: `event:${eventType}` } : { submitLabel: "Add event" })}
+                fieldLabels={{
+                    eventType: "Event",
+                    mode: "Where",
+                    channelId: "Channel",
+                    ownerId: "Responsible admin",
+                }}
+                snapshot={{
+                    revision,
+                    values: {
+                        ...(eventType ? {} : { eventType: "" }),
+                        mode: eventType && !own ? FOLLOW : own?.enabled ? OWN : NEVER,
+                        channelId: own?.channelId ?? "",
+                        ownerId: own?.ownerId ?? "",
+                    },
+                }}
+                operation={(values, meta) => {
+                    const event = eventType ?? (values.eventType as MetadataLogsEventSelector)
+                    if (!event) throw new FormInputError("Choose an event")
+                    if (values.mode === FOLLOW)
+                        return { type: "event-clear", eventType: event, expectedRevision: meta.baseRevision }
+                    if (values.mode === NEVER)
+                        return {
+                            type: "event-route",
+                            eventType: event,
+                            expectedRevision: meta.baseRevision,
+                            enabled: false,
+                        }
+                    const ownerId = optionalOwnerId(values.ownerId, props.defaultOwnerId)
+                    return {
+                        type: "event-route",
+                        eventType: event,
+                        expectedRevision: meta.baseRevision,
+                        enabled: true,
+                        channelId: idValue(values.channelId, "channel"),
+                        ...(ownerId ? { ownerId } : {}),
+                    }
+                }}
+                // An event without a place of its own is stored as following its topic
+                expectedBase={(meta) => {
+                    const mode = eventType ? String(meta.baseValues.mode) : FOLLOW
+                    return {
+                        mode: mode === FOLLOW ? "inherit" : mode === NEVER ? "disabled" : "channel",
+                        channelId: meta.baseValues.channelId ? String(meta.baseValues.channelId) : null,
+                        ownerId: meta.baseValues.ownerId ? String(meta.baseValues.ownerId) : null,
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        {!eventType && (
+                            <SearchPicker
+                                label="Event"
+                                options={eventTypes
+                                    .filter((event) => !taken.has(event))
+                                    .map((event) => ({ id: event, name: metadataEventLabel(event) }))}
+                                value={values.eventType ? [String(values.eventType)] : []}
+                                disabled={disabled}
+                                onChange={(ids) => edit("eventType", ids[0] ?? "")}
+                            />
+                        )}
+                        <Choices
+                            label="Where it goes"
+                            value={String(values.mode)}
+                            onChange={(mode) => edit("mode", mode)}
+                            disabled={disabled}
+                            options={[
+                                ...(eventType
+                                    ? [
+                                          {
+                                              value: FOLLOW,
+                                              label: FOLLOW,
+                                              about: inherited(settings, eventType, props.catalog),
+                                          },
+                                      ]
+                                    : []),
+                                { value: NEVER, label: NEVER },
+                                { value: OWN, label: OWN },
+                            ]}
+                        />
+                        {values.mode === OWN && (
+                            <>
+                                <SearchPicker
+                                    {...places}
+                                    label="Channel"
+                                    disabled={disabled}
+                                    value={values.channelId ? [String(values.channelId)] : []}
+                                    onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                />
+                                <details>
+                                    <summary>More options</summary>
+                                    <label>
+                                        Responsible admin
+                                        <input
+                                            inputMode="numeric"
+                                            pattern="[1-9][0-9]{0,18}"
+                                            maxLength={19}
+                                            placeholder="The server owner"
+                                            value={String(values.ownerId)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("ownerId", event.target.value)}
+                                        />
+                                    </label>
+                                </details>
+                            </>
+                        )}
+                    </>
+                )}
+            />
         )
     }
 
     return (
         <div className="role-section">
-            <section className="panel" aria-label="Saved log destinations">
-                <h2>Saved destinations · {settings.enabled ? "Logging on" : "Logging off"}</h2>
-                <p className="muted">
-                    Keep staff logs private. Channel visibility is unavailable here. Event overrides take priority over
-                    these routes
-                </p>
-                <ul className="request-list">
-                    {metadataGroupCategories.map((category) => {
-                        const id = routeChannel(settings, category)
-                        const missing =
-                            id &&
-                            props.catalog &&
-                            !props.catalogLoading &&
-                            !props.catalogError &&
-                            !destinationPicker.options.some((item) => item.id === id)
-                        const channel = !id
-                            ? "Off"
-                            : missing
-                              ? `Check channel ${id} · Not in destination list`
-                              : channelName(id, props.catalog)
-                        return (
-                            <li className="list-action-row" key={category}>
-                                <span>
-                                    <strong>{groups[category].title}</strong> · {channel}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    aria-label={`Edit ${groups[category].title} route`}
-                                    onClick={() => {
-                                        const preset = routing.current?.querySelector("select")
-                                        const target = routing.current?.querySelector<HTMLInputElement>(
-                                            `[data-preset="${preset?.value}"][data-category~="${category}"] input[role="combobox"]`,
-                                        )
-                                        if (target && !target.disabled) target.focus()
-                                        else preset?.focus()
-                                    }}
-                                >
-                                    Edit
-                                </button>
-                            </li>
-                        )
-                    })}
-                </ul>
-                {settings.eventRoutes.length > 0 && (
-                    <details>
-                        <summary>Event overrides · {settings.eventRoutes.length}</summary>
-                        <ul className="panel-list">
-                            {settings.eventRoutes.map((route) => (
-                                <li key={route.eventType}>
-                                    {metadataEventLabel(route.eventType)} ·{" "}
-                                    {route.enabled && route.channelId
-                                        ? channelName(route.channelId, props.catalog)
-                                        : "Disabled"}
-                                </li>
-                            ))}
-                        </ul>
-                    </details>
-                )}
-                {props.openSection && (
-                    <button type="button" className="secondary" onClick={() => props.openSection?.("overview")}>
-                        Open permission check in Overview
-                    </button>
-                )}
-            </section>
             <LogForm
                 {...common}
-                title="Channel logs"
-                description="Post server events to staff channels"
+                power
+                title="Logs"
                 snapshot={{
                     revision,
                     values: { enabled: settings.enabled },
                     ...(props.remote.fieldMeta ? { fieldMeta: props.remote.fieldMeta } : {}),
                 }}
-                submitLabel="Request logging change"
                 operation={(values, meta) => ({
                     type: "module",
                     expectedRevision: moduleRevisionFor(meta.baseRevision),
                     enabled: Boolean(values.enabled),
                 })}
                 expectedBase={(meta) => ({ enabled: Boolean(meta.baseValues.enabled) })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Logging enabled
-                        </label>
-                        <p className="field-help">
-                            Turning logging off keeps existing records. Changes take effect once the bot confirms them
-                        </p>
-                    </>
-                )}
+                fields={switchField("enabled", "Logs")}
             />
-            <div ref={routing}>
-                {" "}
-                <LogForm
-                    {...common}
-                    title="Log routing"
-                    description="Pick a preset or choose a channel for each log category"
-                    snapshot={{ revision, values: { enabled: settings.enabled, ...routeValues } }}
-                    fieldLabels={{ enabled: "Logging enabled" }}
-                    submitLabel="Save log routes"
-                    operation={(values, meta) => {
-                        const { preset, routes } = buildBatchRoutes(values)
-                        const anyEnabled = routes.some((route) => route.enabled)
-                        if (preset !== "custom" && !anyEnabled)
-                            throw new FormInputError("Select at least one destination channel for this preset")
-                        return {
-                            type: "routes-batch",
-                            expectedRevision: meta.baseRevision,
-                            ...(preset !== "custom" && !meta.baseValues.enabled ? { enabled: true } : {}),
-                            preset,
-                            routes,
-                            syncModerationLogChannel: true,
-                        }
-                    }}
-                    expectedBase={(meta) => ({
-                        enabled: Boolean(meta.baseValues.enabled),
-                        ...Object.fromEntries(
-                            metadataGroupCategories.map((category) => {
-                                const ch = String(meta.baseValues[`route:${category}`] ?? "")
-                                return [`route:${category}`, { enabled: Boolean(ch), channelId: ch || null }]
-                            }),
-                        ),
-                    })}
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <ChoiceField
-                                label="Routing preset"
-                                value={String(values.preset)}
+            <Guards name="Where logs go">
+                <div className="guard-part">
+                    <LogForm
+                        {...common}
+                        title="Log channels"
+                        snapshot={{ revision, values: { enabled: settings.enabled, ...placeValues(settings) } }}
+                        fieldLabels={{
+                            enabled: "Logs",
+                            way: "Where logs go",
+                            channelId: "Channel",
+                            voice: "Voice too",
+                            ...Object.fromEntries(
+                                topicOrder.map((category) => [`route:${category}`, topicTitle(category)]),
+                            ),
+                        }}
+                        operation={(values, meta) => {
+                            const single = values.way === ONE
+                            return {
+                                type: "routes-batch",
+                                expectedRevision: meta.baseRevision,
+                                // A first channel for everything also starts the logs
+                                ...(single && !meta.baseValues.enabled ? { enabled: true } : {}),
+                                preset: single ? "single" : "custom",
+                                routes: placeRoutes(values),
+                                syncModerationLogChannel: true,
+                            }
+                        }}
+                        expectedBase={(meta) => ({
+                            enabled: Boolean(meta.baseValues.enabled),
+                            ...Object.fromEntries(
+                                metadataGroupCategories.map((category) => {
+                                    const id = String(meta.baseValues[`route:${category}`] ?? "")
+                                    return [`route:${category}`, { enabled: Boolean(id), channelId: id || null }]
+                                }),
+                            ),
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <PlaceFields
+                                values={values}
+                                edit={edit}
                                 disabled={disabled}
-                                onChange={(value) => edit("preset", value)}
-                                options={[
-                                    { value: "single", label: "1-Channel (all standard groups in one channel)" },
-                                    {
-                                        value: "three-channel",
-                                        label: "3-Channel (moderation, bot config and server activity)",
-                                    },
-                                    { value: "custom", label: "Custom (pick each group)" },
-                                ]}
+                                places={places}
+                                lost={lost}
+                                catalog={props.catalog}
                             />
-                            <DisclosureCollapse open={values.preset === "single"}>
-                                <div data-preset="single" data-category={metadataGroupCategories.join(" ")}>
+                        )}
+                    />
+                </div>
+            </Guards>
+
+            <Guards name="Which messages">
+                <Guard
+                    name="Channels"
+                    value={
+                        settings.allChannels
+                            ? settings.excludedChannelIds.length
+                                ? `All but ${settings.excludedChannelIds.length}`
+                                : "All"
+                            : settings.messageChannelIds.length || "None"
+                    }
+                >
+                    <LogForm
+                        {...common}
+                        title="Channels whose messages are logged"
+                        snapshot={{
+                            revision,
+                            values: {
+                                scope: settings.allChannels ? "all" : "listed",
+                                messageChannelIds: JSON.stringify(settings.messageChannelIds),
+                                excludedChannelIds: JSON.stringify(settings.excludedChannelIds),
+                            },
+                        }}
+                        fieldLabels={{
+                            scope: "Messages from",
+                            messageChannelIds: "Only from these channels",
+                            excludedChannelIds: "Never from these channels",
+                        }}
+                        operation={(values, meta) => ({
+                            type: "channels",
+                            expectedRevision: moduleRevisionFor(meta.baseRevision),
+                            allChannels: values.scope === "all",
+                            messageChannelIds:
+                                values.scope === "all"
+                                    ? []
+                                    : idsValue(values.messageChannelIds, METADATA_CHANNEL_LIMIT, "channels"),
+                            excludedChannelIds: idsValue(values.excludedChannelIds, METADATA_CHANNEL_LIMIT, "channels"),
+                        })}
+                        expectedBase={(meta) => ({
+                            allChannels: meta.baseValues.scope === "all",
+                            messageChannelIds: listOf(meta.baseValues.messageChannelIds),
+                            excludedChannelIds: listOf(meta.baseValues.excludedChannelIds),
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <Choices
+                                    label="Messages from"
+                                    value={String(values.scope)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("scope", value)}
+                                    options={[
+                                        { value: "all", label: "Every channel" },
+                                        { value: "listed", label: "Only some channels" },
+                                    ]}
+                                />
+                                {values.scope === "listed" && (
                                     <SearchPicker
-                                        {...destinationPicker}
-                                        label="All logs channel"
+                                        {...picks}
+                                        options={messageChannels(props.catalog)}
+                                        label="Only from these channels"
+                                        multiple
                                         disabled={disabled}
-                                        value={values.singleChannelId ? [String(values.singleChannelId)] : []}
-                                        onChange={(selected) => edit("singleChannelId", selected[0] ?? "")}
+                                        value={listOf(values.messageChannelIds)}
+                                        onChange={(ids) => edit("messageChannelIds", JSON.stringify(ids))}
                                     />
-                                </div>
-                                <p className="field-help">
-                                    Routes Bot Config, Moderation, Security, Bot Health, Messages, Members and Server to
-                                    this channel
-                                </p>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values.voiceOptIn)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("voiceOptIn", event.target.checked)}
-                                    />
-                                    Include Voice activity (opt-in)
-                                </label>
-                            </DisclosureCollapse>
-                            <DisclosureCollapse open={values.preset === "three-channel"}>
-                                <div data-preset="three-channel" data-category="moderation security">
-                                    <SearchPicker
-                                        {...destinationPicker}
-                                        label="Moderation and Security channel"
-                                        disabled={disabled}
-                                        value={values.modChannelId ? [String(values.modChannelId)] : []}
-                                        onChange={(selected) => edit("modChannelId", selected[0] ?? "")}
-                                    />
-                                </div>
-                                <div data-preset="three-channel" data-category="settings operations">
-                                    <SearchPicker
-                                        {...destinationPicker}
-                                        label="Bot Config and Bot Health channel"
-                                        disabled={disabled}
-                                        value={values.configChannelId ? [String(values.configChannelId)] : []}
-                                        onChange={(selected) => edit("configChannelId", selected[0] ?? "")}
-                                    />
-                                </div>
-                                <div data-preset="three-channel" data-category="messages membership resources voice">
-                                    <SearchPicker
-                                        {...destinationPicker}
-                                        label="Server Activity channel"
-                                        disabled={disabled}
-                                        value={values.serverChannelId ? [String(values.serverChannelId)] : []}
-                                        onChange={(selected) => edit("serverChannelId", selected[0] ?? "")}
-                                    />
-                                </div>
-                                <p className="field-help">
-                                    Routes Moderation and Security to the first channel, Bot Config and Bot Health to
-                                    the second, and Messages, Members and Server to the third
-                                </p>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values.voiceOptIn)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("voiceOptIn", event.target.checked)}
-                                    />
-                                    Include Voice activity in Server Activity channel (opt-in)
-                                </label>
-                            </DisclosureCollapse>
-                            <DisclosureCollapse open={values.preset === "custom"}>
-                                <GroupColorLegend />
-                                <h3>Bot &amp; Staff</h3>
-                                <p className="field-help">
-                                    Bot settings, moderation cases, security alerts, and health notices
-                                </p>
-                                {staffCategories.map((category) => renderTierGroup(category, values, edit, disabled))}
-                                <h3>Server Activity (Fluxer only)</h3>
-                                <p className="field-help">
-                                    Fluxer-only server events that never appear in the Dashboard Audit Log
-                                </p>
-                                {activityCategories.map((category) =>
-                                    renderTierGroup(category, values, edit, disabled),
                                 )}
-                            </DisclosureCollapse>
-                        </>
-                    )}
+                                <SearchPicker
+                                    {...picks}
+                                    options={messageChannels(props.catalog)}
+                                    label="Never from these channels"
+                                    multiple
+                                    disabled={disabled}
+                                    value={listOf(values.excludedChannelIds)}
+                                    onChange={(ids) => edit("excludedChannelIds", JSON.stringify(ids))}
+                                />
+                            </>
+                        )}
+                    />
+                </Guard>
+                <Guard
+                    name="New posts by webhooks too"
+
+                    control={
+                        <LogForm
+                            {...common}
+                            title="Webhook posts"
+                            snapshot={{ revision, values: { webhookPosts: settings.webhookPosts } }}
+                            operation={(values, meta) => ({
+                                type: "webhook-posts",
+                                expectedRevision: moduleRevisionFor(meta.baseRevision),
+                                enabled: Boolean(values.webhookPosts),
+                            })}
+                            expectedBase={(meta) => ({ webhookPosts: Boolean(meta.baseValues.webhookPosts) })}
+                            fields={switchField("webhookPosts", "Webhook posts")}
+                        />
+                    }
+                />
+                <Guard name="Single events" value={settings.eventRoutes.length || undefined}>
+                    {settings.eventRoutes.map((route) => (
+                        <Guard
+                            key={route.eventType}
+                            row={`event:${route.eventType}`}
+                            name={metadataEventLabel(route.eventType)}
+                            value={
+                                route.enabled && route.channelId ? channelName(route.channelId, props.catalog) : NEVER
+                            }
+                        >
+                            {() => eventForm(route.eventType)}
+                        </Guard>
+                    ))}
+                    <NewItem label="Pick an event" draftKey="new-event">
+                        {eventForm()}
+                    </NewItem>
+                </Guard>
+            </Guards>
+
+            {waiting.length > 0 && (
+                <section className="notice" aria-label="Changes on their way">
+                    {waiting.map((job) => (
+                        <p key={job.id}>
+                            <strong>{requestName(job.operation)}</strong>:{" "}
+                            <JobStatus state={job.state} error={job.error} />
+                        </p>
+                    ))}
+                </section>
+            )}
+        </div>
+    )
+}
+
+function PlaceFields({
+    values,
+    edit,
+    disabled,
+    places,
+    lost,
+    catalog,
+}: {
+    values: FormValues
+    edit: Edit
+    disabled: boolean
+    places: Omit<Parameters<typeof SearchPicker>[0], "label" | "value" | "onChange">
+    lost: (id: string) => boolean
+    catalog?: DashboardCatalog | undefined
+}) {
+    const single = values.way === ONE
+    const choose = (way: string) => {
+        edit("way", way)
+        // Coming from one channel, every topic starts there instead of empty
+        if (way === EACH && values.channelId && !topicOrder.some((category) => values[`route:${category}`]))
+            for (const category of values.voice ? topicOrder : usual) edit(`route:${category}`, values.channelId)
+    }
+    const picker = (label: string, key: string) => {
+        const id = String(values[key] ?? "")
+        return (
+            <>
+                <SearchPicker
+                    {...places}
+                    label={label}
+                    disabled={disabled}
+                    value={id ? [id] : []}
+                    onChange={(ids) => edit(key, ids[0] ?? "")}
+                />
+                {lost(id) && <p className="field-help error-text">This channel is gone or cannot take logs</p>}
+            </>
+        )
+    }
+    const way = (
+        <Choices
+            hideLabel
+            label="Where logs go"
+            value={String(values.way)}
+            disabled={disabled}
+            onChange={choose}
+            options={[
+                { value: ONE, label: "One channel for everything" },
+                { value: EACH, label: EACH },
+            ]}
+        />
+    )
+    if (!single)
+        return (
+            <>
+                {way}
+                <ul className="log-topics">
+                    {topicOrder.map((category) => (
+                        <li key={category} style={{ borderColor: topics[category].color }}>
+                            {picker(topics[category].holds, `route:${category}`)}
+                        </li>
+                    ))}
+                </ul>
+            </>
+        )
+    return (
+        <div className="with-preview">
+            <div>
+                {way}
+                {picker("Channel", "channelId")}
+                {!values.channelId && (
+                    <p className="field-help">Pick one only staff can see. Logs repeat deleted messages</p>
+                )}
+                <Check
+                    label="Voice channels too"
+                    checked={Boolean(values.voice)}
+                    disabled={disabled}
+                    onChange={(checked) => edit("voice", checked)}
                 />
             </div>
-            <LogForm
-                {...common}
-                title="Webhook posts"
-                description="Also log what webhooks post. Their edits and deletions are logged whatever this says, at most 30 at once and then one a minute per server"
-                snapshot={{ revision, values: { webhookPosts: settings.webhookPosts } }}
-                submitLabel="Request webhook posts change"
-                operation={(values, meta) => ({
-                    type: "webhook-posts",
-                    expectedRevision: moduleRevisionFor(meta.baseRevision),
-                    enabled: Boolean(values.webhookPosts),
-                })}
-                expectedBase={(meta) => ({ webhookPosts: Boolean(meta.baseValues.webhookPosts) })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.webhookPosts)}
-                                disabled={disabled}
-                                onChange={(event) => edit("webhookPosts", event.target.checked)}
-                            />
-                            Log what webhooks post
-                        </label>
-                        <p className="field-help">
-                            Records up to 30 webhook posts per minute per server. The channel filters below apply, and
-                            logging may pause briefly during heavy load
-                        </p>
-                    </>
-                )}
-            />
-            <LogForm
-                {...common}
-                title="Logging channel filters"
-                description="Choose the channels whose message edits and deletions are logged"
-                snapshot={{
-                    revision,
-                    values: {
-                        scope: settings.allChannels ? "all" : "listed",
-                        messageChannelIds: JSON.stringify(settings.messageChannelIds),
-                        excludedChannelIds: JSON.stringify(settings.excludedChannelIds),
-                    },
-                }}
-                submitLabel="Request filter change"
-                operation={(values, meta) => ({
-                    type: "channels",
-                    expectedRevision: moduleRevisionFor(meta.baseRevision),
-                    allChannels: values.scope === "all",
-                    messageChannelIds:
-                        values.scope === "all"
-                            ? []
-                            : idsValue(values.messageChannelIds, METADATA_CHANNEL_LIMIT, "channels"),
-                    excludedChannelIds: idsValue(values.excludedChannelIds, METADATA_CHANNEL_LIMIT, "channels"),
-                })}
-                expectedBase={(meta) => ({
-                    allChannels: meta.baseValues.scope === "all",
-                    messageChannelIds: JSON.parse(String(meta.baseValues.messageChannelIds)) as string[],
-                    excludedChannelIds: JSON.parse(String(meta.baseValues.excludedChannelIds)) as string[],
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <ChoiceField
-                            label="Log messages from"
-                            value={String(values.scope)}
-                            disabled={disabled}
-                            onChange={(value) => edit("scope", value)}
-                            options={[
-                                { value: "all", label: "Every channel except excluded ones" },
-                                { value: "listed", label: "Only these channels" },
-                            ]}
-                        />
-                        <DisclosureCollapse open={values.scope === "listed"}>
-                            <SearchPicker
-                                {...picker}
-                                label="Only log messages from these channels"
-                                multiple
-                                disabled={disabled}
-                                value={JSON.parse(String(values.messageChannelIds)) as string[]}
-                                onChange={(selected) => edit("messageChannelIds", JSON.stringify(selected))}
-                            />
-                            <p className="field-help">With none chosen, no message events are logged</p>
-                        </DisclosureCollapse>
-                        <SearchPicker
-                            {...picker}
-                            label="Never log messages from these channels"
-                            multiple
-                            disabled={disabled}
-                            value={JSON.parse(String(values.excludedChannelIds)) as string[]}
-                            onChange={(selected) => edit("excludedChannelIds", JSON.stringify(selected))}
-                        />
-                        <p className="field-help">
-                            Choose up to 500 channels in each list. These lists also apply to message events that have
-                            their own override. DMs, ticket channels, log channels and messages from bots are never
-                            logged, while webhook messages are, so exclude staff-only channels whose messages you do not
-                            want in a log
-                        </p>
-                    </>
-                )}
-            />
-            <details>
-                <summary>Advanced per-event overrides</summary>
-                <div className="role-section">
-                    {metadataGroupCategories.map((category) => {
-                        const group = groups[category]
-                        const groupEvents = eventTypes.filter((eventType) => events[eventType].category === category)
-                        return (
-                            <details key={category}>
-                                <summary>{group.title} event overrides</summary>
-                                <div className="role-section">
-                                    {groupEvents.map((eventType) => {
-                                        const override = settings.eventRoutes.find(
-                                                (route) => route.eventType === eventType,
-                                            ),
-                                            title = metadataEventLabel(eventType)
-                                        const values: FormValues = {
-                                            mode: !override ? "inherit" : override.enabled ? "channel" : "disabled",
-                                            channelId: override?.channelId ?? "",
-                                            ownerId: override?.ownerId ?? "",
-                                        }
-                                        const auditAction = eventType.startsWith("audit-entry:")
-                                        return (
-                                            <LogForm
-                                                {...common}
-                                                key={eventType}
-                                                title={title}
-                                                description={`${auditAction ? `An override here wins over ${metadataEventLabel("audit-entry")} and the ${group.title} group` : eventType === "audit-entry" ? "Sets where audit actions without their own override post" : `An override here wins over the ${group.title} group`}. Chat commands take this name or the code ${eventType}`}
-                                                snapshot={{ revision, values }}
-                                                submitLabel={`Request ${title.toLowerCase()} change`}
-                                                operation={(values, meta) => {
-                                                    if (values.mode === "inherit")
-                                                        return {
-                                                            type: "event-clear",
-                                                            eventType,
-                                                            expectedRevision: meta.baseRevision,
-                                                        }
-                                                    if (values.mode === "disabled")
-                                                        return {
-                                                            type: "event-route",
-                                                            eventType,
-                                                            expectedRevision: meta.baseRevision,
-                                                            enabled: false,
-                                                        }
-                                                    const resolvedOwner = optionalOwnerId(
-                                                        values.ownerId,
-                                                        props.defaultOwnerId,
-                                                    )
-                                                    return {
-                                                        type: "event-route",
-                                                        eventType,
-                                                        expectedRevision: meta.baseRevision,
-                                                        enabled: true,
-                                                        channelId: idValue(values.channelId, "destination channel"),
-                                                        ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
-                                                    }
-                                                }}
-                                                expectedBase={(meta) => ({
-                                                    mode: String(meta.baseValues.mode),
-                                                    channelId: meta.baseValues.channelId
-                                                        ? String(meta.baseValues.channelId)
-                                                        : null,
-                                                    ownerId: meta.baseValues.ownerId
-                                                        ? String(meta.baseValues.ownerId)
-                                                        : null,
-                                                })}
-                                                fields={(values, edit, disabled) => (
-                                                    <>
-                                                        <p className="field-help">
-                                                            Current destination:{" "}
-                                                            {destination(settings, category, eventType, props.catalog)}
-                                                        </p>
-                                                        <label>
-                                                            {title} routing
-                                                            <select
-                                                                value={String(values.mode)}
-                                                                disabled={disabled}
-                                                                onChange={(event) => edit("mode", event.target.value)}
-                                                            >
-                                                                <option value="inherit">
-                                                                    {auditAction
-                                                                        ? `Inherit ${metadataEventLabel("audit-entry")} or ${group.title}`
-                                                                        : "Inherit group"}
-                                                                </option>
-                                                                <option value="disabled">Disable this event</option>
-                                                                <option value="channel">Specific destination</option>
-                                                            </select>
-                                                        </label>
-                                                        <DisclosureCollapse open={values.mode === "channel"}>
-                                                            <DestinationFields
-                                                                values={values}
-                                                                edit={edit}
-                                                                disabled={disabled}
-                                                                label={title}
-                                                                props={props}
-                                                            />
-                                                        </DisclosureCollapse>
-                                                        <p className="field-help">
-                                                            {auditAction
-                                                                ? `Inherit follows ${metadataEventLabel("audit-entry")}, then the ${group.title} group`
-                                                                : "Inherit removes this event's override"}
-                                                            . Disable stops this event from posting even when the route
-                                                            it would inherit is on
-                                                        </p>
-                                                    </>
-                                                )}
-                                            />
-                                        )
-                                    })}
-                                </div>
-                            </details>
-                        )
-                    })}
-                </div>
-            </details>
-            <section className="panel">
-                <h2>Recent logging requests</h2>
-                {jobs.length ? (
-                    <ul className="request-list">
-                        {jobs.map((job) => (
-                            <li key={job.id}>
-                                <strong>{requestName(job.operation)}</strong>:{" "}
-                                <JobStatus state={job.state} error={job.error} />
-                            </li>
-                        ))}
-                    </ul>
-                ) : (
-                    <p className="muted">No recent logging requests</p>
-                )}
-                <p className="field-help">
-                    Messages logs include edited and deleted message text from allowed channels when enabled. Server
-                    Activity logs stay in Fluxer channels and never appear in the Dashboard Audit Log. Who made a change
-                    is shown only when a supported audit log entry names them
-                </p>
-                <p className="field-help">
-                    Member departures have an unknown cause. Audit actions keep their own names and color shades. An
-                    audit action's override wins over {metadataEventLabel("audit-entry")}, then its natural group
-                </p>
-            </section>
+            <div>
+                <FluxerMessagePreview
+                    heading="Example"
+                    showDisclaimer={false}
+                    channelLabel={values.channelId ? channelName(String(values.channelId), catalog) : "staff-logs"}
+                    message={{
+                        content: "",
+                        embed: {
+                            title: "Metadata #1042: Message deleted",
+                            description:
+                                "Author: @Robin\nChannel: #general\nText:\n```\nIs anyone up for a game tonight?\n```",
+                            color: 0x0e7490,
+                        },
+                    }}
+                />
+            </div>
         </div>
     )
 }

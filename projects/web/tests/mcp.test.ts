@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { ConvexError } from "convex/values"
 import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
+    MCP_CREATOR_REFUSED,
     MCP_READ_JOB_EXPIRY_MS,
     MCP_TOKEN_PREFIX,
 } from "@neonflux/contracts/mcp"
@@ -55,6 +57,7 @@ function sampleStructure(overrides: Partial<DashboardStructure> = {}): Dashboard
 function fakeBackend(overrides: Partial<McpBackendClient> = {}): McpBackendClient {
     return {
         capabilities: async () => ({ scope: "read-write", readMessages: false }),
+        checkCreator: async () => ({ nextAt: Number.MAX_SAFE_INTEGER }),
         readOverview: async () => ({
             serverId: "10",
             tokenName: "T3 Code",
@@ -575,7 +578,7 @@ test("serves MCP v2 server/discover, sorted tools for editing, family discovery,
         [...names].sort((a, b) => a.localeCompare(b)),
     )
 
-    // neonflux_list_families exposes all 37 config families + 7 special sections with no blocked families
+    // neonflux_list_families exposes all 38 config families + 7 special sections with no blocked families
     const familiesRes = await callTool<{
         allowedFamilies: string[]
         specialFamilies: string[]
@@ -583,7 +586,7 @@ test("serves MCP v2 server/discover, sorted tools for editing, family discovery,
         note: string
     }>(handler, "neonflux_list_families")
     assert.equal(familiesRes.isError, undefined)
-    assert.equal(familiesRes.structuredContent?.allowedFamilies.length, 37)
+    assert.equal(familiesRes.structuredContent?.allowedFamilies.length, 38)
     assert.deepEqual(familiesRes.structuredContent?.specialFamilies, [
         "general",
         "roles",
@@ -687,7 +690,7 @@ test("Each special section example works with its advertised MCP tool", async ()
     }
 })
 
-test("supports full dashboard config reads, audit entry details, and all 37 config family writes", async () => {
+test("supports full dashboard config reads, audit entry details, and all 38 config family writes", async () => {
     const readCalls: Array<{ family: string; options?: McpReadConfigOptions }> = []
     const queuedFamilies: string[] = []
     const auditEntries: string[] = []
@@ -1187,6 +1190,97 @@ test("handles neonflux_list_roles timeouts, bot failures, and strict Mcp-Name he
     const failed = await callTool(failedHandler, "neonflux_list_roles", {}, 4)
     assert.equal(failed.isError, true)
     assert.equal(failed.content[0]!.text, "NeonFlux could not fetch server roles")
+})
+
+/** A refusal as Convex's HTTP client throws it: The data is structured, and the message holds the server's stack */
+const refusal = (data: { status: number; error: string; creatorCheckDue?: boolean }) =>
+    Object.assign(
+        new ConvexError<typeof data | string>(
+            `[Request ID: 1] Server Error\nUncaught ConvexError: ${JSON.stringify(data)}\n    at handler (../convex/dashboardMcp.ts:1:1)`,
+        ),
+        { data },
+    )
+
+test("A key in use asks for a check of its creator when the last one is old, once for many requests and never for a refused key that just asked", async () => {
+    let clock = 1_000_000
+    let checks = 0
+    let refused: ReturnType<typeof refusal> | undefined
+    const creatorChecks = new Map<string, number>()
+    const handler = createMcpHandler({
+        origin: "https://neonflux.example",
+        trustProxy: false,
+        now: () => clock,
+        sleep: async () => {},
+        creatorChecks,
+        backend: fakeBackend({
+            readBackups: async () => {
+                if (refused) throw refused
+                return { serverId: "10", plans: [] }
+            },
+            checkCreator: async () => {
+                checks++
+                return { nextAt: clock + 15 * 60_000 }
+            },
+        }),
+    })
+    for (let count = 0; count < 5; count++) await callTool(handler, "neonflux_list_backups")
+    await callTool(handler, "neonflux_list_families")
+    assert.equal(checks, 1)
+    clock += 15 * 60_000 - 1
+    await callTool(handler, "neonflux_list_backups")
+    assert.equal(checks, 1)
+    clock += 1
+    await callTool(handler, "neonflux_list_backups")
+    assert.equal(checks, 2)
+
+    // The refusal says when to ask again, whatever this server remembers, and reaches the assistant without the server's stack
+    refused = refusal({ status: 403, error: MCP_CREATOR_REFUSED })
+    const answer = await callTool(handler, "neonflux_list_backups")
+    assert.equal(answer.isError, true)
+    assert.equal(answer.content[0]?.text, MCP_CREATOR_REFUSED)
+    assert.equal(checks, 2)
+    refused = refusal({ status: 403, error: MCP_CREATOR_REFUSED, creatorCheckDue: true })
+    await callTool(handler, "neonflux_list_backups")
+    assert.equal(checks, 3)
+})
+
+test("A failed creator check never fails the request, waits a minute, and an unknown key asks for none", async () => {
+    let clock = 1_000_000
+    let checks = 0
+    let known = true
+    const handler = createMcpHandler({
+        origin: "https://neonflux.example",
+        trustProxy: false,
+        now: () => clock,
+        creatorChecks: new Map(),
+        backend: fakeBackend({
+            readBackups: async () => {
+                if (!known) throw refusal({ status: 401, error: "MCP token expired or revoked" })
+                return { serverId: "10", plans: [] }
+            },
+            checkCreator: async () => {
+                checks++
+                throw new Error("Too many live reads")
+            },
+        }),
+    })
+    assert.equal((await callTool(handler, "neonflux_list_backups")).isError, undefined)
+    await callTool(handler, "neonflux_list_backups")
+    assert.equal(checks, 1)
+    clock += 60_000
+    await callTool(handler, "neonflux_list_backups")
+    assert.equal(checks, 2)
+    clock += 60_000
+    known = false
+    const response = await handler.handle(
+        mcpRequest(
+            { jsonrpc: "2.0", id: 1, method: "tools/call", params: v2Params({ name: "neonflux_list_backups" }) },
+            { token: VALID_TOKEN },
+        ),
+    )
+    assert.equal(response.status, 401)
+    assert.deepEqual(await response.json(), { error: "MCP token expired or revoked" })
+    assert.equal(checks, 2)
 })
 
 test("enforces per-token rate limiting cleanly", async () => {

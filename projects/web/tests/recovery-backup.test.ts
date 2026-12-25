@@ -14,6 +14,7 @@ import type {
 import type { SectionProps } from "../src/dashboard-sections.tsx"
 import { RecoverySection } from "../src/recovery-inbox.tsx"
 import { BackupSection } from "../src/backup-restore.tsx"
+import { sectionNames } from "../src/dashboard-location.ts"
 import { localTime } from "../src/time.ts"
 import { BACKUP_PLAN_MS } from "@neonflux/contracts/backup"
 
@@ -143,7 +144,7 @@ test("The recovery inbox shows each entry with when it happened and its next ste
     )
     const rows = within(ui.getByRole("list")).getAllByRole("listitem")
     assert.equal(rows.length, 6)
-    assert.match(rows[0]!.textContent!, /Channel logs/)
+    assert.match(rows[0]!.textContent!, new RegExp(`${sectionNames.logs} is on but not set up yet`))
     assert.ok(rows[1]!.textContent!.includes(localTime(Date.UTC(2026, 9, 1, 12, 30))))
     assert.match(rows[1]!.textContent!, /!publish reconcile 7/)
     assert.match(rows[2]!.textContent!, /Send messages in #news/)
@@ -153,7 +154,7 @@ test("The recovery inbox shows each entry with when it happened and its next ste
     assert.match(rows[5]!.textContent!, /Kick members/)
     assert.equal(within(rows[5]!).getByRole("link").getAttribute("href"), "/servers/2/moderation")
     await act(async () => {
-        fireEvent.click(ui.getByRole("link", { name: "Open Channel logs" }))
+        fireEvent.click(ui.getByRole("link", { name: `Open ${sectionNames.logs}` }))
     })
     assert.deepEqual(opened, ["logs"])
     cleanup()
@@ -163,7 +164,7 @@ test("The recovery inbox shows each entry with when it happened and its next ste
             props("recovery", client({ "recovery:inbox": { serverId: "2", truncated: false, entries: [] } }).client),
         ),
     )
-    assert.ok(empty.getByText("Nothing needs attention"))
+    assert.ok(empty.getByText("Everything works"))
 })
 
 test("The recovery inbox pages stopped role removals past its newest 10, and a removal that moves between pages shows once", async () => {
@@ -353,7 +354,7 @@ const text = (node: Element) => node.textContent
 const buttonLabel = (ui: ReturnType<typeof render>) =>
     ui.getAllByRole("button").find((b) => /^(Restore|Delete|Nothing to restore)/.test(b.textContent ?? ""))!
 
-test("The restore page leads with what needs attention, lists each change with text marks and confirms exactly the check shown", async () => {
+test("The restore page leads with what needs attention, says what each change does in words and confirms exactly the list shown", async () => {
     mock.method(Date, "now", () => CHECKED + 60000)
     const { ui, calls, publish } = open({
         "backup:restoreView": restore("done"),
@@ -364,70 +365,69 @@ test("The restore page leads with what needs attention, lists each change with t
     assert.deepEqual(calls, [
         { name: "backup:restoreRequest", args: { sessionToken: "synthetic-session", serverId: "2" } },
     ])
-    assert.equal(text(ui.getByText(/^Archive synthetic/)), `Archive synthetic, checked ${localTime(CHECKED)}`)
+    assert.ok(ui.getByRole("heading", { name: "What would change with backup synthetic" }))
     assert.deepEqual(
         within(ui.getByRole("list", { name: "Changes by kind" }))
             .getAllByRole("listitem")
             .map(text),
-        ["3 to create", "2 to update", "1 to delete", "1 blocked", "1 identical or left alone"],
+        ["3 added", "2 changed", "1 deleted", "1 left out", "1 the same or left alone"],
     )
     // The summary comes first, in words, and names the permissions
-    const attention = within(ui.getByRole("heading", { name: "Restore warnings" }).parentElement!)
+    const attention = within(ui.getByRole("status", { name: "Good to know first" }))
     assert.deepEqual(attention.getAllByRole("listitem").map(text), [
-        "Blocked: 1 item will not run. Each row says why and how to fix it",
-        "Deletes: 1 channel or category will be deleted with its messages. This cannot be undone",
-        "More permission: 1 change grants more than the server has now: Manage messages",
-        "Turns on: Response custom_hello",
-        "Warnings: 1 item has a warning, such as messages it deletes or posts, as the rows say",
+        "1 channel or category will be deleted: The messages go too, and nothing brings them back",
+        "1 change allows more than now: Manage messages",
+        "Switches on: Response custom_hello",
+        "1 thing may delete or post messages",
     ])
-    const list = ui.container.querySelectorAll<HTMLElement>(".restore-row")
+    const list = ui.container.querySelectorAll<HTMLElement>(".change-row")
     assert.equal(list.length, 5)
     // A blocked row says why and how to fix it
     assert.equal(
         text(list[0]!),
-        "Channel updates! BlockedThe role @Members in its permissions is gone, or you or NeonFlux cannot see it. Give NeonFlux Manage roles",
+        "Channel updatesIs left outThe role @Members in its permissions is gone, or you or NeonFlux cannot see it. Give NeonFlux Manage roles",
     )
     // A delete says only what goes with the channel, with no table of the values it removes
     assert.equal(
         text(list[1]!),
-        "Channel old-room- DeleteDeletes the channel with its messages, files, webhooks and invites, which cannot be undone",
+        "Channel old-roomIs deletedDeletes the channel with its messages, files, webhooks and invites, which cannot be undone",
     )
     assert.ok(list[1]!.querySelector("table") === null)
     // A gain, the permissions before and after, and a target that is gone are all words, not colors
     const update = list[2]!
-    assert.match(text(update)!, /^Channel news~ UpdateMore than now/)
-    // The badge is the only place that says more than now, and each setting is named in words
-    assert.equal(text(update)!.match(/More than now/g)!.length, 1)
+    assert.match(text(update)!, /^Channel newsAllows more than now6 changes/)
+    // It is said once, and each setting is named in words
+    assert.equal(text(update)!.match(/more than now/g)!.length, 1)
     assert.deepEqual(
         [...update.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map(text)),
         [
-            ["~ Changed", "Name", "announcements", "news"],
-            ["~ Changed", "Category", "Info", "11"],
-            ["~ Changed", "Slowmode seconds", "0", "30"],
+            ["Name", "announcements", "news"],
+            ["Category", "Info", "11"],
+            ["Slowmode seconds", "0", "30"],
         ],
     )
     assert.deepEqual([...update.querySelectorAll(".restore-permissions li")].map(text), [
-        "Permissions for @MembersBefore: Allow none. Deny Manage messagesAfter: Allow Manage messages. Deny noneAdded allows or lifted denies: Manage messages",
-        "Permissions for @unknown-roleBefore: Allow none. Deny Manage messagesAfter: Allow none. Deny noneAdded allows or lifted denies: Manage messages",
-        "Permissions for @unknown-roleThe role is gone, so this is not restored. The archive had: Allow none. Deny none",
+        "Permissions for @MembersBefore: Allow none. Deny Manage messagesAfter: Allow Manage messages. Deny noneNewly allowed: Manage messages",
+        "Permissions for @unknown-roleBefore: Allow none. Deny Manage messagesAfter: Allow none. Deny noneNewly allowed: Manage messages",
+        "Permissions for @unknown-roleThe role is gone, so this is not restored. The backup had: Allow none. Deny none",
     ])
     // A switch that turns on is marked, a warning is shown and a long value is collapsed with its whole text kept
     const switchRow = list[3]!
-    assert.match(text(switchRow)!, /Response custom_hello~ UpdateTurns on/)
+    assert.match(text(switchRow)!, /Response custom_helloTurns on2 changes/)
     assert.match(text(switchRow)!, /Turns on message cleanup: messages older than 30 days in #news will be deleted/)
-    assert.equal(switchRow.querySelectorAll("details").length, 1)
-    assert.equal(switchRow.querySelector("details pre")!.textContent, "x".repeat(150))
-    // The card's badge is the only place that says it turns on
+    assert.equal(switchRow.querySelectorAll("td details").length, 1)
+    assert.equal(switchRow.querySelector("td details pre")!.textContent, "x".repeat(150))
+    // Only the row's own word says that it turns on
     assert.equal(text(switchRow)!.match(/Turns on(?! message)/g)!.length, 1)
     assert.deepEqual(
-        [...switchRow.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].slice(0, 3).map(text)),
+        [...switchRow.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].slice(0, 2).map(text)),
         [
-            ["~ Changed", "Enabled", "Off"],
-            ["~ Changed", "Reply.text", "a".repeat(10)],
+            ["Turned on", "Off"],
+            ["Reply, text", "a".repeat(10)],
         ],
     )
-    assert.equal(text(switchRow.querySelector("tbody tr td:nth-child(4)")!), "On")
-    assert.equal(text(list[4]!), "XP of @105+ Create" + "ChangeSettingBeforeAfter+ AddedXPnone123")
+    assert.equal(text(switchRow.querySelector("tbody tr td:nth-child(3)")!), "On")
+    assert.equal(text(list[4]!), "XP of @105Is added" + "SettingBeforeAfterXPnone123")
     // The button counts what it does, and it confirms exactly this check
     assert.equal(text(buttonLabel(ui)), "Restore 5 changes and delete 1 channel or category")
     await act(async () => {
@@ -437,15 +437,11 @@ test("The restore page leads with what needs attention, lists each change with t
         name: "backup:restoreConfirm",
         args: { sessionToken: "synthetic-session", serverId: "2", planId: "plan-1", planHash: "h".repeat(64) },
     })
-    // The switch keeps its name and its help in one block beside it, so a narrow screen does not squeeze the name into a column of its own
-    const matchCheckbox = ui.getByRole("checkbox", { name: /Match fully/ }) as HTMLInputElement
-    const match = matchCheckbox.closest("label")!
-    assert.equal(match.children.length, 2)
-    assert.match(text(match.children[1]!)!, /^Match fullyAlso delete the channels and categories/)
+    const matchCheckbox = ui.getByRole("checkbox", { name: /^Also delete channels/ }) as HTMLInputElement
     // Sibling plan controls stay locked by the confirming latch until the live query publishes confirmedAt
     assert.equal(matchCheckbox.disabled, true)
-    assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, true)
-    assert.equal((ui.getByRole("button", { name: "Forget check" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Look again" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByRole("button", { name: "Do not restore it" }) as HTMLButtonElement).disabled, true)
     const callsWhileConfirming = calls.length
     await act(async () => {
         fireEvent.click(matchCheckbox)
@@ -453,7 +449,7 @@ test("The restore page leads with what needs attention, lists each change with t
     assert.equal(calls.length, callsWhileConfirming)
     await publish({ "backup:restoreView": restore("done", { confirmedAt: CHECKED + 60000 }) })
     assert.equal(matchCheckbox.disabled, false)
-    // Match fully asks for a new check in the other mode, and Check again keeps the mode
+    // The switch asks for a new list in the other mode, and Look again keeps the mode
     await act(async () => {
         fireEvent.click(matchCheckbox)
     })
@@ -463,7 +459,7 @@ test("The restore page leads with what needs attention, lists each change with t
     })
     await publish({ "backup:restoreView": restore("done", { match: true }) })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
+        fireEvent.click(ui.getByRole("button", { name: "Look again" }))
     })
     assert.deepEqual(calls.at(-1), {
         name: "backup:restoreRequest",
@@ -481,7 +477,7 @@ test("The restore button turns off when the check expires a day after it was mad
             mock.timers.tick(BACKUP_PLAN_MS - 60000)
         })
         assert.equal(buttonLabel(ui).hasAttribute("disabled"), true)
-        assert.ok(ui.getByText("This check expired. Check again first"))
+        assert.ok(ui.getByText("This list is a day old. Look again first"))
     } finally {
         mock.timers.reset()
     }
@@ -500,8 +496,8 @@ test("A restore card shows no category as none, before and after", async () => {
     })
     await act(async () => {})
     assert.deepEqual(
-        [...ui.container.querySelectorAll(".restore-row")].map((card) =>
-            [...card.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].slice(2).map(text)),
+        [...ui.container.querySelectorAll(".change-row")].map((card) =>
+            [...card.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].slice(1).map(text)),
         ),
         [[["none", "Info"]], [["Info", "none"]]],
     )
@@ -517,15 +513,15 @@ test("The restore button says why it is off and shows progress, the end and the 
     let view = states(restore("done"))
     await act(async () => {})
     assert.equal(buttonLabel(view.ui).hasAttribute("disabled"), true)
-    assert.ok(view.ui.getByText("This check expired. Check again first"))
+    assert.ok(view.ui.getByText("This list is a day old. Look again first"))
     cleanup()
     mock.method(Date, "now", () => CHECKED + 60000)
     // A check NeonFlux is still building says so, and nothing can start until it is ready
     view = states(restore("done", { building: true }))
     await act(async () => {})
     assert.equal(buttonLabel(view.ui).hasAttribute("disabled"), true)
-    assert.ok(view.ui.getByText("NeonFlux is working on this"))
-    assert.ok(view.ui.getByText(/^Building the check/))
+    assert.ok(view.ui.getByText("NeonFlux is working on it"))
+    assert.ok(view.ui.getByText(/^NeonFlux is comparing a big backup/))
     cleanup()
     mock.method(Date, "now", () => CHECKED + 60000)
     // Nothing that can be restored
@@ -533,7 +529,7 @@ test("The restore button says why it is off and shows progress, the end and the 
     await act(async () => {})
     assert.equal(text(buttonLabel(view.ui)), "Nothing to restore")
     assert.equal(buttonLabel(view.ui).hasAttribute("disabled"), true)
-    assert.ok(view.ui.getByText("Nothing here can be restored"))
+    assert.ok(view.ui.getByText("There is nothing to restore"))
     cleanup()
     // A running restore never says it is done, and a plan that started stays on screen without a new request
     view = states(
@@ -541,14 +537,12 @@ test("The restore button says why it is off and shows progress, the end and the 
     )
     await act(async () => {})
     assert.deepEqual(view.calls, [])
-    assert.equal(
-        text(view.ui.getByText(/^Restore started/)),
-        `Restore started ${localTime(CHECKED + 1000)}: 4 of 7 items finished`,
-    )
+    assert.equal(text(view.ui.getByText(/^4 of 7 done/)), "4 of 7 done")
+    assert.ok(view.ui.getByRole("heading", { name: "Restoring…" }))
     assert.equal(view.ui.queryByText(/not finished/) === null, true)
     assert.equal(view.ui.queryByRole("button", { name: /^Restore/ }) === null, true)
-    assert.equal(view.ui.getByRole("button", { name: "Check again" }).hasAttribute("disabled"), true)
-    assert.equal(view.ui.getByRole("checkbox", { name: /Match fully/ }).hasAttribute("disabled"), true)
+    assert.equal(view.ui.getByRole("button", { name: "Look again" }).hasAttribute("disabled"), true)
+    assert.equal(view.ui.getByRole("checkbox", { name: /^Also delete channels/ }).hasAttribute("disabled"), true)
     cleanup()
     // A restore that ended with items it could not confirm says so by state and sends the owner to check again
     view = states(
@@ -559,10 +553,13 @@ test("The restore button says why it is off and shows progress, the end and the 
         }),
     )
     await act(async () => {})
-    assert.equal(
-        text(view.ui.getByText(/^Created 4/)),
-        "Created 4, Deleted 1, Failed 1, Not confirmed 1. 2 items not finished or not confirmed. Check again to compare with the server",
+    assert.deepEqual(
+        within(view.ui.getByRole("list", { name: "Results" }))
+            .getAllByRole("listitem")
+            .map(text),
+        ["4 Created", "1 Deleted", "1 Failed", "1 Not confirmed"],
     )
+    assert.ok(view.ui.getByText(/^2 things not finished or not confirmed\. Look again to compare with the server$/))
     cleanup()
     // A restore that stopped says why, and its reason is not an owner's fault
     view = states(
@@ -576,14 +573,14 @@ test("The restore button says why it is off and shows progress, the end and the 
     await act(async () => {})
     assert.match(text(view.ui.getByRole("alert"))!, /NeonFlux did not answer/)
     assert.equal(buttonLabel(view.ui).hasAttribute("disabled"), true)
-    assert.ok(view.ui.getByText("The last check failed. Check again first"))
+    assert.ok(view.ui.getByText("The last look failed. Look again first"))
     cleanup()
     // A check in progress
     view = states(restore("queued"))
     await act(async () => {})
-    assert.ok(view.ui.getByText("Asking NeonFlux to read the archive and the server again…"))
+    assert.ok(view.ui.getByText("NeonFlux is comparing the backup with the server…"))
     cleanup()
-    assert.ok(open({ "backup:restoreView": null }).ui.getByText("No check yet"))
+    assert.ok(open({ "backup:restoreView": null }).ui.getByRole("heading", { name: "Make a backup" }))
 })
 
 test("The restore page pages the changes, shows identical items only when asked and starts over for a new check", async () => {
@@ -605,14 +602,14 @@ test("The restore page pages the changes, shows identical items only when asked 
         },
     })
     await act(async () => {})
-    const names = () => [...ui.container.querySelectorAll(".restore-row strong")].map(text)
+    const names = () => [...ui.container.querySelectorAll(".change-row :is(summary, .change-head) > strong")].map(text)
     assert.deepEqual(names(), ["XP of @105"])
     assert.equal(ui.getByRole("button", { name: "Previous" }).hasAttribute("disabled"), true)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Next" }))
     })
     assert.deepEqual(names(), ["XP of @200"])
-    assert.match(text(ui.container.querySelector(".restore-row")!)!, /= Left alone/)
+    assert.match(text(ui.container.querySelector(".change-row")!)!, /Is left alone/)
     assert.equal(ui.getByRole("button", { name: "Next" }).hasAttribute("disabled"), true)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Previous" }))
@@ -620,7 +617,7 @@ test("The restore page pages the changes, shows identical items only when asked 
     assert.deepEqual(names(), ["XP of @105"])
     // Asking for the identical items starts the list again with them
     await act(async () => {
-        fireEvent.click(ui.getByRole("checkbox", { name: "Show 1 identical or left alone" }))
+        fireEvent.click(ui.getByRole("checkbox", { name: "Show 1 that stay the same" }))
     })
     assert.deepEqual(asked.at(-1), {
         sessionToken: "synthetic-session",
@@ -662,7 +659,7 @@ test("Each restore row names what it restores, with a channel by name and the or
         ]),
     })
     await act(async () => {})
-    assert.deepEqual([...ui.container.querySelectorAll(".restore-row strong")].map(text), [
+    assert.deepEqual([...ui.container.querySelectorAll(".change-row :is(summary, .change-head) > strong")].map(text), [
         "Channel order",
         "Voice generator #news",
         "Sticky message in #news",
@@ -681,7 +678,7 @@ test("A check the backend does not take says it was checked just now, and openin
     assert.equal(calls.length, 1)
     assert.equal(ui.queryByText("Checked just now") === null, true)
     await act(async () => {
-        fireEvent.click(ui.getByRole("checkbox", { name: /Match fully/ }))
+        fireEvent.click(ui.getByRole("checkbox", { name: /^Also delete channels/ }))
     })
     assert.equal(text(ui.getByText("Checked just now")), "Checked just now")
     assert.deepEqual(calls.at(-1)?.args, { sessionToken: "synthetic-session", serverId: "2", match: true })
@@ -733,7 +730,7 @@ test("Backup restore supports forgetting a settled check and reconciling unconfi
     await act(async () => {})
     assert.equal(settled.ui.queryByRole("button", { name: "Check unconfirmed channels" }), null)
     await act(async () => {
-        fireEvent.click(settled.ui.getByRole("button", { name: "Forget check" }))
+        fireEvent.click(settled.ui.getByRole("button", { name: "Do not restore it" }))
     })
     assert.deepEqual(settled.calls.at(-1), {
         name: "backup:restoreForget",
@@ -747,7 +744,7 @@ test("Backup restore supports forgetting a settled check and reconciling unconfi
         "backup:restoreItems": items(listing),
     })
     await act(async () => {})
-    assert.equal(uncertain.ui.queryByRole("button", { name: "Forget check" }), null)
+    assert.equal(uncertain.ui.queryByRole("button", { name: "Do not restore it" }), null)
     await act(async () => {
         fireEvent.click(uncertain.ui.getByRole("button", { name: "Check unconfirmed channels" }))
     })
@@ -766,7 +763,7 @@ test("Backup restore supports forgetting a settled check and reconciling unconfi
         "backup:restoreItems": items(listing),
     })
     await act(async () => {})
-    assert.ok(reconciling.ui.getByText("Asking NeonFlux to check unconfirmed channels…"))
+    assert.ok(reconciling.ui.getByText("NeonFlux is checking the unconfirmed channels…"))
 })
 
 test("BackupSection skips duplicate automatic checks within 60s while manual Check again still runs immediately", async () => {
@@ -779,7 +776,7 @@ test("BackupSection skips duplicate automatic checks within 60s while manual Che
     assert.deepEqual(recent.calls, [])
 
     await act(async () => {
-        fireEvent.click(recent.ui.getByRole("button", { name: "Check again" }))
+        fireEvent.click(recent.ui.getByRole("button", { name: "Look again" }))
     })
     assert.deepEqual(recent.calls, [
         { name: "backup:restoreRequest", args: { sessionToken: "synthetic-session", serverId: "2" } },
@@ -797,8 +794,8 @@ test("BackupSection auto-retries failed states including stale failed building p
     assert.deepEqual(failedBuilding.calls, [
         { name: "backup:restoreRequest", args: { sessionToken: "synthetic-session", serverId: "2" } },
     ])
-    assert.ok(failedBuilding.ui.getByText("The last check failed. Check again first"))
-    assert.equal(failedBuilding.ui.getByRole("button", { name: "Check again" }).hasAttribute("disabled"), false)
+    assert.ok(failedBuilding.ui.getByText("The last look failed. Look again first"))
+    assert.equal(failedBuilding.ui.getByRole("button", { name: "Look again" }).hasAttribute("disabled"), false)
     failedBuilding.ui.unmount()
 
     // Remounting same client while still failed bypasses client WeakMap cooldown
@@ -883,8 +880,8 @@ test("BackupSection Check again shows Frame-0 optimistic Checking state before m
         assert.deepEqual(calls, [])
 
         // Frame 0: clicking Check again immediately disables button, spins icon and shows Checking… before mutation resolves
-        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
-        const checkingBtn = ui.getByRole("button", { name: "Checking…" }) as HTMLButtonElement
+        fireEvent.click(ui.getByRole("button", { name: "Look again" }))
+        const checkingBtn = ui.getByRole("button", { name: "Looking…" }) as HTMLButtonElement
         assert.equal(checkingBtn.disabled, true)
         assert.equal(checkingBtn.getAttribute("data-refreshing"), "true")
         assert.ok(checkingBtn.querySelector("svg.inline-refresh-icon"))
@@ -896,7 +893,7 @@ test("BackupSection Check again shows Frame-0 optimistic Checking state before m
         await act(async () => {
             resolveRequest?.(false)
         })
-        const readyBtn = ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement
+        const readyBtn = ui.getByRole("button", { name: "Look again" }) as HTMLButtonElement
         assert.equal(readyBtn.disabled, false)
         assert.equal(readyBtn.getAttribute("data-refreshing"), null)
         assert.equal(text(ui.getByText("Checked just now")), "Checked just now")
@@ -908,16 +905,16 @@ test("BackupSection Check again shows Frame-0 optimistic Checking state before m
         assert.equal(ui.queryByText("Checked just now"), null)
 
         // When restoreRequest returns true, Checking… stays active seamlessly across mutation resolve -> queued -> done
-        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
-        assert.equal(ui.getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+        fireEvent.click(ui.getByRole("button", { name: "Look again" }))
+        assert.equal(ui.getByRole("button", { name: "Looking…" }).getAttribute("data-refreshing"), "true")
         await act(async () => {
             resolveRequest?.(true)
         })
-        assert.equal(ui.getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+        assert.equal(ui.getByRole("button", { name: "Looking…" }).getAttribute("data-refreshing"), "true")
         await publish(restore("queued"))
-        assert.equal(ui.getByRole("button", { name: "Checking…" }).getAttribute("data-refreshing"), "true")
+        assert.equal(ui.getByRole("button", { name: "Looking…" }).getAttribute("data-refreshing"), "true")
         await publish(restore("done", { createdAt: CHECKED + 20_000 }))
-        assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, false)
+        assert.equal((ui.getByRole("button", { name: "Look again" }) as HTMLButtonElement).disabled, false)
     } finally {
         mock.timers.reset()
     }
@@ -972,8 +969,11 @@ test("Recovery copies only the check with the server prefix and never retries un
         })
     assert.deepEqual(copied, ["?ticket show 7", "?autorole reconcile 30", "?publish reconcile 5"])
     assert.match(ui.container.textContent!, /\?ticket abandon 7/)
-    assert.equal(ui.getByRole("link", { name: "Open Tickets" }).getAttribute("href"), "/servers/2/tickets")
-    fireEvent.click(ui.getByRole("link", { name: "Open Autorole" }))
+    assert.equal(
+        ui.getByRole("link", { name: `Open ${sectionNames.tickets}` }).getAttribute("href"),
+        "/servers/2/tickets",
+    )
+    fireEvent.click(ui.getByRole("link", { name: `Open ${sectionNames.autorole}` }))
     assert.deepEqual(opened, ["autorole"])
     await live.publish({ "dashboardViews:general": { serverId: "2", prefix: "$" } })
     Reflect.deleteProperty(navigator, "clipboard")

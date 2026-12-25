@@ -2,8 +2,17 @@ import assert from "node:assert/strict"
 import { afterEach, test, type TestContext } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
-import { SPARK_SIZE } from "@neonflux/contracts/motion-captcha"
-import { MotionCanvas } from "../src/motion-canvas.tsx"
+import {
+    encodeMotionFrames,
+    isSparkPath,
+    MOTION_CAPTCHA_LOOP,
+    SPARK_KEY_SPEED,
+    SPARK_MAX_SPEED,
+    type MotionPoint,
+    type SparkSample,
+} from "@neonflux/contracts/motion-captcha"
+import type { VerificationRide, VerificationView } from "@neonflux/backend/verification-contracts"
+import { MotionCanvas, type SendRide } from "../src/motion-canvas.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -13,44 +22,44 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
-const { render, cleanup, fireEvent } = await import("@testing-library/react")
+const { render, cleanup, act } = await import("@testing-library/react")
 afterEach(() => cleanup())
 
-function payload(frames: number[][][], { version = 1, fps = 10, grid = 128 } = {}) {
-    const bytes = [version, frames.length, fps, grid - 1]
-    for (const points of frames) {
-        bytes.push(points.length & 255, points.length >> 8)
-        for (const point of points) bytes.push(...point)
-    }
-    return Buffer.from(bytes).toString("base64")
-}
-// Frames run only when the test calls them, with explicit timestamps
-function animation(
-    context: TestContext,
-    { ratio = 1, reducedMotion = false }: { ratio?: number; reducedMotion?: boolean } = {},
-) {
+/** Frames with one dot each, which name themselves by its place: Frame 5 has its dot at 5, 0 */
+const strip = (from: number, count: number, y = 0): MotionPoint[][] =>
+    Array.from({ length: count }, (_, index) => [{ x: from + index, y, color: 0 }])
+const LOOP = encodeMotionFrames(strip(0, MOTION_CAPTCHA_LOOP))
+const view = (status: VerificationView["status"], attemptsRemaining = 1): VerificationView => ({
+    challengeId: "spark1",
+    serverId: "2",
+    panelName: "rules",
+    status,
+    linkExpiresAt: 700000,
+    expiresAt: 190000,
+    attemptsRemaining,
+})
+
+// Frames run only when the test calls them, with explicit timestamps. The field is 320 pixels wide at 0, 0
+function stage(context: TestContext, { ratio = 1, reducedMotion = false, finger = false } = {}) {
     const callbacks = new Map<number, FrameRequestCallback>(),
-        cancelled: number[] = [],
-        draws: Array<[string, number, number, number, number]> = []
+        draws: Array<[string, number, number, number, number]> = [],
+        circles: Array<[x: number, y: number, radius: number, alpha: number]> = []
     let handles = 0
+    const media = new Map<string, Set<() => void>>(),
+        listeners = (query: string) => media.get(query) ?? media.set(query, new Set()).get(query)!
     const stubs: Record<string, unknown> = {
         requestAnimationFrame: (callback: FrameRequestCallback) => {
             callbacks.set(++handles, callback)
             return handles
         },
-        cancelAnimationFrame: (handle: number) => {
-            cancelled.push(handle)
-            callbacks.delete(handle)
-        },
+        cancelAnimationFrame: (handle: number) => callbacks.delete(handle),
         devicePixelRatio: ratio,
+        matchMedia: (query: string) => ({
+            matches: query.includes("reduced-motion") ? reducedMotion : query.includes("coarse") ? finger : true,
+            addEventListener: (_: string, listener: () => void) => listeners(query).add(listener),
+            removeEventListener: (_: string, listener: () => void) => listeners(query).delete(listener),
+        }),
     }
-    const media = new Map<string, Set<() => void>>(),
-        listeners = (query: string) => media.get(query) ?? media.set(query, new Set()).get(query)!
-    stubs.matchMedia = (query: string) => ({
-        matches: query === "(prefers-reduced-motion: reduce)" ? reducedMotion : true,
-        addEventListener: (_: string, listener: () => void) => listeners(query).add(listener),
-        removeEventListener: (_: string, listener: () => void) => listeners(query).delete(listener),
-    })
     const original = Object.getOwnPropertyDescriptor(window, "devicePixelRatio")
     for (const [name, value] of Object.entries(stubs))
         Object.defineProperty(window, name, { value, configurable: true, writable: true })
@@ -59,400 +68,400 @@ function animation(
         if (original) Object.defineProperty(window, "devicePixelRatio", original)
     })
     const surface = {
-        fillStyle: "",
-        fillRect: (x: number, y: number, width: number, height: number) => {
-            draws.push([surface.fillStyle, x, y, width, height])
-        },
+        fillStyle: "" as unknown,
+        strokeStyle: "" as unknown,
+        globalAlpha: 1,
+        lineWidth: 1,
+        lineCap: "",
+        fillRect: (x: number, y: number, width: number, height: number) =>
+            draws.push([String(surface.fillStyle), x, y, width, height]),
+        arc: (x: number, y: number, radius: number) => circles.push([x, y, radius, surface.globalAlpha]),
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        fill: () => {},
+        createRadialGradient: () => ({ addColorStop: () => {} }),
     }
-    const getContext = context.mock.method(
-        window.HTMLCanvasElement.prototype,
-        "getContext",
-        (): typeof surface | null => surface,
-    )
-    const zoom = (next: number) => {
-        const watching = [...listeners(`(resolution: ${window.devicePixelRatio}dppx)`)]
-        Object.defineProperty(window, "devicePixelRatio", { value: next, configurable: true, writable: true })
-        for (const listener of watching) listener()
-    }
-    // Some browsers report a devicePixelRatio change only through a window resize
-    const resize = (next: number) => {
-        Object.defineProperty(window, "devicePixelRatio", { value: next, configurable: true, writable: true })
-        window.dispatchEvent(new window.Event("resize"))
+    const getContext = context.mock.method(window.HTMLCanvasElement.prototype, "getContext", (): unknown => surface)
+    context.mock.method(window.HTMLCanvasElement.prototype, "getBoundingClientRect", () => ({
+        left: 0,
+        top: 0,
+        width: 320,
+        height: 320,
+    }))
+    Object.defineProperty(window.HTMLCanvasElement.prototype, "clientWidth", { value: 320, configurable: true })
+    context.after(() => Reflect.deleteProperty(window.HTMLCanvasElement.prototype, "clientWidth"))
+    let time = 0
+    const frame = async (at: number) => {
+        time = at
+        const due = [...callbacks.values()]
+        callbacks.clear()
+        await act(async () => {
+            for (const callback of due) callback(at)
+        })
     }
     return {
         getContext,
         draws,
-        cancelled,
-        zoom,
-        resize,
-        watched: () => [...media].filter(([, set]) => set.size).map(([query]) => query),
+        circles,
+        frame,
+        /** Plays on at sixty pictures a second */
+        run: async (ms: number) => {
+            for (const until = time + ms; time < until;) await frame(Math.min(until, time + 1000 / 60))
+        },
+        /** The picture shown last, by the dot that names it */
+        shown: () => {
+            const dot = draws.findLast(([color]) => color === "#57adbb")!
+            return Math.round((dot[1] + 1.5) / 1.25)
+        },
         pending: () => callbacks.size,
-        frame: (time: number) => {
-            const due = [...callbacks.values()]
-            callbacks.clear()
-            for (const callback of due) callback(time)
+        watched: () =>
+            [...media].filter(([query, set]) => query.includes("resolution") && set.size).map(([key]) => key),
+        scaled: (next: number, by: "zoom" | "resize") => {
+            const watching = [...listeners(`(resolution: ${window.devicePixelRatio}dppx)`)]
+            Object.defineProperty(window, "devicePixelRatio", { value: next, configurable: true, writable: true })
+            // Some browsers report the change only as a resize of the window
+            if (by === "zoom") for (const listener of watching) listener()
+            else window.dispatchEvent(new window.Event("resize"))
         },
     }
 }
+/** A backend that hands out a ride and answers when the test says so */
+function rides(options: { late?: boolean } = {}) {
+    const asked: Array<{ from?: number; ride?: number; frames?: number; path?: SparkSample[] }> = [],
+        waiting: Array<(answer: VerificationRide | Error) => void> = [],
+        ended: VerificationView[] = []
+    let errors = 0,
+        light = 0.25,
+        next: ((body: (typeof asked)[number]) => VerificationRide | Error | undefined) | undefined
+    const answer = (body: (typeof asked)[number]): VerificationRide | Error => {
+        const own = next?.(body)
+        if (own) return own
+        if (body.from !== undefined) return { ride: 7, light, motion: encodeMotionFrames(strip(0, 46, 100)) }
+        light += 0.03
+        const until = Math.ceil(((body.path!.at(-1)!.t + 1500) / 1000) * 30) + 1
+        return { light, motion: encodeMotionFrames(strip(body.frames! % 200, until - body.frames!, 100)) }
+    }
+    const send: SendRide = (body) => {
+        asked.push(structuredClone(body))
+        return new Promise((resolve, reject) => {
+            const settle = (value: VerificationRide | Error) =>
+                value instanceof Error ? reject(value) : resolve(value)
+            if (options.late) waiting.push(settle)
+            else settle(answer(body))
+        })
+    }
+    return {
+        asked,
+        ended,
+        errors: () => errors,
+        reply: (value?: VerificationRide | Error) =>
+            act(async () => waiting.shift()!(value ?? answer(asked[asked.length - 1 - waiting.length]!))),
+        answers: (make: typeof next) => (next = make),
+        props: {
+            motion: LOOP,
+            send,
+            onEnd: (result: VerificationView) => ended.push(result),
+            onError: () => errors++,
+        },
+        /** All samples of the ride so far */
+        path: () => asked.flatMap(({ path }) => path ?? []),
+    }
+}
+const press = (
+    element: Element,
+    type: string,
+    x: number,
+    y: number,
+    pointerType = "mouse",
+    { button = 0, pointerId = 1, isPrimary = true } = {},
+) =>
+    act(async () => {
+        const event = new window.MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button })
+        Object.assign(event, { pointerId, pointerType, isPrimary })
+        element.dispatchEvent(event)
+    })
+const arrow = (element: Element, key: string, type = "keydown") =>
+    act(
+        async () =>
+            void element.dispatchEvent(new window.KeyboardEvent(type, { key, bubbles: true, cancelable: true })),
+    )
+const fastest = (path: SparkSample[]) =>
+    Math.max(
+        ...path.slice(1).map((p, i) => (Math.hypot(p.x - path[i]!.x, p.y - path[i]!.y) * 1000) / (p.t - path[i]!.t)),
+    )
 
-test("Motion canvas paints frame 0 immediately, draws only when the frame index changes, keeps canvas drawn on pause, and stops on unmount", (context) => {
-    const motion = animation(context, { ratio: 2 })
-    const frames = payload([
-        [
-            [10, 20, 0],
-            [11, 21, 0],
-            [100, 50, 3],
-        ],
-        [[0, 0, 1]],
-        [[127, 127, 2]],
-    ])
+test("The field waits in a loop, pauses, goes on and leaves nothing running behind", async (context) => {
+    const at = stage(context),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props))
+    assert.ok(at.draws.length > 1, "The first picture is there at once")
+    await at.frame(1000)
+    await at.frame(2010)
+    assert.equal(at.shown(), 30)
+    await at.frame(5010)
+    assert.equal(at.shown(), 0)
+    ui.rerender(createElement(MotionCanvas, { ...play.props, paused: true }))
+    assert.equal(at.pending(), 0)
+    ui.rerender(createElement(MotionCanvas, play.props))
+    assert.equal(at.pending(), 1)
+    assert.equal(play.asked.length, 0)
+    ui.unmount()
+    assert.equal(at.pending(), 0)
+    assert.deepEqual(at.watched(), [])
+})
+test("Dots are whole device pixels at every zoom, reported by the browser or by a resize", async (context) => {
+    const at = stage(context)
     const ui = render(
         createElement(MotionCanvas, {
-            onComplete: () => {},
-            frames,
+            ...rides().props,
+            motion: encodeMotionFrames([
+                [
+                    { x: 0, y: 0, color: 0 },
+                    { x: 255.75, y: 255.75, color: 1 },
+                    { x: 100.25, y: 37.5, color: 2 },
+                    { x: 101, y: 200, color: 3 },
+                ],
+            ]),
         }),
     )
-    const canvas = ui.getByRole("application") as HTMLCanvasElement
-    assert.equal(canvas.tagName, "CANVAS")
-    assert.match(canvas.getAttribute("aria-label") ?? "", /visible only in motion.*staff assistance/)
-    assert.equal(canvas.width, 640)
-    assert.equal(canvas.height, 640)
-    assert.ok(ui.queryByText(/prefers reduced motion/) === null)
-    // Frame 0 renders immediately on mount without a blank first-frame flash
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 640, 640],
-        ["#57adbb", 46, 96, 12, 12],
-        ["#57adbb", 51, 101, 12, 12],
-        ["#aa92c3", 496, 246, 12, 12],
-    ])
-    motion.frame(1000)
-    assert.deepEqual(motion.draws, [])
-    motion.frame(1016)
-    assert.deepEqual(motion.draws, [])
-    motion.frame(1099)
-    assert.deepEqual(motion.draws, [])
-    motion.frame(1100)
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 640, 640],
-        ["#8890cf", -4, -4, 12, 12],
-    ])
-    motion.frame(1250)
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 640, 640],
-        ["#72bd9e", 631, 631, 12, 12],
-    ])
-    motion.frame(1300)
-    assert.equal(motion.draws.splice(0).length, 4)
-    assert.equal(motion.pending(), 1)
-    // Pausing cancels playback without wiping the canvas blank
-    ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames, paused: true }))
-    assert.equal(motion.pending(), 0)
-    assert.equal(motion.cancelled.length, 1)
-    assert.deepEqual(motion.draws, [])
-    ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames, paused: false }))
-    assert.equal(motion.pending(), 1)
-    ui.unmount()
-    assert.equal(motion.pending(), 0)
-    assert.equal(motion.cancelled.length, 2)
-})
-
-const rectangles = {
-    1: [
+    const canvas = ui.getByRole("application") as HTMLCanvasElement,
+        dots = () => at.draws.splice(0).slice(-5)
+    assert.deepEqual(dots(), [
         ["#0e121d", 0, 0, 320, 320],
         ["#57adbb", -1, -1, 3, 3],
         ["#8890cf", 318, 318, 3, 3],
         ["#72bd9e", 124, 45, 3, 3],
         ["#aa92c3", 125, 249, 3, 3],
-        ["#57adbb", 125, 45, 3, 3],
-    ],
-    2: [
-        ["#0e121d", 0, 0, 640, 640],
-        ["#57adbb", -2, -2, 6, 6],
-        ["#8890cf", 636, 636, 6, 6],
-        ["#72bd9e", 248, 91, 6, 6],
-        ["#aa92c3", 251, 498, 6, 6],
-        ["#57adbb", 251, 91, 6, 6],
-    ],
-}
-for (const ratio of [1, 2] as const)
-    test(`Motion canvas paints whole device-pixel squares in payload order at devicePixelRatio ${ratio}`, (context) => {
-        const motion = animation(context, { ratio })
-        render(
-            createElement(MotionCanvas, {
-                onComplete: () => {},
-                frames: payload(
-                    [
-                        [
-                            [0, 0, 0],
-                            [255, 255, 1],
-                            [100, 37, 2],
-                            [101, 200, 3],
-                            [101, 37, 0],
-                        ],
-                    ],
-                    { grid: 256 },
-                ),
-            }),
-        )
-        assert.deepEqual(motion.draws.splice(0), rectangles[ratio])
-        motion.frame(0)
-        motion.frame(16)
-        assert.deepEqual(motion.draws, [])
+    ])
+    for (const [ratio, by, size, dot] of [
+        [2, "zoom", 640, 5],
+        [1.5, "resize", 480, 3],
+        [5, "zoom", 1600, 10],
+    ] as const) {
+        await act(async () => at.scaled(ratio, by))
+        assert.equal(canvas.width, size)
+        const drawn = dots()
+        assert.deepEqual(drawn[0], ["#0e121d", 0, 0, size, size])
+        assert.ok(drawn.slice(1).every(([, x, y, w, h]) => w === dot && h === dot && Number.isInteger(x + y)))
+        assert.deepEqual(at.watched(), [`(resolution: ${ratio}dppx)`])
+    }
+})
+test("The first arrow key sets the whirl off, and the ride goes on from the loop without a jump", async (context) => {
+    const at = stage(context),
+        play = rides({ late: true })
+    const ui = render(createElement(MotionCanvas, play.props)),
+        field = ui.getByRole("application")
+    await at.run(500)
+    assert.equal(play.asked.length, 0)
+    await arrow(field, "ArrowRight")
+    assert.equal(play.asked.length, 1)
+    const from = play.asked[0]!.from!
+    assert.equal(from, at.shown() + 10)
+    // The loop runs up to the frame it named and waits there for the answer
+    await at.run(1000)
+    assert.equal(at.shown(), from)
+    await play.reply()
+    await at.run(1000)
+    assert.ok(at.draws.findLast(([color]) => color === "#57adbb")![2] > 100, "Riding")
+    const path = play.path()
+    assert.ok(isSparkPath(path))
+    assert.deepEqual(
+        path.map(({ t }) => t),
+        path.map((_, index) => index * 50),
+    )
+    assert.ok(path.at(-1)!.x > path[0]!.x, JSON.stringify(path))
+    assert.ok(fastest(path) <= SPARK_KEY_SPEED + 1)
+})
+test("Checks go out one at a time for at least 400 ms each, and the ride stands still without a picture", async (context) => {
+    const at = stage(context),
+        play = rides({ late: true })
+    const ui = render(createElement(MotionCanvas, play.props))
+    await at.run(100)
+    await arrow(ui.getByRole("application"), "ArrowUp")
+    await play.reply()
+    await at.run(5000)
+    // Only one check waits for its answer, however long that takes
+    assert.equal(play.asked.length, 2)
+    assert.equal(play.asked[1]!.ride, 7)
+    assert.equal(play.asked[1]!.frames, 46)
+    assert.equal(play.asked[1]!.path!.at(-1)!.t, 400)
+    await play.reply()
+    await at.run(20)
+    // The first pieces reach 1.5 seconds, so the clock stood still there
+    assert.equal(play.asked.length, 3)
+    assert.equal(play.asked[2]!.path![0]!.t, 450)
+    assert.ok(play.asked[2]!.path!.at(-1)!.t <= 1500)
+    for (let turn = 0; turn < 6; turn++) {
+        await play.reply()
+        await at.run(450)
+    }
+    const ends = play.asked.slice(1).map(({ path }) => path!.at(-1)!.t)
+    assert.ok(ends.slice(1).every((end, index) => end - ends[index]! >= 400))
+    assert.ok(isSparkPath(play.path().slice(0, 40)))
+})
+test("A mouse takes the spark with one click and moves it without holding, no faster than a spark goes", async (context) => {
+    const at = stage(context),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props)),
+        field = ui.getByRole("application")
+    await at.run(100)
+    await press(field, "pointerdown", 160, 160, "mouse", { button: 2 })
+    assert.equal(play.asked.length, 0, "Another button does nothing")
+    await press(field, "pointerdown", 160, 160)
+    await press(field, "pointerup", 160, 160)
+    assert.equal(play.asked.length, 1)
+    await at.run(600)
+    await press(field, "pointermove", 310, 20)
+    await at.run(1500)
+    const path = play.path()
+    assert.ok(Math.hypot(path.at(-1)!.x - 248, path.at(-1)!.y - 16) < 1, JSON.stringify(path.at(-1)))
+    assert.ok(fastest(path) <= SPARK_MAX_SPEED)
+    // Off the field it stops at its edge
+    await press(document.body, "pointermove", 900, -400)
+    await at.run(1200)
+    assert.deepEqual([play.path().at(-1)!.x, play.path().at(-1)!.y], [255, 0])
+})
+test("A finger never lies on the spark: On it, it first pulls out the leash, and elsewhere it moves the spark from there", async (context) => {
+    const at = stage(context, { finger: true }),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props)),
+        field = ui.getByRole("application")
+    await at.run(100)
+    await press(field, "pointerdown", 160, 160, "touch")
+    await press(field, "pointermove", 160, 200, "touch")
+    await at.run(200)
+    assert.equal(play.asked.length, 0, "Still under the finger")
+    await press(field, "pointermove", 160, 216, "touch")
+    assert.equal(play.asked.length, 1)
+    await at.run(500)
+    await press(field, "pointermove", 200, 236, "touch")
+    await at.run(800)
+    const [spark] = play.path().slice(-1)
+    // The finger is at 200, 236 and the spark stays the leash of 56 pixels above it
+    assert.ok(Math.abs(spark!.x * 1.25 - 200) < 1 && Math.abs(spark!.y * 1.25 - 180) < 1, JSON.stringify(spark))
+    // A second finger is ignored, and lifting the first leaves the spark where it is
+    await press(field, "pointerdown", 20, 20, "touch", { pointerId: 2, isPrimary: false })
+    await press(field, "pointerup", 200, 236, "touch")
+    await press(field, "pointermove", 10, 10, "touch")
+    await at.run(500)
+    assert.deepEqual([play.path().at(-1)!.x, play.path().at(-1)!.y], [spark!.x, spark!.y])
+    // Set down far from the spark, it moves on from there
+    await press(field, "pointerdown", 40, 40, "touch")
+    await press(field, "pointermove", 65, 40, "touch")
+    await at.run(800)
+    assert.ok(Math.abs(play.path().at(-1)!.x - spark!.x - 20) < 0.5)
+})
+test("A lost try shows where the whirl was and then waits again, and only its end is reported", async (context) => {
+    const at = stage(context),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props)),
+        field = ui.getByRole("application")
+    await at.run(100)
+    await arrow(field, "ArrowLeft")
+    play.answers(({ path }) => (path ? { light: 0, whirl: { x: 200, y: 60 }, view: view("started") } : undefined))
+    // While riding, the whirl's edge is not drawn
+    await at.run(600)
+    await at.run(700)
+    const edge = () => at.circles.splice(0).filter(([, , radius]) => radius === 30 * 1.25)
+    const drawn = edge()
+    assert.deepEqual(
+        [...new Set(drawn.filter(([x]) => x !== 160).map(([x, y]) => `${x} ${y}`))],
+        ["250 75"],
+        "Only its last place, once the try is over",
+    )
+    assert.equal(play.ended.length, 0)
+    await at.run(1800)
+    assert.deepEqual(play.ended, [view("started")])
+    edge()
+    await at.run(100)
+    assert.ok(
+        edge().every(([x, y]) => x === 160 && y === 160),
+        "Back in the middle",
+    )
+    const before = play.asked.length
+    // The key that is still held from the lost try does not begin the next one
+    await act(
+        async () =>
+            void field.dispatchEvent(
+                new window.KeyboardEvent("keydown", { key: "ArrowLeft", repeat: true, bubbles: true }),
+            ),
+    )
+    assert.equal(play.asked.length, before)
+    await arrow(field, "ArrowLeft", "keyup")
+    await arrow(field, "ArrowLeft")
+    assert.equal(play.asked.length, before + 1)
+    assert.ok("from" in play.asked.at(-1)!)
+})
+test("A won ride lets the spark bloom, reports its end once and stops drawing", async (context) => {
+    const at = stage(context),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props))
+    await at.run(100)
+    await arrow(ui.getByRole("application"), "ArrowLeft")
+    play.answers(({ path }) => (path ? { light: 1, whirl: { x: 9, y: 9 }, view: view("solved") } : undefined))
+    await at.run(3000)
+    assert.deepEqual(play.ended, [view("solved")])
+    assert.equal(at.pending(), 0)
+})
+test("A lost answer is asked for again with the same samples, and a dead connection gives the try back to the page", async (context) => {
+    context.mock.method(window, "setTimeout", (callback: () => void) => {
+        queueMicrotask(callback)
+        return 0
     })
-
-test("Motion canvas follows devicePixelRatio changes during playback and repaints the current frame", (context) => {
-    const motion = animation(context)
-    const ui = render(
-        createElement(MotionCanvas, {
-            onComplete: () => {},
-            frames: payload([[[0, 0, 0]], [[100, 37, 2]]], { grid: 256 }),
-        }),
-    )
-    const canvas = ui.getByRole("application") as HTMLCanvasElement
-    assert.deepEqual(motion.watched(), ["(resolution: 1dppx)"])
-    motion.frame(0)
-    motion.frame(100)
-    assert.deepEqual(motion.draws.splice(0).slice(-2), [
-        ["#0e121d", 0, 0, 320, 320],
-        ["#72bd9e", 124, 45, 3, 3],
-    ])
-    motion.zoom(2)
-    assert.equal(canvas.width, 640)
-    assert.equal(canvas.height, 640)
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 640, 640],
-        ["#72bd9e", 248, 91, 6, 6],
-    ])
-    assert.deepEqual(motion.watched(), ["(resolution: 2dppx)"])
-    motion.frame(150)
-    assert.deepEqual(motion.draws, [])
-    motion.zoom(1.5)
-    assert.equal(canvas.width, 480)
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 480, 480],
-        ["#72bd9e", 186, 68, 4, 4],
-    ])
+    const at = stage(context),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props))
+    await at.run(100)
+    await arrow(ui.getByRole("application"), "ArrowDown")
+    let failures = 1
+    play.answers(({ path }) => (path && failures-- > 0 ? new Error("Synthetic connection failure") : undefined))
+    await at.run(900)
+    const [first, second] = play.asked.slice(1)
+    assert.deepEqual(first, second)
+    assert.equal(play.errors(), 0)
+    play.answers(() => new Error("Synthetic connection failure"))
+    const before = play.asked.length
+    await at.run(1000)
+    assert.equal(play.errors(), 1)
+    assert.equal(play.asked.length, before + 5)
+    assert.ok(at.pending(), "The field waits again")
+    // A refusal is final, so it is not repeated
+    play.answers(() => Object.assign(new Error("Synthetic refusal"), { final: true }))
+    await arrow(ui.getByRole("application"), "ArrowDown")
+    await at.run(100)
+    assert.equal(play.errors(), 2)
+    assert.equal(play.asked.length, before + 6)
+})
+test("Reduced motion keeps the moving dots and says so, by system or by setting", (context) => {
+    stage(context, { reducedMotion: true })
+    const ui = render(createElement(MotionCanvas, rides().props))
+    assert.ok(ui.getByText(/needs moving dots, also with less motion/))
     ui.unmount()
-    assert.deepEqual(motion.watched(), [])
-    assert.equal(motion.pending(), 0)
-    // Completing the challenge leaves the last rendered frame visible instead of wiping blank
-    assert.notEqual(motion.draws.at(-1)?.[0], "#0e121d")
-})
-
-test("Motion canvas follows a devicePixelRatio change reported only as a window resize", (context) => {
-    const motion = animation(context)
-    const ui = render(
-        createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[100, 37, 2]]], { grid: 256 }) }),
-    )
-    const canvas = ui.getByRole("application") as HTMLCanvasElement
-    motion.frame(0)
-    motion.frame(16)
-    motion.draws.splice(0)
-    motion.resize(1.5)
-    assert.equal(canvas.width, 480)
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 480, 480],
-        ["#72bd9e", 186, 68, 4, 4],
-    ])
-    assert.deepEqual(motion.watched(), ["(resolution: 1.5dppx)"])
-    ui.unmount()
-    motion.resize(2)
-    assert.deepEqual(motion.draws, [])
-})
-
-test("Motion canvas paints a new payload's first frame immediately and keeps running for an identical one", (context) => {
-    const motion = animation(context)
-    const ui = render(
-        createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]], [[2, 2, 1]]]) }),
-    )
-    motion.frame(0)
-    motion.frame(100)
-    ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]], [[2, 2, 1]]]) }))
-    assert.deepEqual(motion.cancelled, [])
-    motion.draws.splice(0)
-    ui.rerender(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[64, 64, 3]]], { grid: 256 }) }))
-    assert.equal(motion.cancelled.length, 1)
-    assert.equal(motion.pending(), 1)
-    assert.deepEqual(motion.draws.splice(0), [
-        ["#0e121d", 0, 0, 320, 320],
-        ["#aa92c3", 79, 79, 3, 3],
-    ])
-    motion.frame(5000)
-    motion.frame(5016)
-    assert.deepEqual(motion.draws, [])
-})
-
-test("Motion canvas keeps animating under reduced motion and points to staff assistance", (context) => {
-    const motion = animation(context, { reducedMotion: true })
-    const ui = render(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]]]) }))
-    assert.ok(ui.getByText(/prefers reduced motion.*request staff assistance/))
-    assert.equal(motion.draws.length, 2)
-    motion.frame(0)
-    motion.frame(16)
-    assert.equal(motion.draws.length, 2)
-    assert.equal(motion.pending(), 1)
-})
-
-test("Motion canvas honors data-still and nf.motion preference", (context) => {
-    animation(context, { reducedMotion: false })
+    Object.defineProperty(window, "matchMedia", { value: undefined, configurable: true, writable: true })
     document.documentElement.setAttribute("data-still", "")
     document.documentElement.dataset.motion = "off"
     try {
-        const ui = render(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]]]) }))
-        assert.ok(ui.getByText(/Animations are off.*request staff assistance/))
+        assert.ok(
+            render(createElement(MotionCanvas, rides().props)).getByText(/needs moving dots, also with animations off/),
+        )
     } finally {
         document.documentElement.removeAttribute("data-still")
         delete document.documentElement.dataset.motion
     }
 })
-
-test("Motion canvas reports malformed payloads and missing canvas support instead of animating", (context) => {
-    const motion = animation(context)
-    const valid = Buffer.from(payload([[[1, 1, 0]]]), "base64")
-    const malformed = [
-        payload([[[1, 1, 0]]], { version: 2 }),
-        payload([[[128, 1, 0]]]),
-        payload([[[1, 200, 0]]], { grid: 200 }),
-        payload([[[1, 1, 0]]], { fps: 0 }),
-        payload([]),
-        valid.subarray(0, valid.length - 1).toString("base64"),
-        Buffer.from([...valid, 0]).toString("base64"),
-        Buffer.from([1, 1, 10, 127, 2, 0, 1, 1, 0]).toString("base64"),
-        payload([[[1, 1, 4]]]),
-        "%%%",
-        "",
-    ]
-    for (const frames of malformed) {
-        const ui = render(createElement(MotionCanvas, { frames, onComplete: () => {} }))
-        assert.match(ui.getByRole("alert").textContent ?? "", /could not be displayed.*staff assistance/, frames)
+test("A field that cannot be read or drawn asks to reload and points to the staff", (context) => {
+    const at = stage(context)
+    for (const motion of ["", "%%%", Buffer.from([1, 0, 0]).toString("base64"), Buffer.from([2]).toString("base64")]) {
+        const ui = render(createElement(MotionCanvas, { ...rides().props, motion }))
+        assert.match(ui.getByRole("alert").textContent ?? "", /could not be shown.*Reload.*help from staff/, motion)
         assert.ok(ui.queryByRole("application") === null)
         ui.unmount()
     }
-    assert.equal(motion.pending(), 0)
-    motion.getContext.mock.mockImplementation(() => null)
-    const ui = render(createElement(MotionCanvas, { onComplete: () => {}, frames: payload([[[1, 1, 0]]]) }))
+    assert.equal(at.pending(), 0)
+    at.getContext.mock.mockImplementation(() => null)
+    const ui = render(createElement(MotionCanvas, rides().props))
     assert.ok(ui.getByRole("alert"))
-    assert.ok(ui.queryByRole("application") === null)
-    assert.equal(motion.pending(), 0)
-    // Completing the challenge leaves the last rendered frame visible instead of wiping blank
-    assert.notEqual(motion.draws.at(-1)?.[0], "#0e121d")
-})
-
-test("Arrow keys produce a bounded timed path from the start to the goal", (context) => {
-    const motion = animation(context),
-        paths: Array<Array<{ x: number; y: number; t: number }>> = []
-    const ui = render(
-        createElement(MotionCanvas, {
-            frames: payload([[[100, 100, 0]], [[101, 100, 0]]], { grid: 256 }),
-            onComplete: (path) => paths.push(path),
-        }),
-    )
-    const canvas = ui.getByRole("application")
-    fireEvent.keyDown(canvas, { key: "ArrowRight" })
-    motion.frame(0)
-    motion.frame(16)
-    for (let time = 116; time <= 5516; time += 100) motion.frame(time)
-    assert.equal(paths.length, 1)
-    const path = paths[0]!
-    assert.deepEqual(path[0], { x: 24, y: 128, t: 0 })
-    assert.ok(path.length <= 256 && path[path.length - 1]!.x >= 223)
-    assert.ok(path[path.length - 1]!.t >= 4000)
-    assert.ok(
-        path
-            .slice(1)
-            .every(
-                (point, i) =>
-                    Math.hypot(point.x - path[i]!.x, point.y - path[i]!.y) <=
-                    (40 * (point.t - path[i]!.t)) / 1000 + 0.02,
-            ),
-    )
-    assert.equal(motion.pending(), 0)
-    // Completing the challenge leaves the last rendered frame visible instead of wiping blank
-    assert.notEqual(motion.draws.at(-1)?.[0], "#0e121d")
-})
-
-test("Reaching the goal just after a sample includes the final position with an increasing timestamp", (context) => {
-    const motion = animation(context),
-        paths: Array<Array<{ x: number; y: number; t: number }>> = []
-    const ui = render(
-        createElement(MotionCanvas, {
-            frames: payload([[[100, 100, 0]]], { grid: 256 }),
-            onComplete: (path) => paths.push(path),
-        }),
-    )
-    const canvas = ui.getByRole("application")
-    fireEvent.keyDown(canvas, { key: "ArrowRight" })
-    motion.frame(0)
-    motion.frame(16)
-    fireEvent.keyUp(canvas, { key: "ArrowRight" })
-    motion.frame(41.15)
-    fireEvent.keyDown(canvas, { key: "ArrowRight" })
-    for (let i = 1; i <= 49; i++) motion.frame(41.15 + i * 100)
-    motion.frame(5016.25)
-    assert.equal(paths.length, 1)
-    assert.deepEqual(paths[0]!.at(-1), { x: 223, y: 128, t: 5001 })
-    assert.deepEqual(paths[0]!.at(-2), { x: 222.99, y: 128, t: 5000 })
-})
-
-test("Diagonal arrow input keeps the same movement speed and focus loss stops it", (context) => {
-    const motion = animation(context)
-    const ui = render(
-        createElement(MotionCanvas, {
-            frames: payload([[[100, 100, 0]]], { grid: 256 }),
-            onComplete: () => assert.fail("A short diagonal move cannot finish"),
-        }),
-    )
-    const canvas = ui.getByRole("application"),
-        spark = ui.container.querySelector(".spark") as HTMLElement
-    fireEvent.keyDown(canvas, { key: "ArrowRight" })
-    fireEvent.keyDown(canvas, { key: "ArrowDown" })
-    motion.frame(0)
-    motion.frame(16)
-    motion.frame(116)
-    const sparkCoords = (node: HTMLElement) => {
-        const [tx = "0%", ty = "0%"] = node.style.translate.split(/\s+/)
-        return [(parseFloat(tx) / 100) * SPARK_SIZE, (parseFloat(ty) / 100) * SPARK_SIZE] as const
-    }
-    const [x, y] = sparkCoords(spark)
-    assert.ok(Math.abs(Math.hypot(x - 24, y - 128) - 4) < 0.001)
-    fireEvent.blur(canvas)
-    motion.frame(216)
-    const [xAfter, yAfter] = sparkCoords(spark)
-    assert.equal(xAfter, x)
-    assert.equal(yAfter, y)
-})
-
-test("Pointer and touch drags start on the spark, are speed limited and stop on cancellation", (context) => {
-    const motion = animation(context)
-    const ui = render(
-        createElement(MotionCanvas, {
-            frames: payload([[[100, 100, 0]]], { grid: 256 }),
-            onComplete: () => assert.fail("Cancelled drag must not reach the goal"),
-        }),
-    )
-    const canvas = ui.getByRole("application") as HTMLCanvasElement
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 320 }) as DOMRect
-    let captures = 0
-    canvas.setPointerCapture = () => {
-        captures++
-    }
-    const pointer = (name: string, x: number, y: number, id = 1) => {
-        const event = new window.MouseEvent(name, { bubbles: true, clientX: x * 1.25, clientY: y * 1.25 })
-        Object.defineProperty(event, "pointerId", { value: id })
-        fireEvent(canvas, event)
-    }
-    pointer("pointerdown", 200, 128)
-    assert.equal(captures, 0)
-    pointer("pointerdown", 24, 128)
-    assert.equal(captures, 1)
-    pointer("pointermove", 232, 128)
-    motion.frame(0)
-    motion.frame(16)
-    motion.frame(116)
-    const spark = ui.container.querySelector(".spark") as HTMLElement
-    assert.equal(spark.style.translate, "280% 1280%")
-    pointer("pointermove", 232, 128, 2)
-    pointer("pointercancel", 24, 128)
-    motion.frame(216)
-    assert.equal(spark.style.translate, "280% 1280%")
+    assert.equal(at.pending(), 0)
 })

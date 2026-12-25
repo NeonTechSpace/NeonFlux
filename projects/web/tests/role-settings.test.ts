@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import type { ConvexReactClient } from "convex/react"
 import type { DashboardRolesView } from "@neonflux/backend/dashboard-contracts"
-import { DraftScopeProvider, readDraft } from "../src/drafts.ts"
+import { DraftScopeProvider, hasRowDraft } from "../src/drafts.ts"
 import { RoleSettings } from "../src/role-settings.tsx"
 // Tests edit copies of contract values, whose shared types are read-only
 type DeepMutable<T> = { -readonly [K in keyof T]: DeepMutable<T[K]> }
@@ -19,6 +19,28 @@ for (const [name, value] of Object.entries({
     Object.defineProperty(globalThis, name, { value, configurable: true })
 const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
 afterEach(cleanup)
+/** Opens a panel in the list, which mounts its forms, and returns the form that edits it */
+async function openPanel(ui: ReturnType<typeof render>, name: string) {
+    const item = [...ui.container.querySelectorAll<HTMLDetailsElement>("details.item")].find((details) =>
+        details.querySelector("summary")?.textContent?.toLowerCase().includes(name),
+    )!
+    await act(async () => {
+        item.open = true
+        fireEvent(item, new window.Event("toggle"))
+    })
+    return within(ui.getByRole("region", { name }))
+}
+const choose = (ui: Pick<ReturnType<typeof within>, "getByRole">, name: string, value: string) =>
+    fireEvent.change(ui.getByRole("combobox", { name }), { target: { value } })
+/** The ID field of a person with roles of their own */
+const person = (ui: ReturnType<typeof render>, number: number) =>
+    within(ui.getByRole("group", { name: `Person ${number}`, hidden: true })).getByLabelText("Member ID")
+/** Saves the form that holds the roles for newcomers */
+const saveJoining = (ui: ReturnType<typeof render>) =>
+    act(async () => {
+        const form = within(ui.getByRole("region", { name: "Newcomers get" }))
+        fireEvent.submit(form.getByRole("button", { name: "Save changes" }).closest("form")!)
+    })
 function snapshot(): DeepMutable<DashboardRolesView> {
     return {
         serverId: "2",
@@ -67,23 +89,19 @@ test("A removed role panel keeps its mapping draft and blocks mutation until exp
             createElement(RoleSettings, { ...props, remote: value }),
         )
     const ui = render(tree(remote)),
-        form = within(ui.getByRole("region", { name: "Panel: retained" }))
-    fireEvent.change(form.getByRole("textbox", { name: "Emoji for mapping 1" }), { target: { value: "⭐" } })
+        form = await openPanel(ui, "retained")
+    fireEvent.change(form.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "⭐" } })
     const changed = structuredClone(remote)
     changed.roles.panels = []
     changed.roles.revision++
     await act(async () => {
         ui.rerender(tree(changed))
     })
-    assert.equal((form.getByRole("textbox", { name: "Emoji for mapping 1" }) as HTMLInputElement).value, "⭐")
-    assert.equal(form.getByRole("button", { name: "Save panel" }).hasAttribute("disabled"), true)
-    assert.ok(
-        ui.getByText(
-            "A panel was removed elsewhere. Its form and draft are kept below for copying, with saves disabled",
-        ),
-    )
-    fireEvent.click(ui.getByRole("button", { name: "Dismiss removed panels and their drafts" }))
-    assert.ok(ui.queryByRole("region", { name: "Panel: retained" }) === null)
+    assert.equal((form.getByRole("textbox", { name: "Emoji 1" }) as HTMLInputElement).value, "⭐")
+    assert.equal(form.getByRole("button", { name: "Save changes" }).hasAttribute("disabled"), true)
+    assert.ok(ui.getByText(/deleted elsewhere.*cannot be saved/))
+    fireEvent.click(ui.getByRole("button", { name: "Dismiss" }))
+    assert.ok(ui.queryByRole("region", { name: "retained" }) === null)
 })
 test("A removed role panel without a draft leaves at once, and a kept one leaves when its draft ends", async () => {
     dom.window.sessionStorage.clear()
@@ -110,20 +128,20 @@ test("A removed role panel without a draft leaves at once, and a kept one leaves
             }),
         )
     const ui = render(tree(remote)),
-        edited = within(ui.getByRole("region", { name: "Panel: edited" }))
-    fireEvent.change(edited.getByRole("textbox", { name: "Emoji for mapping 1" }), { target: { value: "⭐" } })
+        edited = await openPanel(ui, "edited")
+    fireEvent.change(edited.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "⭐" } })
     const changed = structuredClone(remote)
     changed.roles.panels = []
     changed.roles.revision++
     await act(async () => {
         ui.rerender(tree(changed))
     })
-    assert.ok(ui.queryByRole("region", { name: "Panel: clean" }) === null)
-    assert.ok(ui.getByRole("region", { name: "Panel: edited" }))
+    assert.ok(ui.queryByText("Clean") === null)
+    assert.ok(ui.getByRole("region", { name: "edited" }))
     await act(async () => {
-        fireEvent.change(edited.getByRole("textbox", { name: "Emoji for mapping 1" }), { target: { value: "✅" } })
+        fireEvent.change(edited.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "✅" } })
     })
-    assert.ok(ui.queryByRole("region", { name: "Panel: edited" }) === null)
+    assert.ok(ui.queryByRole("region", { name: "edited" }) === null)
     assert.ok(ui.queryByRole("alert") === null)
 })
 test("Dismissing a removed role panel discards its stored draft", async () => {
@@ -151,17 +169,17 @@ test("Dismissing a removed role panel discards its stored draft", async () => {
     const tree = (value: typeof remote) =>
         createElement(DraftScopeProvider, { value: scope }, createElement(RoleSettings, { ...props, remote: value }))
     const ui = render(tree(remote)),
-        form = within(ui.getByRole("region", { name: "Panel: retained" }))
-    fireEvent.change(form.getByRole("textbox", { name: "Emoji for mapping 1" }), { target: { value: "⭐" } })
-    assert.ok(readDraft(scope, "Panel: retained"))
+        form = await openPanel(ui, "retained")
+    fireEvent.change(form.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "⭐" } })
+    assert.ok(hasRowDraft(scope, "panel:retained"))
     const changed = structuredClone(remote)
     changed.roles.panels = []
     changed.roles.revision++
     await act(async () => {
         ui.rerender(tree(changed))
     })
-    fireEvent.click(ui.getByRole("button", { name: "Dismiss removed panels and their drafts" }))
-    assert.equal(readDraft(scope, "Panel: retained"), undefined)
+    fireEvent.click(ui.getByRole("button", { name: "Dismiss" }))
+    assert.equal(hasRowDraft(scope, "panel:retained"), false)
 })
 test("Autorole configuration queues a concrete native request and never claims application before a bot receipt", async () => {
     const requests: unknown[] = []
@@ -171,49 +189,66 @@ test("Autorole configuration queues a concrete native request and never claims a
             return { queued: true, conflict: false, revision: 4, jobId: "job1" }
         },
     } as unknown as ConvexReactClient
-    const ui = render(
-        createElement(RoleSettings, {
-            section: "autorole",
-            remote: snapshot(),
-            sessionToken: "synthetic-session",
-            client,
-            connected: true,
-            catalog: {
-                serverId: "2",
-                channels: [],
-                roles: [
-                    { id: "123", name: "Member", position: 1 },
-                    { id: "456", name: "Visitor", position: 2 },
-                ],
-            },
-        }),
-    )
-    fireEvent.click(ui.getByLabelText("Enabled"))
-    const picker = ui.getByRole("combobox", { name: "Roles for new members" })
+    const open = () => {
+        cleanup()
+        return render(
+            createElement(RoleSettings, {
+                section: "autorole",
+                remote: snapshot(),
+                sessionToken: "synthetic-session",
+                client,
+                connected: true,
+                catalog: {
+                    serverId: "2",
+                    channels: [],
+                    roles: [
+                        { id: "123", name: "Member", position: 1 },
+                        { id: "456", name: "Visitor", position: 2 },
+                    ],
+                },
+            }),
+        )
+    }
+    const submit = (form: ReturnType<typeof within>) =>
+        act(async () => {
+            fireEvent.submit(form.getByRole("button", { name: "Save changes" }).closest("form")!)
+        })
+    const sent = (index: number) => {
+        const request = requests[index] as Record<string, unknown>
+        assert.match(String(request.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+        return { ...request, requestId: undefined }
+    }
+    const common = {
+        sessionToken: "synthetic-session",
+        serverId: "2",
+        section: "autorole",
+        expectedRevision: 4,
+        requestId: undefined,
+    }
+    // The switch sends only itself, whatever else the section holds
+    const power = within(open().getByRole("region", { name: "Roles on joining" }))
+    fireEvent.click(power.getByLabelText("Roles on joining"))
+    await submit(power)
+    assert.deepEqual(sent(0), {
+        ...common,
+        operation: { type: "settings", patch: { autoroleEnabled: true } },
+        expectedBase: { autoroleEnabled: false },
+    })
+    const form = within(open().getByRole("region", { name: "Newcomers get" }))
+    const picker = form.getByRole("combobox", { name: "Roles for new members" })
     fireEvent.change(picker, { target: { value: "mbr" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.change(picker, { target: { value: "vstr" } })
     fireEvent.keyDown(picker, { key: "Enter" })
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
+    await submit(form)
+    assert.equal(requests.length, 2)
+    assert.deepEqual(sent(1), {
+        ...common,
+        operation: { type: "settings", patch: { autoroleIds: ["123", "456"] } },
+        expectedBase: { autoroleIds: [] },
     })
-    assert.equal(requests.length, 1)
-    const sent = requests[0] as Record<string, unknown>
-    assert.match(String(sent.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
-    assert.deepEqual(
-        { ...sent, requestId: undefined },
-        {
-            sessionToken: "synthetic-session",
-            serverId: "2",
-            section: "autorole",
-            expectedRevision: 4,
-            operation: { type: "settings", patch: { autoroleEnabled: true, autoroleIds: ["123", "456"] } },
-            expectedBase: { autoroleEnabled: false, autoroleIds: [] },
-            requestId: undefined,
-        },
-    )
-    assert.ok(ui.getByText("Waiting for the bot to apply this change"))
-    assert.ok(ui.queryByText("Change applied") === null)
+    assert.ok(form.getByText("Waiting for the bot to apply this change"))
+    assert.ok(form.queryByText("Change applied") === null)
 })
 test("Autorole saves more than twenty default roles, as many as chat may set", async () => {
     const requests: Array<{ operation: { patch: Record<string, unknown> } }> = []
@@ -238,10 +273,9 @@ test("Autorole saves more than twenty default roles, as many as chat may set", a
         }),
     )
     // Turning autorole for bots on keeps the saved list of 30, which once failed the whole form
-    fireEvent.click(ui.getByLabelText("Human accounts only"))
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
+    const form = within(ui.getByRole("region", { name: "Newcomers get" }))
+    fireEvent.click(form.getByLabelText("Skip bots"))
+    await saveJoining(ui)
     assert.equal(ui.queryByRole("alert")?.textContent, undefined)
     assert.equal(requests.length, 1)
     assert.deepEqual(requests[0]?.operation.patch, { humansOnly: false })
@@ -264,20 +298,17 @@ test("Reservations queue exact absent-user IDs and preserve role names with emoj
             catalog: { serverId: "2", channels: [], roles: [{ id: "123", name: "⭐ VIP Member", position: 1 }] },
         }),
     )
-    fireEvent.click(ui.getByRole("button", { name: "Add reserved user" }))
-    fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 1" }), { target: { value: "789" } })
-    const picker = ui.getByRole("combobox", { name: "Roles for reserved user 1" })
+    fireEvent.click(ui.getByRole("button", { name: "Add a person", hidden: true }))
+    fireEvent.change(person(ui, 1), { target: { value: "789" } })
+    const picker = ui.getByRole("combobox", { name: "Roles for person 1", hidden: true })
     fireEvent.change(picker, { target: { value: "⭐ vip" } })
     fireEvent.keyDown(picker, { key: "Enter" })
-    assert.ok(ui.getByRole("button", { name: "Remove ⭐ VIP Member" }))
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
+    assert.ok(ui.getByRole("button", { name: "Remove ⭐ VIP Member", hidden: true }))
+    await saveJoining(ui)
     assert.deepEqual(requests[0]?.operation, {
         type: "settings",
         patch: { reservations: [{ userId: "789", roleIds: ["123"] }] },
     })
-    assert.ok(ui.getByText(/Saving a reservation does not assign roles immediately/))
     assert.ok(ui.getByText("Waiting for the bot to apply this change"))
     assert.ok(ui.queryByText("Change applied") === null)
 })
@@ -311,12 +342,10 @@ test("Editing and removing existing reservations queues the updated future join 
             },
         }),
     )
-    fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 1" }), { target: { value: "888" } })
-    fireEvent.click(ui.getByRole("button", { name: "Remove reservation 2" }))
+    fireEvent.change(person(ui, 1), { target: { value: "888" } })
+    fireEvent.click(ui.getByRole("button", { name: "Remove person 2" }))
     assert.equal(requests.length, 0)
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
+    await saveJoining(ui)
     assert.deepEqual((requests[0]?.operation as { patch: unknown }).patch, {
         reservations: [{ userId: "888", roleIds: ["123"] }],
     })
@@ -341,17 +370,13 @@ test("Reservations reject duplicate users and empty roles before a request is qu
             catalog: { serverId: "2", channels: [], roles: [{ id: "123", name: "Member", position: 1 }] },
         }),
     )
-    fireEvent.click(ui.getByRole("button", { name: "Add reserved user" }))
-    fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 2" }), { target: { value: "789" } })
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
-    assert.ok(ui.getByRole("alert").textContent?.includes("Each user can have only one role reservation"))
-    fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 2" }), { target: { value: "999" } })
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
-    assert.ok(ui.getByRole("alert").textContent?.includes("Choose at least one role for each reserved user"))
+    fireEvent.click(ui.getByRole("button", { name: "Add a person", hidden: true }))
+    fireEvent.change(person(ui, 2), { target: { value: "789" } })
+    await saveJoining(ui)
+    assert.ok(ui.getByRole("alert").textContent?.includes("Each person can be listed once"))
+    fireEvent.change(person(ui, 2), { target: { value: "999" } })
+    await saveJoining(ui)
+    assert.ok(ui.getByRole("alert").textContent?.includes("Choose at least one role for each person"))
     assert.equal(requests.length, 0)
 })
 test("Remote reservation changes preserve dirty rows until reviewed and queue against the current revision", async () => {
@@ -366,18 +391,23 @@ test("Remote reservation changes preserve dirty rows until reviewed and queue ag
     } as unknown as ConvexReactClient
     const props = { section: "autorole" as const, remote, sessionToken: "synthetic-session", client, connected: true }
     const ui = render(createElement(RoleSettings, props))
-    fireEvent.change(ui.getByRole("textbox", { name: "Reserved user ID 1" }), { target: { value: "888" } })
+    fireEvent.change(person(ui, 1), { target: { value: "888" } })
     const changed = structuredClone(remote)
     changed.roles.revision = 5
     changed.roles.settings.reservations = [{ userId: "999", roleIds: ["456"] }]
     ui.rerender(createElement(RoleSettings, { ...props, remote: changed }))
-    assert.equal((ui.getByRole("textbox", { name: "Reserved user ID 1" }) as HTMLInputElement).value, "888")
+    assert.equal((person(ui, 1) as HTMLInputElement).value, "888")
     assert.ok(ui.getByText("Changed elsewhere"))
-    assert.equal((ui.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled, true)
+    assert.equal(
+        (
+            within(ui.getByRole("region", { name: "Newcomers get" })).getByRole("button", {
+                name: "Save changes",
+            }) as HTMLButtonElement
+        ).disabled,
+        true,
+    )
     fireEvent.click(ui.getByRole("button", { name: "Keep my draft after review" }))
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
+    await saveJoining(ui)
     assert.equal(requests[0]?.expectedRevision, 5)
     assert.deepEqual((requests[0]?.operation as { patch: { reservations: unknown } }).patch.reservations, [
         { userId: "888", roleIds: ["123"] },
@@ -410,9 +440,10 @@ test("A panel enable switch preserves unchanged mappings and exclusive semantics
             connected: true,
         }),
     )
-    fireEvent.click(ui.getByLabelText("Panel enabled"))
+    const panel = await openPanel(ui, "member")
+    fireEvent.click(panel.getByLabelText("Reactions give roles"))
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save panel" }).closest("form")!)
+        fireEvent.submit(panel.getByRole("button", { name: "Save changes" }).closest("form")!)
     })
     assert.deepEqual(requests[0]?.operation, {
         type: "panel-update",
@@ -442,25 +473,42 @@ test("The single verification-panel limit is reflected in the controls", () => {
             connected: true,
         }),
     )
-    assert.ok(ui.queryByRole("button", { name: /Create (draft panel|and post)/ }) === null)
-    const route = ui.getByRole("region", { name: "Saved verification route" })
-    assert.match(route.textContent!, /Publish the current panel/)
-    assert.doesNotMatch(route.textContent!, /React with/)
-    assert.ok(ui.getByLabelText("Advanced visual challenge"))
-    assert.ok(ui.getByRole("combobox", { name: "Role for mapping 1" }))
+    assert.ok(ui.queryByRole("button", { name: /Create (without posting|and post)/ }) === null)
+    // Until the message is posted and the switch is on, the page says what is missing
+    const missing = ui.getByRole("list", { name: "Still to do" })
+    assert.match(missing.textContent!, /Verification is off/)
+    assert.match(missing.textContent!, /Post the message/)
+    assert.ok(ui.getByRole("radio", { name: "A reaction and a web check" }))
+    assert.ok(ui.getByRole("combobox", { name: "Role 1" }))
+    assert.ok(ui.queryByRole("combobox", { name: "Role 2" }) === null)
+    assert.ok(ui.queryByRole("button", { name: "Add another role" }) === null)
 })
 
-test("Advanced verification needs both Turnstile settings but can always be switched off", () => {
-    for (const [site, backend, active, blocked] of [
-        [false, false, false, true],
-        [true, false, false, true],
-        [false, true, false, true],
-        [true, true, false, false],
-        [false, false, true, false],
+test("The web check works without Turnstile keys, and Cloudflare is offered only where the host set it up", () => {
+    // site key, backend, chosen, whether the choice is shown, on and locked, and whether something is missing
+    for (const [site, backend, chosen, shown, on, locked, missing] of [
+        [false, "off", undefined, false, false, false, false],
+        [true, "off", true, false, false, false, false],
+        [true, "ready", undefined, true, true, false, false],
+        [true, "ready", false, true, false, false, false],
+        [false, "ready", undefined, true, true, false, true],
+        [true, "broken", true, true, true, false, true],
+        [true, "broken", false, true, false, true, false],
     ] as const) {
         const remote = snapshot()
-        remote.roles.turnstileBackendReady = backend
-        remote.roles.settings.advancedVerificationEnabled = active
+        remote.roles.turnstile = backend
+        remote.roles.settings.advancedVerificationEnabled = true
+        if (chosen !== undefined) remote.roles.settings.turnstileEnabled = chosen
+        remote.roles.panels.push({
+            name: "verify",
+            kind: "verification",
+            enabled: true,
+            revision: 7,
+            mappings: [{ emoji: "✅", roleId: "123", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+            exclusive: false,
+            withdrawing: false,
+        })
+        const name = JSON.stringify([site, backend, chosen])
         const ui = render(
             createElement(RoleSettings, {
                 section: "verification",
@@ -471,11 +519,50 @@ test("Advanced verification needs both Turnstile settings but can always be swit
                 turnstileSiteConfigured: site,
             }),
         )
-        const control = ui.getByLabelText("Advanced visual challenge") as HTMLInputElement
-        assert.equal(control.disabled, blocked)
-        assert.equal(control.checked, active)
+        const control = ui.getByRole("radio", { name: "A reaction and a web check" }) as HTMLInputElement
+        assert.equal(control.disabled, false)
+        assert.equal(control.checked, true)
+        const cloudflare = ui.queryByRole("checkbox", { name: "Ask Cloudflare too" }) as HTMLInputElement | null
+        assert.equal(Boolean(cloudflare), shown, name)
+        assert.equal(cloudflare?.checked ?? false, on, name)
+        assert.equal(cloudflare?.disabled ?? false, locked, name)
+        assert.equal(Boolean(ui.queryByText(/Cloudflare is not set up completely/)), missing, name)
+        // It belongs to the web check, so it goes away with it
+        fireEvent.click(ui.getByRole("radio", { name: "A reaction" }))
+        assert.equal(ui.queryByRole("checkbox", { name: "Ask Cloudflare too" }), null)
         ui.unmount()
     }
+})
+
+test("Turning Cloudflare off saves only that, and a server from before the choice counts as having it on", async () => {
+    const requests: Array<Record<string, unknown>> = []
+    const client = {
+        action: async (_: unknown, args: Record<string, unknown>) => {
+            requests.push(args)
+            return { queued: true, conflict: false, revision: 4, jobId: "job1" }
+        },
+    } as unknown as ConvexReactClient
+    const remote = snapshot()
+    remote.roles.turnstile = "ready"
+    remote.roles.settings.advancedVerificationEnabled = true
+    const ui = render(
+        createElement(RoleSettings, {
+            section: "verification",
+            remote,
+            sessionToken: "synthetic-session",
+            client,
+            connected: true,
+            turnstileSiteConfigured: true,
+        }),
+    )
+    const cloudflare = ui.getByRole("checkbox", { name: "Ask Cloudflare too" })
+    fireEvent.click(cloudflare)
+    await act(async () => {
+        fireEvent.submit(cloudflare.closest("form")!)
+    })
+    assert.equal(requests.length, 1)
+    assert.deepEqual(requests[0]!.operation, { type: "settings", patch: { turnstileEnabled: false } })
+    assert.deepEqual(requests[0]!.expectedBase, { turnstileEnabled: true })
 })
 
 test("Dynamic role mappings and JSON embed publication queue exact structured native content", async () => {
@@ -504,20 +591,17 @@ test("Dynamic role mappings and JSON embed publication queue exact structured na
             catalog,
         }),
     )
-    fireEvent.change(ui.getByRole("textbox", { name: "Panel name" }), { target: { value: "members" } })
-    const select = (name: string, query: string) => {
-        const input = ui.getByRole("combobox", { name })
-        fireEvent.change(input, { target: { value: query } })
-        fireEvent.keyDown(input, { key: "Enter" })
-    }
-    select("Role for mapping 1", "mbr")
-    fireEvent.click(ui.getByText("Prerequisites and exclusions"))
-    select("Required roles for mapping 1", "cntr")
-    fireEvent.click(ui.getByRole("button", { name: "Add role mapping" }))
-    select("Role for mapping 2", "cntr")
-    fireEvent.change(ui.getByRole("textbox", { name: "Emoji for mapping 2" }), { target: { value: "⭐" } })
-    fireEvent.click(ui.getByLabelText("Publish this panel"))
-    select("Publication channel", "rls")
+    // A name a person would write becomes the short name chat uses
+    fireEvent.change(ui.getByLabelText("Name"), { target: { value: "Our Members!" } })
+    choose(ui, "Role 1", "123")
+    const required = ui.getByRole("combobox", { name: "Needs all of these roles", hidden: true })
+    fireEvent.change(required, { target: { value: "cntr" } })
+    fireEvent.keyDown(required, { key: "Enter" })
+    fireEvent.click(ui.getByRole("button", { name: "Add another role" }))
+    choose(ui, "Role 2", "456")
+    fireEvent.change(ui.getByRole("textbox", { name: "Emoji 2" }), { target: { value: "⭐" } })
+    // The channel whose name fits is already chosen, and the message goes out with the first save
+    assert.equal((ui.getByRole("combobox", { name: "Post it in" }) as HTMLSelectElement).value, "999")
     fireEvent.click(ui.getByRole("button", { name: "Import / export JSON" }))
     fireEvent.change(ui.getByRole("textbox", { name: "Message JSON" }), {
         target: {
@@ -531,7 +615,7 @@ test("Dynamic role mappings and JSON embed publication queue exact structured na
     })
     assert.deepEqual(requests[0]?.operation, {
         type: "panel-create",
-        name: "members",
+        name: "our-members",
         kind: "reaction",
         exclusive: false,
         mappings: [
@@ -573,32 +657,31 @@ test("Role mappings reject a repeated emoji or role before a request is queued",
             },
         }),
     )
-    fireEvent.change(ui.getByRole("textbox", { name: "Panel name" }), { target: { value: "members" } })
-    const select = (name: string, query: string) => {
-        const input = ui.getByRole("combobox", { name })
-        fireEvent.change(input, { target: { value: query } })
-        fireEvent.keyDown(input, { key: "Enter" })
-    }
+    fireEvent.click(ui.getByLabelText("Post it right away"))
     const submit = () =>
         act(async () => {
-            fireEvent.submit(ui.getByRole("button", { name: "Create draft panel" }).closest("form")!)
+            fireEvent.submit(ui.getByRole("button", { name: "Create without posting" }).closest("form")!)
         })
-    select("Role for mapping 1", "mbr")
-    fireEvent.click(ui.getByRole("button", { name: "Add role mapping" }))
-    select("Role for mapping 2", "cntr")
+    choose(ui, "Role 1", "123")
+    fireEvent.click(ui.getByRole("button", { name: "Add another role" }))
+    choose(ui, "Role 2", "456")
+    // A new row starts with an emoji of its own
+    const second = ui.getByRole("textbox", { name: "Emoji 2" }) as HTMLInputElement
+    assert.ok(second.value && second.value !== "✅")
+    fireEvent.change(second, { target: { value: "✅" } })
     await submit()
-    assert.ok(ui.getByRole("alert").textContent?.includes("Each emoji can appear once on a panel"))
-    fireEvent.change(ui.getByRole("textbox", { name: "Emoji for mapping 2" }), { target: { value: "⭐" } })
-    select("Role for mapping 2", "mbr")
+    assert.ok(ui.getByRole("alert").textContent?.includes("Each emoji can appear once"))
+    fireEvent.change(ui.getByRole("textbox", { name: "Emoji 2" }), { target: { value: "⭐" } })
+    choose(ui, "Role 2", "123")
     await submit()
-    assert.ok(ui.getByRole("alert").textContent?.includes("Each role can come from one emoji on a panel"))
+    assert.ok(ui.getByRole("alert").textContent?.includes("Each role can come from one emoji"))
     assert.equal(requests.length, 0)
 })
 
 test("A posted reaction panel keeps, edits or replaces its posted message", async () => {
     const mappings = [{ emoji: "🔵", roleId: "123", prerequisiteRoleIds: [], exclusionRoleIds: [] }]
     // Each choice renders its own form, since a queued request waits for the bot
-    const open = () => {
+    const open = async () => {
         const requests: Array<Record<string, unknown>> = []
         const client = {
             action: async (_: unknown, args: Record<string, unknown>) => {
@@ -637,26 +720,29 @@ test("A posted reaction panel keeps, edits or replaces its posted message", asyn
                 sessionToken: "synthetic-session",
                 client,
                 connected: true,
+                catalog: {
+                    serverId: "2",
+                    channels: [{ id: "999", name: "roles", type: 0 }],
+                    roles: [
+                        { id: "123", name: "Blue", position: 1 },
+                        { id: "124", name: "Green", position: 2 },
+                    ],
+                },
             }),
         )
-        const form = within(ui.getByRole("region", { name: "Panel: colors" }))
+        const form = await openPanel(ui, "colors")
         const submit = () =>
             act(async () => {
-                fireEvent.submit(form.getByRole("button", { name: "Save panel" }).closest("form")!)
+                fireEvent.submit(form.getByRole("button", { name: "Save changes" }).closest("form")!)
             })
-        const choose = (value: string) =>
-            fireEvent.change(form.getByRole("combobox", { name: "Posted message" }), { target: { value } })
-        return { ui, form, requests, submit, choose }
+        const postAgain = () => fireEvent.click(form.getByLabelText("Post it again as a new message"))
+        return { ui, form, requests, submit, postAgain }
     }
-    const kept = open()
-    assert.ok(
-        kept.form.getByText(
-            "Published in channel 999. Changes apply to this message, and reactions whose role is unchanged stay. Reactions to update: 🟢",
-        ),
-    )
-    assert.equal(kept.ui.queryByText(/require publishing a new panel message/) === null, true)
-    fireEvent.change(kept.form.getByRole("textbox", { name: "Emoji for mapping 1" }), { target: { value: "🟣" } })
+    const kept = await open()
+    assert.ok(kept.form.getByText(/Still being updated: 🟢/))
+    fireEvent.change(kept.form.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "🟣" } })
     await kept.submit()
+    // A changed reaction applies to the posted message and leaves its text alone
     assert.deepEqual(kept.requests[0]?.operation, {
         type: "panel-update",
         name: "colors",
@@ -665,29 +751,100 @@ test("A posted reaction panel keeps, edits or replaces its posted message", asyn
         inPlace: true,
     })
     assert.equal(kept.requests[0]?.publication, undefined)
-    const edited = open()
-    edited.choose("edit")
+    // A changed text edits the posted message
+    const edited = await open()
+    fireEvent.change(edited.form.getByRole("textbox", { name: "Message text" }), { target: { value: "Pick one" } })
     await edited.submit()
     assert.deepEqual(edited.requests[0]?.publication, {
         channelId: "999",
-        content: { content: "Pick a color" },
+        content: { content: "Pick one" },
         edit: true,
     })
     assert.equal((edited.requests[0]?.operation as { inPlace?: true }).inPlace, true)
-    const fresh = open()
-    fresh.choose("new")
-    assert.ok(fresh.form.getByRole("combobox", { name: "Publication channel" }))
-    fireEvent.click(fresh.form.getByLabelText("Allow only one role from this panel"))
-    assert.ok(fresh.form.getByText("Switching to one choice needs a new panel message"))
-    fresh.choose("keep")
+    // Posting again sends a new message, in another channel when one is chosen
+    const again = await open()
+    again.postAgain()
+    assert.ok(again.form.getByRole("combobox", { name: "Post it in" }))
+    await again.submit()
+    assert.deepEqual(again.requests[0]?.publication, { channelId: "999", content: { content: "Pick a color" } })
+    assert.equal((again.requests[0]?.operation as { inPlace?: true }).inPlace, undefined)
+    // Allowing one role only cannot happen under the posted message, so it posts a new one unless that is switched off again
+    const fresh = await open()
+    fireEvent.click(fresh.form.getByRole("button", { name: "Add another role" }))
+    choose(fresh.form, "Role 2", "124")
+    fireEvent.click(fresh.form.getByRole("radio", { name: "Only one" }))
+    assert.ok(fresh.form.getByText(/old message stops giving roles/))
+    fresh.postAgain()
     await fresh.submit()
     assert.equal(fresh.requests.length, 0)
-    assert.equal(
-        fresh.form
-            .getAllByRole("alert")
-            .some((node) => node.textContent === "Switching to one choice needs a new panel message"),
-        true,
-    )
+    assert.ok(fresh.form.getAllByRole("alert").some((node) => /needs a new message/.test(node.textContent ?? "")))
+    fresh.postAgain()
+    await fresh.submit()
+    assert.equal((fresh.requests[0]?.operation as { patch: { exclusive?: boolean } }).patch.exclusive, true)
+    assert.ok(fresh.requests[0]?.publication)
+})
+
+test("A posted rules message that is changed is posted again with the change", async () => {
+    const requests: Array<Record<string, unknown>> = []
+    const client = {
+        action: async (_: unknown, args: Record<string, unknown>) => {
+            requests.push(args)
+            return { queued: true, conflict: false, revision: 4, jobId: "job1" }
+        },
+    } as unknown as ConvexReactClient
+    const remote = snapshot(),
+        mappings = [{ emoji: "✅", roleId: "123", prerequisiteRoleIds: [], exclusionRoleIds: [] }]
+    const panel = {
+        name: "rules",
+        kind: "verification" as const,
+        enabled: true,
+        revision: 2,
+        mappings,
+        exclusive: false,
+        withdrawing: false,
+        published: {
+            revision: 2,
+            publishedAt: 0,
+            postNo: 3,
+            postGeneration: 1,
+            channelId: "999",
+            messageId: "555",
+            botId: "1",
+            content: { content: "Read this" },
+            mappings,
+            exclusive: false,
+        },
+    }
+    remote.roles.panels.push(panel)
+    const catalog = {
+        serverId: "2",
+        channels: [{ id: "999", name: "rules", type: 0 }],
+        roles: [{ id: "123", name: "Member", position: 1 }],
+    }
+    const props = {
+        section: "verification" as const,
+        sessionToken: "synthetic-session",
+        client,
+        connected: true,
+        catalog,
+    }
+    const ui = render(createElement(RoleSettings, { ...props, remote }))
+    const form = within(ui.getByRole("region", { name: "The message people react to" }))
+    assert.equal(form.queryByText(/older than the last change/), null)
+    fireEvent.change(form.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "🟣" } })
+    assert.equal((form.getByLabelText("Post it again as a new message") as HTMLInputElement).checked, true)
+    await act(async () => {
+        fireEvent.submit(form.getByRole("button", { name: "Save changes" }).closest("form")!)
+    })
+    assert.equal((requests[0]?.operation as { inPlace?: true }).inPlace, undefined)
+    assert.deepEqual(requests[0]?.publication, { channelId: "999", content: { content: "Read this" } })
+    cleanup()
+    // One changed in chat without posting it again says that the posted message no longer works
+    const behind = structuredClone(remote)
+    behind.roles.panels[0]!.revision = 3
+    const stale = render(createElement(RoleSettings, { ...props, remote: behind }))
+    assert.ok(stale.getByText(/older than the last change and gives no roles/))
+    assert.match(stale.getByRole("list", { name: "Still to do" }).textContent!, /Post the changed message again/)
 })
 test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects panel publication/revision changes via context", async () => {
     const seenIds: string[] = []
@@ -709,13 +866,9 @@ test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects
             catalog: { serverId: "2", channels: [], roles: [{ id: "123", name: "Member", position: 1 }] },
         }),
     )
-    fireEvent.click(ui.getByLabelText("Enabled"))
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
-    await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
+    fireEvent.click(ui.getByLabelText("Skip bots"))
+    await saveJoining(ui)
+    await saveJoining(ui)
     assert.equal(seenIds.length, 2)
     assert.equal(seenIds[0], seenIds[1])
 
@@ -740,8 +893,8 @@ test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects
             connected: true,
         }),
     )
-    const panelRegion = within(ui2.getByRole("region", { name: "Panel: colors" }))
-    fireEvent.click(panelRegion.getByLabelText("Panel enabled"))
+    const panelRegion = await openPanel(ui2, "colors")
+    fireEvent.click(panelRegion.getByLabelText("Reactions give roles"))
     const nextRemote = structuredClone(baseRemote)
     nextRemote.roles.revision = 5
     nextRemote.roles.panels[0]!.revision = 4
@@ -815,27 +968,30 @@ test("Open role withdrawals can be continued and panels or autorole can be retir
             connected: true,
         }),
     )
-    // Open withdrawal banner filters to reaction panel withdrawals and queues panel-retire on Continue removal
-    const banner = within(ui.getByRole("status", { name: "Open role withdrawals" }))
-    assert.ok(banner.getByText(/Panel colors revision 1: Blocked/))
-    assert.equal(banner.queryByText(/Autorole/), null)
+    // Open withdrawal banner filters to reaction panel withdrawals and queues panel-retire on Continue
+    const banner = within(ui.getByRole("status", { name: "Roles being taken back" }))
+    assert.ok(banner.getByText(/Roles from colors were not all taken back/))
+    assert.equal(banner.queryByText(/on joining/), null)
     await act(async () => {
-        fireEvent.click(banner.getByRole("button", { name: "Continue removal" }))
+        fireEvent.click(banner.getByRole("button", { name: "Continue" }))
     })
     assert.deepEqual(requests[0], { section: "reaction", operation: { type: "panel-retire", name: "colors" } })
 
     // Retire roles and Delete panel forms under panel details require confirmation
-    const retireRegion = within(ui.getByRole("region", { name: "Retire roles: colors", hidden: true }))
-    fireEvent.click(retireRegion.getByLabelText("Confirm retiring roles from colors"))
+    await openPanel(ui, "colors")
+    const retireRegion = within(ui.getByRole("region", { name: "Take back roles: colors", hidden: true }))
+    fireEvent.click(retireRegion.getByLabelText("Take these roles from everyone and stop the message"))
     await act(async () => {
-        fireEvent.submit(retireRegion.getByRole("button", { name: "Retire roles", hidden: true }).closest("form")!)
+        fireEvent.submit(
+            retireRegion.getByRole("button", { name: "Take back the roles", hidden: true }).closest("form")!,
+        )
     })
     assert.deepEqual(requests[1], { section: "reaction", operation: { type: "panel-retire", name: "colors" } })
 
-    const deleteRegion = within(ui.getByRole("region", { name: "Delete panel: colors", hidden: true }))
-    fireEvent.click(deleteRegion.getByLabelText("Confirm deleting panel colors"))
+    const deleteRegion = within(ui.getByRole("region", { name: "Delete: colors", hidden: true }))
+    fireEvent.click(deleteRegion.getByLabelText("Take these roles from everyone and delete it"))
     await act(async () => {
-        fireEvent.submit(deleteRegion.getByRole("button", { name: "Delete panel", hidden: true }).closest("form")!)
+        fireEvent.submit(deleteRegion.getByRole("button", { name: "Delete", hidden: true }).closest("form")!)
     })
     assert.deepEqual(requests[2], { section: "reaction", operation: { type: "panel-delete", name: "colors" } })
     cleanup()
@@ -850,17 +1006,17 @@ test("Open role withdrawals can be continued and panels or autorole can be retir
             connected: true,
         }),
     )
-    const autoBanner = within(uiAuto.getByRole("status", { name: "Open role withdrawals" }))
-    assert.ok(autoBanner.getByText(/Autorole revision 1: Pending/))
+    const autoBanner = within(uiAuto.getByRole("status", { name: "Roles being taken back" }))
+    assert.ok(autoBanner.getByText(/Roles given on joining are being taken back/))
     await act(async () => {
-        fireEvent.click(autoBanner.getByRole("button", { name: "Continue removal" }))
+        fireEvent.click(autoBanner.getByRole("button", { name: "Continue" }))
     })
     assert.deepEqual(requests[3], { section: "autorole", operation: { type: "autorole-retire" } })
 
-    const autoRetire = within(uiAuto.getByRole("region", { name: "Retire autorole" }))
-    fireEvent.click(autoRetire.getByLabelText("Confirm removing all roles granted by autorole"))
+    const autoRetire = within(uiAuto.getByRole("region", { name: "Take back joining roles", hidden: true }))
+    fireEvent.click(autoRetire.getByLabelText("Take these roles from everyone"))
     await act(async () => {
-        fireEvent.submit(autoRetire.getByRole("button", { name: "Retire autorole" }).closest("form")!)
+        fireEvent.submit(autoRetire.getByRole("button", { name: "Take back the roles", hidden: true }).closest("form")!)
     })
     assert.deepEqual(requests[4], { section: "autorole", operation: { type: "autorole-retire" } })
 })

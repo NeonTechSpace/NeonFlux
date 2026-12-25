@@ -59,34 +59,32 @@ test("Channel search ignores capitalization and emoji presentation while preserv
     )
     const input = ui.getByRole("combobox", { name: "Channel" })
     fireEvent.change(input, { target: { value: "📢 ANN" } })
-    assert.ok(ui.getByRole("option", { name: "📢 Announcements 12345" }))
+    assert.ok(ui.getByRole("option", { name: "📢 Announcements" }))
     fireEvent.keyDown(input, { key: "Enter" })
     assert.deepEqual(selected, [["12345"]])
 })
 
-test("Choices show an ID beside the name only when it is a Fluxer ID that differs from the name", () => {
+test("Choices show an ID only to tell equal names apart or when someone looks for one", () => {
     const ui = render(
         createElement(SearchPicker, {
             label: "Choice",
             options: [
                 { id: JSON.stringify({ kind: "template", name: "welcome", revision: 9 }), name: "welcome" },
                 { id: "Europe/Berlin", name: "Europe/Berlin" },
+                { id: "1001", name: "general" },
+                { id: "1002", name: "news" },
+                { id: "1003", name: "news" },
             ],
             value: [],
             onChange: () => {},
         }),
     )
-    fireEvent.change(ui.getByRole("combobox", { name: "Choice" }), { target: { value: "e" } })
-    assert.deepEqual(
-        ui
-            .getAllByRole("option")
-            .map((option) => [option.getAttribute("aria-label"), option.textContent])
-            .sort(),
-        [
-            ["Europe/Berlin", "Europe/Berlin"],
-            ["welcome", "welcome"],
-        ],
-    )
+    const input = ui.getByRole("combobox")
+    const shown = () => ui.getAllByRole("option").map((option) => option.getAttribute("aria-label"))
+    fireEvent.click(input)
+    assert.deepEqual(shown(), ["welcome", "Europe/Berlin", "general", "news 1002", "news 1003"])
+    fireEvent.change(input, { target: { value: "1001" } })
+    assert.deepEqual(shown(), ["general 1001"])
 })
 
 test("Fuzzy server choices support keyboard selection and Escape without changing the selection", () => {
@@ -209,7 +207,7 @@ test("Response builder exposes basic embed fields and rejects unsupported JSON w
     }
     const ui = render(createElement(Harness))
     assert.ok(ui.queryByRole("button", { name: "Add field" }) === null)
-    assert.ok(ui.queryByRole("textbox", { name: "Title URL" }) === null)
+    assert.ok(ui.queryByRole("button", { name: "Add title link" }) === null)
     assert.equal(ui.getByRole("textbox", { name: "Embed description" }).getAttribute("maxlength"), "4000")
     fireEvent.click(ui.getByRole("button", { name: "Import / export JSON" }))
     fireEvent.change(ui.getByRole("textbox", { name: "Message JSON" }), {
@@ -248,38 +246,89 @@ test("Responses refuse placeholders the backend does not fill in, in the preview
     )
 })
 
-test("Builder imports and exports JSON, adds inline fields, removes fields, and previews the draft", () => {
-    let latest = ""
+function builder(start: string, more: Partial<Parameters<typeof MessageBuilder>[0]> = {}) {
+    let latest = start
     function Harness() {
-        const [value, setValue] = useState('{"content":""}')
+        const [value, setValue] = useState(start)
         latest = value
-        return createElement(MessageBuilder, { value, onChange: setValue })
+        return createElement(MessageBuilder, { ...more, value, onChange: setValue })
     }
-    const ui = render(createElement(Harness))
+    return { ui: render(createElement(Harness)), message: () => JSON.parse(latest) }
+}
+test("Builder imports and exports JSON, adds inline fields, removes fields, and previews the draft", () => {
+    const { ui, message } = builder('{"content":""}')
     fireEvent.click(ui.getByRole("button", { name: "Import / export JSON" }))
     fireEvent.change(ui.getByRole("textbox", { name: "Message JSON" }), {
         target: { value: '{"content":"Welcome","embed":{"title":"News"}}' },
     })
     fireEvent.click(ui.getByRole("button", { name: "Import JSON" }))
+    fireEvent.click(ui.getByRole("button", { name: "Color" }))
     assert.equal((ui.getByLabelText("Accent color") as HTMLInputElement).value, "#000000")
-    assert.equal(JSON.parse(latest).embed.color, undefined)
+    assert.equal(message().embed.color, undefined)
     fireEvent.click(ui.getByRole("button", { name: "Add field" }))
     fireEvent.change(ui.getByRole("textbox", { name: "Field 1 name" }), { target: { value: "Topic" } })
     fireEvent.change(ui.getByRole("textbox", { name: "Field 1 value" }), { target: { value: "Updates" } })
-    fireEvent.click(ui.getByLabelText("Inline field 1"))
-    assert.equal(JSON.parse(latest).embed.fields[0].inline, true)
+    fireEvent.click(ui.getByRole("button", { name: "Field 1 side by side" }))
+    assert.equal(message().embed.fields[0].inline, true)
     assert.ok(within(ui.getByRole("region", { name: "Message preview" })).getByText("Updates"))
     fireEvent.click(ui.getByRole("button", { name: "Export JSON" }))
     assert.deepEqual(
         JSON.parse((ui.getByRole("textbox", { name: "Message JSON" }) as HTMLTextAreaElement).value),
-        JSON.parse(latest),
+        message(),
     )
     fireEvent.click(ui.getByRole("button", { name: "Remove field 1" }))
-    assert.deepEqual(JSON.parse(latest).embed.fields, [])
+    assert.equal(message().embed.fields, undefined)
     fireEvent.click(ui.getByRole("button", { name: "Remove embed" }))
+    assert.equal(message().embed, undefined)
     fireEvent.click(ui.getByRole("button", { name: "Add embed" }))
-    assert.equal(JSON.parse(latest).embed.color, 0x648ccc)
-    assert.equal((ui.getByLabelText("Accent color") as HTMLInputElement).value, "#648ccc")
+    assert.equal(message().embed.color, 0x648ccc)
+    fireEvent.click(ui.getByRole("button", { name: "Color" }))
+    fireEvent.click(ui.getByRole("button", { name: "Violet" }))
+    assert.equal((ui.getByLabelText("Accent color") as HTMLInputElement).value, "#be94ff")
+})
+test("A part of an embed opens where it is written, counts only once something is in it, and goes away whole", () => {
+    const { ui, message } = builder('{"content":"","embed":{"title":"News"}}')
+    fireEvent.click(ui.getByRole("button", { name: "Add author" }))
+    assert.equal(document.activeElement, ui.getByRole("textbox", { name: "Author name" }))
+    // An opened part nobody filled in never stops the message from being sent
+    assert.deepEqual(validateMessage(message()), { content: "", embed: { title: "News" } })
+    fireEvent.change(ui.getByRole("textbox", { name: "Author name" }), { target: { value: "Team" } })
+    fireEvent.click(ui.getByRole("button", { name: "Add author link" }))
+    fireEvent.change(ui.getByRole("textbox", { name: "Author link" }), { target: { value: "https://example.com" } })
+    assert.deepEqual(message().embed.author, { name: "Team", url: "https://example.com" })
+    fireEvent.click(ui.getByRole("button", { name: "Remove author" }))
+    assert.equal(message().embed.author, undefined)
+    assert.equal(document.activeElement, ui.getByRole("button", { name: "Add author" }))
+    assert.equal(ui.queryByRole("textbox", { name: "Author link" }), null)
+    fireEvent.click(ui.getByRole("button", { name: "Add date" }))
+    fireEvent.change(ui.getByLabelText("Date in the footer"), { target: { value: "2026-10-05T10:30" } })
+    assert.equal(message().embed.timestamp, new Date("2026-10-05T10:30").toISOString())
+    assert.equal((ui.getByLabelText("Date in the footer") as HTMLInputElement).value, "2026-10-05T10:30")
+})
+test("Names and formatting go where the caret was last, and the preview shows what a name becomes", () => {
+    const { ui, message } = builder('{"content":"Hello !"}', { profile: "response" })
+    const text = ui.getByRole("textbox", { name: "Message text" }) as HTMLTextAreaElement
+    fireEvent.focus(text)
+    text.setSelectionRange(6, 6)
+    fireEvent.click(ui.getByRole("button", { name: "Member name" }))
+    assert.equal(message().content, "Hello {user.name}!")
+    assert.match(ui.getByRole("region", { name: "Message preview" }).textContent ?? "", /Hello Alex!/)
+    text.setSelectionRange(0, 5)
+    fireEvent.click(ui.getByRole("button", { name: "Bold" }))
+    assert.equal(message().content, "**Hello** {user.name}!")
+    // The selection still holds the same word, so a second click takes the marks away
+    fireEvent.click(ui.getByRole("button", { name: "Bold" }))
+    assert.equal(message().content, "Hello {user.name}!")
+    fireEvent.keyDown(text, { key: "i", ctrlKey: true })
+    assert.equal(message().content, "*Hello* {user.name}!")
+})
+test("A click on a part of the preview goes to where it is written", () => {
+    const { ui } = builder('{"content":"Hi","embed":{"title":"News","description":"Details"}}')
+    const preview = within(ui.getByRole("region", { name: "Message preview" }))
+    fireEvent.click(preview.getByText("Details"))
+    assert.equal(document.activeElement, ui.getByRole("textbox", { name: "Embed description" }))
+    fireEvent.click(preview.getByText("News"))
+    assert.equal(document.activeElement, ui.getByRole("textbox", { name: "Embed title" }))
 })
 
 const leaveWarns = () => {
@@ -308,7 +357,7 @@ test("Import and preview never send, and a failed queue retry reuses the request
             jobs: [],
         }),
     )
-    const picker = ui.getByRole("combobox", { name: "Destination channel" })
+    const picker = ui.getByRole("combobox", { name: "Channel" })
     fireEvent.change(picker, { target: { value: "ann" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.click(ui.getByRole("button", { name: "Import / export JSON" }))
@@ -388,7 +437,7 @@ test("A request list that failed to load shows no loading message", () => {
             openSection: () => {},
         }),
     )
-    assert.ok(ui.getByText(/Recent messages are unavailable/))
+    assert.ok(ui.getByRole("alert"))
     assert.ok(ui.queryByText("Loading recent messages…") === null)
 })
 
@@ -429,7 +478,7 @@ const failedJob = (id: string): DashboardMessageJob => ({
     expiresAt: 2,
 })
 async function requestNotice(ui: ReturnType<typeof render>) {
-    const picker = ui.getByRole("combobox", { name: "Destination channel" })
+    const picker = ui.getByRole("combobox", { name: "Channel" })
     fireEvent.change(picker, { target: { value: "ann" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.change(ui.getByRole("textbox", { name: "Message text" }), { target: { value: "Synthetic notice" } })
@@ -504,7 +553,7 @@ function sendClient(reject?: () => Error | undefined) {
         },
     }
 }
-const sender = (client: ConvexReactClient, drafts: PublishingDraft[]) =>
+const sender = (client: ConvexReactClient, draft: PublishingDraft, unsaved = false) =>
     createElement(SavedMessageSend, {
         client,
         sessionToken: "synthetic-session",
@@ -513,25 +562,18 @@ const sender = (client: ConvexReactClient, drafts: PublishingDraft[]) =>
         catalog,
         catalogLoading: false,
         catalogError: false,
-        drafts,
+        draft,
+        unsaved,
     })
-const choose = (ui: ReturnType<typeof render>, name: string) =>
-    fireEvent.change(ui.getByRole("combobox", { name: "Saved message" }), { target: { value: name } })
 const pickChannel = (ui: ReturnType<typeof render>) => {
     const picker = ui.getByRole("combobox", { name: "Send to channel" })
     fireEvent.change(picker, { target: { value: "ann" } })
     fireEvent.keyDown(picker, { key: "Enter" })
 }
 
-test("A saved message is previewed, queued exactly as shown with the chosen channel, and a second send needs a new click", async () => {
+test("A saved message is queued exactly as saved with the chosen channel, and a second send needs a new click", async () => {
     const { client, requests, publish } = sendClient()
-    const drafts = [saved("news", { content: "Hello all", embed: { title: "News" } }), saved("empty", { content: "" })]
-    const ui = render(sender(client, drafts))
-    assert.equal((ui.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled, true)
-    choose(ui, "draft:news")
-    const preview = within(ui.getByRole("region", { name: "Message preview" }))
-    assert.ok(preview.getByRole("heading", { name: "Saved message" }))
-    assert.ok(preview.getByText("Hello all"))
+    const ui = render(sender(client, saved("news", { content: "Hello all", embed: { title: "News" } })))
     assert.equal((ui.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled, false)
     // No channel yet, so nothing is queued
     await act(async () => {
@@ -574,24 +616,25 @@ test("A saved message is previewed, queued exactly as shown with the chosen chan
     assert.notEqual(requests[1]?.requestId, requests[0]?.requestId)
 })
 
-test("An empty saved version cannot be sent, and a version that changes live is previewed and sent as changed", async () => {
+test("An empty or unsaved version cannot be sent, and one that changes live is sent as changed", async () => {
     const { client, requests } = sendClient()
-    const ui = render(sender(client, [saved("empty", { content: "" }), saved("news", { content: "First" })]))
-    choose(ui, "draft:empty")
+    const ui = render(sender(client, saved("news", { content: "" })))
     pickChannel(ui)
-    assert.ok(ui.getByText("This saved version is empty. Add content before sending"))
+    assert.ok(ui.getByText("This message is empty. Write something first"))
     const send = () => ui.getByRole("button", { name: "Send" }) as HTMLButtonElement
-    assert.equal(send().disabled, true)
-    await act(async () => {
-        fireEvent.submit(send().closest("form")!)
-    })
-    assert.equal(requests.length, 0)
-    choose(ui, "draft:news")
-    assert.ok(ui.queryByText("This saved version is empty. Add content before sending") === null)
-    ui.rerender(sender(client, [saved("empty", { content: "" }), saved("news", { content: "Second" }, 2)]))
-    const preview = within(ui.getByRole("region", { name: "Message preview" }))
-    assert.ok(preview.getByText("Second"))
-    assert.ok(preview.queryByText("First") === null)
+    const refused = async () => {
+        assert.equal(send().disabled, true)
+        await act(async () => {
+            fireEvent.submit(send().closest("form")!)
+        })
+        assert.equal(requests.length, 0)
+    }
+    await refused()
+    // Someone who still edits the text would not expect the older one to go out
+    ui.rerender(sender(client, saved("news", { content: "First" }), true))
+    assert.ok(ui.getByText("Save your changes first, then send"))
+    await refused()
+    ui.rerender(sender(client, saved("news", { content: "Second" }, 2)))
     await act(async () => {
         fireEvent.submit(send().closest("form")!)
     })
@@ -603,8 +646,7 @@ test("A failed or unconfirmed send keeps one request ID, a failed job allows a n
     const { client, requests, publish } = sendClient(() =>
         refuse ? new Error("Synthetic transport failure") : undefined,
     )
-    const ui = render(sender(client, [saved("news", { content: "Hello" })]))
-    choose(ui, "draft:news")
+    const ui = render(sender(client, saved("news", { content: "Hello" })))
     pickChannel(ui)
     const form = () => ui.getByRole("button", { name: /^(Send|Request queued)$/ }).closest("form")!
     await act(async () => {
@@ -687,7 +729,7 @@ test("Message preview allows only HTTPS image, thumbnail and author icon URLs wi
     }
 })
 
-test("Fluxer preview renders chat header, bot badge, channel chrome, empty state, and SavedMessageSend channel label", () => {
+test("Fluxer preview renders chat header, bot badge, channel chrome and empty state", () => {
     assert.equal(safeHttpsUrl("https://neonflux.example/pic.png"), "https://neonflux.example/pic.png")
     assert.equal(safeHttpsUrl("http://neonflux.example/pic.png"), undefined)
 
@@ -700,7 +742,7 @@ test("Fluxer preview renders chat header, bot badge, channel chrome, empty state
     )
     const emptyRegion = within(empty.getByRole("region", { name: "Message preview" }))
     assert.ok(emptyRegion.getByRole("heading", { name: "announcements" }))
-    assert.ok(emptyRegion.getByText("Add text or an embed to see how it looks in Fluxer"))
+    assert.ok(emptyRegion.getByText("Nothing written yet"))
     cleanup()
 
     const chat = render(
@@ -733,14 +775,6 @@ test("Fluxer preview renders chat header, bot badge, channel chrome, empty state
     assert.equal(noBadge.container.querySelector(".fx-bot-badge"), null)
     assert.equal(noBadge.container.querySelector(".fx-preview-badge"), null)
     cleanup()
-
-    const { client } = sendClient()
-    const ui = render(sender(client, [saved("news", { content: "Hello all" })]))
-    choose(ui, "draft:news")
-    const preview = within(ui.getByRole("region", { name: "Message preview" }))
-    assert.ok(preview.getByRole("heading", { name: "Saved message" }))
-    pickChannel(ui)
-    assert.ok(preview.getByRole("heading", { name: "Announcements" }))
 })
 
 test("FluxerMarkdown renders formatting, code blocks, quotes, interactive spoilers, and safe links", () => {
@@ -937,7 +971,7 @@ test("Fluxer preview skips hollow empty embeds, empty author anchors, and render
         }),
     )
     assert.equal(hollow.container.querySelector(".fx-embed"), null)
-    assert.ok(hollow.container.querySelector(".fx-empty"))
+    assert.ok(hollow.getByText("Nothing written yet"))
     cleanup()
 
     const rich = render(
@@ -990,7 +1024,7 @@ test("Fluxer preview skips hollow empty embeds, empty author anchors, and render
     )
     assert.equal(dm.container.querySelector(".fx-channel-hash"), null)
     assert.equal(dm.container.querySelector(".fx-preview-channel")?.textContent, "Direct message")
-    assert.equal(dm.container.querySelector(".fx-empty-hash")?.textContent, "")
+    assert.doesNotMatch(dm.container.textContent ?? "", /#/)
 })
 
 test("FluxerMarkdown renders Fluxer timestamps, custom emoji, angle links, and formatted masked links via parseFluxerMarkdown", () => {

@@ -20,49 +20,50 @@ import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./d
 import { JobStatus } from "./job-status"
 import { useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
-import { SectionSkeleton, sectionSkeletonVariant } from "./section-skeleton"
-import type { SavedMessageSend as SavedMessageSendComponent } from "./saved-message-send"
+import { SectionSkeleton } from "./section-skeleton"
 
 const configurationSections = {
-    custom: { family: "responses", title: "Custom commands" },
-    auto: { family: "responses", title: "Autoresponders" },
-    moderation: { family: "moderation", title: "Moderation and safety" },
-    publishing: { family: "publishing", title: "Drafts and templates" },
-    greetings: { family: "greetings", title: "Greetings" },
-    tickets: { family: "tickets", title: "Tickets" },
-    leveling: { family: "leveling", title: "Leveling" },
-    milestones: { family: "milestones", title: "Milestones" },
-    suggestions: { family: "suggestions", title: "Suggestions" },
-    cleanup: { family: "cleanup", title: "Message cleanup" },
-    events: { family: "events", title: "Events" },
-    schedules: { family: "schedules", title: "Schedules" },
-    voice: { family: "voice", title: "Temporary voice" },
-    lfg: { family: "lfg", title: "Looking for group" },
-    rolepicker: { family: "rolepicker", title: "Role picker" },
-    temproles: { family: "temproles", title: "Temporary roles" },
-    onboarding: { family: "onboarding", title: "Newcomer checklist" },
-    presets: { family: "presets", title: "Setup presets" },
-    sticky: { family: "sticky", title: "Sticky messages" },
-    sidebar: { family: "sidebar", title: "Dashboard link" },
-    memberlist: { family: "memberlist", title: "Member list order" },
-    alerts: { family: "alerts", title: "Security alerts" },
-    lockdown: { family: "lockdown", title: "Server-wide lockdown" },
-    antinuke: { family: "antinuke", title: "Anti-nuke" },
-    jail: { family: "jail", title: "Jail" },
-    rights: { family: "rights", title: "Bot-only staff rights" },
-    helpdesk: { family: "helpdesk", title: "Help desk" },
-    showcase: { family: "showcase", title: "Showcases" },
-    profile: { family: "profile", title: "Profiles" },
-    youtube: { family: "youtube", title: "YouTube alerts" },
-    twitch: { family: "twitch", title: "Twitch alerts" },
-    commandrules: { family: "commandrules", title: "Command rules" },
-    freegames: { family: "feeds", title: "Free games" },
-    feeds: { family: "feeds", title: "Bluesky and X feeds" },
-    counters: { family: "counters", title: "Counter channels" },
-    boards: { family: "boards", title: "Boards" },
-    reminders: { family: "reminders", title: "Personal reminders" },
-    giveaways: { family: "giveaways", title: "Giveaways" },
-} satisfies Record<string, { family: DashboardConfigurationFamily; title: string }>
+    custom: { family: "responses" },
+    auto: { family: "responses" },
+    moderation: { family: "moderation" },
+    publishing: { family: "publishing" },
+    greetings: { family: "greetings" },
+    tickets: { family: "tickets" },
+    leveling: { family: "leveling" },
+    milestones: { family: "milestones" },
+    suggestions: { family: "suggestions" },
+    cleanup: { family: "cleanup" },
+    events: { family: "events" },
+    schedules: { family: "schedules" },
+    voice: { family: "voice" },
+    lfg: { family: "lfg" },
+    rolepicker: { family: "rolepicker" },
+    temproles: { family: "temproles" },
+    onboarding: { family: "onboarding" },
+    presets: { family: "presets" },
+    sticky: { family: "sticky" },
+    sidebar: { family: "sidebar" },
+    memberlist: { family: "memberlist" },
+    alerts: { family: "alerts" },
+    lockdown: { family: "lockdown" },
+    antinuke: { family: "antinuke" },
+    jail: { family: "jail" },
+    rights: { family: "rights" },
+    helpdesk: { family: "helpdesk" },
+    showcase: { family: "showcase" },
+    profile: { family: "profile" },
+    youtube: { family: "youtube" },
+    twitch: { family: "twitch" },
+    commandrules: { family: "commandrules" },
+    freegames: { family: "feeds" },
+    feeds: { family: "feeds" },
+    links: { family: "links" },
+    reports: { family: "moderation" },
+    counters: { family: "counters" },
+    boards: { family: "boards" },
+    reminders: { family: "reminders" },
+    giveaways: { family: "giveaways" },
+} satisfies Record<string, { family: DashboardConfigurationFamily }>
 type ConfigurationSectionId = keyof typeof configurationSections
 interface ConfigurationSectionProps {
     section: ConfigurationSectionId
@@ -95,7 +96,12 @@ type Form = ComponentType<
 const form = <C,>(component: C) => component as unknown as Form
 // Each family's form loads with its section the first time it opens, so a section never loads the code of the others. Each form
 // receives its own family's snapshot. Responses read kind, and voice and member list order read refreshCatalog
-const forms = lazyComponents<SectionFamily, Form>({
+// Reports are moderation settings with a page of their own
+const formOf = (section: ConfigurationSectionId): SectionFamily | "reports" =>
+    section === "reports" ? "reports" : configurationSections[section].family
+const forms = lazyComponents<SectionFamily | "reports", Form>({
+    links: () => import("./link-previews-settings").then((module) => form(module.LinkPreviewSettings)),
+    reports: () => import("./report-settings").then((module) => form(module.ReportSettings)),
     responses: () => import("./response-settings").then((module) => form(module.ResponseSettings)),
     moderation: () => import("./safety-settings").then((module) => form(module.SafetySettings)),
     publishing: () => import("./publishing-settings").then((module) => form(module.PublishingSettings)),
@@ -103,10 +109,10 @@ const forms = lazyComponents<SectionFamily, Form>({
     tickets: () => import("./ticket-settings").then((module) => form(module.TicketSettings)),
     leveling: () => import("./community-settings").then((module) => form(module.LevelingSettings)),
     milestones: () => import("./community-settings").then((module) => form(module.MilestoneSettings)),
-    suggestions: () => import("./community-settings").then((module) => form(module.SuggestionSettings)),
+    suggestions: () => import("./suggestion-settings").then((module) => form(module.SuggestionSettings)),
     cleanup: () => import("./cleanup-settings").then((module) => form(module.CleanupSettings)),
     events: () => import("./calendar-settings").then((module) => form(module.EventSettings)),
-    schedules: () => import("./calendar-settings").then((module) => form(module.ScheduleSettings)),
+    schedules: () => import("./schedule-settings").then((module) => form(module.ScheduleSettings)),
     voice: () => import("./voice-settings").then((module) => form(module.VoiceSettings)),
     rolepicker: () => import("./role-picker-settings").then((module) => form(module.RolePickerSettings)),
     sticky: () => import("./sticky-settings").then((module) => form(module.StickySettings)),
@@ -133,28 +139,24 @@ const forms = lazyComponents<SectionFamily, Form>({
     reminders: () => import("./reminder-settings").then((module) => form(module.ReminderSettingsSection)),
     giveaways: () => import("./giveaway-settings").then((module) => form(module.GiveawaySettingsSection)),
 })
-const extras = lazyComponents<"savedMessageSend", typeof SavedMessageSendComponent>({
-    savedMessageSend: () => import("./saved-message-send").then((module) => module.SavedMessageSend),
-})
 const formFamilies = new Set<string>(Object.values(configurationSections).map((entry) => entry.family))
 /** Prefetches the lazy inner form bundle for a configuration section ID or family name */
 export function prefetchForm(sectionOrFamily: string): Promise<void> {
     const family = (
         sectionOrFamily in configurationSections
-            ? configurationSections[sectionOrFamily as ConfigurationSectionId].family
+            ? formOf(sectionOrFamily as ConfigurationSectionId)
             : formFamilies.has(sectionOrFamily)
               ? sectionOrFamily
               : undefined
-    ) as SectionFamily | undefined
+    ) as SectionFamily | "reports" | undefined
     if (!family || forms.loaded.has(family)) return Promise.resolve()
     return forms
         .load(family)
         .then(() => undefined)
         .catch(() => undefined)
 }
-/** Loads every configuration form, member view and extra companion ahead of use, for tests that render without waiting */
-export const preloadForms = () =>
-    Promise.all([forms.preload(), extras.preload(), memberViews.preload()]).then(() => undefined)
+/** Loads every configuration form and member view ahead of use, for tests that render without waiting */
+export const preloadForms = () => Promise.all([forms.preload(), memberViews.preload()]).then(() => undefined)
 // Families whose forms choose a saved template revision
 const templateFamilies = new Set<DashboardConfigurationFamily>([
     "greetings",
@@ -262,7 +264,9 @@ export function ConfigurationView(props: SectionProps & { section: Configuration
     const general = useLiveQuery(
         client,
         dashboardApi.general,
-        ["custom", "auto", "commandrules", "sidebar"].includes(section) ? { sessionToken, serverId } : undefined,
+        ["custom", "auto", "commandrules", "sidebar", "reports"].includes(section)
+            ? { sessionToken, serverId }
+            : undefined,
     )
     const templates = useTemplateOptions(client, sessionToken, serverId, consumer)
     return (
@@ -320,23 +324,7 @@ function LazyMemberPanel({
                 </p>
             </section>
         )
-    return <SectionSkeleton variant="compact" label="Loading…" />
-}
-function LazySavedMessageSend(props: Parameters<typeof SavedMessageSendComponent>[0]) {
-    const { component: Send, failed, retry } = extras.use("savedMessageSend")
-    if (Send) return <Send {...props} />
-    if (failed)
-        return (
-            <section className="panel">
-                <p className="notice error" role="alert">
-                    <span>Saved message sender could not be loaded. Check your connection</span>
-                    <button type="button" className="secondary" onClick={retry}>
-                        Try again
-                    </button>
-                </p>
-            </section>
-        )
-    return <SectionSkeleton variant="form" label="Loading saved message sender…" />
+    return <SectionSkeleton label="Loading…" />
 }
 // The member page opens only on request, since it queues a role check by itself when none is recent
 function ManagerRolePicker(
@@ -548,14 +536,16 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                   greetingTasks.set(client, { session, serverId, section: destination, task })
                   const id =
                       task.route === "welcome"
-                          ? "channel-welcome"
+                          ? "welcome-in-a-channel"
                           : task.route === "dm"
-                            ? "direct-message-welcome"
+                            ? "welcome-by-direct-message"
                             : "goodbye"
-                  props.openSection?.(destination, destination === "greetings" ? "form-" + id + "-route" : undefined)
+                  props.openSection?.(destination, destination === "greetings" ? "form-" + id : undefined)
               }
             : undefined,
-        previewConnection: section === "greetings" ? { client, sessionToken } : undefined,
+        previewConnection: ["greetings", "publishing", "schedules"].includes(section)
+            ? { client, sessionToken }
+            : undefined,
         checklist: checklist?.data,
     }
     function queue<F extends DashboardConfigurationFamily>(family: F): ConfigurationQueue<F> {
@@ -577,8 +567,10 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
             } as DashboardConfigurationRequest)
     }
+    // An applied change shows in the settings themselves. Only what waits or failed is worth a word
+    const waiting = retention?.view.jobs.filter((job) => job.state !== "applied").slice(0, 3) ?? []
     const remote = retention?.view,
-        { component: Form, failed, retry } = forms.use(configurationSections[section].family)
+        { component: Form, failed, retry } = forms.use(formOf(section))
     return (
         <div className="role-section">
             {state.error && (
@@ -597,13 +589,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                     </p>
                 </section>
             ) : (
-                (!remote || !Form) &&
-                !state.error && (
-                    <SectionSkeleton
-                        variant={sectionSkeletonVariant(section)}
-                        label={`Loading ${sectionNames[section]}…`}
-                    />
-                )
+                (!remote || !Form) && !state.error && <SectionSkeleton label={`Loading ${sectionNames[section]}…`} />
             )}
             {retention?.missing.length ? (
                 <div className="notice" role="alert">
@@ -660,18 +646,6 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                     />
                 </ConfigurationFreshContext.Provider>
             )}
-            {remote?.family === "publishing" && (
-                <LazySavedMessageSend
-                    client={client}
-                    sessionToken={sessionToken}
-                    serverId={serverId}
-                    connected={props.connected && !state.error}
-                    catalog={props.catalog}
-                    catalogLoading={props.catalogLoading}
-                    catalogError={props.catalogError}
-                    drafts={remote.data.drafts}
-                />
-            )}
             {/* Managers use the member page too, once the feature is on */}
             {remote?.family === "voice" && remote.data.generators.length > 0 && (
                 <ManagerVoiceRoom
@@ -707,31 +681,13 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                     connected={props.connected}
                 />
             )}
-            {remote && Form && (
-                <section className="panel recent-changes-panel">
-                    <h2>Recent changes</h2>
-                    {remote.jobs.length ? (
-                        <ul className="request-list">
-                            {remote.jobs.map((job) => {
-                                const operation =
-                                    "operation" in job.operation ? job.operation.operation.type : job.operation.type
-                                return (
-                                    <li key={job.id}>
-                                        <strong>
-                                            {operation[0]!.toUpperCase() + operation.slice(1).replaceAll("-", " ")}
-                                        </strong>
-                                        : <JobStatus state={job.state} error={job.error} />
-                                    </li>
-                                )
-                            })}
-                        </ul>
-                    ) : (
-                        <p className="muted">No recent changes</p>
-                    )}
-                    <p className="field-help">
-                        Changes apply through the bot within 2 minutes
-                        {remote.family === "events" ? ". Event card delivery updates separately" : ""}
-                    </p>
+            {waiting.length > 0 && (
+                <section className="notice" aria-label="Changes on their way">
+                    {waiting.map((job) => (
+                        <p key={job.id}>
+                            <JobStatus state={job.state} error={job.error} />
+                        </p>
+                    ))}
                 </section>
             )}
         </div>

@@ -1,10 +1,8 @@
-import { type RefObject, useEffect, useLayoutEffect, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react"
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 const MOTION_STORAGE_KEY = "nf.motion"
-const TILT_CARD_SELECTOR =
-    ".starter-card, .preset-card, .server-card, .active-switchboard-grid .feature-card, .quick-launch-grid .feature-card"
 
 function readStoredMotion(): "on" | "off" | null {
     try {
@@ -128,154 +126,6 @@ export function useMotionPreference(): { enabled: boolean; toggle: () => void } 
     return { enabled, toggle: toggleMotionPreference }
 }
 
-function clearTiltCard(card: HTMLElement | null): void {
-    if (!card) return
-    delete card.dataset.tilting
-    card.style.removeProperty("--rx")
-    card.style.removeProperty("--ry")
-    card.style.removeProperty("--tx")
-    card.style.removeProperty("--ty")
-    card.style.removeProperty("--gx")
-    card.style.removeProperty("--gy")
-}
-
-/** Delegated 2.5D pointer tilt and specular tracking for interactive dashboard cards */
-export function useCardTilt<T extends HTMLElement>(containerRef: RefObject<T | null>, enabled?: boolean): void {
-    useEffect(() => {
-        const container = containerRef.current
-        if (!container || typeof window === "undefined") return
-        if (enabled === false) return
-        if (
-            typeof window.matchMedia !== "function" ||
-            !window.matchMedia("(hover: hover) and (pointer: fine)").matches
-        ) {
-            return
-        }
-
-        let activeCard: HTMLElement | null = null
-        let pendingCard: HTMLElement | null = null
-        let pendingX = 0
-        let pendingY = 0
-        let raf = 0
-        let listening = false
-
-        const resetActive = () => {
-            if (raf) {
-                window.cancelAnimationFrame(raf)
-                raf = 0
-            }
-            pendingCard = null
-            clearTiltCard(activeCard)
-            activeCard = null
-        }
-
-        const applyTilt = () => {
-            raf = 0
-            const card = pendingCard
-            pendingCard = null
-            if (card !== activeCard) {
-                clearTiltCard(activeCard)
-                activeCard = card
-            }
-            if (!card || !card.isConnected) {
-                activeCard = null
-                return
-            }
-            const rect = card.getBoundingClientRect()
-            if (!rect.width || !rect.height) return
-            const px = Math.max(0, Math.min(1, (pendingX - rect.left) / rect.width))
-            const py = Math.max(0, Math.min(1, (pendingY - rect.top) / rect.height))
-            const nx = px * 2 - 1
-            const ny = py * 2 - 1
-            const maxTilt = Math.max(1.2, Math.min(2.4, 620 / Math.max(rect.width, rect.height)))
-            card.dataset.tilting = "on"
-            card.style.setProperty("--rx", `${(-ny * maxTilt).toFixed(2)}deg`)
-            card.style.setProperty("--ry", `${(nx * maxTilt).toFixed(2)}deg`)
-            card.style.setProperty("--tx", `${(nx * 8).toFixed(2)}px`)
-            card.style.setProperty("--ty", `${(ny * 6).toFixed(2)}px`)
-            card.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`)
-            card.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`)
-        }
-
-        const onPointerMove = (event: PointerEvent) => {
-            if (event.pointerType === "touch") {
-                resetActive()
-                return
-            }
-            const target = event.target instanceof Element ? event.target : null
-            const card = target?.closest<HTMLElement>(TILT_CARD_SELECTOR) ?? null
-            if (!card || !container.contains(card)) {
-                resetActive()
-                return
-            }
-            if (activeCard && card !== activeCard) {
-                clearTiltCard(activeCard)
-                activeCard = null
-            }
-            pendingCard = card
-            pendingX = event.clientX
-            pendingY = event.clientY
-            if (!raf) raf = window.requestAnimationFrame(applyTilt)
-        }
-
-        const onPointerOut = (event: PointerEvent) => {
-            if (!activeCard && !pendingCard) return
-            const related = event.relatedTarget instanceof Node ? event.relatedTarget : null
-            if (!related || !container.contains(related)) {
-                resetActive()
-                return
-            }
-            const nextCard = related instanceof Element ? related.closest<HTMLElement>(TILT_CARD_SELECTOR) : null
-            const tracked = pendingCard ?? activeCard
-            if (nextCard !== tracked) resetActive()
-        }
-
-        const onPointerLeave = () => resetActive()
-
-        const attach = () => {
-            if (listening) return
-            listening = true
-            container.addEventListener("pointermove", onPointerMove, { passive: true })
-            container.addEventListener("pointerout", onPointerOut, { passive: true })
-            container.addEventListener("pointerleave", onPointerLeave, { passive: true })
-            container.addEventListener("pointercancel", resetActive, { passive: true })
-            window.addEventListener("scroll", resetActive, { passive: true, capture: true })
-            window.addEventListener("blur", resetActive)
-        }
-
-        const detach = () => {
-            if (!listening) return
-            listening = false
-            container.removeEventListener("pointermove", onPointerMove)
-            container.removeEventListener("pointerout", onPointerOut)
-            container.removeEventListener("pointerleave", onPointerLeave)
-            container.removeEventListener("pointercancel", resetActive)
-            window.removeEventListener("scroll", resetActive, true)
-            window.removeEventListener("blur", resetActive)
-            resetActive()
-        }
-
-        if (enabled === true) {
-            attach()
-            return detach
-        }
-
-        // Subscribe imperatively to the motion store so toggling Animations updates tilt without re-rendering the caller
-        const sync = () => {
-            if (getMotionSnapshot()) attach()
-            else detach()
-        }
-        const unsubscribe = subscribeMotion(sync)
-        syncMotionOnMount()
-        sync()
-
-        return () => {
-            unsubscribe()
-            detach()
-        }
-    }, [containerRef, enabled])
-}
-
 function MotionToggleView({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
     return (
         <button
@@ -321,7 +171,7 @@ function ConnectedMotionToggle({ onToggle }: { onToggle?: (() => void) | undefin
     return <MotionToggleView enabled={motion.enabled} onToggle={onToggle ?? motion.toggle} />
 }
 
-/** Header switch controlling dashboard ambient lava blobs and UI motion */
+/** The Animations switch */
 export function MotionToggle({
     enabled,
     onToggle,

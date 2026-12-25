@@ -103,7 +103,7 @@ test("The owner exports after the live check, the export continues after a new c
         createElement(ServerExportSection, { client: live.client, sessionToken: "synthetic-session", serverId: "2" }),
     )
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Export server data" }))
+        fireEvent.click(ui.getByRole("button", { name: "Collect my data" }))
     })
     assert.equal(ui.getByRole("status").textContent, "Checking with NeonFlux that you own this server…")
     passed = true
@@ -116,7 +116,7 @@ test("The owner exports after the live check, the export continues after a new c
     assert.deepEqual(live.cursors, [null, "a", "a", "b"])
     const link = ui.getByRole("link", { name: "Save neonflux-server-export-2.json" })
     assert.equal(link.getAttribute("download"), "neonflux-server-export-2.json")
-    assert.match(ui.getByRole("status").textContent!, /ready with 1 record /)
+    assert.match(ui.getByRole("status").textContent!, /ready with 1 record\b/)
     const file = JSON.parse(await blobs[0]!.text()) as ServerExportFile
     assert.deepEqual(
         [file.format, file.version, file.serverId, file.part, file.lastPart],
@@ -127,8 +127,8 @@ test("The owner exports after the live check, the export continues after a new c
         watchlist: [{ userId: "1" }, { userId: "2" }],
     })
     assert.deepEqual(file.levels, [{ userId: "21", xp: 400, level: 2 }])
-    assert.equal(auditFeatures["export"], "Server export")
-    assert.ok(navigation.some(([group, items]) => group === "Insights" && items.some(([id]) => id === "export")))
+    assert.ok(auditFeatures["export"])
+    assert.ok(navigation.some(([group, items]) => group === "Run" && items.some(([id]) => id === "export")))
 })
 
 test("Someone other than the owner is told that only the owner can export, and nothing is read", async () => {
@@ -142,31 +142,24 @@ test("Someone other than the owner is told that only the owner can export, and n
         createElement(ServerExportSection, { client: live.client, sessionToken: "synthetic-session", serverId: "2" }),
     )
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Export server data" }))
+        fireEvent.click(ui.getByRole("button", { name: "Collect my data" }))
     })
-    assert.equal(ui.getByRole("alert").textContent, "Only the server owner can export this server's data")
+    assert.equal(ui.getByRole("alert").textContent, "Only the server owner can download this server's data")
     assert.deepEqual(live.cursors, [])
 })
 
-test("Choosing a portable template or a backup leaves private records unread", () => {
+test("Opening the page reads nothing before the owner asks", async () => {
     const live = liveClient(
-        () => ({ status: "refused" }),
+        () => ({ status: "ok" }),
         () => {
             throw new Error("Unexpected data read")
         },
     )
-    const opened: string[] = []
-    const ui = render(
-        createElement(ServerExportSection, {
-            client: live.client,
-            sessionToken: "synthetic-session",
-            serverId: "2",
-            openSection: (id) => opened.push(id),
-        }),
+    render(
+        createElement(ServerExportSection, { client: live.client, sessionToken: "synthetic-session", serverId: "2" }),
     )
-    fireEvent.click(ui.getByRole("button", { name: /Portable settings/ }))
-    fireEvent.click(ui.getByRole("button", { name: /Encrypted backup/ }))
-    assert.deepEqual(opened, ["templates", "backup"])
+    // Not even a check that has just passed starts it
+    await live.publish({ state: "passed", requestedAt: 1, checkedAt: 2, validUntil: 120002 })
     assert.deepEqual(live.starts, [])
     assert.deepEqual(live.cursors, [])
 })
@@ -192,11 +185,11 @@ test("The export reads its pages under StrictMode, which mounts the section twic
         ),
     )
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Export server data" }))
+        fireEvent.click(ui.getByRole("button", { name: "Collect my data" }))
     })
     await act(async () => {})
     assert.deepEqual(live.cursors, [null])
-    assert.match(ui.getByRole("status").textContent!, /ready with 1 record /)
+    assert.match(ui.getByRole("status").textContent!, /ready with 1 record\b/)
 })
 
 test("The export page prints the DM command, with the server selector only when the bot serves several", () => {

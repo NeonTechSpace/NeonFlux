@@ -1,5 +1,6 @@
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
+import type { JSX } from "react"
 import type { Showcase, ShowcaseContent, ShowcaseMemberOperation } from "@neonflux/contracts/showcases"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
@@ -7,12 +8,13 @@ import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests } from "./member-requests"
+import { Mark, Mine, plural, Posted, shortTime, Split } from "./form-parts"
 
-const statusText: Record<Showcase["status"], string> = {
-    posting: "Being posted",
-    posted: "Posted",
-    unconfirmed: "Not confirmed by Fluxer. Staff can check it",
-    failed: "Not posted",
+const statusMarks: Record<Showcase["status"], JSX.Element> = {
+    posting: <Mark tone="setup">Being posted</Mark>,
+    posted: <Mark tone="on">Posted</Mark>,
+    unconfirmed: <Mark tone="setup">Not confirmed by Fluxer. Staff can check it</Mark>,
+    failed: <Mark tone="off">Not posted</Mark>,
 }
 /** Links typed one per line, as the backend expects them */
 export const linkLines = (value: string) =>
@@ -46,40 +48,56 @@ function ShowcaseForm({
                 onSubmit({ title: title.trim(), text: text.trim(), links: linkLines(links) })
             }}
         >
-            <label>
-                Title
-                <input
-                    required
-                    maxLength={100}
-                    value={title}
-                    disabled={disabled}
-                    onChange={(event) => setTitle(event.target.value)}
-                />
-            </label>
-            <label>
-                Text
-                <textarea
-                    required
-                    maxLength={1000}
-                    rows={5}
-                    value={text}
-                    disabled={disabled}
-                    onChange={(event) => setText(event.target.value)}
-                />
-            </label>
-            <label>
-                Links, one per line
-                <textarea
-                    rows={3}
-                    value={links}
-                    disabled={disabled}
-                    onChange={(event) => setLinks(event.target.value)}
-                />
-            </label>
-            <p className="field-help">
-                Up to three web addresses. The first HTTPS link to a PNG, JPEG, GIF or WebP image becomes the picture.
-                You cannot upload files
-            </p>
+            <Split
+                preview={
+                    <Posted
+                        message={{
+                            content: "",
+                            embed: {
+                                author: { name: "You" },
+                                title: title.trim() || "Your project",
+                                description: [
+                                    text.trim() || "What it is and how you made it",
+                                    ...linkLines(links),
+                                ].join("\n\n"),
+                            },
+                        }}
+                    />
+                }
+            >
+                <label>
+                    Title
+                    <input
+                        required
+                        maxLength={100}
+                        value={title}
+                        disabled={disabled}
+                        onChange={(event) => setTitle(event.target.value)}
+                    />
+                </label>
+                <label>
+                    Text
+                    <textarea
+                        required
+                        maxLength={1000}
+                        rows={5}
+                        value={text}
+                        disabled={disabled}
+                        onChange={(event) => setText(event.target.value)}
+                    />
+                </label>
+                <label>
+                    Links, one per line
+                    <textarea
+                        rows={3}
+                        placeholder={"https://example.org/picture.png\nhttps://example.org/project"}
+                        value={links}
+                        disabled={disabled}
+                        onChange={(event) => setLinks(event.target.value)}
+                    />
+                    {linkLines(links).length > 3 && <span className="field-help error-text">Three links fit</span>}
+                </label>
+            </Split>
             <div className="actions">
                 <button type="submit" disabled={disabled || linkLines(links).length > 3}>
                     {submitLabel}
@@ -103,7 +121,13 @@ type ShowcaseProps = {
 }
 
 export function ShowcaseMember(props: ShowcaseProps) {
-    return <ShowcasePage key={JSON.stringify([sessionIdentity(props.sessionToken), props.serverId])} {...props} />
+    return (
+        <Mine summary="My own showcases">
+            {() => (
+                <ShowcasePage key={JSON.stringify([sessionIdentity(props.sessionToken), props.serverId])} {...props} />
+            )}
+        </Mine>
+    )
 }
 function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcaseProps) {
     const [cursors, setCursors] = useState<string[]>([])
@@ -113,6 +137,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
         [notice, setNotice] = useState(""),
         [editing, setEditing] = useState<number>(),
         [closed, setClosed] = useState<string[]>([]),
+        [writing, setWriting] = useState<boolean>(),
         [pendingJobs, setPendingJobs] = useState<Array<{ jobId: string; operation: ShowcaseMemberOperation }>>([])
     const sendingRef = useRef(false)
     const mountedRef = useRef(true)
@@ -129,6 +154,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
         const remaining = pendingJobs.filter(({ jobId, operation }) => {
             const job = remote.requests.find((row) => row.id === jobId)
             if (!job || job.state === "queued" || job.unconfirmed) return true
+            if (job.state === "applied" && operation.type === "create") setWriting(undefined)
             if (job.state === "applied" && operation.type === "edit")
                 setEditing((current) => (current === operation.showcaseNo ? undefined : current))
             return false
@@ -207,7 +233,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                 </p>
             </section>
         )
-    if (!remote) return <SectionSkeleton variant="cards" label="Loading your showcases…" />
+    if (!remote) return <SectionSkeleton label="Loading your showcases…" />
     const { settings } = remote,
         next = view.current ? remote.nextCursor : null
     const titled = (showcaseNo: number) =>
@@ -224,49 +250,31 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
             ? job.operation
             : row
     }
-    const limits = [
-        settings.maxPerMember !== null ? `up to ${settings.maxPerMember} showcases per member` : "",
-        settings.intervalMinutes !== null ? `one every ${settings.intervalMinutes} minutes` : "",
-    ]
-        .filter(Boolean)
-        .join(" and ")
+    // The limits show once they are reached. The newest ones are on the first page
+    const kept = remote.showcases.filter((row) => row.status !== "failed"),
+        nextAt =
+            settings.intervalMinutes === null || cursor || !kept.length
+                ? 0
+                : Math.max(...kept.map((row) => row.createdAt)) + settings.intervalMinutes * 60000
+    const reached =
+        settings.maxPerMember !== null && !cursor && kept.length >= settings.maxPerMember
+            ? `Only ${plural(settings.maxPerMember, "showcase")} at once. Delete one to post another`
+            : nextAt > Date.now()
+              ? `The next one can go out ${shortTime(nextAt)}`
+              : ""
+    // Open while there is nothing yet, and when an attempt needs another look
+    const open = writing ?? (createPending || Boolean(recoverCreate) || (!cursor && !remote.showcases.length))
     return (
         <>
-            <section className="panel" aria-label="Post a showcase">
-                <h2>Post a showcase</h2>
-                <p className="muted">
-                    NeonFlux posts your showcase in{" "}
-                    {settings.channelId
-                        ? "the server's showcase channel"
-                        : "the showcase channel once staff choose one"}
-                    , with your name. The server's automod rules check the text and links, and mentions never notify
-                    anyone{limits ? `. This server allows ${limits}` : ""}
-                </p>
-                <ShowcaseForm
-                    key={recoverCreate ? creation?.id : "new"}
-                    initial={recoverCreate ?? { title: "", text: "", links: [] }}
-                    submitLabel="Post showcase"
-                    disabled={!connected || !view.fresh || sending || createPending || !settings.channelId}
-                    onSubmit={(content) => void send({ type: "create", ...content })}
-                />
-                {result()}
-                {notice && (
-                    <p role="alert" className="notice error">
-                        {notice}
-                    </p>
-                )}
-            </section>
-            <section className="panel" aria-label="Your showcases">
-                <h2>Your showcases</h2>
-                {!remote.showcases.length && (
-                    <p className="muted">{cursor ? "No older showcases" : "You have no showcases here yet"}</p>
-                )}
+            <h2 className="visually-hidden">Your showcases</h2>
+            <section className="items" aria-label="Your showcases">
+                {cursor && !remote.showcases.length && <p className="play-aside">No older showcases</p>}
                 {remote.showcases.map((row) => (
-                    <article className="mapping-row" key={row.showcaseNo}>
-                        <h3>{row.title}</h3>
-                        <p className="muted">
-                            {statusText[row.status]}. Last changed {localTime(row.updatedAt)}
-                        </p>
+                    <article className="panel play-showcase-row" key={row.showcaseNo}>
+                        <header>
+                            <h3>{row.title}</h3>
+                            {statusMarks[row.status]}
+                        </header>
                         <div className="phase-stage" key={editor === row.showcaseNo ? "edit" : "view"}>
                             {editor === row.showcaseNo ? (
                                 <>
@@ -299,9 +307,9 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                                 </>
                             ) : (
                                 <>
-                                    <p style={{ whiteSpace: "pre-wrap" }}>{row.text}</p>
+                                    <p className="play-showcase-text">{row.text}</p>
                                     {row.links.length > 0 && (
-                                        <ul className="panel-list">
+                                        <ul className="play-showcase-links">
                                             {row.links.map((link, index) => (
                                                 <li key={`${index}:${link}`}>
                                                     <a href={link} target="_blank" rel="noopener noreferrer nofollow">
@@ -329,13 +337,15 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                                         </button>
                                         <button
                                             type="button"
-                                            className="secondary danger-secondary"
+                                            className="danger-secondary"
                                             disabled={!connected || !view.fresh || sending || pending(row.showcaseNo)}
                                             aria-label={`Delete ${row.title}`}
+                                            title="Also deletes its post in the server"
                                             onClick={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}
                                         >
                                             {pending(row.showcaseNo) ? "Pending…" : "Delete"}
                                         </button>
+                                        <span className="muted">Changed {localTime(row.updatedAt)}</span>
                                     </div>
                                 </>
                             )}
@@ -364,8 +374,33 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                         </button>
                     </div>
                 )}
-                <p className="field-help">Deleting a showcase also deletes its message in the server</p>
             </section>
+            <details
+                className="new-item"
+                open={open}
+                onToggle={(event) => {
+                    if (event.currentTarget.open !== open) setWriting(event.currentTarget.open)
+                }}
+            >
+                <summary>New showcase</summary>
+                <section aria-label="Post a showcase">
+                    {!settings.channelId && <p className="notice">Staff have not chosen a channel yet</p>}
+                    {reached && <p className="notice">{reached}</p>}
+                    <ShowcaseForm
+                        key={recoverCreate ? creation?.id : "new"}
+                        initial={recoverCreate ?? { title: "", text: "", links: [] }}
+                        submitLabel="Post showcase"
+                        disabled={!connected || !view.fresh || sending || createPending || !settings.channelId}
+                        onSubmit={(content) => void send({ type: "create", ...content })}
+                    />
+                    {result()}
+                </section>
+            </details>
+            {notice && (
+                <p role="alert" className="notice error">
+                    {notice}
+                </p>
+            )}
             <MemberRequests requests={remote.requests} label={label} />
         </>
     )

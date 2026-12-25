@@ -1,5 +1,4 @@
 import type {
-    DashboardAuditEntry,
     DashboardAuditFeature,
     DashboardAuditSource,
     DashboardPrivateData,
@@ -8,151 +7,172 @@ import type {
     DashboardTimelineUnmaskedCase,
 } from "@neonflux/backend/dashboard-contracts"
 import type { ConvexReactClient } from "convex/react"
-import { Fragment, useEffect, useRef, useState } from "react"
-import { FieldChanges } from "./change-table"
+import { useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
+import { capital, FieldChanges, settingWords } from "./change-table"
 import { dashboardApi } from "./dashboard-api"
-import type { NavigationGroup } from "./dashboard-location"
+import { areas, type AreaId } from "./dashboard-location"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
-import type { MentionNames } from "./mentions"
-import { useAnimatedMount, useSlidingThumb } from "./neonflux-art"
+import { mentionText, type MentionNames } from "./mentions"
+import { useAnimatedMount } from "./neonflux-art"
+import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 
-/** Features the log can be filtered by, named as the dashboard names their sections */
+/** Features the log can be filtered by, named as the navigation names them */
 export const auditFeatures: Record<DashboardAuditFeature, string> = {
-    prefix: "Prefix",
-    replies: "Reply style",
-    nickname: "Bot nickname",
-    presets: "Setup presets",
-    structure: "Server structure",
-    sidebar: "Dashboard link",
-    responses: "Custom commands and autoresponders",
-    commandrules: "Command rules",
-    moderation: "Moderation and safety",
+    moderation: "Moderation",
+    "private-data": "Cases",
+    rights: "Staff rights",
     antinuke: "Anti-nuke",
-    lockdown: "Server-wide lockdown",
-    alerts: "Security alerts",
+    lockdown: "Lockdown",
+    alerts: "Alerts",
     jail: "Jail",
-    "private-data": "Private cases",
-    rights: "Bot-only staff rights",
-    cleanup: "Message cleanup",
-    logs: "Channel logs",
-    roles: "Reaction roles, autorole and verification",
+    links: "Link previews",
+    logs: "Logs",
+    cleanup: "Cleanup",
+    greetings: "Greetings",
+    roles: "Roles and verification",
     rolepicker: "Role picker",
     temproles: "Temporary roles",
-    onboarding: "Newcomer checklist",
     memberlist: "Member list order",
-    publishing: "Drafts and templates",
-    schedules: "Schedules",
+    onboarding: "Newcomer checklist",
+    publishing: "Messages",
+    schedules: "Scheduled messages",
     sticky: "Sticky messages",
-    greetings: "Greetings",
-    youtube: "YouTube alerts",
-    twitch: "Twitch alerts",
+    responses: "Custom commands and automatic replies",
+    commandrules: "Command permissions",
+    youtube: "YouTube",
+    twitch: "Twitch",
     feeds: "Social feeds and free games",
-    leveling: "Leveling",
-    profile: "Profiles",
-    milestones: "Milestones",
-    boards: "Boards",
-    showcase: "Showcases",
-    events: "Events",
-    giveaways: "Giveaways",
-    lfg: "Looking for group",
-    voice: "Temporary voice",
     tickets: "Tickets",
     helpdesk: "Help desk",
     suggestions: "Suggestions",
-    reminders: "Personal reminders",
-    counters: "Counter channels",
-    analytics: "Analytics",
+    leveling: "Levels",
+    events: "Events",
+    giveaways: "Giveaways",
+    lfg: "Looking for group",
+    profile: "Profiles",
+    milestones: "Birthdays and anniversaries",
+    boards: "Boards",
+    showcase: "Showcases",
+    voice: "Voice rooms",
+    counters: "Counters",
+    reminders: "Reminders",
+    prefix: "Prefix",
+    replies: "Reply style",
+    nickname: "Bot nickname",
+    sidebar: "Dashboard link",
+    presets: "Presets",
+    structure: "Channels",
+    analytics: "Statistics",
     "member-data": "Member data",
-    export: "Server export",
-    mcp: "MCP access",
+    export: "Download",
+    mcp: "AI access",
 }
-const auditFeatureGroupOf: Record<DashboardAuditFeature, NavigationGroup> = {
-    prefix: "Basics",
-    replies: "Basics",
-    nickname: "Basics",
-    presets: "Basics",
-    structure: "Basics",
-    sidebar: "Basics",
-    responses: "Basics",
-    commandrules: "Basics",
-    moderation: "Moderation",
-    antinuke: "Moderation",
-    lockdown: "Moderation",
-    alerts: "Moderation",
-    jail: "Moderation",
-    "private-data": "Moderation",
-    rights: "Moderation",
-    cleanup: "Moderation",
-    logs: "Moderation",
-    roles: "Roles",
-    rolepicker: "Roles",
-    temproles: "Roles",
-    onboarding: "Roles",
-    memberlist: "Roles",
-    publishing: "Messaging",
-    schedules: "Messaging",
-    sticky: "Messaging",
-    greetings: "Messaging",
-    youtube: "Messaging",
-    twitch: "Messaging",
-    feeds: "Messaging",
-    leveling: "Community",
-    profile: "Community",
-    milestones: "Community",
-    boards: "Community",
-    showcase: "Community",
-    events: "Community",
-    giveaways: "Community",
-    lfg: "Community",
-    voice: "Community",
-    tickets: "Community",
-    helpdesk: "Community",
-    suggestions: "Community",
-    reminders: "Community",
-    counters: "Community",
-    analytics: "Insights",
-    "member-data": "Insights",
-    export: "Insights",
-    mcp: "Insights",
+/** The first feature of each area above. An area holds every feature up to the next one, so a new feature lands in one by its place */
+const areaStarts: Partial<Record<DashboardAuditFeature, AreaId>> = {
+    moderation: "protect",
+    greetings: "welcome",
+    publishing: "talk",
+    leveling: "play",
+    prefix: "run",
 }
-const auditFeatureGroupOrder: readonly NavigationGroup[] = [
-    "Basics",
-    "Moderation",
-    "Roles",
-    "Messaging",
-    "Community",
-    "Insights",
-]
-const auditFeatureGroups: ReadonlyArray<
-    readonly [NavigationGroup, ReadonlyArray<readonly [DashboardAuditFeature, string]>]
-> = auditFeatureGroupOrder.map((group) => [
-    group,
-    (Object.entries(auditFeatures) as Array<[DashboardAuditFeature, string]>).filter(
-        ([id]) => auditFeatureGroupOf[id] === group,
-    ),
-])
-const auditSourceLabels: Record<DashboardAuditSource, string> = {
-    dashboard: "Dashboard",
-    chat: "Chat",
-    mcp: "MCP",
-    preset: "Preset",
-    backup: "Backup",
-    system: "System",
+const areaOf = {} as Record<DashboardAuditFeature, AreaId>
+for (const id of Object.keys(auditFeatures) as DashboardAuditFeature[])
+    areaOf[id] = areaStarts[id] ?? Object.values(areaOf).at(-1)!
+const featuresByArea = areas.map(
+    (area) =>
+        [area, (Object.keys(auditFeatures) as DashboardAuditFeature[]).filter((id) => areaOf[id] === area.id)] as const,
+)
+const sources: Record<DashboardAuditSource, { filter: string; made: string }> = {
+    dashboard: { filter: "Dashboard", made: "on the dashboard" },
+    chat: { filter: "Chat", made: "in chat" },
+    mcp: { filter: "AI access", made: "through AI access" },
+    preset: { filter: "Presets", made: "with a preset" },
+    backup: { filter: "Backups", made: "from a backup" },
+    system: { filter: "NeonFlux itself", made: "automatically" },
 }
-const streamOptions: ReadonlyArray<{ id: DashboardTimelineStream; label: string }> = [
-    { id: "all", label: "All" },
-    { id: "config", label: "Bot Config" },
-    { id: "moderation", label: "Moderation" },
-    { id: "governance", label: "Governance" },
-]
-const kinds: Record<Exclude<DashboardAuditEntry["kind"], "setting">, string> = {
-    "member-data-deleted": "Member deleted their own data",
-    "private-data-viewed": "Private data viewed",
-    "server-exported": "Server exported",
+const streams: Record<DashboardTimelineStream, string> = {
+    all: "Everything",
+    config: "Settings",
+    moderation: "Moderation cases",
+    governance: "Private data",
+}
+type AuditRow = Extract<DashboardTimelineEntry, { feature: DashboardAuditFeature }>
+type CaseRow = Extract<DashboardTimelineEntry, { kind: "moderation-case" }>
+const caseDeeds: Record<CaseRow["action"], string> = {
+    log: "wrote a note about a member",
+    warn: "warned a member",
+    kick: "kicked a member",
+    ban: "banned a member",
+    unban: "lifted a ban",
+    timeout: "timed a member out",
+    untimeout: "ended a timeout",
+    delete: "deleted a message",
+    purge: "cleared messages",
+    slowmode: "changed slow mode",
+    lock: "locked a channel",
+    unlock: "unlocked a channel",
+    quarantine: "quarantined a member",
+    release: "let a member out of quarantine",
+    jail: "jailed a member",
+    unjail: "let a member out of jail",
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+/** IDs the server's lists know, as names */
+const named = (text: string, names?: MentionNames) =>
+    mentionText(text, names).replace(/(?<![\w#@])\d{2,20}(?!\w)/g, (id) => {
+        const channel = names?.channels?.find((item) => item.id === id),
+            role = names?.roles?.find((item) => item.id === id)
+        return channel ? `#${channel.name}` : role ? `@${role.name.replace(/^@/, "")}` : id
+    })
+/** What an entry says, as the rest of a sentence that starts with who did it, and the values that changed. An operation such as
+ *  "rule-update spam" names what it did first and then the item */
+export function auditSentence(entry: Pick<AuditRow, "kind" | "feature" | "setting" | "summary">, names?: MentionNames) {
+    const feature = auditFeatures[entry.feature],
+        summary = named(entry.summary, names)
+    if (entry.kind === "server-exported")
+        return { deed: "downloaded the server's data", feature: "", values: [summary] }
+    if (entry.kind === "member-data-deleted") return { deed: "deleted their own data", feature: "", values: [summary] }
+    if (entry.kind === "private-data-viewed")
+        return { deed: "looked at private cases", feature: "", values: [`${named(entry.setting, names)}: ${summary}`] }
+    const parts = entry.summary === "Saved" ? [] : entry.summary.split("; "),
+        turned = parts.find((part) => /^enabled: (?:on → off|off → on)$/.test(part))
+    const [type = "", ...rest] = entry.setting.split(" "),
+        words = type.split("-"),
+        item = rest.length ? ` ${named(rest.join(" "), names)}` : ""
+    const values = parts
+        .filter((part) => part !== turned)
+        .map((part) => named(part, names).replace(/^[a-z][\w.[\]-]*(?=: | changed$)/, settingWords))
+        // What the sentence itself says already, such as rules: changed spam
+        .filter((value) => !item || !new RegExp(`: (?:added|changed|removed)${escaped(item)}$`).test(value))
+        .map(capital)
+    if (turned) return { deed: turned.endsWith("on") ? "turned on" : "turned off", feature, values }
+    if (type === "preset") return { deed: `used the${item} preset for`, feature, values }
+    if (type === "restore") return { deed: "restored", feature, values: values.length ? values : [item.trim()] }
+    if (type === "dashboard-message") return { deed: "sent a message", feature: "", values }
+    const doing = ["add", "create", "remove", "delete", "rename", "move"].find((verb) => words.includes(verb)),
+        thing = words.filter((word) => word !== doing && !["update", "set", "settings", "change"].includes(word))
+    const deed = {
+        add: "added",
+        create: "added",
+        remove: "removed",
+        delete: "removed",
+        rename: "renamed",
+        move: "moved",
+    }[doing ?? ""]
+    // Only a kebab-case operation with an item names one. Other settings, such as the prefix, are the feature themselves
+    if (!item || (!deed && words.length < 2))
+        return { deed: deed && !item ? `${deed} a part of` : "changed", feature, values }
+    return {
+        deed: `${deed ?? "changed"}${thing.length ? ` the ${thing.join(" ")}` : ""}${item} in`,
+        feature,
+        values,
+    }
 }
 
 /** One entry's before and after values, read when its Details open */
@@ -176,7 +196,7 @@ function EntryDetail({
                 The details are unavailable. Refresh your sign-in or check your server permission
             </p>
         )
-    if (data === undefined) return <SectionSkeleton inline variant="compact" label="Loading the details…" />
+    if (data === undefined) return <SectionSkeleton inline label="Loading the details…" />
     if (data === null) return <p className="muted">This entry has no stored details</p>
     return (
         <>
@@ -191,49 +211,78 @@ function EntryDetail({
     )
 }
 
-function AuditDetailRow({
-    open: isOpen,
-    client,
-    sessionToken,
-    serverId,
-    entryId,
-    names,
-}: {
-    open: boolean
-    client: ConvexReactClient
-    sessionToken: string
-    serverId: string
-    entryId: string
-    names?: MentionNames | undefined
-}) {
-    const presence = useAnimatedMount(isOpen, 240)
+/** Opens in place under its row and stays mounted until it has closed */
+function Fold({ open, children }: { open: boolean; children: () => ReactNode }) {
+    const presence = useAnimatedMount(open, 240)
     if (!presence.mounted) return null
     return (
-        <tr
-            className="audit-detail"
+        <div
+            className="disclosure-collapse"
             data-state={presence.state}
             aria-hidden={presence.isClosing || undefined}
             inert={presence.isClosing ? true : undefined}
+            onTransitionEnd={presence.onTransitionEnd}
         >
-            <td colSpan={6}>
-                <div
-                    className="audit-detail-collapse"
-                    data-state={presence.state}
-                    onTransitionEnd={presence.onTransitionEnd}
-                >
-                    <div className="audit-detail-inner">
-                        <EntryDetail
-                            client={client}
-                            sessionToken={sessionToken}
-                            serverId={serverId}
-                            entryId={entryId}
-                            names={names}
-                        />
-                    </div>
-                </div>
-            </td>
-        </tr>
+            <div className="disclosure-collapse-inner">{children()}</div>
+        </div>
     )
+}
+
+/** One event: When, who did what from where, the values that changed, and what opens under it */
+function Event({
+    area,
+    at,
+    who,
+    deed,
+    made,
+    values,
+    open,
+    toggle,
+    children,
+}: {
+    area: AreaId
+    at: number
+    who: string
+    deed: ReactNode
+    made: string
+    values: ReactNode
+    open?: boolean | undefined
+    toggle?: (() => void) | undefined
+    children?: ReactNode
+}) {
+    const text = (
+        <>
+            <time dateTime={new Date(at).toISOString()} title={localTime(at)}>
+                {new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" })}
+            </time>
+            <span className="event-text">
+                <span>
+                    <strong>{who}</strong> {deed} <span className="muted">{made}</span>
+                </span>
+                {values}
+            </span>
+        </>
+    )
+    return (
+        <li className="event" data-group={area}>
+            {toggle ? (
+                <button type="button" className="event-row" aria-expanded={open} onClick={toggle}>
+                    {text}
+                </button>
+            ) : (
+                <div className="event-row">{text}</div>
+            )}
+            {children}
+        </li>
+    )
+}
+
+/** Today, Yesterday or the date */
+function dayName(at: number) {
+    const day = new Date(at).toDateString()
+    if (day === new Date().toDateString()) return "Today"
+    if (day === new Date(Date.now() - 86_400_000).toDateString()) return "Yesterday"
+    return new Date(at).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
 }
 
 function CaseDetailDrawer({
@@ -250,42 +299,50 @@ function CaseDetailDrawer({
     onClose: () => void
 }) {
     return (
-        <section className="panel" aria-label={`Case ${caseNo} details`}>
-            <div className="panel-heading">
-                <h3>Case #{caseNo}</h3>
-                <button type="button" className="secondary" onClick={onClose}>
-                    Close
-                </button>
-            </div>
+        <section className="case-details" aria-label={`Case ${caseNo} details`}>
             {error && (
                 <p className="notice error" role="alert">
                     {error}
                 </p>
             )}
-            {loading && <SectionSkeleton inline variant="compact" label="Loading case details…" />}
+            {loading && <SectionSkeleton inline label="Loading case details…" />}
             {data && (
                 <>
-                    <p>
-                        <strong>Action:</strong> {data.case.action}
-                        {data.case.voided ? " (voided)" : ""} · <strong>Outcome:</strong> {data.case.outcome} ·{" "}
-                        <strong>Origin:</strong> {data.case.origin}
-                    </p>
-                    <p>
-                        <strong>Member:</strong> {data.case.targetId ?? "None"} · <strong>Moderator:</strong>{" "}
-                        {data.case.actorId ?? "Automatic"} · <strong>When:</strong> {localTime(data.case.createdAt)}
-                    </p>
-                    <p>
-                        <strong>Reason:</strong>{" "}
-                        {data.case.erased ? <em>Erased by the server owner</em> : data.case.reason || "No reason given"}
-                    </p>
+                    <dl className="facts">
+                        <div>
+                            <dt>Member</dt>
+                            <dd>{data.case.targetId ?? "None"}</dd>
+                        </div>
+                        <div>
+                            <dt>By</dt>
+                            <dd>{data.case.actorId ?? "NeonFlux"}</dd>
+                        </div>
+                        <div>
+                            <dt>Reason</dt>
+                            <dd>
+                                {data.case.erased ? (
+                                    <em>Erased by the server owner</em>
+                                ) : (
+                                    data.case.reason || "No reason given"
+                                )}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Result</dt>
+                            <dd>
+                                {capital(data.case.outcome)}
+                                {data.case.voided ? ", withdrawn later" : ""}
+                            </dd>
+                        </div>
+                    </dl>
                     {data.corrections.length > 0 && (
                         <>
-                            <h4>Corrections ({data.corrections.length})</h4>
+                            <h3>Corrections</h3>
                             <ul className="request-list">
                                 {data.corrections.map((item, idx) => (
                                     <li key={`${item.createdAt}-${idx}`}>
-                                        {localTime(item.createdAt)} · {item.actorId}:{" "}
-                                        {item.type === "void" ? `Voided (${item.reason})` : item.reason}
+                                        {localTime(item.createdAt)}, {item.actorId}:{" "}
+                                        {item.type === "void" ? `Withdrawn (${item.reason})` : item.reason}
                                     </li>
                                 ))}
                             </ul>
@@ -293,11 +350,11 @@ function CaseDetailDrawer({
                     )}
                     {data.appeals.length > 0 && (
                         <>
-                            <h4>Appeals ({data.appeals.length})</h4>
+                            <h3>Appeals</h3>
                             <ul className="request-list">
                                 {data.appeals.map((appeal) => (
                                     <li key={appeal.appealNo}>
-                                        Appeal #{appeal.appealNo} ({appeal.status}) ·{" "}
+                                        Appeal {appeal.appealNo} ({appeal.status}):{" "}
                                         {appeal.erased ? "Erased by the server owner" : appeal.text}
                                     </li>
                                 ))}
@@ -306,6 +363,9 @@ function CaseDetailDrawer({
                     )}
                 </>
             )}
+            <button type="button" className="secondary" onClick={onClose}>
+                Close
+            </button>
         </section>
     )
 }
@@ -314,11 +374,14 @@ function entryMatchesSearch(
     entry: DashboardTimelineEntry,
     query: string,
     unmasked?: DashboardTimelineUnmaskedCase,
+    names?: MentionNames,
 ): boolean {
     if (entry.kind === "moderation-case") {
         return [
             `case #${entry.caseNo}`,
+            `case ${entry.caseNo}`,
             entry.action,
+            caseDeeds[entry.action],
             entry.origin,
             entry.outcome,
             entry.actorId ?? "automatic",
@@ -331,13 +394,17 @@ function entryMatchesSearch(
             .toLowerCase()
             .includes(query)
     }
+    const said = auditSentence(entry, names)
     return [
         entry.actorName ?? "",
         entry.actorId,
         entry.source,
+        sources[entry.source]?.made ?? "",
         auditFeatures[entry.feature],
         entry.setting,
         entry.summary,
+        said.deed,
+        ...said.values,
     ]
         .join(" ")
         .toLowerCase()
@@ -420,14 +487,14 @@ function OlderMatch({
                 {busy ? "Searching…" : scanned.current.length ? "Continue search" : "Find older match"}
             </button>
             <span className="field-help" role="status">
-                {message || "Checks up to five older pages at a time with private details hidden"}
+                {message}
             </span>
         </div>
     )
 }
 
 /** Unified role-masked dashboard timeline merging configuration audit entries, governance events and masked moderation cases */
-export function AuditLogSection({ client, sessionToken, serverId, catalog }: SectionProps) {
+export function AuditLogSection({ client, sessionToken, serverId, userId, catalog }: SectionProps) {
     const [stream, setStream] = useState<DashboardTimelineStream>("all"),
         [source, setSource] = useState<DashboardAuditSource | "">(""),
         [feature, setFeature] = useState(""),
@@ -437,8 +504,6 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         [cursors, setCursors] = useState<string[]>([]),
         [dir, setDir] = useState<"newer" | "older" | "filter">("filter"),
         [open, setOpen] = useState<ReadonlySet<string>>(new Set())
-    const streamBarRef = useRef<HTMLDivElement>(null)
-    useSlidingThumb(streamBarRef, stream)
 
     const [unmaskRequested, setUnmaskRequested] = useState(false),
         [unmaskState, setUnmaskState] = useState<"idle" | "checking" | "unmasked" | "refused" | "failed">("idle"),
@@ -680,6 +745,7 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                           entry,
                           normalizedDebouncedQuery,
                           entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
+                          catalog,
                       ),
               )
             : data.entries
@@ -691,100 +757,197 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
         (unmaskState === "unmasked" || (unmaskState === "checking" && unmaskRequested))
     const initialChecking = unmaskState === "checking" && !isUnmasked
 
+    // Chat and moderation entries carry only an ID. A name another entry on the page gives for it is the same person
+    const knownNames = new Map(
+        data?.entries.flatMap((entry) =>
+            entry.kind !== "moderation-case" && entry.actorName ? [[entry.actorId, entry.actorName] as const] : [],
+        ),
+    )
+    const person = (id: string | undefined, name?: string) =>
+        name ?? (id === undefined ? "NeonFlux" : (knownNames.get(id) ?? (id === userId ? "You" : `Member ${id}`)))
+    const days: Array<{ name: string; entries: DashboardTimelineEntry[] }> = []
+    for (const entry of visibleEntries) {
+        const name = dayName(entry.createdAt)
+        if (days.at(-1)?.name === name) days.at(-1)!.entries.push(entry)
+        else days.push({ name, entries: [entry] })
+    }
+    const filter = (change: () => void) => {
+        setDir("filter")
+        change()
+        setCursors([])
+    }
+    const closeDrawer = () => {
+        drawerSeqRef.current++
+        drawerInFlightCaseRef.current = null
+        setDrawerCaseNo(null)
+        setDrawerLoading(false)
+        setDrawerData(null)
+        setDrawerError("")
+    }
+    const caseEvent = (entry: CaseRow) => {
+        const unmasked = unmaskedCases[String(entry.caseNo)],
+            shownHere = !serverChanged && (drawerCaseNo ?? lastCaseNoRef.current) === entry.caseNo
+        return (
+            <Event
+                key={entry.id}
+                area="protect"
+                at={entry.createdAt}
+                who={person(entry.actorId)}
+                deed={caseDeeds[entry.action]}
+                made={entry.origin === "manual" ? "in chat" : "automatically"}
+                values={
+                    <span className="event-value">
+                        Case {entry.caseNo}
+                        {entry.voided ? ", withdrawn later" : ""}
+                        {entry.outcome !== "succeeded" ? `, ${entry.outcome}` : ""}
+                        {entry.erased && !unmasked ? ", erased by the server owner" : ""}
+                        {unmasked && (
+                            <>
+                                {": "}
+                                <span>
+                                    {unmasked.targetId ? `Member ${unmasked.targetId}: ` : ""}
+                                    {unmasked.erased ? (
+                                        <em>Erased by the server owner</em>
+                                    ) : (
+                                        unmasked.reason || "No reason given"
+                                    )}
+                                    {unmasked.ruleName ? ` (${unmasked.ruleName})` : ""}
+                                </span>
+                            </>
+                        )}
+                    </span>
+                }
+                {...(unmasked
+                    ? {
+                          open: drawerCaseNo === entry.caseNo,
+                          toggle: () => (drawerCaseNo === entry.caseNo ? closeDrawer() : openCaseDrawer(entry.caseNo)),
+                      }
+                    : {})}
+            >
+                {shownHere && drawerPresence.mounted && (
+                    <div
+                        className="disclosure-collapse"
+                        data-state={drawerPresence.state}
+                        aria-hidden={drawerPresence.isClosing || undefined}
+                        inert={drawerPresence.isClosing ? true : undefined}
+                        onTransitionEnd={drawerPresence.onTransitionEnd}
+                    >
+                        <div className="disclosure-collapse-inner">
+                            <CaseDetailDrawer
+                                caseNo={entry.caseNo}
+                                data={drawerCaseNo !== null ? drawerData : lastDrawerRef.current.data}
+                                loading={drawerCaseNo !== null ? drawerLoading : lastDrawerRef.current.loading}
+                                error={drawerCaseNo !== null ? drawerError : lastDrawerRef.current.error}
+                                onClose={closeDrawer}
+                            />
+                        </div>
+                    </div>
+                )}
+            </Event>
+        )
+    }
+    const changeEvent = (entry: AuditRow) => {
+        const said = auditSentence(entry, catalog),
+            isOpen = open.has(entry.id)
+        return (
+            <Event
+                key={entry.id}
+                area={areaOf[entry.feature] ?? "run"}
+                at={entry.createdAt}
+                who={person(entry.actorId, entry.actorName)}
+                deed={
+                    <>
+                        {said.deed} {said.feature && <strong>{said.feature}</strong>}
+                    </>
+                }
+                made={sources[entry.source]?.made ?? entry.source}
+                values={said.values.map((value, index) => (
+                    <span key={index} className="event-value">
+                        {value}
+                    </span>
+                ))}
+                {...(entry.detail
+                    ? {
+                          open: isOpen,
+                          toggle: () => {
+                              const nextOpen = new Set(open)
+                              if (!nextOpen.delete(entry.id)) nextOpen.add(entry.id)
+                              setOpen(nextOpen)
+                          },
+                      }
+                    : {})}
+            >
+                {entry.detail && (
+                    <Fold open={isOpen}>
+                        {() => (
+                            <EntryDetail
+                                client={client}
+                                sessionToken={sessionToken}
+                                serverId={serverId}
+                                entryId={entry.id}
+                                names={catalog}
+                            />
+                        )}
+                    </Fold>
+                )}
+            </Event>
+        )
+    }
+    const filtered = Boolean(stream !== "all" || source || feature || normalizedDebouncedQuery || through)
+
     return (
-        <section className="panel" aria-labelledby="audit-title">
-            <h2 id="audit-title">Audit log</h2>
-            <p className="muted">
-                History of setting changes and moderation cases (kept 180 days). Private details stay hidden until
-                verified
-            </p>
-            <div className="audit-controls">
-                <div ref={streamBarRef} className="segmented-bar" role="group" aria-label="Audit stream">
-                    {streamOptions.map((option) => (
-                        <button
-                            key={option.id}
-                            type="button"
-                            className={stream === option.id ? "seg-btn is-active" : "seg-btn"}
-                            aria-pressed={stream === option.id}
-                            onClick={() => {
-                                setDir("filter")
-                                setStream(option.id)
-                                setCursors([])
-                            }}
-                        >
-                            {option.label}
-                        </button>
+        <section className="history" aria-label="Changes">
+            <div className="history-filters" role="group" aria-label="Filters">
+                <input
+                    type="search"
+                    aria-label="Search these entries"
+                    value={queryInput}
+                    placeholder="Search a name or change"
+                    onChange={(event) => setQueryInput(event.target.value)}
+                />
+                <select
+                    aria-label="Kind"
+                    value={stream}
+                    onChange={(event) => filter(() => setStream(event.target.value as DashboardTimelineStream))}
+                >
+                    {Object.entries(streams).map(([id, name]) => (
+                        <option key={id} value={id}>
+                            {name}
+                        </option>
                     ))}
-                </div>
-                <label className="inline-field">
-                    Filter page
-                    <input
-                        type="search"
-                        value={queryInput}
-                        placeholder="Actor, action or change…"
-                        onChange={(event) => setQueryInput(event.target.value)}
-                    />
-                </label>
-                <label className="inline-field">
-                    Through date
+                </select>
+                <select
+                    aria-label="Feature"
+                    value={feature}
+                    onChange={(event) => filter(() => setFeature(event.target.value))}
+                >
+                    <option value="">Every feature</option>
+                    {featuresByArea.map(([area, features]) => (
+                        <optgroup key={area.id} label={area.name}>
+                            {features.map((id) => (
+                                <option key={id} value={id}>
+                                    {auditFeatures[id]}
+                                </option>
+                            ))}
+                        </optgroup>
+                    ))}
+                </select>
+                <select
+                    aria-label="Made from"
+                    value={source}
+                    onChange={(event) => filter(() => setSource(event.target.value as DashboardAuditSource | ""))}
+                >
+                    <option value="">From anywhere</option>
+                    {Object.entries(sources).map(([id, { filter: name }]) => (
+                        <option key={id} value={id}>
+                            {name}
+                        </option>
+                    ))}
+                </select>
+                <label className="history-until">
+                    <span>Until</span>
                     <input type="date" value={through} onChange={(event) => setThrough(event.target.value)} />
                 </label>
-                <label className="inline-field">
-                    Source
-                    <select
-                        value={source}
-                        onChange={(event) => {
-                            setDir("filter")
-                            setSource(event.target.value as DashboardAuditSource | "")
-                            setCursors([])
-                        }}
-                    >
-                        <option value="">All sources</option>
-                        {Object.entries(auditSourceLabels).map(([id, label]) => (
-                            <option key={id} value={id}>
-                                {label}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-                <label className="inline-field">
-                    Feature
-                    <select
-                        value={feature}
-                        onChange={(event) => {
-                            setDir("filter")
-                            setFeature(event.target.value)
-                            setCursors([])
-                        }}
-                    >
-                        <option value="">All features</option>
-                        {auditFeatureGroups.map(([group, entries]) => (
-                            <optgroup key={group} label={group}>
-                                {entries.map(([id, name]) => (
-                                    <option key={id} value={id}>
-                                        {name}
-                                    </option>
-                                ))}
-                            </optgroup>
-                        ))}
-                    </select>
-                </label>
-                {(hasCases || isUnmasked) && (
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={initialChecking}
-                        onClick={() => {
-                            if (isUnmasked || unmaskRequested) clearUnmasked()
-                            else {
-                                setUnmaskState("checking")
-                                setUnmaskRequested(true)
-                            }
-                        }}
-                    >
-                        {isUnmasked ? "Hide private cases" : initialChecking ? "Checking…" : "Show private cases"}
-                    </button>
-                )}
             </div>
             {next && !error && (normalizedDebouncedQuery || through) && queryInput.trim() === debouncedQuery && (
                 <OlderMatch
@@ -806,19 +969,14 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
                 />
             )}
             {unmaskState === "checking" && <p role="status">Checking your access with NeonFlux…</p>}
-            {isUnmasked && (
-                <p className="muted" role="status">
-                    Private cases shown for this session
-                </p>
-            )}
             {unmaskState === "refused" && (
                 <p className="notice error" role="alert">
-                    Only the server owner or members with the private data role can view private cases
+                    Only the server owner and members with the private data role can see private cases
                 </p>
             )}
             {unmaskState === "failed" && (
                 <p className="notice error" role="alert">
-                    NeonFlux could not verify your private data access right now. Try again shortly
+                    NeonFlux could not check your access right now. Try again shortly
                 </p>
             )}
             {unmaskError && (
@@ -828,184 +986,84 @@ export function AuditLogSection({ client, sessionToken, serverId, catalog }: Sec
             )}
             {error && (
                 <p className="notice error" role="alert">
-                    The audit log is unavailable. Refresh your sign-in or check your server permission
+                    The history could not be loaded. Refresh your sign-in or check your server permission
                 </p>
             )}
             {!data ? (
-                !error && <SectionSkeleton inline variant="table" label="Loading the audit log…" />
-            ) : !data.entries.length ? (
-                <p className="muted">{cursor ? "No older entries" : "No entries yet"}</p>
+                !error && <SectionSkeleton inline label="Loading the history…" />
             ) : !visibleEntries.length ? (
-                <p className="muted">No entries on this page match the current filters</p>
+                <Empty
+                    title={
+                        cursor && !filtered
+                            ? "Nothing older"
+                            : filtered
+                              ? "Nothing here matches"
+                              : "Nothing changed yet"
+                    }
+                ></Empty>
             ) : (
-                <table className="audit-table">
-                    <thead>
-                        <tr>
-                            <th>When</th>
-                            <th>Who</th>
-                            <th>From</th>
-                            <th>Feature</th>
-                            <th>Action</th>
-                            <th>Change</th>
-                        </tr>
-                    </thead>
-                    <tbody
-                        key={renderedKey}
-                        className="audit-tbody"
-                        data-dir={dir}
-                        data-loading={showLoadingDim ? "true" : undefined}
-                    >
-                        {visibleEntries.map((entry) => {
-                            if (entry.kind === "moderation-case") {
-                                const unmasked = unmaskedCases[String(entry.caseNo)]
-                                return (
-                                    <tr key={entry.id}>
-                                        <td data-label="When">{localTime(entry.createdAt)}</td>
-                                        <td data-label="Who">{entry.actorId ?? "Automatic"}</td>
-                                        <td data-label="From">{entry.origin === "manual" ? "Chat" : "System"}</td>
-                                        <td data-label="Feature">Moderation and safety</td>
-                                        <td data-label="Action">
-                                            <strong>
-                                                Case #{entry.caseNo} ({entry.action}
-                                                {entry.voided ? ", voided" : ""})
-                                            </strong>
-                                        </td>
-                                        <td data-label="Change">
-                                            {unmasked ? (
-                                                <div className="audit-change-cell">
-                                                    <span>
-                                                        {unmasked.targetId ? `Member ${unmasked.targetId}: ` : ""}
-                                                        {unmasked.erased ? (
-                                                            <em>Erased by the server owner</em>
-                                                        ) : (
-                                                            unmasked.reason || "No reason given"
-                                                        )}
-                                                        {unmasked.ruleName ? ` (${unmasked.ruleName})` : ""}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        className="secondary audit-detail-btn"
-                                                        disabled={drawerLoading && drawerCaseNo === entry.caseNo}
-                                                        onClick={() => openCaseDrawer(entry.caseNo)}
-                                                    >
-                                                        Case details
-                                                    </button>
-                                                </div>
-                                            ) : (
-                                                entry.summary
-                                            )}
-                                        </td>
-                                    </tr>
-                                )
-                            }
-                            return (
-                                <Fragment key={entry.id}>
-                                    <tr>
-                                        <td data-label="When">{localTime(entry.createdAt)}</td>
-                                        <td data-label="Who">
-                                            {entry.actorName ? `${entry.actorName} (${entry.actorId})` : entry.actorId}
-                                        </td>
-                                        <td data-label="From">{auditSourceLabels[entry.source] ?? entry.source}</td>
-                                        <td data-label="Feature">{auditFeatures[entry.feature]}</td>
-                                        <td data-label="Action">
-                                            {entry.kind === "setting" ? (
-                                                entry.setting
-                                            ) : (
-                                                <strong>{kinds[entry.kind]}</strong>
-                                            )}
-                                        </td>
-                                        <td data-label="Change">
-                                            <div className="audit-change-cell">
-                                                <span>
-                                                    {entry.kind === "private-data-viewed"
-                                                        ? `${entry.setting}. ${entry.summary}`
-                                                        : entry.summary}
-                                                </span>
-                                                {entry.detail && (
-                                                    <button
-                                                        type="button"
-                                                        className="secondary audit-detail-btn"
-                                                        aria-expanded={open.has(entry.id)}
-                                                        onClick={() => {
-                                                            const nextOpen = new Set(open)
-                                                            if (!nextOpen.delete(entry.id)) nextOpen.add(entry.id)
-                                                            setOpen(nextOpen)
-                                                        }}
-                                                    >
-                                                        Details
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </td>
-                                    </tr>
-                                    {entry.detail && (
-                                        <AuditDetailRow
-                                            open={open.has(entry.id)}
-                                            client={client}
-                                            sessionToken={sessionToken}
-                                            serverId={serverId}
-                                            entryId={entry.id}
-                                            names={catalog}
-                                        />
-                                    )}
-                                </Fragment>
-                            )
-                        })}
-                    </tbody>
-                </table>
-            )}
-            {!serverChanged && drawerPresence.mounted && lastCaseNoRef.current !== null && (
                 <div
-                    className="disclosure-collapse"
-                    data-state={drawerPresence.state}
-                    aria-hidden={drawerPresence.isClosing || undefined}
-                    inert={drawerPresence.isClosing ? true : undefined}
-                    onTransitionEnd={drawerPresence.onTransitionEnd}
+                    key={renderedKey}
+                    className="panel history-days"
+                    data-dir={dir}
+                    data-loading={showLoadingDim ? "true" : undefined}
                 >
-                    <div className="disclosure-collapse-inner">
-                        <CaseDetailDrawer
-                            caseNo={drawerCaseNo ?? lastCaseNoRef.current}
-                            data={drawerCaseNo !== null ? drawerData : lastDrawerRef.current.data}
-                            loading={drawerCaseNo !== null ? drawerLoading : lastDrawerRef.current.loading}
-                            error={drawerCaseNo !== null ? drawerError : lastDrawerRef.current.error}
-                            onClose={() => {
-                                drawerSeqRef.current++
-                                drawerInFlightCaseRef.current = null
-                                setDrawerCaseNo(null)
-                                setDrawerLoading(false)
-                                setDrawerData(null)
-                                setDrawerError("")
+                    {(hasCases || isUnmasked) && (
+                        <button
+                            type="button"
+                            className="secondary history-private"
+                            disabled={initialChecking}
+                            onClick={() => {
+                                if (isUnmasked || unmaskRequested) clearUnmasked()
+                                else {
+                                    setUnmaskState("checking")
+                                    setUnmaskRequested(true)
+                                }
                             }}
-                        />
-                    </div>
+                        >
+                            {isUnmasked ? "Hide private cases" : initialChecking ? "Checking…" : "Show private cases"}
+                        </button>
+                    )}
+                    {days.map((day) => (
+                        <section key={day.name} aria-label={day.name}>
+                            <h2>{day.name}</h2>
+                            <ol className="events">
+                                {day.entries.map((entry) =>
+                                    entry.kind === "moderation-case" ? caseEvent(entry) : changeEvent(entry),
+                                )}
+                            </ol>
+                        </section>
+                    ))}
                 </div>
             )}
-            <div className="actions">
-                <button
-                    type="button"
-                    className="secondary"
-                    disabled={!cursors.length || (!current && !error)}
-                    onClick={() => {
-                        setDir("newer")
-                        setCursors((prev) => prev.slice(0, -1))
-                    }}
-                >
-                    Newer
-                </button>
-                <button
-                    type="button"
-                    className="secondary"
-                    disabled={!next}
-                    onClick={() => {
-                        if (next) {
-                            setDir("older")
-                            setCursors((prev) => [...prev, next])
-                        }
-                    }}
-                >
-                    Older
-                </button>
-            </div>
+            {(cursors.length > 0 || Boolean(next)) && (
+                <div className="actions">
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={!cursors.length || (!current && !error)}
+                        onClick={() => {
+                            setDir("newer")
+                            setCursors((prev) => prev.slice(0, -1))
+                        }}
+                    >
+                        Newer
+                    </button>
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={!next}
+                        onClick={() => {
+                            if (next) {
+                                setDir("older")
+                                setCursors((prev) => [...prev, next])
+                            }
+                        }}
+                    >
+                        Older
+                    </button>
+                </div>
+            )}
         </section>
     )
 }

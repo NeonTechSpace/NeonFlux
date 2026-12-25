@@ -199,7 +199,7 @@ test("Export flow calls templateExport, downloads JSON, delays blob revocation b
         )
 
         await act(async () => {
-            fireEvent.click(ui.getByRole("button", { name: "Export settings template" }))
+            fireEvent.click(ui.getByRole("button", { name: "Save a settings file" }))
         })
 
         assert.equal(calls.length, 1)
@@ -233,19 +233,18 @@ test("Export flow calls templateExport, downloads JSON, delays blob revocation b
         assert.match(status, /3 settings, 4 roles and 5 channels/)
         assert.match(status, /roles\.reservations, antinuke\.trustedIds/)
 
-        const insights = navigation.find(([group]) => group === "Insights")
-        assert.ok(insights)
-        const backupIdx = insights[1].findIndex(([id]) => id === "backup")
-        const templatesIdx = insights[1].findIndex(([id]) => id === "templates")
-        const exportIdx = insights[1].findIndex(([id]) => id === "export")
+        const run = navigation.find(([group]) => group === "Run")
+        assert.ok(run)
+        const backupIdx = run[1].findIndex(([id]) => id === "backup")
+        const templatesIdx = run[1].findIndex(([id]) => id === "templates")
+        const exportIdx = run[1].findIndex(([id]) => id === "export")
         assert.equal(templatesIdx, backupIdx + 1)
         assert.equal(exportIdx, templatesIdx + 1)
-        assert.equal(insights[1][templatesIdx]![1], "Settings templates")
         assert.ok(sectionIcons.templates.length > 0)
 
         // Unmounting before 1000ms revokes pending blob URL immediately
         await act(async () => {
-            fireEvent.click(ui.getByRole("button", { name: "Export settings template" }))
+            fireEvent.click(ui.getByRole("button", { name: "Save a settings file" }))
         })
         assert.equal(revoked.length, 1)
         ui.unmount()
@@ -271,53 +270,63 @@ test("Importing a template auto-matches roles and channels, filters compatible t
     )
 
     // Invalid template JSON displays an alert
-    const templateInput = ui.getByLabelText("Choose template JSON") as HTMLInputElement
+    const templateInput = ui.getByLabelText("Choose a settings file") as HTMLInputElement
     await uploadToInput(templateInput, jsonFile("bad.json", "{not-json"))
-    assert.match(ui.getByRole("alert").textContent ?? "", /not valid JSON/)
+    assert.match(ui.getByRole("alert").textContent ?? "", /not a settings file from NeonFlux/)
 
     // Oversized file displays an alert
     const oversized = new File(["{}"], "huge.json", { type: "application/json" })
     Object.defineProperty(oversized, "size", { value: TEMPLATE_MAX_BYTES + 1 })
     await uploadToInput(templateInput, oversized)
-    assert.match(ui.getByRole("alert").textContent ?? "", /exceeds the 1\.5 MB size limit/)
+    assert.match(ui.getByRole("alert").textContent ?? "", /larger than 1\.5 MB/)
 
     // Valid template JSON auto-matches roles and channels
     await uploadToInput(templateInput, jsonFile("staging-template.json", sampleTemplate()))
 
-    const metadata = ui.getByRole("list", { name: "Template metadata" }).textContent ?? ""
-    assert.match(metadata, /Staging Guild \(900\)/)
-    assert.match(metadata, /3 settings/)
+    const source = ui.getByRole("region", { name: /^Staging Guild, / })
+    assert.ok(source.contains(templateInput))
 
-    const everyoneSelect = ui.getByLabelText("Target role for @everyone") as HTMLSelectElement
-    const modSelect = ui.getByLabelText("Target role for @Moderators") as HTMLSelectElement
-    const vipSelect = ui.getByLabelText("Target role for @VIP") as HTMLSelectElement
-    const legacySelect = ui.getByLabelText("Target role for @Legacy Staff") as HTMLSelectElement
+    const everyoneSelect = ui.getByLabelText("@everyone here") as HTMLSelectElement
+    const modSelect = ui.getByLabelText("@Moderators here") as HTMLSelectElement
+    const vipSelect = ui.getByLabelText("@VIP here") as HTMLSelectElement
+    const legacySelect = ui.getByLabelText("@Legacy Staff here") as HTMLSelectElement
     assert.equal(everyoneSelect.value, PROD_SERVER_ID)
     assert.equal(modSelect.value, "2001")
     assert.equal(vipSelect.value, "")
     assert.equal(legacySelect.value, "")
 
-    // Status badges distinguish Matched, Ambiguous and Unmapped
-    const vipRow = vipSelect.closest("tr")!
-    const legacyRow = legacySelect.closest("tr")!
-    assert.ok(within(vipRow).getByText("Ambiguous"))
-    assert.ok(within(legacyRow).getByText("Unmapped"))
+    // What has no match by name leads, and a name that fits several says so
+    const listed = (name: string) =>
+        [...ui.getByRole("list", { name, hidden: true }).querySelectorAll("select")].map((select) =>
+            select.getAttribute("aria-label"),
+        )
+    assert.deepEqual(listed("Without a match by name"), [
+        "@VIP here",
+        "@Legacy Staff here",
+        "#general here",
+        "#Voice Staging here",
+        "#questions here",
+    ])
+    assert.deepEqual(listed("Matched by name"), [
+        "@everyone here",
+        "@Moderators here",
+        "Support here",
+        "#mod-logs here",
+    ])
+    assert.match(vipSelect.closest("li")!.textContent!, /2 places have this name/)
+    assert.doesNotMatch(legacySelect.closest("li")!.textContent!, /this name/)
 
     // Channel compatibility filtering in target dropdowns
-    const categorySelect = ui.getByLabelText("Target channel for Support") as HTMLSelectElement
-    const voiceSelect = ui.getByLabelText("Target channel for #Voice Staging") as HTMLSelectElement
-    const forumSelect = ui.getByLabelText("Target channel for #questions") as HTMLSelectElement
-    const generalSelect = ui.getByLabelText("Target channel for #general") as HTMLSelectElement
-    const modLogsSelect = ui.getByLabelText("Target channel for #mod-logs") as HTMLSelectElement
+    const categorySelect = ui.getByLabelText("Support here") as HTMLSelectElement
+    const voiceSelect = ui.getByLabelText("#Voice Staging here") as HTMLSelectElement
+    const forumSelect = ui.getByLabelText("#questions here") as HTMLSelectElement
+    const generalSelect = ui.getByLabelText("#general here") as HTMLSelectElement
+    const modLogsSelect = ui.getByLabelText("#mod-logs here") as HTMLSelectElement
 
-    const ordered = [...ui.getByRole("table", { name: "Role and channel mapping" }).querySelectorAll("select")].map(
-        (select) => Boolean(select.value),
-    )
-    assert.deepEqual(ordered, [...ordered].sort())
     assert.equal(categorySelect.value, "2101")
     assert.equal(modLogsSelect.value, "2102")
     assert.equal(generalSelect.value, "")
-    assert.ok(within(generalSelect.closest("tr")!).getByText("Ambiguous"))
+    assert.match(generalSelect.closest("li")!.textContent!, /2 places have this name/)
 
     assert.deepEqual(
         [...categorySelect.options].map((option) => option.value),
@@ -337,7 +346,7 @@ test("Importing a template auto-matches roles and channels, filters compatible t
     )
 
     // Load a clone staging-id-map.json (prod -> staging) and verify automatic inversion for staging -> prod
-    const idMapInput = ui.getByLabelText("Load ID map JSON (optional)") as HTMLInputElement
+    const idMapInput = ui.getByLabelText("Choose a list of IDs") as HTMLInputElement
     await uploadToInput(
         idMapInput,
         jsonFile("staging-id-map.json", {
@@ -359,14 +368,16 @@ test("Importing a template auto-matches roles and channels, filters compatible t
         }),
     )
 
-    assert.equal(ui.getByRole("status").textContent, "Loaded ID map (reversed)")
-    assert.equal(vipSelect.value, "2002")
-    assert.equal(legacySelect.value, "2004")
-    assert.equal(generalSelect.value, "2104")
-    assert.equal(voiceSelect.value, "2106")
-    assert.equal(forumSelect.value, "2107")
-    assert.ok(within(vipSelect.closest("tr")!).getByText("Matched"))
-    assert.ok(within(legacySelect.closest("tr")!).getByText("Matched"))
+    assert.ok(ui.getByText("The list of IDs is loaded, read backwards"))
+    const now = (name: string) => (ui.getByLabelText(`${name} here`) as HTMLSelectElement).value
+    assert.deepEqual(["@VIP", "@Legacy Staff", "#general", "#Voice Staging", "#questions"].map(now), [
+        "2002",
+        "2004",
+        "2104",
+        "2106",
+        "2107",
+    ])
+    assert.equal(ui.queryByRole("list", { name: "Without a match by name" }), null)
 })
 
 test("Preview flow displays disposition counts, warnings and field diffs and disables Apply when viewer is not owner", async () => {
@@ -417,35 +428,33 @@ test("Preview flow displays disposition counts, warnings and field diffs and dis
     )
 
     await uploadToInput(
-        ui.getByLabelText("Choose template JSON") as HTMLInputElement,
+        ui.getByLabelText("Choose a settings file") as HTMLInputElement,
         jsonFile("t.json", sampleTemplate()),
     )
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Preview changes" }))
+        fireEvent.click(ui.getByRole("button", { name: /^(See what changes|Compare again)$/ }))
     })
 
     assert.equal(calls.length, 1)
     assert.equal(calls[0]!.name, "templates:preview")
 
-    const summary = ui.getByRole("list", { name: "Preview summary" }).textContent ?? ""
-    assert.match(summary, /Create: 1/)
-    assert.match(summary, /Update: 1/)
-    assert.match(summary, /Unchanged: 1/)
-    assert.match(summary, /Blocked: 1/)
-    assert.match(summary, /Skipped: 1/)
+    assert.deepEqual(
+        within(ui.getByRole("list", { name: "Changes by kind" }))
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        ["1 added", "1 changed", "1 left out", "1 the same already", "1 skipped"],
+    )
 
-    const previewSection = within(ui.getByRole("region", { name: "Preview and apply" }))
+    const previewSection = within(ui.getByRole("region", { name: "This is what would change" }))
     assert.ok(previewSection.getByText("Suggestions will post into #mod-logs once enabled"))
     assert.ok(previewSection.getByText("Unmapped role 9003"))
     assert.ok(previewSection.getByText("Turns on suggestions in #mod-logs"))
-    assert.ok(previewSection.getByText("~ Changed"))
-    assert.ok(previewSection.getByText("+ Added"))
+    assert.ok(previewSection.getByText("1 change"))
+    assert.ok(previewSection.getByText("Is added"))
     assert.ok(previewSection.getByText("#mod-logs"))
 
-    assert.ok(
-        ui.getByText("Only the server owner can apply a settings template. Managers can export and preview changes"),
-    )
-    const applyButton = ui.getByRole("button", { name: "Apply template" }) as HTMLButtonElement
+    assert.ok(ui.getByText("Only the server owner can copy settings here"))
+    const applyButton = ui.getByRole("button", { name: /^Copy \d+ settings?$/ }) as HTMLButtonElement
     assert.equal(applyButton.disabled, true)
 })
 
@@ -497,18 +506,18 @@ test("Owner confirmation checkbox gates Apply template, sends exact previewToken
     )
 
     await uploadToInput(
-        ui.getByLabelText("Choose template JSON") as HTMLInputElement,
+        ui.getByLabelText("Choose a settings file") as HTMLInputElement,
         jsonFile("t.json", sampleTemplate()),
     )
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Preview changes" }))
+        fireEvent.click(ui.getByRole("button", { name: /^(See what changes|Compare again)$/ }))
     })
 
-    const applyButton = ui.getByRole("button", { name: "Apply template" }) as HTMLButtonElement
+    const applyButton = ui.getByRole("button", { name: /^Copy \d+ settings?$/ }) as HTMLButtonElement
     assert.equal(applyButton.disabled, true)
 
     const confirmBox = ui.getByRole("checkbox", {
-        name: "I reviewed the changes and warnings above and want to apply them to this server",
+        name: "Replace the settings of this server",
     }) as HTMLInputElement
     assert.equal(confirmBox.checked, false)
 
@@ -534,9 +543,14 @@ test("Owner confirmation checkbox gates Apply template, sends exact previewToken
     assert.equal(applyArgs.mapping.roles["9001"], "2001")
     assert.equal(applyArgs.mapping.channels["9101"], "2102")
 
-    const status = ui.getByRole("status").textContent ?? ""
-    assert.match(status, /Applied 2 settings: 1 created, 1 updated, 1 unchanged, 0 skipped, 0 blocked/)
-    assert.match(status, /Updated features: General settings, Suggestions/)
+    const status = ui.getByRole("status", { name: "Copied" })
+    assert.ok(within(status).getByRole("heading", { name: "Copied 2 settings" }))
+    assert.deepEqual(
+        within(status)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        ["1 added", "1 changed", "1 the same already"],
+    )
 })
 
 test("Editing a role mapping, channel mapping or family filter invalidates stale preview until preview runs again", async () => {
@@ -574,44 +588,44 @@ test("Editing a role mapping, channel mapping or family filter invalidates stale
     )
 
     await uploadToInput(
-        ui.getByLabelText("Choose template JSON") as HTMLInputElement,
+        ui.getByLabelText("Choose a settings file") as HTMLInputElement,
         jsonFile("t.json", sampleTemplate()),
     )
 
     // Preview #1
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Preview changes" }))
+        fireEvent.click(ui.getByRole("button", { name: /^(See what changes|Compare again)$/ }))
     })
-    assert.ok(ui.queryByRole("button", { name: "Apply template" }))
+    assert.ok(ui.queryByRole("button", { name: /^Copy \d+ settings?$/ }))
 
     // Editing a role dropdown clears preview and disables apply until re-previewed
-    fireEvent.change(ui.getByLabelText("Target role for @VIP"), { target: { value: "2002" } })
-    assert.equal(ui.queryByRole("button", { name: "Apply template" }), null)
-    assert.match(ui.getByRole("status").textContent ?? "", /Run Preview changes again before applying/)
+    fireEvent.change(ui.getByLabelText("@VIP here"), { target: { value: "2002" } })
+    assert.equal(ui.queryByRole("button", { name: /^Copy \d+ settings?$/ }), null)
+    assert.ok(ui.getByText(/^A role changed\. See what changes once more before copying$/))
 
     // Preview #2 sees the updated role mapping
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Preview changes" }))
+        fireEvent.click(ui.getByRole("button", { name: /^(See what changes|Compare again)$/ }))
     })
     assert.equal(previewMappings[1]!.roles["9002"], "2002")
-    assert.ok(ui.queryByRole("button", { name: "Apply template" }))
+    assert.ok(ui.queryByRole("button", { name: /^Copy \d+ settings?$/ }))
 
     // Editing a channel dropdown invalidates preview again
-    fireEvent.change(ui.getByLabelText("Target channel for #general"), { target: { value: "2103" } })
-    assert.equal(ui.queryByRole("button", { name: "Apply template" }), null)
+    fireEvent.change(ui.getByLabelText("#general here"), { target: { value: "2103" } })
+    assert.equal(ui.queryByRole("button", { name: /^Copy \d+ settings?$/ }), null)
 
     // Preview #3 sees the updated channel mapping
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Preview changes" }))
+        fireEvent.click(ui.getByRole("button", { name: /^(See what changes|Compare again)$/ }))
     })
     assert.equal(previewMappings[2]!.channels["9102"], "2103")
 
     // Unchecking a family invalidates preview and sends explicit families filter on next preview
     fireEvent.click(ui.getByRole("checkbox", { name: "Member access lists" }))
-    assert.equal(ui.queryByRole("button", { name: "Apply template" }), null)
+    assert.equal(ui.queryByRole("button", { name: /^Copy \d+ settings?$/ }), null)
 
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Preview changes" }))
+        fireEvent.click(ui.getByRole("button", { name: /^(See what changes|Compare again)$/ }))
     })
     assert.deepEqual(previewMappings[3]!.families, ["suggestions", "general"])
 })

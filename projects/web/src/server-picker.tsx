@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
 import { dashboardHref, searchServers, sectionNames, type SectionId } from "./dashboard-location"
-import { useAnimatedMount } from "./neonflux-art"
+import { lightFollows, useAnimatedMount } from "./neonflux-art"
 
 type Server = DashboardSession["servers"][number]
 type MemberServer = NonNullable<DashboardSession["memberServers"]>[number]
@@ -202,8 +202,7 @@ export function ServerPicker({
     const members = joined.length > 0 && (
         <section className="server-select" aria-labelledby="member-select-title">
             <h2 id="member-select-title">Your member features</h2>
-            <p className="muted">Available member features depend on each server</p>
-            <ul className="server-grid">
+            <ul className="server-grid" onPointerMove={lightFollows}>
                 {joined.map((server, index) => {
                     const unavailable = section && !server.features.some((id) => id === section)
                     const roles = server.features.includes("rolepicker"),
@@ -212,14 +211,11 @@ export function ServerPicker({
                     return (
                         <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
-                                className="server-card"
+                                className="server-card living"
                                 href={dashboardHref({ server: server.id, section, target })}
                                 aria-label={
                                     unavailable
-                                        ? sectionNames[section] +
-                                          " is unavailable in " +
-                                          server.name +
-                                          ". View member features"
+                                        ? `You cannot open ${sectionNames[section]} in ${server.name}. View member features`
                                         : roles && names.length === 1
                                           ? `Choose roles in ${server.name}`
                                           : cases && names.length === 1
@@ -299,27 +295,24 @@ export function ServerPicker({
                     </div>
                 )}
                 {none && <p className="muted server-none">No servers match “{query.trim()}”</p>}
-                <ul className="server-grid">
+                <ul className="server-grid" onPointerMove={lightFollows}>
                     {managed.map((server, index) => (
                         <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
-                                className="server-card"
+                                className="server-card living"
                                 href={dashboardHref({ server: server.id, section, target })}
                                 aria-label={`Configure ${server.name}`}
                                 onClick={(event) => handleCardClick(event, server.id)}
                             >
                                 <ServerIcon server={server} large />
                                 <span className="server-card-name">{server.name}</span>
-                                <span className="server-card-action">
-                                    {section ? "Open " + sectionNames[section] : "Open settings"}
-                                </span>
                             </a>
                         </li>
                     ))}
                     {inviteUrl && (
                         <li style={{ "--i": managed.length } as CSSProperties}>
                             <a
-                                className="server-card add"
+                                className="server-card living add"
                                 href={inviteUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -331,7 +324,6 @@ export function ServerPicker({
                                     </svg>
                                 </span>
                                 <span className="server-card-name">Add NeonFlux to a server</span>
-                                <span className="server-card-action">Opens Fluxer</span>
                             </a>
                         </li>
                     )}

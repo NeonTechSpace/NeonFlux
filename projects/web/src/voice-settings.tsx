@@ -12,8 +12,10 @@ import { useEffect, useRef, useState } from "react"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { selectGenerator, useGeneratorSelection } from "./group-generator"
-import { ChoiceField, NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
+import { FluxerChannelGlyph } from "./fluxer-glyphs"
+import { Item, Items } from "./page-parts"
+import { Adder, Choices, Fold, NumberAmount, plural, snapshotOf, Split } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
@@ -24,33 +26,99 @@ const voiceChannels = (catalog?: DashboardCatalog) =>
     catalog?.channels.filter((channel) => channel.type === ChannelType.Voice) ?? []
 function channelName(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
-    if (!isVoiceChannelName(parsed)) throw new FormInputError("Use a generator name with 1 to 100 characters")
+    if (!isVoiceChannelName(parsed)) throw new FormInputError("Give the channel a name with 1 to 100 characters")
     return parsed
 }
 function templateValue(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
     if (!isVoiceTemplate(parsed))
-        throw new FormInputError("Use a room name template with 1 to 100 characters and only the {owner} placeholder")
+        throw new FormInputError(
+            "Give rooms a name with 1 to 100 characters. {owner} is the only word in braces it can hold",
+        )
     return parsed
 }
 const limitValue = (value: string | boolean | undefined) =>
-    typeof value === "string" && value.trim() ? numberValue(value, 1, 99, "default member limit") : null
+    typeof value === "string" && value.trim() ? numberValue(value, 1, 99, "the number of people") : null
 function regionValue(value: string | boolean | undefined) {
     const parsed = typeof value === "string" ? value.trim() : ""
     if (!parsed) return null
     if (!isVoiceRegion(parsed))
         throw new FormInputError(
-            "Leave the region empty for automatic routing, or enter a region ID of up to 64 letters, digits, dots, underscores or hyphens",
+            "Leave the region empty, or enter a region ID of up to 64 letters, digits, dots, underscores or hyphens",
         )
     return parsed
 }
 const categoryValue = (value: string | boolean | undefined) =>
     typeof value === "string" && value ? idValue(value, "room category") : null
 
+const roomName = (template: string) =>
+    isVoiceTemplate(template.trim())
+        ? visibleText(
+              text.truncate(visibleText(template.replaceAll("{owner}", "Rin")), { maxLength: 100, suffix: "" }),
+          ) || "Voice room"
+        : undefined
+const roomSizes = [
+    { value: "", label: "Everyone" },
+    { value: "2", label: "2" },
+    { value: "5", label: "5" },
+    { value: "10", label: "10" },
+]
+/** The channel list once Rin joined the starting channel and got a room */
+function RoomPreview({
+    start,
+    category,
+    values,
+}: {
+    start: string
+    category?: string | undefined
+    values: FormValues
+}) {
+    const name = roomName(String(values.template)),
+        room = (
+            <>
+                {category && (
+                    <div className="fx-sidebar-category">
+                        <FluxerChannelGlyph kind="category" size={14} className="fx-sidebar-cat-glyph" />
+                        <span className="fx-sidebar-category-name">{category}</span>
+                    </div>
+                )}
+                <div className="fx-sidebar-channel fx-sidebar-channel--active">
+                    <FluxerChannelGlyph kind="voice" size={18} className="fx-sidebar-glyph" />
+                    <span
+                        className={
+                            name ? "fx-sidebar-channel-name" : "fx-sidebar-channel-name fx-sidebar-channel--placeholder"
+                        }
+                    >
+                        {name ?? "Only {owner} fits in braces"}
+                    </span>
+                    {values.userLimit !== "" && <span className="fx-sidebar-badge">1/{values.userLimit}</span>}
+                </div>
+                <div className="play-sidebar-person">
+                    <span aria-hidden="true">R</span>
+                    Rin
+                </div>
+            </>
+        )
+    return (
+        <div
+            className="fx-sidebar-frame play-sidebar-preview"
+            role="img"
+            aria-label={`${start} opens the room ${name ?? "?"}`}
+        >
+            <div className="fx-sidebar-channel">
+                <FluxerChannelGlyph kind="voice" size={18} className="fx-sidebar-glyph" />
+                <span className="fx-sidebar-channel-name">{start}</span>
+            </div>
+            {room}
+        </div>
+    )
+}
+
 const REFRESH_SETTLE_MS = 5000
 
 export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCatalog?: (() => void) | undefined }) {
-    const { data, configRevision: revision, jobs } = props.remote,
+    const { data, jobs } = props.remote,
+        snapshot = snapshotOf(props.remote),
         common = { queue: props.queue, connected: props.connected, jobs },
         saved = savedRows(data.generators, props.removedDefinitions, (generator) => `generator:${generator.channelId}`)
     const group = useGeneratorSelection(props, "voice")
@@ -187,24 +255,15 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
     const attachable = voiceChannels(props.catalog).filter(
         (channel) => !data.generators.some((generator) => generator.channelId === channel.id),
     )
+    const categoryName = (id: string | boolean | null | undefined) => (id ? catalogNameOf(String(id)) : undefined)
     const roomFields = (
         values: FormValues,
         edit: (key: string, value: string | boolean) => void,
         disabled: boolean,
     ) => (
         <>
-            <SearchPicker
-                catalog
-                label="Room category"
-                options={categories(props.catalog)}
-                loading={props.catalogLoading}
-                allowManual={props.catalogError}
-                value={values.categoryId ? [String(values.categoryId)] : []}
-                disabled={disabled}
-                onChange={(ids) => edit("categoryId", ids[0] ?? "")}
-            />
             <label>
-                Room name template
+                Rooms are called
                 <input
                     required
                     maxLength={100}
@@ -213,82 +272,66 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                     onChange={(event) => edit("template", event.target.value)}
                 />
             </label>
-            <p className="field-help">
-                Sample room ·{" "}
-                {isVoiceTemplate(String(values.template).trim())
-                    ? visibleText(
-                          text.truncate(visibleText(String(values.template).replaceAll("{owner}", "Rin")), {
-                              maxLength: 100,
-                              suffix: "",
-                          }),
-                      ) || "Voice room"
-                    : "Use a name with only the {owner} placeholder"}
-            </p>
-            <NumberField
-                label="Default member limit"
+            <NumberAmount
+                label="Room for"
+                field="Number of people"
                 value={String(values.userLimit)}
+                options={roomSizes}
                 min={1}
                 max={99}
                 disabled={disabled}
-                required={false}
                 onChange={(value) => edit("userLimit", value)}
             />
             <label>
-                Voice region
                 <input
-                    maxLength={64}
-                    value={String(values.region)}
+                    type="checkbox"
+                    checked={Boolean(values.panel)}
                     disabled={disabled}
-                    onChange={(event) => edit("region", event.target.value)}
+                    onChange={(event) => edit("panel", event.target.checked)}
                 />
+                Post a card in each room to lock, hide or resize it
             </label>
-            <p className="field-help">
-                Leave the category empty for top-level rooms, the limit empty for no limit and the region empty for
-                automatic routing. {"{owner}"} becomes the room owner's name
-            </p>
-            {values.panel !== undefined && (
+            <Fold summary="More options">
+                <SearchPicker
+                    catalog
+                    label="Category for the rooms"
+                    options={categories(props.catalog)}
+                    loading={props.catalogLoading}
+                    allowManual={props.catalogError}
+                    value={values.categoryId ? [String(values.categoryId)] : []}
+                    disabled={disabled}
+                    onChange={(ids) => edit("categoryId", ids[0] ?? "")}
+                />
                 <label>
+                    Voice region
                     <input
-                        type="checkbox"
-                        checked={Boolean(values.panel)}
+                        maxLength={64}
+                        placeholder="Automatic"
+                        value={String(values.region)}
                         disabled={disabled}
-                        onChange={(event) => edit("panel", event.target.checked)}
+                        onChange={(event) => edit("region", event.target.value)}
                     />
-                    Post a controls card with reactions in each new room
                 </label>
-            )}
+            </Fold>
         </>
     )
-    const fields = (
-        values: FormValues,
-        edit: (key: string, value: string | boolean) => void,
-        disabled: boolean,
-        label: string,
-    ) => (
-        <>
-            <label>
-                {label}
-                <input
-                    required
-                    maxLength={100}
-                    value={String(values.channelName)}
-                    disabled={disabled}
-                    onChange={(event) => edit("channelName", event.target.value)}
-                />
-            </label>
-            {roomFields(values, edit, disabled)}
-        </>
-    )
+    const fieldLabels = {
+        channelName: "Channel people join",
+        categoryId: "Category for the rooms",
+        template: "Rooms are called",
+        userLimit: "Room for",
+        region: "Voice region",
+        panel: "Controls in each room",
+    }
     return (
         <div className="role-section">
-            <section className="panel">
-                <h2>Temporary voice rooms</h2>
-                <p className="muted">
-                    Generators {saved.length}/{VOICE_GENERATOR_LIMIT}, live rooms {data.rooms}/{VOICE_ROOM_LIMIT}.
-                    Members who join a generator get their own room, which NeonFlux deletes after it has been empty for
-                    45 seconds
-                </p>
-                {group && props.openSection && (
+            {group && props.openSection && (
+                <div className="notice">
+                    <p>
+                        {saved.length
+                            ? "Choose the channel whose rooms groups should get"
+                            : "Create a channel here, then use its rooms for groups"}
+                    </p>
                     <div className="actions">
                         {saved.map((generator) => (
                             <button
@@ -304,160 +347,247 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                                 Use {label(generator.channelId)} for groups
                             </button>
                         ))}
-                        <button className="secondary" type="button" onClick={() => props.openSection?.("lfg")}>
-                            Return to group settings
+                        <button className="quiet" type="button" onClick={() => props.openSection?.("lfg")}>
+                            Back to Looking for group
                         </button>
                     </div>
-                )}
-            </section>
-            <ConfigForm<"voice">
-                {...common}
-                title="Add generator"
-                description="Choose the channel members join, then set the defaults for their rooms"
-                resetAfterApplied
-                submitLabel="Add generator"
-                submitUnchanged
-                snapshot={{
-                    revision,
-                    values: {
-                        mode: "create",
-                        existingChannelId: "",
-                        channelName: "Join to create",
-                        categoryId: "",
-                        template: "{owner}'s room",
-                        userLimit: "",
-                        region: "",
-                        panel: true,
-                    },
-                }}
-                operation={(values) => {
-                    if (saved.length >= VOICE_GENERATOR_LIMIT)
-                        throw new FormInputError(
-                            `A server can have at most ${VOICE_GENERATOR_LIMIT} generators. Remove one first`,
+                </div>
+            )}
+            {data.generators.length > 0 && (
+                <Items label="Channels that open rooms">
+                    {data.generators.map((generator) => {
+                        const name = nameOf(generator.channelId),
+                            row = `generator:${generator.channelId}`
+                        const { card } = rowCard(common, props.removedDefinitions, row)
+                        return (
+                            <Item
+                                key={generator.channelId}
+                                row={row}
+                                name={label(generator.channelId)}
+                                about={[
+                                    `Opens “${roomName(generator.template) ?? generator.template}”`,
+                                    generator.userLimit === null
+                                        ? ""
+                                        : `for ${plural(generator.userLimit, "person").replace("persons", "people")}`,
+                                    categoryName(generator.categoryId)
+                                        ? `in ${categoryName(generator.categoryId)}`
+                                        : "",
+                                ]
+                                    .filter(Boolean)
+                                    .join(" ")}
+                            >
+                                {() => (
+                                    <>
+                                        <ConfigForm<"voice">
+                                            {...card}
+                                            embedded
+                                            draftKey={row}
+                                            title={`Rooms of ${name ?? generator.channelId}`}
+                                            description=""
+                                            fieldLabels={fieldLabels}
+                                            snapshot={{
+                                                ...snapshot,
+                                                values: {
+                                                    channelName: name ?? "",
+                                                    categoryId: generator.categoryId ?? "",
+                                                    template: generator.template,
+                                                    userLimit:
+                                                        generator.userLimit === null ? "" : String(generator.userLimit),
+                                                    region: generator.region ?? "",
+                                                    panel: generator.panel !== false,
+                                                },
+                                            }}
+                                            operation={(values) => {
+                                                const renamed =
+                                                    typeof values.channelName === "string" &&
+                                                    values.channelName.trim() &&
+                                                    values.channelName.trim() !== name
+                                                        ? { channelName: channelName(values.channelName) }
+                                                        : {}
+                                                return {
+                                                    type: "generator-set",
+                                                    channelId: generator.channelId,
+                                                    expectedRevision: generator.revision,
+                                                    patch: {
+                                                        ...renamed,
+                                                        categoryId: categoryValue(values.categoryId),
+                                                        template: templateValue(values.template),
+                                                        userLimit: limitValue(values.userLimit),
+                                                        region: regionValue(values.region),
+                                                        panel: Boolean(values.panel),
+                                                    },
+                                                }
+                                            }}
+                                            fields={(values, edit, disabled) => (
+                                                <Split
+                                                    preview={
+                                                        <RoomPreview
+                                                            start={
+                                                                String(values.channelName) || label(generator.channelId)
+                                                            }
+                                                            category={categoryName(values.categoryId)}
+                                                            values={values}
+                                                        />
+                                                    }
+                                                >
+                                                    <label>
+                                                        Channel people join
+                                                        <input
+                                                            required
+                                                            maxLength={100}
+                                                            value={String(values.channelName)}
+                                                            disabled={disabled}
+                                                            onChange={(event) =>
+                                                                edit("channelName", event.target.value)
+                                                            }
+                                                        />
+                                                    </label>
+                                                    {roomFields(values, edit, disabled)}
+                                                </Split>
+                                            )}
+                                        />
+                                        <div className="play-acts">
+                                            <ConfigForm<"voice">
+                                                {...card}
+                                                embedded
+                                                draftKey={`generator-remove:${generator.channelId}`}
+                                                title={`Stop opening rooms from ${name ?? generator.channelId}`}
+                                                description=""
+                                                submitLabel="Stop opening rooms"
+                                                submitUnchanged
+                                                snapshot={{ ...snapshot, values: {}, context: generator.revision }}
+                                                operation={() => ({
+                                                    type: "generator-remove",
+                                                    channelId: generator.channelId,
+                                                    expectedRevision: generator.revision,
+                                                })}
+                                                fields={() => null}
+                                            />
+                                        </div>
+                                    </>
+                                )}
+                            </Item>
                         )
-                    const attach = values.mode === "attach"
-                    if (attach && !values.existingChannelId) throw new FormInputError("Choose a voice channel")
-                    const existingChannelId = attach ? idValue(values.existingChannelId, "voice channel") : undefined
-                    const known = existingChannelId && nameOf(existingChannelId)?.trim()
-                    return {
-                        type: "generator-add",
-                        ...(existingChannelId
-                            ? {
-                                  existingChannelId,
-                                  channelName: known && isVoiceChannelName(known) ? known : "Voice generator",
-                              }
-                            : { channelName: channelName(values.channelName) }),
-                        categoryId: categoryValue(values.categoryId),
-                        template: templateValue(values.template),
-                        userLimit: limitValue(values.userLimit),
-                        region: regionValue(values.region),
-                        panel: Boolean(values.panel),
-                    }
-                }}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <ChoiceField
-                            label="Generator channel"
-                            value={String(values.mode)}
-                            disabled={disabled}
-                            onChange={(mode) => edit("mode", mode)}
-                            options={[
-                                { value: "create", label: "Create a new voice channel" },
-                                { value: "attach", label: "Attach existing voice channel" },
-                            ]}
-                        />
-                        {values.mode === "attach" ? (
-                            <SearchPicker
-                                catalog
-                                label="Voice channel"
-                                options={attachable}
-                                loading={props.catalogLoading}
-                                allowManual={props.catalogError}
-                                value={values.existingChannelId ? [String(values.existingChannelId)] : []}
-                                disabled={disabled}
-                                onChange={(ids) => edit("existingChannelId", ids[0] ?? "")}
-                            />
-                        ) : (
-                            <label>
-                                New generator name
-                                <input
-                                    required
-                                    maxLength={100}
-                                    value={String(values.channelName)}
+                    })}
+                </Items>
+            )}
+            {saved.length < VOICE_GENERATOR_LIMIT ? (
+                <Adder
+                    label="New voice rooms"
+                    open={!data.generators.length}
+                    draftKey="Add voice rooms"
+                    made={saved.length}
+                >
+                    <ConfigForm<"voice">
+                        {...common}
+                        embedded
+                        title="Add voice rooms"
+                        description=""
+                        resetAfterApplied
+                        submitLabel="Create"
+                        submitUnchanged
+                        fieldLabels={fieldLabels}
+                        snapshot={{
+                            ...snapshot,
+                            values: {
+                                mode: "create",
+                                existingChannelId: "",
+                                channelName: "Join to create",
+                                categoryId: "",
+                                template: "{owner}'s room",
+                                userLimit: "",
+                                region: "",
+                                panel: true,
+                            },
+                        }}
+                        operation={(values) => {
+                            const attach = values.mode === "attach"
+                            if (attach && !values.existingChannelId) throw new FormInputError("Choose a voice channel")
+                            const existingChannelId = attach
+                                ? idValue(values.existingChannelId, "voice channel")
+                                : undefined
+                            const known = existingChannelId && nameOf(existingChannelId)?.trim()
+                            return {
+                                type: "generator-add",
+                                ...(existingChannelId
+                                    ? {
+                                          existingChannelId,
+                                          channelName: known && isVoiceChannelName(known) ? known : "Voice generator",
+                                      }
+                                    : { channelName: channelName(values.channelName) }),
+                                categoryId: categoryValue(values.categoryId),
+                                template: templateValue(values.template),
+                                userLimit: limitValue(values.userLimit),
+                                region: regionValue(values.region),
+                                panel: Boolean(values.panel),
+                            }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <Split
+                                preview={
+                                    <RoomPreview
+                                        start={
+                                            values.mode === "attach"
+                                                ? values.existingChannelId
+                                                    ? label(String(values.existingChannelId))
+                                                    : "Your channel"
+                                                : String(values.channelName) || "Your channel"
+                                        }
+                                        category={categoryName(values.categoryId)}
+                                        values={values}
+                                    />
+                                }
+                            >
+                                <Choices
+                                    label="People join"
+                                    value={String(values.mode)}
                                     disabled={disabled}
-                                    onChange={(event) => edit("channelName", event.target.value)}
+                                    onChange={(mode) => edit("mode", mode)}
+                                    options={[
+                                        { value: "create", label: "A new channel" },
+                                        { value: "attach", label: "One that exists" },
+                                    ]}
                                 />
-                            </label>
+                                {values.mode === "attach" ? (
+                                    <SearchPicker
+                                        catalog
+                                        label="Voice channel"
+                                        options={attachable}
+                                        loading={props.catalogLoading}
+                                        allowManual={props.catalogError}
+                                        value={values.existingChannelId ? [String(values.existingChannelId)] : []}
+                                        disabled={disabled}
+                                        onChange={(ids) => edit("existingChannelId", ids[0] ?? "")}
+                                    />
+                                ) : (
+                                    <label>
+                                        Its name
+                                        <input
+                                            required
+                                            maxLength={100}
+                                            value={String(values.channelName)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("channelName", event.target.value)}
+                                        />
+                                    </label>
+                                )}
+                                {roomFields(values, edit, disabled)}
+                            </Split>
                         )}
-                        {roomFields(values, edit, disabled)}
-                    </>
-                )}
-            />
-            {data.generators.map((generator) => {
-                const name = nameOf(generator.channelId)
-                const { card } = rowCard(common, props.removedDefinitions, `generator:${generator.channelId}`)
-                return (
-                    <details key={generator.channelId}>
-                        <summary>{label(generator.channelId)}</summary>
-                        <div className="role-section">
-                            <ConfigForm<"voice">
-                                {...card}
-                                draftKey={`generator:${generator.channelId}`}
-                                title={`Generator ${name ?? generator.channelId}`}
-                                description="Room settings apply to rooms created after saving. A new name renames the generator channel"
-                                snapshot={{
-                                    revision,
-                                    values: {
-                                        channelName: name ?? "",
-                                        categoryId: generator.categoryId ?? "",
-                                        template: generator.template,
-                                        userLimit: generator.userLimit === null ? "" : String(generator.userLimit),
-                                        region: generator.region ?? "",
-                                        panel: generator.panel !== false,
-                                    },
-                                }}
-                                operation={(values) => {
-                                    const renamed =
-                                        typeof values.channelName === "string" &&
-                                        values.channelName.trim() &&
-                                        values.channelName.trim() !== name
-                                            ? { channelName: channelName(values.channelName) }
-                                            : {}
-                                    return {
-                                        type: "generator-set",
-                                        channelId: generator.channelId,
-                                        expectedRevision: generator.revision,
-                                        patch: {
-                                            ...renamed,
-                                            categoryId: categoryValue(values.categoryId),
-                                            template: templateValue(values.template),
-                                            userLimit: limitValue(values.userLimit),
-                                            region: regionValue(values.region),
-                                            panel: Boolean(values.panel),
-                                        },
-                                    }
-                                }}
-                                fields={(values, edit, disabled) => fields(values, edit, disabled, "Generator name")}
-                            />
-                            <ConfigForm<"voice">
-                                {...card}
-                                draftKey={`generator-remove:${generator.channelId}`}
-                                title={`Remove generator ${name ?? generator.channelId}`}
-                                description="The channel stays as an ordinary voice channel. Existing rooms are still deleted once they are empty"
-                                submitLabel="Remove generator"
-                                submitUnchanged
-                                snapshot={{ revision, values: {}, context: generator.revision }}
-                                operation={() => ({
-                                    type: "generator-remove",
-                                    channelId: generator.channelId,
-                                    expectedRevision: generator.revision,
-                                })}
-                                fields={() => null}
-                            />
-                        </div>
-                    </details>
-                )
-            })}
+                    />
+                </Adder>
+            ) : (
+                <p className="notice">
+                    A server can have {VOICE_GENERATOR_LIMIT} channels that open rooms. Remove one to add another
+                </p>
+            )}
+            {data.rooms > 0 && (
+                <p className="play-aside">
+                    {data.rooms >= VOICE_ROOM_LIMIT
+                        ? `All ${VOICE_ROOM_LIMIT} rooms a server can have are open, so new ones wait until one closes`
+                        : `${plural(data.rooms, "room")} open right now`}
+                </p>
+            )}
         </div>
     )
 }

@@ -12,9 +12,16 @@ import type {
     DashboardSetupCheck,
 } from "@neonflux/backend/dashboard-contracts"
 import type { WebSession } from "../src/dashboard-api.ts"
-import { dashboardLocationFromPath, sectionDescriptions, searchSections } from "../src/dashboard-location.ts"
+import {
+    areas,
+    dashboardLocationFromPath,
+    placeOf,
+    searchSections,
+    sectionDescriptions,
+    sectionNames,
+} from "../src/dashboard-location.ts"
 import { Dashboard, ManagedDashboard, ServerDashboard, dashboardHref, dashboardSearch } from "../src/dashboard.tsx"
-import { AmbientLava, MotionToggle, useMotionEnabled, useMotionPreference } from "../src/ambient-lava.tsx"
+import { MotionToggle, useMotionEnabled, useMotionPreference } from "../src/motion-preference.tsx"
 import type { DashboardLocation, NavigateOptions } from "../src/dashboard.tsx"
 import { navigation, preloadSections } from "../src/dashboard-sections.tsx"
 import type { SectionId } from "../src/dashboard-sections.tsx"
@@ -34,6 +41,7 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
+dom.window.scrollTo = () => {}
 const { render, fireEvent, cleanup, act, within, waitFor } = await import("@testing-library/react")
 // Section code loads on first use. Loading it up front lets each render show its section at once
 await preloadSections()
@@ -159,15 +167,21 @@ function harness(
 ) {
     const watched: string[] = [],
         active = new Map<number, string>(),
-        mutations: string[] = []
+        mutations: string[] = [],
+        saves = { open: 0, most: 0, sent: [] as string[] }
     let next = 0
     const client = {
         connectionState: () => ({ isWebSocketConnected: true }),
         subscribeToConnectionState: () => () => {},
         action: async (_ref: unknown, args: { family?: string; operation?: { alert: string } }) => {
             if (args.family !== "alerts") return new Promise(() => {})
+            saves.open++
+            saves.most = Math.max(saves.most, saves.open)
+            saves.sent.push(args.operation!.alert)
+            await new Promise((resolve) => setTimeout(resolve, 1))
+            saves.open--
             if (args.operation?.alert === "bots") throw new Error("Rejected")
-            return { applied: true, revision: 2 }
+            return { applied: true, revision: 1 }
         },
         mutation: async (ref: unknown, args: { serverId: string }) => {
             mutations.push(`${getFunctionName(ref as never)}:${args.serverId}`)
@@ -204,6 +218,7 @@ function harness(
         ui,
         watched,
         mutations,
+        saves,
         live: () => [...active.values()].sort(),
         rerender: (routing: {
             location: DashboardLocation
@@ -213,20 +228,43 @@ function harness(
             ui.rerender(createElement(ServerDashboard, { ...props, session: { ...session, ...change } })),
     }
 }
-const nav = (ui: ReturnType<typeof render>, name: string) =>
-    within(ui.getByRole("navigation", { name: "Configuration sections" })).getByRole("link", {
-        name: new RegExp(`^${name}`),
+const areaNav = (ui: ReturnType<typeof render>) => within(ui.getByRole("navigation", { name: "Areas" }))
+const areaLink = (ui: ReturnType<typeof render>, name: string) =>
+    areaNav(ui).getByRole("link", { name: new RegExp(`^${name}`) })
+const click = (element: Element, init?: object) =>
+    act(async () => {
+        fireEvent.click(element, init)
     })
-const navGroup = (ui: ReturnType<typeof render>, group: string) =>
-    within(ui.getByRole("navigation", { name: "Configuration sections" })).getByRole("button", {
-        name: new RegExp(`^${group}`),
-    })
+/** Walks to a section the way a person does: its area, its feature, and its tab when the feature has several */
+async function visit(ui: ReturnType<typeof render>, id: SectionId) {
+    const place = placeOf(id)
+    if (!place) return click(areaLink(ui, "Home"))
+    await click(areaLink(ui, place.area.name))
+    await click(within(ui.getByRole("heading", { level: 2, name: place.feature.name })).getByRole("link"))
+    if (place.feature.tabs[0]![0] !== id) await click(tab(ui, id))
+}
+const tabs = (ui: ReturnType<typeof render>) => within(ui.getByRole("navigation", { name: / pages$/ }))
+const tab = (ui: ReturnType<typeof render>, id: SectionId) =>
+    tabs(ui)
+        .getAllByRole("link")
+        .find((link) => link.getAttribute("title") === sectionNames[id])!
+/** Whether a section is the open one, read from the page's heading and its current tab */
+function isOpen(ui: ReturnType<typeof render>, id: SectionId): boolean {
+    const place = placeOf(id)
+    if (!place) return areaLink(ui, "Home").getAttribute("aria-current") === "page"
+    return (
+        ui.queryByRole("heading", { level: 1, name: place.feature.name }) !== null &&
+        (place.feature.tabs.length === 1 || tab(ui, id).getAttribute("aria-current") === "page")
+    )
+}
+const switchServer = (ui: ReturnType<typeof render>) => ui.getByRole("button", { name: /Switch server$/ })
+const saveBar = (ui: ReturnType<typeof render>) => within(ui.getByRole("complementary", { name: "Unsaved changes" }))
 
-test("Multi-server mode opens on a server picker, a server opens on its overview, and the header switches back", async () => {
+test("Multi-server mode opens on a server picker, a server opens on its home, and the server button switches back", async () => {
     const { ui, watched, live } = harness("multi")
     assert.ok(ui.getByRole("heading", { name: "Choose a server" }))
     assert.deepEqual(watched, [])
-    assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)
+    assert.ok(ui.queryByRole("navigation", { name: "Areas" }) === null)
     const alpha = ui.getByRole("link", { name: "Configure Synthetic Alpha" }),
         beta = ui.getByRole("link", { name: "Configure Synthetic beta" })
     assert.equal(alpha.getAttribute("href"), "/servers/2")
@@ -234,170 +272,112 @@ test("Multi-server mode opens on a server picker, a server opens on its overview
     assert.equal(alpha.querySelector("img")?.getAttribute("src"), servers[0]!.icon)
     assert.ok(beta.querySelector("img") === null)
     assert.equal(beta.querySelector(".initials")?.textContent, "SB")
-    await act(async () => {
-        fireEvent.click(beta)
-    })
-    assert.ok(ui.getByRole("heading", { name: "Synthetic beta" }))
-    assert.ok(ui.getByRole("heading", { name: "Overview" }))
+    await click(beta)
+    assert.ok(isOpen(ui, "overview"))
+    assert.ok(within(switchServer(ui)).getByText("Synthetic beta"))
     assert.deepEqual(live(), ["dashboardViews:overview:3", "setupCheck:view:3"])
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    assert.ok(ui.getByRole("region", { name: "General" }))
-    assert.ok(ui.getByRole("region", { name: "Bot nickname" }))
+    await visit(ui, "general")
+    assert.ok(isOpen(ui, "general"))
+    assert.ok(ui.getByRole("textbox", { name: /^(?:Command p|P)refix/ }))
     assert.deepEqual(live(), [
         "dashboardConfiguration:snapshot:3:nickname",
         "dashboardPresence:list:3",
         "dashboardViews:general:3",
     ])
-    await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
-    })
+    await click(switchServer(ui))
     assert.ok(ui.getByRole("heading", { name: "Choose a server" }))
     assert.deepEqual(live(), [])
 })
-test("Find a section searches across collapsed groups, Enter opens the first, Escape restores the groups and drafts survive", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    const navigationRegion = () => within(ui.getByRole("navigation", { name: "Configuration sections" }))
-    const search = () => navigationRegion().getByRole("searchbox", { name: "Find a section" }) as HTMLInputElement
-    const names = () =>
-        navigationRegion()
-            .queryAllByRole("link")
-            .map((link) => link.textContent)
-    // Only Overview + Basics (7 sections) start expanded on first visit
-    assert.equal(names().length, 8)
-    // A draft in one section keeps its marker when that section appears in the results, and survives moving by search
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    fireEvent.change(prefix(ui), { target: { value: "$" } })
-    fireEvent.change(search(), { target: { value: "gen" } })
-    assert.ok(navigationRegion().queryByText("Basics") === null, "the groups are replaced")
+test("An area page lists every feature with its state and leads to each of its parts", async () => {
+    overviewSections = [
+        { id: "antinuke", state: "setup" },
+        { id: "alerts", state: "on" },
+        { id: "logs", state: "on" },
+        { id: "cleanup", state: "off" },
+    ]
+    const { ui, live } = harness("single", servers.slice(0, 1))
+    await click(areaLink(ui, "Protect"))
+    assert.ok(ui.getByRole("heading", { level: 1, name: "Protect" }))
+    assert.deepEqual(live(), ["dashboardViews:overview:2"])
+    const row = (name: string) => within(ui.getByRole("heading", { level: 2, name }).closest("li")!)
+    // A part that waits for setup counts more than one that runs
+    assert.ok(row("Raid protection").getByText("Needs setup"))
+    assert.ok(row("Logs").getByText("On"))
+    assert.ok(row("Cleanup").getByText("Off"))
+    assert.equal(row("Moderation").queryByText(/^(?:On|Off|Needs setup)$/), null, "an unknown state shows none")
+    const parts = within(ui.getByRole("list", { name: "Parts of Raid protection" })).getAllByRole("link")
     assert.deepEqual(
-        names().map((label) => label?.replace(", unsaved draft", "")),
-        ["General"],
+        parts.map((link) => link.getAttribute("href")),
+        ["/antinuke", "/lockdown", "/alerts", "/jail"],
     )
-    assert.ok(nav(ui, "General").textContent?.includes("unsaved draft"))
-    assert.equal(navigationRegion().getByRole("status").textContent, "1 section matches")
-    // Enter opens the first result even when its group was collapsed
-    await act(async () => {
-        fireEvent.change(search(), { target: { value: "tickets" } })
-    })
-    assert.equal(navigationRegion().getByRole("status").textContent, "1 section matches")
-    await act(async () => {
-        fireEvent.keyDown(search(), { key: "Enter" })
-    })
-    assert.equal(nav(ui, "Tickets").getAttribute("aria-current"), "page")
-    // Overview is included in the sidebar filter candidates
-    await act(async () => {
-        fireEvent.change(search(), { target: { value: "overview" } })
-    })
-    assert.deepEqual(names(), ["Overview"])
-    await act(async () => {
-        fireEvent.keyDown(search(), { key: "Enter" })
-    })
-    assert.equal(nav(ui, "Overview").getAttribute("aria-current"), "page")
-    // No match says so, and Enter opens nothing
-    fireEvent.change(search(), { target: { value: "zzzz" } })
-    assert.deepEqual(names(), [])
-    assert.ok(navigationRegion().getByText("No section matches"))
-    assert.equal(navigationRegion().getByRole("status").textContent, "0 sections match")
-    await act(async () => {
-        fireEvent.keyDown(search(), { key: "Enter" })
-    })
-    // Escape clears the field and brings the groups back, with Community auto-expanded from visiting Tickets
-    fireEvent.keyDown(search(), { key: "Escape" })
-    assert.equal(search().value, "")
-    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "true")
-    assert.equal(navGroup(ui, "Community").getAttribute("aria-expanded"), "true")
-    assert.equal(navGroup(ui, "Moderation").getAttribute("aria-expanded"), "false")
-    assert.ok(navigationRegion().getByText("Basics"))
-    assert.equal(navigationRegion().getByRole("status").textContent, "")
-    assert.ok(nav(ui, "General").textContent?.includes("unsaved draft"))
-    assert.equal(nav(ui, "Overview").getAttribute("aria-current"), "page", "Enter without a match opened nothing")
+    await click(parts[2]!)
+    assert.ok(isOpen(ui, "alerts"))
+    // The features next to it stay one click away
+    await click(within(ui.getByRole("navigation", { name: "Protect features" })).getByRole("link", { name: "Logs" }))
+    assert.ok(isOpen(ui, "logs"))
 })
 test("Sections that print DM commands learn from the session mode whether to name the server", async () => {
     for (const mode of ["single", "multi"] as const) {
         const { ui } = harness(mode)
-        if (mode === "multi")
-            await act(async () => {
-                fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
-            })
-        fireEvent.click(navGroup(ui, "Insights"))
-        await act(async () => {
-            fireEvent.click(nav(ui, "Server export"))
-        })
+        if (mode === "multi") await click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
+        await visit(ui, "export")
         const command = await ui.findByText(mode === "multi" ? `!export --server ${servers[0]!.id}` : "!export")
         assert.equal(command.tagName, "CODE")
         cleanup()
-        window.localStorage.clear()
     }
 })
 test("Only the open section keeps live subscriptions, whichever sections were opened before", async () => {
     const { ui, live } = harness("single", servers.slice(0, 1))
     const most = new Map<string, number>()
-    for (const [group, items] of navigation) {
-        if (navGroup(ui, group).getAttribute("aria-expanded") !== "true") fireEvent.click(navGroup(ui, group))
-        for (const [id, name] of items) {
-            await act(async () => {
-                fireEvent.click(nav(ui, name))
-            })
-            assert.equal(nav(ui, name).getAttribute("aria-current"), "page")
+    for (const [, items] of navigation)
+        for (const [id] of items) {
+            await visit(ui, id)
+            assert.ok(isOpen(ui, id), id)
             most.set(id, live().length)
             assert.ok(
                 live().every((label) => !label.startsWith("dashboardViews:overview")),
                 `${id} leaves the overview unsubscribed`,
             )
         }
-    }
+    assert.equal(most.size, navigation.flatMap(([, items]) => items).length)
     assert.ok(
         Math.max(...most.values()) <= 3,
         `at most three live queries per section (section queries plus scoped presence), found ${JSON.stringify(Object.fromEntries(most))}`,
     )
-    await act(async () => {
-        fireEvent.click(nav(ui, "Greetings"))
-    })
-    assert.deepEqual(live(), [
-        "dashboardConfiguration:snapshot:2:greetings",
-        "dashboardPresence:list:2",
-        "dashboardViews:templates:2",
-    ])
-    await act(async () => {
-        fireEvent.click(nav(ui, "Reaction roles"))
-    })
+    await visit(ui, "reaction")
     assert.deepEqual(live(), ["dashboardPresence:list:2", "dashboardViews:roles:2"])
 })
-test("Section links come from the address, keep the browser's own handling for modified clicks and ignore unknown values", async () => {
+test("Section and area links come from the address, keep the browser's own handling for modified clicks and ignore unknown values", async () => {
     const moves: DashboardLocation[] = []
+    const navigate = (location: DashboardLocation) => {
+        moves.push(location)
+    }
     const { ui, rerender } = harness("multi", servers, {}, undefined, {
         location: { server: "3", section: "rolepicker" },
-        navigate: (location) => {
-            moves.push(location)
-        },
+        navigate,
     })
-    assert.ok(ui.getByRole("heading", { name: "Synthetic beta" }))
-    assert.equal(nav(ui, "Role picker").getAttribute("aria-current"), "page")
-    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "false")
-    fireEvent.click(navGroup(ui, "Basics"))
-    assert.equal(nav(ui, "General").getAttribute("href"), "/servers/3/general")
-    assert.equal(nav(ui, "Overview").getAttribute("href"), "/servers/3")
-    fireEvent.click(nav(ui, "General"))
-    assert.deepEqual(moves, [{ server: "3", section: "general" }])
-    fireEvent.click(navGroup(ui, "Community"))
-    fireEvent.click(nav(ui, "Tickets"), { ctrlKey: true })
+    assert.ok(isOpen(ui, "rolepicker"))
+    assert.equal(areaLink(ui, "Welcome").getAttribute("aria-current"), "page")
+    assert.equal(areaLink(ui, "Play").getAttribute("href"), "/servers/3/play")
+    assert.equal(areaLink(ui, "Home").getAttribute("href"), "/servers/3")
+    assert.equal(tab(ui, "autorole").getAttribute("href"), "/servers/3/autorole")
+    fireEvent.click(tab(ui, "autorole"))
+    assert.equal(moves[0]?.section, "autorole")
+    assert.equal(moves[0]?.server, "3")
+    fireEvent.click(areaLink(ui, "Play"), { ctrlKey: true })
     assert.equal(moves.length, 1)
-    rerender({
-        location: { server: "99" },
-        navigate: (location) => {
-            moves.push(location)
-        },
-    })
+    fireEvent.click(areaLink(ui, "Play"))
+    assert.deepEqual([moves[1]?.server, moves[1]?.area, moves[1]?.section], ["3", "play", undefined])
+    rerender({ location: { server: "3", area: "play" }, navigate })
+    assert.ok(ui.getByRole("heading", { level: 1, name: "Play" }))
+    rerender({ location: { server: "99" }, navigate })
     assert.ok(ui.getByText(/The server in this link is not available to you/))
     assert.ok(ui.getByRole("heading", { name: "Choose a server" }))
     assert.deepEqual(dashboardSearch({ server: "3", section: "logs" }), { server: "3", section: "logs" })
     assert.deepEqual(dashboardSearch({ server: "x", section: "unknown" }), { server: undefined, section: undefined })
     assert.equal(dashboardHref({ section: "overview" as SectionId }), "/")
     assert.equal(dashboardHref({ section: "logs" as SectionId }), "/logs")
+    assert.equal(dashboardHref({ section: "logs", area: "play" }), "/logs", "a section wins over an area")
 })
 test("Server links use clean paths and keep IDs too long for a number, as the bot and sign-in write them", () => {
     const id = "1546006414139338753",
@@ -407,6 +387,10 @@ test("Server links use clean paths and keep IDs too long for a number, as the bo
     assert.deepEqual(dashboardLocationFromPath(href), { server: id, section: "general" })
     assert.deepEqual(dashboardLocationFromPath(`/servers/${id}`), { server: id })
     assert.deepEqual(dashboardLocationFromPath("/logs"), { section: "logs" })
+    for (const { id: area } of areas) {
+        assert.deepEqual(dashboardLocationFromPath(dashboardHref({ area })), { area })
+        assert.deepEqual(dashboardLocationFromPath(dashboardHref({ server: id, area })), { server: id, area })
+    }
     assert.equal(dashboardLocationFromPath("/servers/not-an-id"), undefined)
     assert.equal(dashboardLocationFromPath("/unknown"), undefined)
     assert.deepEqual(dashboardSearch(parseSearch(`?server=${id}&section=general`)), { server: id, section: "general" })
@@ -424,12 +408,12 @@ test("Multi-server mode offers the bot invite after the servers and in the empty
     assert.equal(cards.at(-1)?.contains(add), true)
     cleanup()
     const empty = harness("multi", [], { inviteUrl: invite }).ui
-    assert.ok(empty.getByRole("heading", { name: "No manageable servers" }))
+    assert.ok(empty.getByRole("heading", { name: "No servers to manage yet" }))
     assert.equal(empty.getByRole("link", { name: "Add NeonFlux to a server" }).getAttribute("href"), invite)
     cleanup()
     const single = harness("single", [], { inviteUrl: invite }).ui
     assert.ok(single.getByText(/Manage community permission in a server with NeonFlux/))
-    assert.ok(single.queryByRole("link") === null)
+    assert.ok(single.queryByRole("link", { name: /Add NeonFlux/ }) === null)
 })
 test("Coming back to the tab after opening the bot invitation reloads the server list once", () => {
     let refreshes = 0
@@ -446,10 +430,10 @@ test("Coming back to the tab after opening the bot invitation reloads the server
 test("Single-server mode opens straight on its server without a picker or switch control", () => {
     const { ui, watched } = harness("single", servers.slice(0, 1))
     assert.ok(ui.queryByRole("heading", { name: "Choose a server" }) === null)
-    assert.ok(ui.queryByRole("button", { name: "Switch server" }) === null)
-    assert.ok(ui.getByRole("heading", { name: "Synthetic Alpha" }))
+    assert.ok(ui.queryByRole("button", { name: /Switch server/ }) === null)
+    assert.ok(ui.getByText("Synthetic Alpha"))
     assert.deepEqual(watched.sort(), ["dashboardViews:overview:2", "setupCheck:view:2"])
-    assert.ok(ui.getByRole("heading", { name: "Needs setup" }))
+    assert.ok(ui.getByRole("heading", { level: 1, name: "One thing needs you" }))
 })
 test("A disabled picker closes its open result list", () => {
     const options = [{ id: "5", name: "general" }],
@@ -509,52 +493,31 @@ test("An unchanged save reuses its request ID only while the previous outcome is
 })
 
 const prefix = (ui: ReturnType<typeof render>) =>
-    ui.getByRole("textbox", { name: /^Command prefix/ }) as HTMLInputElement
+    ui.getByRole("textbox", { name: /^(?:Command p|P)refix/ }) as HTMLInputElement
 test("An unsaved draft survives leaving its section and switching servers, is marked, and discarding it loads the current settings", async () => {
     const { ui } = harness("multi")
-    await act(async () => {
-        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
-    })
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
+    await visit(ui, "general")
     fireEvent.change(prefix(ui), { target: { value: "$" } })
-    await act(async () => {
-        fireEvent.click(nav(ui, "Custom commands"))
-    })
-    assert.ok(nav(ui, "General").textContent?.includes("unsaved draft"))
-    // The switch control names the drafts of the server being left, and says nothing for a server without any
-    assert.ok(ui.getByText(/1 unsaved change.*storage limits/))
-    await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
-    })
-    await act(async () => {
-        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic beta" }))
-    })
-    assert.equal(ui.getByRole("button", { name: "Switch server" }).hasAttribute("aria-describedby"), false)
-    assert.equal(nav(ui, "Custom commands").getAttribute("aria-current"), "page")
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await visit(ui, "custom")
+    assert.ok(ui.getByRole("link", { name: "Run, unsaved changes" }))
+    // The bar names what waits on other pages, and leads back to it
+    assert.ok(saveBar(ui).getByText("1 unsaved change elsewhere"))
+    await click(switchServer(ui))
+    await click(ui.getByRole("link", { name: "Configure Synthetic beta" }))
+    assert.ok(isOpen(ui, "custom"))
+    assert.equal(ui.queryByRole("complementary", { name: "Unsaved changes" }), null)
+    await visit(ui, "general")
     assert.equal(prefix(ui).value, "!", "drafts belong to their server")
-    await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
-    })
-    await act(async () => {
-        fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
-    })
-    assert.equal(nav(ui, "General").getAttribute("aria-current"), "page")
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await click(switchServer(ui))
+    await click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
+    assert.ok(isOpen(ui, "general"))
     assert.equal(prefix(ui).value, "$")
     assert.ok(ui.getByText(/Your earlier changes to this form were restored/))
-    await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Discard draft" }))
-    })
+    await click(ui.getByRole("button", { name: "Discard draft" }))
     assert.equal(prefix(ui).value, "!")
     assert.ok(!ui.queryByText(/Your earlier changes to this form were restored/), "the note leaves with the draft")
-    assert.ok(!nav(ui, "General").textContent?.includes("unsaved draft"))
+    assert.ok(ui.queryByRole("link", { name: "Run, unsaved changes" }) === null)
     assert.deepEqual(
         Array.from({ length: window.sessionStorage.length }, (_, i) => window.sessionStorage.key(i)).filter((key) =>
             key?.startsWith("neonflux.draft."),
@@ -562,11 +525,24 @@ test("An unsaved draft survives leaving its section and switching servers, is ma
         [],
     )
 })
+test("The page's bar saves every changed form in turn, shows what changes, and discards only when asked twice", async () => {
+    const { ui } = harness("single", servers.slice(0, 1))
+    await visit(ui, "general")
+    fireEvent.change(prefix(ui), { target: { value: "?" } })
+    assert.ok(saveBar(ui).getByText("1 unsaved change"))
+    fireEvent.click(saveBar(ui).getByRole("button", { name: /1 unsaved change/ }))
+    const change = within(saveBar(ui).getByRole("listitem"))
+    assert.ok(change.getByText("!"))
+    assert.ok(change.getByText("?"))
+    fireEvent.click(saveBar(ui).getByRole("button", { name: "Discard" }))
+    assert.equal(prefix(ui).value, "?", "the first click only asks")
+    fireEvent.click(saveBar(ui).getByRole("button", { name: "Really discard?" }))
+    assert.equal(prefix(ui).value, "!")
+    assert.equal(ui.queryByRole("complementary", { name: "Unsaved changes" }), null)
+})
 test("Another account signing in while a form has a draft opens a fresh form, and the draft is not stored for that account", async () => {
     const { ui, rerenderSession } = harness("single", servers.slice(0, 1))
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await visit(ui, "general")
     fireEvent.change(prefix(ui), { target: { value: "$" } })
     await act(async () => {
         rerenderSession({ user: { id: "9", name: "Another synthetic user" } })
@@ -577,15 +553,11 @@ test("Another account signing in while a form has a draft opens a fresh form, an
 })
 test("Drafts belong to the signed-in user, stay bounded and end with sign-out", async () => {
     const first = harness("single", servers.slice(0, 1))
-    await act(async () => {
-        fireEvent.click(nav(first.ui, "General"))
-    })
+    await visit(first.ui, "general")
     fireEvent.change(prefix(first.ui), { target: { value: "$" } })
     cleanup()
     const other = harness("single", servers.slice(0, 1), { user: { id: "9", name: "Another synthetic user" } })
-    await act(async () => {
-        fireEvent.click(nav(other.ui, "General"))
-    })
+    await visit(other.ui, "general")
     assert.equal(prefix(other.ui).value, "!")
     cleanup()
     const { writeDraft, clearAllDrafts, MAX_DRAFTS } = await import("../src/drafts.ts")
@@ -623,8 +595,11 @@ test("The overview asks the bot for a fresh permission check on open and on Chec
     }
     const { ui, mutations } = harness("single", servers.slice(0, 1))
     assert.deepEqual(mutations, ["setupCheck:request:2"])
-    assert.ok(ui.getByText("Moderation and safety: Grant Kick members and Manage community to the NeonFlux role"))
-    assert.ok(ui.getByText("Autorole: Move the NeonFlux role above @Member"))
+    const task = (title: string, text: string) =>
+        assert.ok(within(ui.getByText(text).closest("li")!).getByText(title), title)
+    task("Moderation", "Grant Kick members and Manage community to the NeonFlux role")
+    task("Roles on joining", "Move the NeonFlux role above @Member")
+    assert.ok(ui.getByRole("heading", { level: 1, name: "3 things need you" }), "two problems and one open setup")
     // Clicking Check again while the initial auto-check mutation is still in flight does not fire a duplicate
     fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     assert.deepEqual(mutations, ["setupCheck:request:2"])
@@ -658,22 +633,21 @@ test("The overview shows the safety audit with each fix", () => {
         ],
     }
     const { ui } = harness("single", servers.slice(0, 1))
-    assert.ok(
-        ui.getByText("Safety: The everyone role gives Ban members to every member. Remove it from the everyone role"),
-    )
+    fireEvent.click(ui.getByRole("button", { name: "Show all 5" }))
+    assert.ok(ui.getByText("The everyone role gives Ban members to every member. Remove it from the everyone role"))
     assert.ok(
         ui.getByText(
-            "Safety: @Member gives Administrator to 120 members. Remove it from the role, or keep it on a role only trusted staff hold",
+            "@Member gives Administrator to 120 members. Remove it from the role, or keep it on a role only trusted staff hold",
         ),
     )
     assert.ok(
         ui.getByText(
-            "Safety: The moderation staff role @Mods lacks Kick members and Ban members, so its members cannot run the !mod commands that need them. Grant them to the role, or choose other moderation staff roles in Moderation and safety",
+            "The moderation staff role @Mods lacks Kick members and Ban members, so its members cannot run the !mod commands that need them. Grant them to the role, or choose other moderation staff roles in Moderation",
         ),
     )
     assert.ok(
         ui.getByText(
-            /^Safety: Fluxer skips its verification level for members who have any role, so Autorole and Reaction roles let members past it\. If you rely on the verification level/,
+            /^Fluxer skips its verification level for members who have any role, so Roles on joining and Roles by reaction let members past it\. If you rely on the verification level/,
         ),
     )
 })
@@ -698,63 +672,23 @@ test("Command palette opens with Cmd/Ctrl+K, searches sections and servers, and 
         fireEvent.keyDown(dialog, { key: "Enter" })
     })
     assert.ok(ui.queryByRole("dialog", { name: "Command palette" }) === null)
-    assert.equal(nav(ui, "Audit log").getAttribute("aria-current"), "page")
+    assert.ok(isOpen(ui, "audit"))
     // Also jumps directly to another server in multi-server mode
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Open command palette" }))
+        fireEvent.click(ui.getByRole("button", { name: "Search" }))
     })
     const serverDialog = ui.getByRole("dialog", { name: "Command palette" })
     // Pressing Enter on the Esc close button must not navigate to the highlighted option
     const closeBtn = within(serverDialog).getByRole("button", { name: "Esc" })
     fireEvent.keyDown(closeBtn, { key: "Enter" })
-    assert.equal(nav(ui, "Audit log").getAttribute("aria-current"), "page")
+    assert.ok(isOpen(ui, "audit"))
     fireEvent.change(within(serverDialog).getByRole("searchbox", { name: "Jump to a section or server" }), {
         target: { value: "Synthetic beta" },
     })
     await act(async () => {
         fireEvent.keyDown(serverDialog, { key: "Enter" })
     })
-    assert.ok(ui.getByRole("heading", { name: "Synthetic beta" }))
-})
-
-test("Sidebar collapses cleanly and floating unsaved-changes bar jumps to and discards drafts", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    const toggle = ui.getByRole("button", { name: "Collapse sidebar" })
-    assert.equal(toggle.getAttribute("aria-expanded"), "true")
-    fireEvent.click(toggle)
-    assert.equal(ui.getByRole("button", { name: "Expand sidebar" }).getAttribute("aria-expanded"), "false")
-    assert.equal(window.localStorage.getItem("neonflux:sidebar-collapsed"), "1")
-    fireEvent.click(ui.getByRole("button", { name: "Expand sidebar" }))
-    window.localStorage.clear()
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    fireEvent.change(prefix(ui), { target: { value: "$" } })
-    await act(async () => {
-        fireEvent.click(nav(ui, "Overview"))
-    })
-    const bar = ui.getByRole("complementary", { name: "Unsaved drafts" })
-    fireEvent.click(within(bar).getByRole("button", { name: "Review 1 change" }))
-    await act(async () => {
-        fireEvent.click(within(bar).getByRole("button", { name: "General" }))
-    })
-    assert.equal(nav(ui, "General").getAttribute("aria-current"), "page")
-    assert.equal(prefix(ui).value, "$")
-    fireEvent.click(within(bar).getByRole("button", { name: "Review 1 change" }))
-    fireEvent.click(
-        within(ui.getByRole("complementary", { name: "Unsaved drafts" })).getByRole("button", {
-            name: "Discard all drafts",
-        }),
-    )
-    await act(async () => {
-        fireEvent.click(
-            within(ui.getByRole("complementary", { name: "Unsaved drafts" })).getByRole("button", {
-                name: "Confirm discard all",
-            }),
-        )
-    })
-    assert.ok(ui.queryByRole("complementary", { name: "Unsaved drafts" }) === null)
-    assert.equal(prefix(ui).value, "!")
+    assert.ok(within(switchServer(ui)).getByText("Synthetic beta"))
 })
 
 test("Switching sessionToken in useLiveQuery immediately drops the previous account's data", () => {
@@ -1141,8 +1075,6 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         fireEvent(document, new window.Event("visibilitychange"))
         assert.equal(sessionFetchCount, 1)
         assert.equal(ui.queryByText("Checking your sign-in…"), null)
-        assert.equal(ui.queryByText("Live sync"), null)
-        assert.equal(ui.container.querySelector(".server-sync"), null)
 
         // (b) Fresh 65s tab return within 5m read lease keeps dashboard mounted, pauses writes cleanly,
         // keeps WebSocket alive, and switches cleanly to Account B after wiping Account A's catalog cache
@@ -1154,7 +1086,10 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         fireEvent(document, new window.Event("visibilitychange"))
         assert.equal(ui.queryByText("Checking your sign-in…"), null, "fresh tab return keeps dashboard mounted")
         assert.equal(ui.queryByText(/Offline/), null, "fresh tab return never flashes Offline")
-        assert.ok(ui.getByText("Account A"), "header stays mounted during silent background revalidation")
+        assert.ok(
+            ui.getByRole("button", { name: "Account: Account A" }),
+            "header stays mounted during silent background revalidation",
+        )
         assert.ok(ui.getByText("Read only"), "writes pause cleanly during background revalidation")
         assert.equal(clientCloses, 0, "hoisted WebSocket stays alive")
         const resolveFresh = takePendingSession()
@@ -1165,7 +1100,7 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         await waitFor(() => {
             assert.equal(window.sessionStorage.getItem(keysAfterA[0]!), null)
             assert.equal(catalogCalls.length, 2)
-            assert.ok(ui.getByText("Account B"))
+            assert.ok(ui.getByRole("button", { name: "Account: Account B" }))
             assert.equal(ui.queryByText("Read only"), null)
             assert.equal(ui.queryByText("Live sync"), null)
             assert.equal(ui.container.querySelector(".server-sync"), null)
@@ -1194,9 +1129,7 @@ test("Dashboard handles 1s, fresh 65s, and >5m stale tab returns calmly while ke
         visibility = "visible"
         fireEvent(document, new window.Event("visibilitychange"))
         assert.ok(ui.getByText("Checking your sign-in…"))
-        assert.ok(ui.container.querySelector(".verifying-card .mascot-stage.mascot-compact"))
-        assert.ok(ui.container.querySelector(".verifying-card .verifying-skeleton-row .skeleton-block"))
-        assert.ok(ui.container.querySelector(".verifying-card .verifying-skeleton-row .skeleton-pill"))
+        assert.ok(ui.getByText("Checking your sign-in…"))
         assert.equal(clientCloses, 0, "stale tab return still keeps hoisted WebSocket alive")
         const resolveStale = takePendingSession()
         assert.ok(resolveStale)
@@ -1276,54 +1209,6 @@ test("MotionToggle hydrates cleanly under StrictMode with nf.motion=off, persist
     }
 })
 
-test("AmbientLava falls back to a fresh 2D canvas when WebGL shader compilation fails", () => {
-    const proto = window.HTMLCanvasElement.prototype
-    const originalGetContext = proto.getContext
-    const seenContexts: Array<{ canvas: unknown; type: string }> = []
-    const lockedCanvases = new WeakSet<object>()
-    let drew2D = 0
-    proto.getContext = function (this: HTMLCanvasElement, type: string) {
-        seenContexts.push({ canvas: this, type })
-        if (type === "webgl") {
-            lockedCanvases.add(this)
-            // Simulate a WebGL context whose shader compilation fails after locking the canvas
-            return {
-                VERTEX_SHADER: 1,
-                FRAGMENT_SHADER: 2,
-                COMPILE_STATUS: 3,
-                createShader: () => ({}),
-                shaderSource: () => {},
-                compileShader: () => {},
-                getShaderParameter: () => false,
-                deleteShader: () => {},
-            } as unknown as WebGLRenderingContext
-        }
-        if (type === "2d") {
-            if (lockedCanvases.has(this)) return null
-            return {
-                createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-                putImageData: () => {
-                    drew2D++
-                },
-            } as unknown as CanvasRenderingContext2D
-        }
-        return null
-    } as typeof proto.getContext
-    try {
-        const ui = render(createElement(AmbientLava, { enabled: false }))
-        assert.equal(seenContexts.length, 2)
-        assert.equal(seenContexts[0]!.type, "webgl")
-        assert.equal(seenContexts[1]!.type, "2d")
-        // 2D fallback must run on a freshly mounted canvas element, not the WebGL-locked one
-        assert.notEqual(seenContexts[0]!.canvas, seenContexts[1]!.canvas)
-        assert.ok(drew2D >= 1)
-        assert.equal(ui.container.querySelector("canvas.ambient-lava")?.getAttribute("data-ready"), "1")
-        ui.unmount()
-    } finally {
-        proto.getContext = originalGetContext
-    }
-})
-
 test("Command palette keeps options untabbable, navigates with Home/End, and scrolls active options into view", async () => {
     const { ui } = harness("single", servers.slice(0, 1))
     const scrolled: string[] = []
@@ -1350,139 +1235,6 @@ test("Command palette keeps options untabbable, navigates with Home/End, and scr
         assert.ok(scrolled.length >= 2)
     } finally {
         window.HTMLElement.prototype.scrollIntoView = originalScroll
-    }
-})
-
-test("Mobile drawer locks body scroll, clears search on Escape without closing, and restores trigger focus on close", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    const trigger = ui.container.querySelector(".section-menu") as HTMLButtonElement
-    await act(async () => {
-        fireEvent.click(trigger)
-    })
-    assert.equal(trigger.getAttribute("aria-expanded"), "true")
-    assert.equal(document.body.style.overflow, "hidden")
-    const search = within(ui.getByRole("navigation", { name: "Configuration sections" })).getByRole("searchbox", {
-        name: "Find a section",
-    }) as HTMLInputElement
-    fireEvent.change(search, { target: { value: "gen" } })
-    await act(async () => {
-        fireEvent.keyDown(search, { key: "Escape" })
-    })
-    assert.equal(search.value, "")
-    assert.equal(trigger.getAttribute("aria-expanded"), "true", "first Escape clears search without closing drawer")
-    await act(async () => {
-        fireEvent.keyDown(window, { key: "Escape" })
-    })
-    assert.equal(trigger.getAttribute("aria-expanded"), "false")
-    assert.equal(document.body.style.overflow, "")
-    assert.equal(document.activeElement, trigger)
-})
-
-test("Mobile drawer section selection focuses content without stealing focus back to the trigger, traps Tab, and unlocks scroll on desktop resize", async () => {
-    const originalMatchMedia = window.matchMedia
-    let mediaListener: ((event: MediaQueryListEvent) => void) | undefined
-    const mediaQuery = {
-        matches: true,
-        media: "(max-width: 900px)",
-        addEventListener: (type: string, listener: (event: MediaQueryListEvent) => void) => {
-            if (type === "change") mediaListener = listener
-        },
-        removeEventListener: (type: string, listener: (event: MediaQueryListEvent) => void) => {
-            if (type === "change" && mediaListener === listener) mediaListener = undefined
-        },
-    }
-    window.matchMedia = ((query: string) =>
-        query === "(max-width: 900px)"
-            ? mediaQuery
-            : {
-                  matches: false,
-                  media: query,
-                  addEventListener: () => {},
-                  removeEventListener: () => {},
-              }) as typeof window.matchMedia
-    try {
-        const { ui } = harness("single", servers.slice(0, 1))
-        const trigger = ui.container.querySelector(".section-menu") as HTMLButtonElement
-        const content = ui.container.querySelector(".content") as HTMLDivElement
-        const drawerNav = ui.getByRole("navigation", { name: "Configuration sections" })
-
-        // Choosing a section from the open drawer moves focus to content instead of returning to trigger
-        await act(async () => {
-            fireEvent.click(trigger)
-        })
-        assert.equal(trigger.getAttribute("aria-expanded"), "true")
-        assert.equal(document.body.style.overflow, "hidden")
-        await act(async () => {
-            fireEvent.click(nav(ui, "General"))
-        })
-        assert.equal(trigger.getAttribute("aria-expanded"), "false")
-        assert.equal(document.body.style.overflow, "")
-        assert.equal(document.activeElement, content)
-
-        // Reopen drawer and verify Shift+Tab and Tab wrap inside drawer focusable elements
-        await act(async () => {
-            fireEvent.click(trigger)
-        })
-        const closeBtn = within(drawerNav).getByRole("button", { name: "Close sections menu" })
-        const lastFocusable = within(drawerNav).getByRole("button", { name: "Insights" })
-        assert.equal(document.activeElement, closeBtn)
-        const shiftTab = new window.KeyboardEvent("keydown", {
-            key: "Tab",
-            shiftKey: true,
-            bubbles: true,
-            cancelable: true,
-        })
-        fireEvent(closeBtn, shiftTab)
-        assert.equal(shiftTab.defaultPrevented, true)
-        assert.equal(document.activeElement, lastFocusable)
-        const forwardTab = new window.KeyboardEvent("keydown", {
-            key: "Tab",
-            bubbles: true,
-            cancelable: true,
-        })
-        fireEvent(lastFocusable, forwardTab)
-        assert.equal(forwardTab.defaultPrevented, true)
-        assert.equal(document.activeElement, closeBtn)
-
-        // Widening the viewport past 900px closes the drawer and restores body overflow
-        assert.ok(mediaListener)
-        mediaQuery.matches = false
-        await act(async () => {
-            mediaListener!({ matches: false } as MediaQueryListEvent)
-        })
-        assert.equal(trigger.getAttribute("aria-expanded"), "false")
-        assert.equal(document.body.style.overflow, "")
-        assert.equal(mediaListener, undefined)
-    } finally {
-        window.matchMedia = originalMatchMedia
-    }
-})
-
-test("Collapsed rail tooltip clears immediately when clicking a rail section link", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    try {
-        fireEvent.click(ui.getByRole("button", { name: "Collapse sidebar" }))
-        const generalLink = nav(ui, "General")
-        generalLink.getBoundingClientRect = () =>
-            ({
-                top: 100,
-                left: 0,
-                right: 48,
-                bottom: 132,
-                width: 48,
-                height: 32,
-                x: 0,
-                y: 100,
-                toJSON: () => {},
-            }) as DOMRect
-        fireEvent.focus(generalLink)
-        assert.ok(ui.container.querySelector(".sidebar-rail-tooltip"))
-        await act(async () => {
-            fireEvent.click(generalLink)
-        })
-        assert.equal(ui.container.querySelector(".sidebar-rail-tooltip"), null)
-    } finally {
-        window.localStorage.removeItem("neonflux:sidebar-collapsed")
     }
 })
 
@@ -1546,133 +1298,55 @@ test("CommandPalette and SearchPicker preserve native Home/End caret movement wh
     assert.equal(picker.getAllByRole("option")[1]!.getAttribute("aria-selected"), "true")
 })
 
-test("Overview active server shows Needs setup, Active features, and a category-filtered catalog with All (53)", () => {
-    const { ui, live } = harness("single", servers.slice(0, 1))
-    const allNavCount = navigation.reduce((sum, [, items]) => sum + items.length, 0)
-    assert.equal(allNavCount, 53)
-    assert.deepEqual(live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
-    assert.ok(ui.getByText(/1 of 3 tracked features are on/))
-    const progress = ui.getByRole("progressbar", { name: "Features on" })
-    assert.equal(progress.getAttribute("max"), "3")
-    assert.equal(progress.getAttribute("value"), "1")
-
-    const setupRegion = within(ui.getByRole("heading", { name: "Needs setup" }).closest("section")!)
-    assert.equal(setupRegion.getAllByRole("link").length, 1)
-    assert.ok(setupRegion.getByText("Custom commands"))
-    assert.ok(setupRegion.getByText("Finish setup"))
-
-    const activeRegion = within(ui.getByRole("heading", { name: "Active features" }).closest("section")!)
-    assert.equal(activeRegion.getAllByRole("link").length, 1)
-    assert.ok(activeRegion.getByText("Moderation and safety"))
-    assert.ok(activeRegion.getByText("Configure"))
-
-    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
-    fireEvent.click(ui.getByRole("button", { name: /Browse all sections/ }))
-    const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
-    assert.ok(catalog.getByRole("button", { name: `All (${allNavCount})` }))
-    // Default view shows only Basics (7 cards) rather than dumping all 53 at once
-    assert.equal(catalog.getAllByRole("link").length, 7)
-    assert.equal(catalog.getByRole("button", { name: "Basics" }).getAttribute("aria-pressed"), "true")
-
-    // Switching category updates the visible cards cleanly
-    fireEvent.click(catalog.getByRole("button", { name: "Moderation" }))
-    assert.equal(catalog.getAllByRole("link").length, 10)
-    // Off features never show noisy Off pills
-    assert.equal(catalog.queryByText("Off"), null)
-
-    // Filtering by Off searches across all categories
-    fireEvent.click(catalog.getByRole("button", { name: "Off (1)" }))
-    assert.equal(catalog.getAllByRole("link").length, 1)
-    assert.ok(catalog.getByText("Message cleanup"))
-    assert.equal(catalog.getByRole("link").getAttribute("data-state"), "off")
-
-    // Inline search matches across all categories by title and plain-English description
-    fireEvent.click(catalog.getByRole("button", { name: `All (${allNavCount})` }))
-    const catalogSearch = catalog.getByRole("searchbox", { name: "Search features and tools" })
-    fireEvent.change(catalogSearch, { target: { value: "transcripts" } })
-    assert.equal(catalog.getAllByRole("link").length, 1)
-    assert.ok(catalog.getByText("Tickets"))
-
-    // Clearing search and selecting All categories shows all 53 sections
-    fireEvent.change(catalogSearch, { target: { value: "" } })
-    fireEvent.click(catalog.getByRole("button", { name: "All categories" }))
-    assert.equal(catalog.getAllByRole("link").length, allNavCount)
-})
-
-test("Overview fresh server shows 3 quick-start presets and 4 starter features until Browse all sections is clicked", () => {
-    const trackedIds = navigation.flatMap(([, items]) => items.map(([id]) => id)).slice(0, 39)
-    overviewSections = trackedIds.map((id) => ({ id: id as DashboardOverview["sections"][number]["id"], state: "off" }))
+test("Home tells what needs a person, what runs in each area, and where to finish a setup", async () => {
     const { ui, live } = harness("single", servers.slice(0, 1))
     assert.deepEqual(live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
-    assert.ok(ui.getByText("No features are turned on yet. Pick a preset or turn on one feature below"))
-    assert.equal(ui.container.querySelectorAll(".starter-card").length, 3)
-    assert.equal(ui.container.querySelectorAll(".feature-card").length, 4)
-    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
-    assert.ok(ui.getByRole("link", { name: "All 6 presets" }))
-    const browseBtn = ui.getByRole("button", { name: "Browse all sections (53)" })
-    assert.equal(browseBtn.getAttribute("aria-expanded"), "false")
-    fireEvent.click(browseBtn)
-    assert.equal(browseBtn.getAttribute("aria-expanded"), "true")
-    const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
-    assert.ok(catalog.getByRole("button", { name: "All (53)" }))
-    assert.equal(catalog.getAllByRole("link").length, 7)
-    fireEvent.click(ui.getByRole("button", { name: "Hide feature catalog" }))
-    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
+    assert.ok(ui.getByRole("heading", { level: 1, name: "One thing needs you" }))
+    assert.ok(ui.getByText("1 feature runs"))
+    const task = within(ui.getByRole("region", { name: "Needs you" })).getByRole("listitem")
+    assert.ok(within(task).getByText("Custom commands"))
+    assert.equal(
+        within(task).getByRole("link", { name: "Finish setup" }).getAttribute("href"),
+        "/custom#form-create-custom-command",
+    )
+    const map = within(ui.getByRole("region", { name: "Areas" }))
+    assert.deepEqual(
+        map.getAllByRole("heading").map((heading) => heading.textContent),
+        areas.map((area) => area.name),
+    )
+    assert.ok(map.getByRole("link", { name: "Moderation, On" }))
+    assert.ok(map.getByRole("link", { name: "Commands, Needs setup" }))
+    assert.equal(map.getByRole("link", { name: "Cleanup" }).getAttribute("href"), "/cleanup")
+    assert.equal(ui.queryByRole("region", { name: "Ready-made sets" }), null)
 })
-
-test("Collapsible sidebar groups default to Basics, persist toggles, mark collapsed drafts, auto-expand on navigation, and / opens palette", async () => {
+test("Home of a quiet server says that all is good", () => {
+    overviewSections = [{ id: "moderation", state: "on" }]
+    setupCheck = { serverId: "2", state: "done", requestedAt: 1, checkedAt: Date.now(), problems: [] }
     const { ui } = harness("single", servers.slice(0, 1))
-    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "true")
-    for (const group of ["Moderation", "Roles", "Messaging", "Community", "Insights"]) {
-        assert.equal(navGroup(ui, group).getAttribute("aria-expanded"), "false")
-    }
-    fireEvent.click(navGroup(ui, "Moderation"))
-    assert.equal(navGroup(ui, "Moderation").getAttribute("aria-expanded"), "true")
-    assert.ok(nav(ui, "Moderation and safety"))
-    const stored = JSON.parse(window.localStorage.getItem("neonflux:sidebar-groups") ?? "[]") as string[]
-    assert.deepEqual(stored.sort(), ["Basics", "Moderation"])
-    fireEvent.click(navGroup(ui, "Moderation"))
-    assert.equal(navGroup(ui, "Moderation").getAttribute("aria-expanded"), "false")
+    assert.ok(ui.getByRole("heading", { level: 1, name: "All good in Synthetic Alpha" }))
+    assert.ok(ui.getByText("Permissions and role order are fine"))
+})
 
-    // Creating a draft in General and collapsing Basics shows the collapsed draft dot
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    fireEvent.change(prefix(ui), { target: { value: "$" } })
-    fireEvent.click(navGroup(ui, "Basics"))
-    assert.equal(navGroup(ui, "Basics").getAttribute("aria-expanded"), "false")
-    assert.ok(navGroup(ui, "Basics").querySelector(".nav-group-draft"))
-
-    // Pressing / inside an input does not open the palette, while pressing / outside inputs opens it
-    fireEvent.keyDown(prefix(ui), { key: "/" })
-    assert.equal(ui.queryByRole("dialog", { name: "Command palette" }), null)
-    await act(async () => {
-        fireEvent.keyDown(window, { key: "/" })
-    })
-    const dialog = ui.getByRole("dialog", { name: "Command palette" })
-    const paletteInput = within(dialog).getByRole("searchbox", { name: "Jump to a section" })
-    fireEvent.change(paletteInput, { target: { value: "tickets" } })
-    await act(async () => {
-        fireEvent.keyDown(dialog, { key: "Enter" })
-    })
-    assert.equal(navGroup(ui, "Community").getAttribute("aria-expanded"), "true")
-    assert.equal(nav(ui, "Tickets").getAttribute("aria-current"), "page")
+test("A new server starts with ready-made sets, until something was configured", () => {
+    overviewSections = DashboardOverviewSection.literals.map((id) => ({ id, state: "off" }))
+    const { ui, live } = harness("single", servers.slice(0, 1))
+    assert.deepEqual(live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
+    assert.ok(ui.getByRole("heading", { level: 1, name: /set up Synthetic Alpha/ }))
+    assert.deepEqual(
+        within(ui.getByRole("region", { name: "Ready-made sets" }))
+            .getAllByRole("link")
+            .map((link) => link.getAttribute("href")),
+        ["/presets#preset-balanced", "/presets#preset-gaming", "/presets#preset-support"],
+    )
     cleanup()
-
-    // Direct landing on a non-Basics section with no stored preference opens only that section's group
-    window.localStorage.clear()
-    const directMod = harness("single", servers.slice(0, 1), undefined, undefined, {
-        location: { server: "2", section: "moderation" },
-        navigate: () => {},
-    })
-    assert.equal(navGroup(directMod.ui, "Moderation").getAttribute("aria-expanded"), "true")
-    assert.equal(navGroup(directMod.ui, "Basics").getAttribute("aria-expanded"), "false")
-    assert.equal(nav(directMod.ui, "Moderation and safety").getAttribute("aria-current"), "page")
+    overviewConfigured = true
+    const configured = harness("single", servers.slice(0, 1)).ui
+    assert.equal(configured.queryByRole("region", { name: "Ready-made sets" }), null)
+    assert.ok(configured.getByText("0 features run"))
 })
 
 test("Every navigation section has a plain-English description without em dashes, semicolons, or trailing periods", () => {
     const allIds = navigation.flatMap(([, items]) => items.map(([id]) => id))
-    assert.equal(allIds.length, 53)
     for (const id of allIds) {
         const text = sectionDescriptions[id]
         assert.ok(text && text.length >= 20, `${id} has a clear description`)
@@ -1735,7 +1409,7 @@ test("ServerDashboard canonicalizes non-canonical URLs in single mode, member vi
         navigate: record,
     })
     assert.deepEqual(moves, [])
-    assert.ok(unavailable.ui.getByText(/Channel logs is unavailable/))
+    assert.ok(unavailable.ui.getByText(/You cannot open Logs/))
     assert.equal(
         unavailable.ui.getByRole("navigation", { name: "Member features" }).querySelector("[aria-current]"),
         null,
@@ -1762,7 +1436,7 @@ test("ServerDashboard canonicalizes non-canonical URLs in single mode, member vi
     assert.deepEqual(moves, [])
     const alpha = ui.getByRole("link", { name: "Configure Synthetic Alpha" })
     assert.equal(alpha.getAttribute("href"), "/servers/2/logs")
-    const member = ui.getByRole("link", { name: /Channel logs is unavailable in Member server/ })
+    const member = ui.getByRole("link", { name: /You cannot open Logs in Member server/ })
     assert.equal(member.getAttribute("href"), "/servers/5/logs")
     fireEvent.click(alpha)
     fireEvent.click(member)
@@ -1800,7 +1474,7 @@ test("CommandPalette tailors labels and empty copy for single-mode sections and 
         navigate: () => {},
     })
     await act(async () => {
-        fireEvent.click(member.ui.getByRole("button", { name: "Open command palette" }))
+        fireEvent.click(member.ui.getByRole("button", { name: "Search" }))
     })
     const memberDialog = member.ui.getByRole("dialog", { name: "Command palette" })
     const memberInput = within(memberDialog).getByRole("searchbox", { name: "Jump to a server" })
@@ -1810,309 +1484,7 @@ test("CommandPalette tailors labels and empty copy for single-mode sections and 
     assert.ok(within(memberDialog).getByText("No matching servers"))
 })
 
-test("Overview Clockwork Bench renders NeonFluxMascot, bench telemetry, state-aware actions, painted starter bays, and art-backed permission dock", async () => {
-    setupCheck = {
-        serverId: "2",
-        state: "done",
-        requestedAt: 1,
-        checkedAt: 2,
-        problems: [{ kind: "permissions", feature: "moderation", permissions: ["KickMembers"] }],
-    }
-    const active = harness("single", servers.slice(0, 1))
-    assert.deepEqual(active.live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
-    const stage = active.ui.container.querySelector(".command-stage")
-    assert.ok(stage)
-    assert.equal(stage.hasAttribute("data-glass"), false)
-    assert.equal(stage.classList.contains("panel"), false)
-    assert.ok(stage.classList.contains("is-active"))
-    assert.equal(stage.querySelector(".status-ring-wrap"), null)
-    assert.equal(stage.querySelector(".stage-badge"), null)
-    assert.equal(stage.querySelector(".live-jewel"), null)
-    assert.equal(stage.querySelector(".stage-kicker-star"), null)
-    const activeEyebrow = stage.querySelector(".stage-eyebrow")
-    assert.ok(activeEyebrow?.classList.contains("is-setup"))
-    assert.equal(activeEyebrow?.textContent, "Needs setup")
-
-    const telemetry = stage.querySelector(".bench-telemetry")
-    assert.equal(telemetry?.getAttribute("aria-hidden"), "true")
-    assert.deepEqual(
-        [...(telemetry?.querySelectorAll(".bench-metric-value") ?? [])].map((node) => node.textContent),
-        ["1", "1", "1"],
-    )
-    assert.ok(telemetry?.querySelector(".bench-rail-on"))
-    assert.ok(telemetry?.querySelector(".bench-rail-setup"))
-
-    const withMotionEnabled = (fn: () => void) => {
-        const originalElement = globalThis.Element
-        const originalGetAnimations = dom.window.Element.prototype.getAnimations
-        Object.defineProperty(globalThis, "Element", { value: dom.window.Element, configurable: true })
-        dom.window.Element.prototype.getAnimations = () => []
-        try {
-            fn()
-        } finally {
-            dom.window.Element.prototype.getAnimations = originalGetAnimations
-            if (originalElement === undefined) delete (globalThis as { Element?: unknown }).Element
-            else Object.defineProperty(globalThis, "Element", { value: originalElement, configurable: true })
-        }
-    }
-    const compactMascot = stage.querySelector(".bench-stage-right .mascot-stage.mascot-compact") as HTMLElement | null
-    assert.ok(compactMascot)
-    assert.equal(compactMascot.querySelector(".mascot-puddle"), null)
-    assert.equal(compactMascot.classList.contains("is-boing"), false)
-    withMotionEnabled(() => {
-        fireEvent.click(compactMascot)
-    })
-    assert.equal(compactMascot.classList.contains("is-boing"), true)
-
-    const finishSetupCta = within(stage as HTMLElement).getByRole("link", { name: "Finish setup" })
-    assert.ok(within(stage as HTMLElement).getByRole("link", { name: "Setup presets" }))
-
-    // Distinct active section silhouettes: horizontal setup strips, painted switchboard cards with quiet state tag, and crisp catalog
-    assert.ok(active.ui.container.querySelector(".setup-strip-list .feature-card.state-setup .art-emblem"))
-    const switchboardCard = active.ui.container.querySelector(".active-switchboard-grid .feature-card.state-on")
-    assert.equal(switchboardCard?.hasAttribute("data-glass"), false)
-    assert.ok(switchboardCard?.querySelector(".art-emblem"))
-    assert.equal(switchboardCard?.querySelector(".live-jewel"), null)
-    assert.equal(switchboardCard?.querySelector(".state-tag.on")?.textContent, "On")
-    fireEvent.click(active.ui.getByRole("button", { name: /Browse all sections/ }))
-    assert.ok(active.ui.container.querySelector(".catalog-search .icon"))
-    assert.equal(active.ui.container.querySelector(".feature-card-arrow"), null)
-
-    // Permission check lives inside the integrated dock with the alarm beacon when problems exist and toggles details cleanly
-    const dock = stage.querySelector(".command-stage-dock")
-    assert.ok(dock)
-    assert.equal(dock.querySelector(".health-dot"), null)
-    assert.equal(dock.querySelector(".health-art img")?.getAttribute("src"), "/art/b-25-errors-beacon.webp")
-    assert.equal(dock.querySelector(".live-object-testing-flask"), null)
-    const problemCopy = "Moderation and safety: Grant Kick members to the NeonFlux role"
-    assert.ok(within(dock as HTMLElement).getByText(problemCopy))
-    const toggleBtn = within(dock as HTMLElement).getByRole("button", { name: "Hide details" })
-    assert.equal(toggleBtn.getAttribute("aria-expanded"), "true")
-    fireEvent.click(toggleBtn)
-    assert.equal(within(dock as HTMLElement).queryByText(problemCopy), null)
-    const showBtn = within(dock as HTMLElement).getByRole("button", { name: "Show details" })
-    assert.equal(showBtn.getAttribute("aria-expanded"), "false")
-    fireEvent.click(showBtn)
-    assert.ok(within(dock as HTMLElement).getByText(problemCopy))
-
-    // State-aware primary CTA navigates directly to the first item needing setup (Custom commands)
-    await act(async () => {
-        fireEvent.click(finishSetupCta)
-    })
-    assert.equal(nav(active.ui, "Custom commands").getAttribute("aria-current"), "page")
-    cleanup()
-
-    // Active server with multiple setup items shows the count in Finish setup, and healthy checks show the testing flask
-    overviewSections = [
-        { id: "custom", state: "setup" },
-        { id: "greetings", state: "setup" },
-        { id: "moderation", state: "on" },
-    ]
-    setupCheck = {
-        serverId: "2",
-        state: "done",
-        requestedAt: 1,
-        checkedAt: Date.now(),
-        problems: [],
-    }
-    const multiSetup = harness("single", servers.slice(0, 1))
-    const multiStage = multiSetup.ui.container.querySelector(".command-stage")
-    assert.equal(
-        within(multiStage as HTMLElement)
-            .getByRole("link", { name: "Review setup (2)" })
-            .getAttribute("href"),
-        "#overview-setup-title",
-    )
-    assert.ok(within(multiStage as HTMLElement).getByRole("link", { name: "Setup presets" }))
-    const healthyDock = multiStage?.querySelector(".command-stage-dock")
-    assert.ok(healthyDock?.querySelector(".live-object-testing-flask.health-art"))
-    assert.equal(healthyDock?.querySelector('img[src="/art/b-25-errors-beacon.webp"]'), null)
-    cleanup()
-
-    // An active server with no setup issues offers the recent task and setup presets
-    overviewSections = [
-        { id: "moderation", state: "on" },
-        { id: "logs", state: "on" },
-        { id: "cleanup", state: "off" },
-    ]
-    setupCheck = null
-    const allConfigured = harness("single", servers.slice(0, 1))
-    const configuredStage = allConfigured.ui.container.querySelector(".command-stage")
-    const liveEyebrow = configuredStage?.querySelector(".stage-eyebrow.is-live")
-    assert.equal(liveEyebrow?.textContent, "Active server")
-    assert.ok(within(configuredStage as HTMLElement).getByRole("link", { name: "Setup presets" }))
-    assert.equal(
-        within(configuredStage as HTMLElement)
-            .getByRole("link", { name: "Resume Custom commands" })
-            .getAttribute("href"),
-        "/custom",
-    )
-    assert.equal(configuredStage?.querySelector(".bench-rail-setup"), null)
-    const activeLogsScroll = allConfigured.ui.container.querySelector(
-        ".active-switchboard-grid .live-object-logs-scroll",
-    )
-    assert.ok(activeLogsScroll)
-    assert.equal(activeLogsScroll.querySelector("img")?.getAttribute("width"), "42")
-    assert.equal(allConfigured.ui.container.querySelectorAll(".active-switchboard-grid .art-emblem").length, 1)
-    cleanup()
-
-    // Setup strip renders the painted logs scroll LiveObject when Channel logs needs setup
-    overviewSections = [
-        { id: "logs", state: "setup" },
-        { id: "moderation", state: "on" },
-    ]
-    const setupLogs = harness("single", servers.slice(0, 1))
-    const setupLogsScroll = setupLogs.ui.container.querySelector(".setup-strip-list .live-object-logs-scroll")
-    assert.ok(setupLogsScroll)
-    assert.equal(setupLogsScroll.querySelector("img")?.getAttribute("width"), "44")
-    assert.equal(setupLogs.ui.container.querySelectorAll(".setup-strip-list .art-emblem").length, 0)
-    cleanup()
-
-    // Fresh server shows hero mascot, Explore presets CTA, painted starter bays with manifests, and horizontal quick-launch rows
-    overviewSections = [
-        { id: "moderation", state: "off" },
-        { id: "leveling", state: "off" },
-        { id: "tickets", state: "off" },
-    ]
-    const fresh = harness("single", servers.slice(0, 1))
-    assert.deepEqual(fresh.live(), ["dashboardViews:overview:2", "setupCheck:view:2"])
-    const freshStage = fresh.ui.container.querySelector(".command-stage")
-    assert.ok(freshStage?.classList.contains("is-fresh"))
-    assert.equal(freshStage?.hasAttribute("data-glass"), false)
-    assert.equal(freshStage?.querySelector(".status-ring-wrap"), null)
-    assert.equal(freshStage?.querySelector(".bench-telemetry"), null)
-    const standbyEyebrow = freshStage?.querySelector(".stage-eyebrow.is-standby")
-    assert.equal(standbyEyebrow?.textContent, "Get started")
-    const heroMascot = freshStage?.querySelector(
-        ".command-stage-main > .mascot-stage.mascot-hero",
-    ) as HTMLElement | null
-    assert.ok(heroMascot)
-    withMotionEnabled(() => {
-        fireEvent.click(heroMascot)
-    })
-    assert.equal(heroMascot.classList.contains("is-boing"), true)
-    assert.ok(within(freshStage as HTMLElement).getByRole("link", { name: "Explore presets" }))
-    assert.equal(
-        within(freshStage as HTMLElement)
-            .getByRole("link", { name: "Set up a welcome" })
-            .getAttribute("href"),
-        "/greetings",
-    )
-    const allPresetsLink = fresh.ui.getByRole("link", { name: "All 6 presets" })
-    assert.ok(allPresetsLink.querySelector(".button-arrow"))
-    const starterCards = [...fresh.ui.container.querySelectorAll(".starter-card")]
-    assert.deepEqual(
-        starterCards.map((card) => card.getAttribute("data-tone")),
-        ["blue", "violet", "pink"],
-    )
-    assert.deepEqual(
-        starterCards.map((card) => card.querySelector(".starter-card-cta")?.textContent),
-        ["Preview safety bundle", "Preview community kit", "Preview support kit"],
-    )
-    assert.ok(
-        starterCards.every(
-            (card) =>
-                !card.hasAttribute("data-glass") &&
-                card.querySelector(".art-emblem img") !== null &&
-                (card.querySelector(".starter-manifest")?.textContent?.length ?? 0) > 0 &&
-                card.querySelectorAll(".starter-chip").length === 0,
-        ),
-    )
-    const quickLaunchCards = [...fresh.ui.container.querySelectorAll(".quick-launch-grid .feature-card")]
-    assert.deepEqual(
-        quickLaunchCards.map((card) => card.querySelector(".feature-card-title")?.textContent),
-        ["Greetings", "Reaction roles", "Channel logs", "Custom commands"],
-    )
-    assert.equal(fresh.ui.container.querySelectorAll(".quick-launch-grid .live-object-logs-scroll").length, 1)
-    assert.equal(fresh.ui.container.querySelectorAll(".quick-launch-grid .art-emblem").length, 3)
-})
-
-test("Overview hides starter presets when configured is true even if all 40 features are off", () => {
-    overviewSections = DashboardOverviewSection.literals.map((id) => ({ id, state: "off" }))
-    overviewConfigured = true
-    const { ui } = harness("single", servers.slice(0, 1))
-    const stage = ui.container.querySelector(".command-stage")
-    assert.ok(stage?.classList.contains("is-active"))
-    assert.equal(stage?.classList.contains("is-fresh"), false)
-    const eyebrow = stage?.querySelector(".stage-eyebrow")
-    assert.equal(eyebrow?.textContent, "Configured")
-    assert.equal(eyebrow?.classList.contains("is-standby"), true)
-    assert.equal(eyebrow?.classList.contains("is-live"), false)
-    assert.equal(stage?.querySelector(".bench-metric-value.is-live"), null)
-    assert.equal(stage?.querySelector(".bench-rail-on"), null)
-    assert.ok(ui.getByText("0 of 40 tracked features are on. Pick a preset or turn on a feature below"))
-    assert.equal(ui.queryByRole("heading", { name: "Start with a preset" }), null)
-    assert.equal(ui.queryByRole("heading", { name: "Or turn on one feature" }), null)
-    assert.equal(ui.container.querySelectorAll(".starter-card").length, 0)
-    fireEvent.click(ui.getByRole("button", { name: /Browse all sections/ }))
-    assert.ok(ui.getByRole("heading", { name: "All features and tools" }))
-})
-
-test("Collapsing sidebar clears search, focuses expanded category header, uses GPU tooltip coords, and preserves category data-group", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    const navRegion = within(ui.getByRole("navigation", { name: "Configuration sections" }))
-    const search = navRegion.getByRole("searchbox", { name: "Find a section" }) as HTMLInputElement
-    fireEvent.change(search, { target: { value: "tickets" } })
-    assert.equal(navRegion.queryByText("Basics"), null)
-
-    // H1: collapsing sidebar clears search so the rail never gets trapped in search results
-    fireEvent.click(ui.getByRole("button", { name: "Collapse sidebar" }))
-    assert.equal(search.value, "")
-    assert.ok(ui.container.querySelector(".nav-group[data-group='basics']"))
-
-    // Collapsed tooltip sets CSS custom properties (--tip-x / --tip-y) for GPU transforms
-    const generalLink = nav(ui, "General")
-    assert.equal(generalLink.getAttribute("data-group"), "basics")
-    generalLink.getBoundingClientRect = () =>
-        ({
-            top: 100,
-            left: 0,
-            right: 48,
-            bottom: 132,
-            width: 48,
-            height: 32,
-            x: 0,
-            y: 100,
-            toJSON: () => {},
-        }) as DOMRect
-    fireEvent.focus(generalLink)
-    const tip = ui.container.querySelector(".sidebar-rail-tooltip") as HTMLElement | null
-    assert.ok(tip)
-    assert.equal(tip.style.getPropertyValue("--tip-x"), "58px")
-    assert.equal(tip.style.getPropertyValue("--tip-y"), "116px")
-    assert.equal(tip.style.top, "")
-    assert.equal(tip.style.left, "")
-
-    // M7 + clean rail a11y: .nav-rail-cat has no redundant title and focuses/scrolls the expanded group toggle
-    const modRailCat = ui.getByRole("button", { name: "Expand Moderation section" })
-    assert.equal(modRailCat.getAttribute("title"), null)
-    const scrolled: HTMLElement[] = []
-    const originalScroll = window.HTMLElement.prototype.scrollIntoView
-    window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
-        scrolled.push(this)
-    }
-    try {
-        await act(async () => {
-            fireEvent.click(modRailCat)
-        })
-        const modToggle = ui.container.querySelector('button[aria-controls="nav-group-moderation"]') as HTMLElement
-        assert.ok(modToggle)
-        assert.equal(modToggle.getAttribute("aria-expanded"), "true")
-        assert.equal(document.activeElement, modToggle)
-        assert.ok(scrolled.includes(modToggle))
-
-        // Navigating to a section adds data-group onto section-stage
-        await act(async () => {
-            fireEvent.click(nav(ui, "Moderation and safety"))
-        })
-        const stage = ui.container.querySelector("header.section-stage")
-        assert.equal(stage?.getAttribute("data-group"), "moderation")
-    } finally {
-        window.HTMLElement.prototype.scrollIntoView = originalScroll
-    }
-})
-
-test("Escape closes CommandPalette without closing the mobile drawer, and CommandPalette groups categories with ServerIcon", async () => {
+test("Search groups sections by area, shows servers with their icons, and Escape closes it", async () => {
     const { ui } = harness("multi", [
         { id: "2", name: "Alpha Guild", icon: "/icons/alpha.png" },
         { id: "3", name: "Beta Guild", icon: "//evil.example/bad.png" },
@@ -2126,35 +1498,22 @@ test("Escape closes CommandPalette without closing the mobile drawer, and Comman
     await act(async () => {
         fireEvent.click(alphaCard)
     })
-    const trigger = ui.container.querySelector(".section-menu") as HTMLButtonElement
-    const content = ui.container.querySelector(".content") as HTMLElement
-    await act(async () => {
-        fireEvent.click(trigger)
-    })
-    assert.equal(trigger.getAttribute("aria-expanded"), "true")
-    assert.equal(content.hasAttribute("inert"), true)
-
-    // Open command palette while drawer is open
     await act(async () => {
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
     })
     const dialog = ui.getByRole("dialog", { name: "Command palette" })
 
-    // Empty query groups sections by the 6 categories plus Overview with data-group attributes
+    // Without a query, sections come grouped by area
     const groups = [...dialog.querySelectorAll(".palette-group")]
-    const groupLabels = groups.map((node) => node.querySelector(".palette-group-label")?.textContent)
-    assert.deepEqual(groupLabels, [
-        "Overview",
-        "Basics",
-        "Moderation",
-        "Roles",
-        "Messaging",
-        "Community",
-        "Insights",
-        "Servers",
-    ])
-    assert.equal(groups[1]?.getAttribute("data-group"), "basics")
-    assert.equal(groups[2]?.getAttribute("data-group"), "moderation")
+    assert.deepEqual(
+        groups
+            .slice(1, -1)
+            .map((group) => [
+                group.querySelector(".palette-group-label")?.textContent,
+                group.getAttribute("data-group"),
+            ]),
+        areas.map((area) => [area.name, area.id]),
+    )
 
     // Servers use compact ServerIcon (no generic palette-server-mark) and avoid duplicate Current prefix
     assert.equal(dialog.querySelector(".palette-server-mark"), null)
@@ -2167,66 +1526,16 @@ test("Escape closes CommandPalette without closing the mobile drawer, and Comman
     // Searching preserves data-group on matching section rows
     const input = within(dialog).getByRole("searchbox", { name: "Jump to a section or server" })
     fireEvent.change(input, { target: { value: "audit" } })
-    const auditOption = within(dialog).getByRole("option", { name: /Audit log/ })
-    assert.equal(auditOption.getAttribute("data-group"), "insights")
+    const auditOption = within(dialog).getByRole("option", { name: /Changes/ })
+    assert.equal(auditOption.getAttribute("data-group"), "run")
 
-    // L3: Escape closes only CommandPalette, keeping the mobile drawer open
     await act(async () => {
         fireEvent.keyDown(window, { key: "Escape" })
     })
     assert.equal(ui.queryByRole("dialog", { name: "Command palette" }), null)
-    assert.equal(trigger.getAttribute("aria-expanded"), "true")
 })
 
-test("Fresh overview separates drafts from the catalog, links exact presets, and caps the rail at 100%", async () => {
-    const trackedIds = DashboardOverviewSection.literals
-    overviewSections = trackedIds.map((id) => ({ id, state: "off" }))
-    const { ui } = harness("single", servers.slice(0, 1))
-    // Starter card #3 avoids duplicate kicker/title and aligns manifests with presetsDomain
-    const starterCards = [...ui.container.querySelectorAll(".starter-card")]
-    assert.equal(starterCards[2]?.querySelector(".starter-card-kicker")?.textContent, "Help and tickets")
-    assert.deepEqual(
-        starterCards.map((card) => card.getAttribute("href")),
-        ["/presets#preset-balanced", "/presets#preset-gaming", "/presets#preset-support"],
-    )
-    assert.equal(
-        starterCards[0]?.querySelector(".starter-manifest")?.textContent,
-        "AutoMod · Alt guard · Probation · Lockdown prep",
-    )
-
-    // Create a draft in General then return to Overview so drafts.size > 0
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    fireEvent.change(prefix(ui), { target: { value: "$" } })
-    await act(async () => {
-        fireEvent.click(nav(ui, "Overview"))
-    })
-    // Pending changes are visible without expanding the full catalog
-    assert.ok(ui.getByRole("heading", { name: "Pending changes" }))
-    fireEvent.click(ui.getByRole("button", { name: /Browse all sections/ }))
-    assert.ok(ui.getByRole("heading", { name: "All features and tools" }))
-    const hideBtn = ui.getByRole("button", { name: "Hide feature catalog" })
-    fireEvent.click(hideBtn)
-    assert.equal(ui.queryByRole("heading", { name: "All features and tools" }), null)
-    assert.ok(ui.getByRole("button", { name: "Browse all sections (53)" }))
-
-    cleanup()
-
-    // M1: rail width caps so onPercent + setupPercent never exceed 100%
-    overviewSections = trackedIds.map((id, index) => ({ id, state: index === 0 ? "setup" : "on" }))
-    const capped = harness("single", servers.slice(0, 1))
-    const onBar = capped.ui.container.querySelector(".bench-rail-on") as HTMLElement
-    const setupBar = capped.ui.container.querySelector(".bench-rail-setup") as HTMLElement
-    assert.ok(onBar && setupBar)
-    assert.ok(parseFloat(onBar.style.width) + parseFloat(setupBar.style.width) <= 100)
-    fireEvent.click(capped.ui.getByRole("button", { name: /Browse all sections/ }))
-    // Feature cards and category tabs carry data-group
-    assert.equal(capped.ui.container.querySelector(".category-tab[data-group='basics']")?.textContent, "Basics")
-    assert.ok(capped.ui.container.querySelector(".feature-card[data-group='basics']"))
-})
-
-test("Offline dashboard skips auto permission check, shows member offline banner with matching ServerIcon, and Overview handles errors cleanly", () => {
+test("Offline dashboard skips auto permission check, shows the member view's offline notice, and home handles errors cleanly", () => {
     const mutations: string[] = []
     const offlineClient = {
         connectionState: () => ({ isWebSocketConnected: false }),
@@ -2258,8 +1567,7 @@ test("Offline dashboard skips auto permission check, shows member offline banner
         createElement(ServerDashboard, { session: managerSession, client: offlineClient, accessAvailable: true }),
     )
     assert.deepEqual(mutations, [])
-    assert.equal(ui.container.querySelector(".stage-eyebrow.is-error")?.textContent, "Unavailable")
-    assert.ok(ui.getByText("Setup progress could not be loaded right now"))
+    assert.ok(ui.getByText(/Setup progress is unavailable/))
     assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, true)
     cleanup()
 
@@ -2277,28 +1585,10 @@ test("Offline dashboard skips auto permission check, shows member offline banner
         createElement(ServerDashboard, { session: memberSession, client: offlineClient, accessAvailable: true }),
     )
     assert.ok(memberUi.getByText("Offline. Reconnecting to NeonFlux…"))
-    const headerIcon = memberUi.container.querySelector(".server-header .server-icon")
-    assert.ok(headerIcon)
-    assert.equal(headerIcon.classList.contains("large"), false)
+    assert.ok(memberUi.getByText("Member Guild"))
 })
 
-test("DashboardTour hides Skip tour on the final step and uses primary button styling", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Dashboard tour" }))
-    })
-    assert.ok(ui.getByRole("button", { name: "Skip tour" }))
-    for (let step = 0; step < 4; step++) {
-        await act(async () => {
-            fireEvent.click(ui.getByRole("button", { name: "Next step" }))
-        })
-    }
-    const finishBtn = ui.getByRole("button", { name: "Finish tour" })
-    assert.equal(finishBtn.classList.contains("primary"), false)
-    assert.equal(ui.queryByRole("button", { name: "Skip tour" }), null)
-})
-
-test("ServerDashboard renders shell without client, hides healthy connection badge while keeping 20x11 degraded states, shows draft-aware offline notice, and renders section skeletons", async () => {
+test("The frame shows before the live connection does, names every connection state but a healthy one, and an offline notice says that drafts are kept", async () => {
     const managerSession: WebSession = {
         sessionToken: "synthetic-session",
         convexUrl: "https://synthetic.invalid",
@@ -2308,67 +1598,43 @@ test("ServerDashboard renders shell without client, hides healthy connection bad
         servers: [servers[0]!],
     }
 
-    // SSR / pre-mount without client paints full sidebar, header, Connecting… badge, compact Overview bench, permission dock, and grid skeleton
-    const ssrUi = render(
+    // Before the client exists, as on the server, the frame is there and each section says that it loads
+    const early = render(
         createElement(ServerDashboard, { session: managerSession, client: undefined, accessAvailable: true }),
     )
-    assert.ok(ssrUi.getByRole("navigation", { name: "Configuration sections" }))
-    assert.ok(ssrUi.getByRole("heading", { name: "Synthetic Alpha" }))
-    assert.ok(ssrUi.getByText("Connecting…"))
-    assert.ok(ssrUi.getByText("Loading setup progress…"))
-    assert.equal(ssrUi.queryByText("Loading dashboard…"), null)
-    assert.equal(ssrUi.queryByText(/Offline/), null)
-    const ssrStage = ssrUi.container.querySelector(".command-stage")
-    assert.ok(ssrStage?.querySelector(".command-stage-actions-skeleton"))
-    assert.ok(ssrStage?.querySelector(".bench-stage-right .bench-telemetry.is-loading"))
-    assert.ok(ssrStage?.querySelector(".bench-stage-right .mascot-stage.mascot-compact"))
-    assert.equal(ssrStage?.querySelectorAll(".bench-metric-skeleton").length, 3)
-    assert.ok(ssrStage?.querySelector(".bench-rail-skeleton"))
-    const ssrDock = ssrStage?.querySelector(".command-stage-dock .health-strip") as HTMLElement | null
-    assert.ok(ssrDock)
-    assert.ok(within(ssrDock).getByText("Permission check"))
-    assert.ok(within(ssrDock).getByText("Loading permission status…"))
-    assert.ok(ssrDock.querySelector(".health-summary-bar"))
-    assert.ok(ssrUi.container.querySelector(".overview-skeleton-section"))
-    const connectingSvg = ssrUi.container.querySelector(".server-sync-wave")
-    assert.equal(connectingSvg?.getAttribute("width"), "20")
-    assert.equal(connectingSvg?.getAttribute("height"), "11")
+    assert.ok(early.getByRole("navigation", { name: "Areas" }))
+    assert.ok(early.getByText("Synthetic Alpha"))
+    assert.ok(early.getByText("Connecting…"))
+    assert.equal(early.queryByText(/Offline/), null)
     cleanup()
-
-    // Non-overview fallback without client picks the matching SectionSkeleton variant for each section type
-    for (const [sectionId, expectedClass, expectedLabel] of [
-        ["moderation", ".section-skeleton.is-form", "Loading Moderation and safety…"],
-        ["presets", ".section-skeleton.is-presets", "Loading Setup presets…"],
-        ["analytics", ".section-skeleton.is-analytics", "Loading Analytics…"],
-        ["structure", ".section-skeleton.is-structure", "Loading Server structure…"],
-        ["audit", ".section-skeleton.is-table", "Loading Audit log…"],
-        ["backup", ".section-skeleton.is-cards", "Loading Backup restore…"],
-    ] as const) {
-        const ssrSectionUi = render(
+    for (const section of ["moderation", "presets", "analytics", "structure", "audit", "backup"] as const) {
+        const loading = render(
             createElement(ServerDashboard, {
                 session: managerSession,
                 client: undefined,
                 accessAvailable: true,
-                location: { section: sectionId },
+                location: { section },
                 navigate: () => {},
             }),
         )
-        assert.ok(ssrSectionUi.container.querySelector(expectedClass), `expected ${expectedClass} for ${sectionId}`)
-        assert.ok(ssrSectionUi.getByText(expectedLabel))
+        assert.ok(isOpen(loading, section))
+        assert.ok(loading.getByText(`Loading ${sectionNames[section]}…`))
         cleanup()
     }
-
-    // Member view fallback without client uses matching SectionSkeleton variants
-    const memberSkeletonSession: WebSession = {
-        ...managerSession,
-        servers: [],
-        memberServers: [{ id: "5", name: "Member Guild", icon: null, features: ["rolepicker", "private", "profile"] }],
-    }
-    const ssrMemberUi = render(
-        createElement(ServerDashboard, { session: memberSkeletonSession, client: undefined, accessAvailable: true }),
+    const memberUi = render(
+        createElement(ServerDashboard, {
+            session: {
+                ...managerSession,
+                servers: [],
+                memberServers: [
+                    { id: "5", name: "Member Guild", icon: null, features: ["rolepicker", "private", "profile"] },
+                ],
+            },
+            client: undefined,
+            accessAvailable: true,
+        }),
     )
-    assert.ok(ssrMemberUi.container.querySelector(".section-skeleton.is-cards"))
-    assert.ok(ssrMemberUi.getByText("Loading Choose your roles…"))
+    assert.ok(memberUi.getByText("Loading Choose your roles…"))
     cleanup()
 
     // Interactive 5-state transitions + draft-aware notice-collapse offline banner + unified presets stage
@@ -2395,68 +1661,51 @@ test("ServerDashboard renders shell without client, hides healthy connection bad
     } as unknown as ConvexReactClient
 
     const ui = render(createElement(ServerDashboard, { session: managerSession, client, accessAvailable: true }))
-    const assertBadge = (label: string, cls: string) => {
-        const badge = ui.container.querySelector(".server-sync")
-        assert.ok(badge?.classList.contains(cls), `expected ${cls}`)
-        assert.equal(badge?.querySelector(".server-sync-label")?.textContent, label)
-        const svg = badge?.querySelector(".server-sync-wave")
-        assert.equal(svg?.getAttribute("width"), "20")
-        assert.equal(svg?.getAttribute("height"), "11")
-    }
+    const states = ["Connecting…", "Reconnecting…", "Offline", "Read only"]
+    const connection = () => states.filter((label) => ui.queryByText(label))
 
     // 1. Connecting: no offline banner
-    assertBadge("Connecting…", "is-connecting")
+    assert.deepEqual(connection(), ["Connecting…"])
     assert.equal(ui.container.querySelector(".notice-collapse"), null)
 
     // 2. Healthy live connection stays quiet (no misleading Live sync badge)
     await act(async () => {
         emit({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 })
     })
-    assert.equal(ui.container.querySelector(".server-sync"), null)
-    assert.equal(ui.queryByText("Live sync"), null)
+    assert.deepEqual(connection(), [])
     assert.equal(ui.container.querySelector(".notice-collapse"), null)
 
     // 3. Reconnecting: no offline banner
     await act(async () => {
         emit({ isWebSocketConnected: false, hasEverConnected: true, connectionRetries: 1 })
     })
-    assertBadge("Reconnecting…", "is-reconnecting")
+    assert.deepEqual(connection(), ["Reconnecting…"])
     assert.equal(ui.container.querySelector(".notice-collapse"), null)
 
     // 4. Offline without drafts
     await act(async () => {
         emit({ isWebSocketConnected: false, hasEverConnected: true, connectionRetries: 2 })
     })
-    assertBadge("Offline", "is-offline")
+    assert.deepEqual(connection(), ["Offline"])
     assert.ok(ui.container.querySelector(".notice-collapse[data-state='open']"))
-    assert.ok(ui.getByText("Offline. Reconnecting to NeonFlux… Saving is paused until the live connection returns"))
+    assert.ok(ui.getByText("Offline. Saving is paused until the connection returns"))
 
     // 5. Read only
     await act(async () => {
         emit({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 })
     })
     ui.rerender(createElement(ServerDashboard, { session: managerSession, client, accessAvailable: false }))
-    assertBadge("Read only", "is-readonly")
+    assert.deepEqual(connection(), ["Read only"])
     assert.equal(ui.container.querySelector(".notice-collapse"), null)
 
     // Offline WITH an unsaved draft switches banner copy to reassure drafts are kept
     ui.rerender(createElement(ServerDashboard, { session: managerSession, client, accessAvailable: true }))
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await visit(ui, "general")
     fireEvent.change(prefix(ui), { target: { value: "$" } })
     await act(async () => {
         emit({ isWebSocketConnected: false, hasEverConnected: true, connectionRetries: 2 })
     })
-    assert.ok(ui.getByText(/Offline.*Review unsaved changes/))
-
-    // Unified .section-stage renders for Setup presets
-    await act(async () => {
-        fireEvent.click(nav(ui, "Setup presets"))
-    })
-    const presetsStage = ui.container.querySelector("header.section-stage")
-    assert.ok(presetsStage)
-    assert.equal(presetsStage.querySelector(".section-stage-title")?.textContent, "Setup presets")
+    assert.ok(ui.getByText(/Offline.*Your changes are kept/))
 })
 
 test("useMotionEnabled resolves to false for prefers-reduced-motion and nf.motion=off without StrictMode or useCardTilt", () => {
@@ -2514,7 +1763,7 @@ test("useMotionEnabled resolves to false for prefers-reduced-motion and nf.motio
     }
 })
 
-test("Hydrating Dashboard with persisted sidebar state, unsaved drafts, and SSR bootstrap causes zero hydration mismatches", async () => {
+test("Hydrating Dashboard with a stored motion choice, unsaved drafts, and SSR bootstrap causes zero hydration mismatches", async () => {
     const { renderToString } = await import("react-dom/server")
     const { hydrateRoot } = await import("react-dom/client")
     const bootstrapSession: WebSession = {
@@ -2544,8 +1793,6 @@ test("Hydrating Dashboard with persisted sidebar state, unsaved drafts, and SSR 
     const html = renderToString(element)
 
     // Populate persisted client preferences, unsaved drafts, and offline navigator before hydration
-    window.localStorage.setItem("neonflux:sidebar-collapsed", "1")
-    window.localStorage.setItem("neonflux:sidebar-groups", JSON.stringify(["Moderation", "Insights"]))
     window.localStorage.setItem("nf.motion", "off")
     writeDraft({ userId: "1", serverId: "2", section: "general" }, "prefix", { prefix: "$" })
     const originalOnLine = Object.getOwnPropertyDescriptor(dom.window.navigator, "onLine")
@@ -2565,19 +1812,12 @@ test("Hydrating Dashboard with persisted sidebar state, unsaved drafts, and SSR 
             })
         })
         assert.deepEqual(recoverableErrors, [], "hydration completed with zero recoverable errors")
-        // Post-hydration effects restored persisted sidebar collapse, groups, motion, offline state, and draft bar
-        assert.ok(container.querySelector(".layout.sidebar-collapsed"))
-        assert.equal(
-            container.querySelector('button[aria-controls="nav-group-moderation"]')?.getAttribute("aria-expanded"),
-            "true",
-        )
-        assert.equal(
-            container.querySelector('button[aria-controls="nav-group-insights"]')?.getAttribute("aria-expanded"),
-            "true",
-        )
-        assert.ok(container.querySelector(".floating-draft-bar"))
-        assert.equal(container.querySelector(".motion-toggle")?.getAttribute("aria-checked"), "false")
-        assert.ok(container.querySelector(".server-sync.is-offline"))
+        // What only the browser knows shows after hydration
+        const page = within(container)
+        assert.ok(page.getByRole("complementary", { name: "Unsaved changes" }))
+        assert.ok(page.getByText("Offline"))
+        await click(page.getByRole("button", { name: "Account: Hydrated user" }))
+        assert.equal(page.getByRole("switch", { name: "Animations" }).getAttribute("aria-checked"), "false")
     } finally {
         await act(async () => {
             root?.unmount()
@@ -2647,7 +1887,8 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
             await new Promise((resolve) => setTimeout(resolve, 10))
         })
         assert.equal(postCalls, 1)
-        assert.ok(ui.getByText("Skew user"))
+        const account = () => ui.getByRole("button", { name: "Account: Skew user" })
+        assert.ok(account())
 
         // Brief 1s hide with skewed client clock never triggers false stale-session lock
         visibility = "hidden"
@@ -2682,8 +1923,7 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
             await new Promise((resolve) => setTimeout(resolve, 10))
         })
         assert.equal(ui.queryByText("Read only"), null)
-        assert.equal(ui.queryByText("Live sync"), null)
-        assert.equal(ui.container.querySelector(".server-sync"), null)
+        await click(account())
 
         // Sign-out clears neonflux.overview.mode:* keys alongside drafts and catalog cache
         window.sessionStorage.setItem("neonflux.overview.mode:2", "fresh")
@@ -2724,24 +1964,16 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
     }
 })
 
-test("Task results agree across sidebar, palette and Overview without unrelated subsequence matches", async () => {
+test("Search finds a section by what people call it, without unrelated matches", async () => {
     const { ui } = harness("single", servers.slice(0, 1))
-    fireEvent.click(ui.getByRole("button", { name: /Browse all sections/ }))
-    const sidebar = within(ui.getByRole("navigation", { name: "Configuration sections" }))
-    const catalog = within(ui.getByRole("heading", { name: "All features and tools" }).closest("section")!)
     for (const [query, id, name] of [
         ["welcome", "greetings", "Greetings"],
-        ["XP", "leveling", "Leveling"],
-        ["token", "mcp", "MCP access"],
-        ["birthday", "milestones", "Milestones"],
-        ["!automod", "moderation", "Moderation and safety"],
+        ["XP", "leveling", "Levels"],
+        ["token", "mcp", "AI access"],
+        ["birthday", "milestones", "Birthdays and anniversaries"],
+        ["!automod", "moderation", "Moderation"],
     ] as const) {
         assert.equal(searchSections(query)[0], id)
-        fireEvent.change(sidebar.getByRole("searchbox"), { target: { value: query } })
-        fireEvent.change(catalog.getByRole("searchbox"), { target: { value: query } })
-        const destination = "/" + id + (id === "moderation" ? "#form-automod-policy" : "")
-        assert.equal(sidebar.getAllByRole("link")[0]?.getAttribute("href"), destination)
-        assert.equal(catalog.getAllByRole("link")[0]?.getAttribute("href"), destination)
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
         const palette = within(ui.getByRole("dialog"))
         fireEvent.change(palette.getByRole("searchbox"), { target: { value: query } })
@@ -2781,48 +2013,29 @@ test("Multi-select stays open, reopens on click, removes by keyboard and announc
     assert.match(ui.container.querySelector("[aria-live]")!.textContent!, /2 selected/)
 })
 
-test("Review lists eight alert forms, opens folded controls and retains only failed and unsaved changes", async () => {
-    const { ui } = harness("single", servers.slice(0, 1))
-    fireEvent.click(navGroup(ui, "Moderation"))
-    await act(async () => {
-        fireEvent.click(nav(ui, "Security alerts"))
-    })
-    fireEvent.click(ui.getByText("Active defense"))
-    const bar = within(ui.getByRole("complementary", { name: "Unsaved drafts" }))
-    fireEvent.click(bar.getByRole("button", { name: "Review 8 changes" }))
-    assert.equal(bar.getAllByText(/Off → On/).length, 8)
-    fireEvent.click(bar.getByRole("button", { name: /^Unexpected bots/ }))
-    const bots = ui.getByRole("region", { name: "Unexpected bots" })
-    assert.equal(document.activeElement, bots)
-    assert.equal(bots.closest("details")?.open, true)
-    await act(async () => {
-        fireEvent.submit(bots.querySelector("form")!)
-    })
-    assert.ok(within(bots).getByRole("alert"))
-    const invites = ui.getByRole("region", { name: "Invite logs", hidden: true })
-    await act(async () => {
-        fireEvent.submit(invites.querySelector("form")!)
-    })
-    fireEvent.click(bar.getByRole("button", { name: "Review 7 changes" }))
-    assert.ok(bar.getByRole("button", { name: /Unexpected bots.*Save failed/ }))
-    assert.equal(bar.queryByRole("button", { name: /Invite logs/ }), null)
-    fireEvent.click(within(bots).getByRole("checkbox"))
-    assert.equal(bar.getAllByText(/Off → On/).length, 6)
+test("One click that flips several switches saves them one after the other, and a refused one asks for a look", async () => {
+    const { ui, saves } = harness("single", servers.slice(0, 1))
+    await visit(ui, "alerts")
+    // Every switch of the ready-made set changes at once, and the harness refuses the one for bots
+    await click(ui.getByText("Active defense"))
+    const refused = await ui.findByText("One form needs a look")
+    assert.ok(refused)
+    assert.ok(saves.open <= 1, "never two saves at a time")
+    assert.equal(saves.most, 1)
+    assert.ok(saves.sent.includes("bots"))
 })
 
 test("A storage failure leaves edits reviewable and temporary until they fit again", async () => {
     const { ui } = harness("single", servers.slice(0, 1))
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await visit(ui, "general")
     const write = mock.method(window.Storage.prototype, "setItem", () => {
         throw new Error("Storage blocked")
     })
     try {
         fireEvent.change(prefix(ui), { target: { value: "%" } })
         assert.equal(hasTemporaryDraft(), true)
-        const bar = ui.getByRole("complementary", { name: "Unsaved drafts" })
-        assert.ok(within(bar).getByText(/lost on leaving/))
+        const bar = ui.getByRole("complementary", { name: "Unsaved changes" })
+        assert.ok(within(bar).getByText(/lost if you leave/))
         assert.ok(!bar.textContent?.includes("%"))
         assert.equal(prefix(ui).value, "%")
     } finally {
@@ -2830,13 +2043,9 @@ test("A storage failure leaves edits reviewable and temporary until they fit aga
     }
     fireEvent.change(prefix(ui), { target: { value: "$" } })
     assert.equal(hasTemporaryDraft(), false)
-    await act(async () => {
-        fireEvent.click(nav(ui, "Overview"))
-    })
-    assert.ok(ui.getByRole("heading", { name: "Pending changes" }))
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await visit(ui, "overview")
+    assert.ok(saveBar(ui).getByText("1 unsaved change elsewhere"))
+    await visit(ui, "general")
     assert.equal(prefix(ui).value, "$")
 })
 
@@ -2845,36 +2054,26 @@ test("Recent tasks stay with their server and account", async () => {
     await act(async () => {
         fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic Alpha" }))
     })
+    await visit(ui, "general")
+    await visit(ui, "overview")
+    const recent = within(ui.getByRole("navigation", { name: "Recent pages" }))
+    assert.equal(recent.getByRole("link", { name: /General/ }).getAttribute("href"), "/servers/2/general")
     await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    await act(async () => {
-        fireEvent.click(nav(ui, "Overview"))
-    })
-    const recent = ui.getByRole("heading", { name: "Recent tasks" }).parentElement!
-    assert.equal(within(recent).getByRole("link", { name: "General" }).getAttribute("href"), "/servers/2/general")
-    await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Switch server" }))
+        fireEvent.click(switchServer(ui))
     })
     await act(async () => {
         fireEvent.click(ui.getByRole("link", { name: "Configure Synthetic beta" }))
     })
-    assert.equal(ui.queryByRole("heading", { name: "Recent tasks" }), null)
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
-    await act(async () => {
-        fireEvent.click(nav(ui, "Overview"))
-    })
+    assert.equal(ui.queryByRole("navigation", { name: "Recent pages" }), null)
+    await visit(ui, "general")
+    await visit(ui, "overview")
     rerenderSession({ user: { id: "99", name: "Another account" } })
-    assert.equal(ui.queryByRole("heading", { name: "Recent tasks" }), null)
+    assert.equal(ui.queryByRole("navigation", { name: "Recent pages" }), null)
 })
 
 test("Eviction retains an open form for review until it is stored again", async () => {
     const { ui } = harness("single", servers.slice(0, 1))
-    await act(async () => {
-        fireEvent.click(nav(ui, "General"))
-    })
+    await visit(ui, "general")
     let now = Date.now()
     const time = mock.method(Date, "now", () => ++now)
     try {
@@ -2884,9 +2083,8 @@ test("Eviction retains an open form for review until it is stored again", async 
                 writeDraft({ userId: "1", serverId: "3", section: "custom" }, "form " + index, { index })
         })
         assert.equal(hasTemporaryDraft(), true)
-        const review = within(ui.getByRole("complementary", { name: "Unsaved drafts" }))
-        assert.ok(review.getByRole("button", { name: "Review 1 change" }))
-        assert.ok(review.getByText(/lost on leaving/))
+        assert.ok(saveBar(ui).getByText("1 unsaved change"))
+        assert.ok(saveBar(ui).getByText(/lost if you leave/))
         fireEvent.change(prefix(ui), { target: { value: "$" } })
         assert.equal(hasTemporaryDraft(), false)
     } finally {

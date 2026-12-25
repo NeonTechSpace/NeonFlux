@@ -1,102 +1,72 @@
 import { REMINDER_MEMBER_LIMITS } from "@neonflux/contracts/reminders"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
+import { NumberAmount, Plain, PowerForm, Posted, snapshotOf, Split } from "./form-parts"
 import type { FormValues } from "./settings-form"
-import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
 
-const REMINDER_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "light",
-        label: "Light",
-        summary: "Enabled · 10 per member",
-        values: { enabled: true, memberLimit: "10" },
-    },
-    {
-        id: "standard",
-        label: "Standard",
-        summary: "Enabled · 15 per member",
-        values: { enabled: true, memberLimit: "15" },
-    },
-    {
-        id: "generous",
-        label: "Generous",
-        summary: "Enabled · 25 per member",
-        values: { enabled: true, memberLimit: "25" },
-    },
-]
+const limits = ["5", "10", "25"].map((value) => ({ value, label: value }))
+const memberLimit = (values: FormValues) =>
+    numberValue(values.memberLimit, ...REMINDER_MEMBER_LIMITS, "how many reminders each member keeps")
 
 // Staff see only the switch and the limit. A member's reminders stay between them and NeonFlux
 export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) {
-    const { data, configRevision: revision, jobs } = props.remote
+    const { data, jobs } = props.remote,
+        snapshot = snapshotOf(props.remote)
     return (
         <div className="role-section">
-            <ConfigForm<"reminders">
-                queue={props.queue}
-                connected={props.connected}
-                jobs={jobs}
+            <PowerForm<"reminders">
+                section={props}
                 title="Personal reminders"
-                description="Personal reminder text stays out of the dashboard"
-                submitLabel="Save reminders"
-                snapshot={{
-                    revision,
-                    values: { enabled: data.settings.enabled, memberLimit: String(data.settings.memberLimit) },
-                }}
-                operation={(values) => ({
-                    type: "settings",
-                    patch: {
-                        enabled: Boolean(values.enabled),
-                        memberLimit: numberValue(
-                            values.memberLimit,
-                            ...REMINDER_MEMBER_LIMITS,
-                            "how many reminders each member keeps",
-                        ),
-                    },
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetsBar
-                            presets={REMINDER_PRESETS}
-                            values={values}
-                            apply={applyPresetToEdit(edit)}
-                            disabled={disabled}
-                        />
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Reminders are on
-                        </label>
-                        <div className="message-preview">
-                            <code>!remind 2h water the plants</code> (default prefix)
-                            <p>
-                                NeonFlux sends a DM first. If Fluxer refuses it, the reminder may appear once in the
-                                original channel if permissions and automod allow it
-                            </p>
-                            {!values.enabled && (
-                                <strong>
-                                    Paused after saving · No new reminders. Pending reminders wait for reactivation and
-                                    expire after 30 days overdue. Members can still list or cancel them
-                                </strong>
-                            )}
-                        </div>
-                        <NumberField
-                            label="Reminders each member keeps"
-                            value={String(values.memberLimit)}
-                            min={REMINDER_MEMBER_LIMITS[0]}
-                            max={REMINDER_MEMBER_LIMITS[1]}
-                            disabled={disabled}
-                            required={false}
-                            onChange={(value) => edit("memberLimit", value)}
-                        />
-                    </>
-                )}
+                on={data.settings.enabled}
+                operation={(enabled) => ({ type: "settings", patch: { enabled } })}
             />
+            {!data.settings.enabled && <p className="notice">Reminders already set are kept for 30 days</p>}
+            <Plain>
+                <ConfigForm<"reminders">
+                    queue={props.queue}
+                    connected={props.connected}
+                    jobs={jobs}
+                    embedded
+                    title="Reminders"
+                    description=""
+                    fieldLabels={{ memberLimit: "Reminders each member keeps" }}
+                    snapshot={{ ...snapshot, values: { memberLimit: String(data.settings.memberLimit) } }}
+                    operation={(values) => ({ type: "settings", patch: { memberLimit: memberLimit(values) } })}
+                    expectedBase={(meta) => ({ memberLimit: memberLimit(meta.baseValues) })}
+                    fields={(values, edit, disabled) => (
+                        <Split
+                            preview={
+                                <div className="play-exchange">
+                                    <Posted
+                                        channel="general"
+                                        author="Rin"
+                                        time="Today at 12:00"
+                                        message={{ content: "!remind 2h water the plants" }}
+                                    />
+                                    <Posted
+                                        channel="NeonFlux"
+                                        prefix="@"
+                                        time="Today at 14:00"
+                                        message={{ content: "Reminder from Neon Harbor: water the plants" }}
+                                    />
+                                </div>
+                            }
+                        >
+                            <NumberAmount
+                                label="Reminders each member keeps"
+                                field="Number of reminders"
+                                value={String(values.memberLimit)}
+                                options={limits}
+                                min={REMINDER_MEMBER_LIMITS[0]}
+                                max={REMINDER_MEMBER_LIMITS[1]}
+                                disabled={disabled}
+                                onChange={(value) => edit("memberLimit", value)}
+                            />
+                        </Split>
+                    )}
+                />
+            </Plain>
         </div>
     )
 }

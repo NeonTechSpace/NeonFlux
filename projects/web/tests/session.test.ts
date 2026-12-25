@@ -84,9 +84,9 @@ test("expired sign-in never renders stale server data and shows the sign-in scre
     let calls = 0
     context.mock.method(globalThis, "fetch", async () => responses[calls++]!)
     const ui = render(createElement(Dashboard))
-    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    await until(() => ui.queryByRole("button", { name: "Account: Synthetic manager" }) !== null)
     context.mock.timers.tick(3 * 60 * 1000)
-    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    await until(() => ui.queryByRole("heading", { name: "Sign in to NeonFlux" }) !== null)
     assert.equal(ui.container.textContent?.includes("Synthetic manager"), false)
     assert.ok(ui.container.textContent?.includes("Your sign-in expired"))
 })
@@ -119,16 +119,6 @@ test("a 503 with Retry-After retries across a multi-second token rotation withou
     context.mock.timers.tick(3000)
     await until(() => text() === "Recovered user")
     assert.equal(calls, 4)
-})
-
-test("SignIn shows the clean !mydata note without session cookie jargon", () => {
-    const ui = render(createElement(SignIn, { returnTo: "/" }))
-    const text = ui.container.textContent ?? ""
-    assert.match(text, /DM !mydata to NeonFlux to export or delete your data/)
-    assert.doesNotMatch(text, /strictly necessary/i)
-    assert.doesNotMatch(text, /OAuth session cookie/i)
-    assert.doesNotMatch(text, /30-day idle/)
-    assert.doesNotMatch(text, /90-day maximum/)
 })
 
 test("SignIn validates authError, differentiates each error notice, and ignores empty or unknown values", () => {
@@ -202,7 +192,7 @@ test("Dashboard clears stale authError with replace once signed in so it never r
             navigate: recordMove,
         }),
     )
-    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    await until(() => ui.queryByRole("button", { name: "Account: Synthetic manager" }) !== null)
     assert.deepEqual([...moves], [{ location: { section: "logs" }, options: { replace: true } }])
     ui.rerender(
         createElement(Dashboard, {
@@ -213,7 +203,7 @@ test("Dashboard clears stale authError with replace once signed in so it never r
         }),
     )
     context.mock.timers.tick(3 * 60 * 1000)
-    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    await until(() => ui.queryByRole("heading", { name: "Sign in to NeonFlux" }) !== null)
     assert.equal(ui.queryByRole("alert"), null)
     cleanup()
 
@@ -223,10 +213,10 @@ test("Dashboard clears stale authError with replace once signed in so it never r
     const standaloneResponses = [Response.json(active), Response.json({ user: null }, { status: 401 })]
     context.mock.method(globalThis, "fetch", async () => standaloneResponses[calls++]!)
     ui = render(createElement(Dashboard, { clientFactory }))
-    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    await until(() => ui.queryByRole("button", { name: "Account: Synthetic manager" }) !== null)
     assert.equal(window.location.search, "")
     context.mock.timers.tick(3 * 60 * 1000)
-    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    await until(() => ui.queryByRole("heading", { name: "Sign in to NeonFlux" }) !== null)
     assert.equal(ui.queryByRole("alert"), null)
 })
 
@@ -276,7 +266,10 @@ test("Sign out disables while in flight and navigates with location.replace", as
         },
     }
     const ui = render(createElement(Dashboard, { clientFactory: () => fakeClient as never }))
-    await until(() => ui.container.textContent?.includes("Synthetic manager") ?? false)
+    await until(() => ui.queryByRole("button", { name: "Account: Synthetic manager" }) !== null)
+    fireEvent.click(ui.getByRole("button", { name: "Account: Synthetic manager" }))
+    // What a person's account offers sits in one menu: Their data, help and the way out
+    assert.match(ui.getByRole("link", { name: "Your data" }).getAttribute("href") ?? "", /\/your-data\/$/)
     const button = ui.getByRole("button", { name: "Sign out" }) as HTMLButtonElement
     assert.equal(button.disabled, false)
     Object.defineProperty(globalThis, "window", {
@@ -337,7 +330,7 @@ test("Dashboard hydrates initialBootstrap synchronously with zero Checking your 
             clientFactory: () => fakeClient as never,
         }),
     )
-    assert.ok(authUi.getByText("Bootstrapped manager"))
+    assert.ok(authUi.getByRole("button", { name: "Account: Bootstrapped manager" }))
     assert.ok(authUi.getByRole("heading", { name: "Synthetic Alpha" }))
     assert.equal(authUi.queryByText("Checking your sign-in…"), null)
     assert.equal(authUi.queryByText("Loading dashboard…"), null)
@@ -352,7 +345,7 @@ test("Dashboard hydrates initialBootstrap synchronously with zero Checking your 
             clientFactory: () => fakeClient as never,
         }),
     )
-    assert.ok(unauthUi.getByText("Sign in to continue"))
+    assert.ok(unauthUi.getByRole("heading", { name: "Sign in to NeonFlux" }))
     assert.equal(unauthUi.queryByText("Checking your sign-in…"), null)
     assert.equal(fetchMock.mock.callCount(), 0)
 })

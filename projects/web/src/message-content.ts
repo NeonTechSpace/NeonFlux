@@ -5,6 +5,39 @@ import type { ResponseReply } from "@neonflux/contracts/responses"
 import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { FormInputError } from "./settings-form"
 
+/** A name NeonFlux fills in when it sends a message, such as the member's. sample is what a preview shows in its place */
+export interface MessagePlaceholder {
+    token: string
+    label: string
+    sample: string
+    /** Names that only work in some messages are kept together under what they work in */
+    group?: string
+}
+/** The names in the answers of custom commands and automatic replies. Member, channel and server IDs work too when typed */
+export const responsePlaceholders: readonly MessagePlaceholder[] = [
+    { token: "user.name", label: "Member name", sample: "Alex" },
+    { token: "user.mention", label: "Mention", sample: "@Alex" },
+]
+/** What a member typed after a custom command */
+export const argsPlaceholder: MessagePlaceholder = {
+    token: "args",
+    label: "Words after the command",
+    sample: "everyone",
+}
+/** The names in a greeting */
+export const greetingPlaceholders: readonly MessagePlaceholder[] = [
+    { token: "user.name", label: "Member name", sample: "Alex" },
+    { token: "user.mention", label: "Mention", sample: "@Alex" },
+    { token: "server.name", label: "Server name", sample: "your server" },
+]
+/** The names in a saved message. Greetings and birthday posts fill in names of their own */
+export const templatePlaceholders: readonly MessagePlaceholder[] = [
+    ...greetingPlaceholders.map((item) => ({ ...item, group: "In greetings" })),
+    { token: "user", label: "Member name", sample: "Alex", group: "In birthdays and anniversaries" },
+    { token: "server", label: "Server name", sample: "your server", group: "In birthdays and anniversaries" },
+    { token: "years", label: "Years", sample: "2", group: "In birthdays and anniversaries" },
+]
+
 // The form adapter for message content. The shared publishing and response schemas decide what is valid, as the backend does,
 // and these lines only name the field to fix in the form's words
 function fail(message: string): never {
@@ -100,6 +133,19 @@ export function validateResponseMessage(value: unknown, deliverable = true): Pub
 }
 export function responseMessage(json: string): ResponseReply {
     return responseReply(validateResponseMessage(importMessage(json)))
+}
+const sampleNames: Readonly<Record<string, string>> = Object.fromEntries(
+    [...responsePlaceholders, argsPlaceholder, ...templatePlaceholders].map((item) => [item.token, item.sample]),
+)
+/** The first words of a message, for a list, without formatting marks and with its names filled in like in its preview */
+export function excerpt({ content, embed }: PublishingContent, max = 90): string {
+    const text = [content, embed?.title, embed?.description, embed?.fields?.[0]?.name, embed?.footer?.text]
+        .map((part) => part?.replace(/[*_~`|]{1,3}|^#{1,3} |^> /gm, "").trim())
+        .find(Boolean)
+        ?.replace(/\{([a-z.]+)\}/g, (token, name: string) => sampleNames[name] ?? token)
+        .replace(/\s+/g, " ")
+    if (!text) return embed?.image || embed?.thumbnail ? "A picture" : "Empty"
+    return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text
 }
 export function responseReplyMessage(reply: ResponseReply): PublishingContent {
     return reply.type === "text" ? { content: reply.text } : { content: "", embed: { ...reply.embed } }

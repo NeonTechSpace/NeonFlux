@@ -105,13 +105,18 @@ const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
             },
             {
                 type: "settings (verification)",
-                description: "Toggle rules verification and optional advanced visual challenge",
+                description:
+                    "Toggle rules verification and the optional visual check on the website (advancedVerificationEnabled), which works on every installation. turnstileEnabled asks Cloudflare Turnstile too and can be true only where neonflux_read_config reports turnstile as ready and turnstileSiteConfigured as true",
                 example: {
                     section: "verification",
                     expectedRevision: 1,
                     operation: {
                         type: "settings",
-                        patch: { verificationEnabled: true, advancedVerificationEnabled: false },
+                        patch: {
+                            verificationEnabled: true,
+                            advancedVerificationEnabled: true,
+                            turnstileEnabled: false,
+                        },
                     },
                 },
             },
@@ -523,11 +528,6 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
         "publishing",
         "Reusable message drafts and templates (PublishingContent) plus tracked post management",
         [
-            {
-                type: "settings",
-                description: "Enable or disable publishing",
-                example: { type: "settings", patch: { enabled: true } },
-            },
             {
                 type: "draft-create",
                 description: "Create a draft or template (kind draft or template, content optional)",
@@ -1294,6 +1294,22 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         ["Max 5 sticky channels per server. Default intervalSeconds is 30"],
+    ),
+    links: configGuide(
+        "links",
+        "Answers to X, TikTok, Instagram, Reddit and Bluesky links with a link that shows a preview",
+        [
+            {
+                type: "settings",
+                description:
+                    "Turn answers on or off, choose each platform's preview host, and list channels to leave alone. hosts changes only the platforms it names: a domain, \"default\" for NeonFlux's own choice, or null to leave the platform alone",
+                example: {
+                    type: "settings",
+                    patch: { enabled: true, hosts: { x: "default", tiktok: null }, ignoredChannelIds: [CH1] },
+                },
+            },
+        ],
+        ["Up to 500 ignored channels. The preview hosts are run by others and can stop working"],
     ),
     sidebar: configGuide(
         "sidebar",

@@ -1,5 +1,6 @@
 import { appendServerExportPage, emptyServerExportFile, type ServerExportFile } from "@neonflux/contracts/server-export"
 import { useEffect, useRef, useState } from "react"
+import { CopyInstruction } from "./copy-instruction"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { dmCommand } from "./dm-command"
@@ -27,8 +28,7 @@ export function ServerExportSection({
     sessionToken,
     serverId,
     multi = false,
-    openSection,
-}: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "multi"> & Partial<Pick<SectionProps, "openSection">>) {
+}: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "multi">) {
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const [state, setState] = useState<Phase>({ phase: "idle" })
     const sessionScope = `${sessionIdentity(sessionToken)}:${serverId}`
@@ -181,85 +181,74 @@ export function ServerExportSection({
         setState({ phase: "idle" })
     }
     return (
-        <section className="panel" aria-labelledby="export-title">
-            <h2 id="export-title">Server export</h2>
-            <h3>Readable records for server {serverId}</h3>
-            <p className="notice">
-                Keep this JSON file private. It includes moderation cases and appeals alongside settings, XP, profiles
-                and showcases
-            </p>
-            <p className="muted">
-                Server owner only. Every export is logged in the audit log, or DM{" "}
-                <code>{dmCommand("!export", serverId, multi)}</code> to NeonFlux
-            </p>
-            {state.phase !== "idle" && (
-                <div className="phase-stage" key={state.phase}>
-                    {state.phase === "checking" && (
-                        <p role="status">Checking with NeonFlux that you own this server…</p>
-                    )}
-                    {state.phase === "reading" && (
-                        <p role="status">Reading the export… {state.records} records so far</p>
-                    )}
-                    {state.phase === "refused" && (
-                        <p className="notice error" role="alert">
-                            Only the server owner can export this server's data
-                        </p>
-                    )}
-                    {state.phase === "failed" && (
-                        <p className="notice error" role="alert">
-                            NeonFlux could not check your access. The bot may be offline
-                        </p>
-                    )}
-                    {state.phase === "error" && (
-                        <p className="notice error" role="alert">
-                            The export could not be read. Check your connection and try again
-                        </p>
-                    )}
-                    {state.phase === "ready" && (
-                        <div className="actions" role="status">
-                            <span>
-                                The export is ready with {state.records} {state.records === 1 ? "record" : "records"}
-                            </span>{" "}
-                            <a className="button" href={state.url} download={state.name}>
-                                Save {state.name}
-                            </a>
-                        </div>
-                    )}
-                </div>
-            )}
-            <div className="actions">
-                <button type="button" disabled={busy} data-saving={busy ? "true" : undefined} onClick={begin}>
-                    {busy ? "Exporting…" : state.phase === "idle" ? "Export server data" : "Export again"}
-                </button>
-                {busy && (
-                    <button type="button" className="secondary" onClick={cancel}>
-                        Cancel
-                    </button>
-                )}
-            </div>
-            {openSection && (
-                <div>
-                    <h3>For moving or restoring settings</h3>
-                    <div className="actions">
-                        <button
-                            className="secondary"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => openSection("templates")}
-                        >
-                            Portable settings for another server
-                        </button>
-                        <button
-                            className="secondary"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => openSection("backup")}
-                        >
-                            Encrypted backup for this server
-                        </button>
+        <>
+            <section className="panel sheet-stack" aria-labelledby="export-title">
+                <h2 id="export-title">Everything NeonFlux knows</h2>
+                {state.phase !== "idle" && (
+                    <div key={state.phase}>
+                        {state.phase === "checking" && (
+                            <p role="status">Checking with NeonFlux that you own this server…</p>
+                        )}
+                        {state.phase === "reading" && (
+                            <p role="status">Collecting… {state.records.toLocaleString("en-US")} records so far</p>
+                        )}
+                        {state.phase === "refused" && (
+                            <p className="notice error" role="alert">
+                                Only the server owner can download this server's data
+                            </p>
+                        )}
+                        {state.phase === "failed" && (
+                            <p className="notice error" role="alert">
+                                NeonFlux could not check your access. The bot may be offline
+                            </p>
+                        )}
+                        {state.phase === "error" && (
+                            <p className="notice error" role="alert">
+                                The data could not be read. Check your connection and try again
+                            </p>
+                        )}
+                        {state.phase === "ready" && (
+                            <div className="export-ready" role="status">
+                                <span>
+                                    <strong>Your file is ready</strong> with {state.records.toLocaleString("en-US")}{" "}
+                                    {state.records === 1 ? "record" : "records"}. Keep it private, it holds moderation
+                                    cases
+                                </span>
+                                <a
+                                    className="button"
+                                    href={state.url}
+                                    download={state.name}
+                                    aria-label={`Save ${state.name}`}
+                                >
+                                    Save the file
+                                </a>
+                            </div>
+                        )}
                     </div>
+                )}
+                <div className="actions">
+                    <button
+                        type="button"
+                        className={state.phase === "ready" ? "secondary" : "button"}
+                        disabled={busy}
+                        data-saving={busy ? "true" : undefined}
+                        onClick={begin}
+                    >
+                        {busy ? "Collecting…" : state.phase === "idle" ? "Collect my data" : "Collect it again"}
+                    </button>
+                    {busy && (
+                        <button type="button" className="secondary" onClick={cancel}>
+                            Cancel
+                        </button>
+                    )}
                 </div>
-            )}
-        </section>
+            </section>
+            <details>
+                <summary>Get it as a direct message instead</summary>
+                <div className="fold-body">
+                    <CopyInstruction label="Copy the command" text={dmCommand("!export", serverId, multi)} />
+                </div>
+            </details>
+        </>
     )
 }

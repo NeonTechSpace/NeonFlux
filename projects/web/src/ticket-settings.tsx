@@ -1,449 +1,199 @@
+import { useRef } from "react"
 import {
     TICKET_QUESTIONS,
     TICKET_SUPPORT_ROLES,
     type TicketCategory,
+    type TicketPanel,
     type TicketVisibility,
 } from "@neonflux/contracts/tickets"
-import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
+import { ConfigForm, ConfigurationPages, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { ChoiceField, NumberField, StringList, TemplatePicker } from "./configuration-fields"
+import { StringList } from "./configuration-fields"
 import { idValue, idsValue, nameValue, numberValue, stringsValue, templateValue } from "./configuration-values"
+import { FluxerMessagePreview } from "./fluxer-preview"
+import { Item, Items } from "./page-parts"
+import {
+    Adder,
+    channelName,
+    Choices,
+    Mark,
+    NumberAmount,
+    PowerForm,
+    snapshotOf,
+    Split,
+    useSteps,
+    DraftFold,
+    Gone,
+    Named,
+    SavedPicker,
+} from "./form-parts"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels, selectableRoles } from "./catalog-options"
-import type { FormValues } from "./settings-form"
-import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
+import { FormInputError, SettingsForm } from "./settings-form"
+import type { FormSaveMeta, FormValues } from "./settings-form"
 
-const TICKET_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "standard",
-        label: "Standard desk",
-        summary: "Enabled · 90d retention",
-        values: { enabled: true, retentionDays: "90" },
-    },
-    {
-        id: "high-volume",
-        label: "High-volume",
-        summary: "Enabled · 30d retention",
-        values: { enabled: true, retentionDays: "30" },
-    },
-    {
-        id: "archive",
-        label: "Long archive",
-        summary: "Enabled · 365d retention",
-        values: { enabled: true, retentionDays: "365" },
-    },
-]
-function categoryValues(category?: TicketCategory): FormValues {
+type Props = ConfigSectionProps<"tickets">
+type Edit = (key: string, value: string | boolean) => void
+type Common = Pick<Props, "queue" | "connected"> & { jobs: Props["remote"]["jobs"] }
+const categoryKeys = ["description", "visibility", "supportRoleIds", "questions", "parentId"] as const
+
+function categoryValues(category?: TicketCategory, panel?: TicketPanel): FormValues {
     return {
-        name: category?.name ?? "",
-        enabled: category?.enabled ?? true,
-        visibility: category?.visibility ?? "private",
         description: category?.description ?? "",
-        parentId: category?.parentId ?? "",
+        visibility: category?.visibility ?? "private",
         supportRoleIds: JSON.stringify(category?.supportRoleIds ?? []),
         questions: JSON.stringify(category?.questions ?? []),
+        parentId: category?.parentId ?? "",
+        panelChannelId: panel?.channelId ?? "",
     }
 }
-export function TicketSettings(props: ConfigSectionProps<"tickets">) {
-    const { data, configRevision: revision, jobs } = props.remote,
+const labels = {
+    name: "Name",
+    description: "What it is for",
+    visibility: "Who can read a ticket",
+    supportRoleIds: "Team roles",
+    questions: "Questions",
+    parentId: "Where new tickets open",
+    panelChannelId: "Channel with the ticket message",
+}
+const categoryPatch = (values: FormValues) => ({
+    description: String(values.description),
+    visibility: values.visibility as TicketVisibility,
+    supportRoleIds: idsValue(values.supportRoleIds, TICKET_SUPPORT_ROLES, "team roles"),
+    questions: stringsValue(values.questions, TICKET_QUESTIONS, 200, "questions"),
+    parentId: values.parentId ? idValue(values.parentId, "channel category") : null,
+})
+const findCategory = (rows: readonly TicketCategory[], name: string) => rows.find((row) => row.name === name)
+
+export function TicketSettings(props: Props) {
+    const { data } = props.remote,
         { settings, categories } = data,
-        common = { queue: props.queue, connected: props.connected, jobs }
-    const templates = {
-        templates: props.templates,
-        loading: props.templatesLoading,
-        error: props.templatesError,
-        loadMore: props.loadTemplatesPage,
-        hasMore: props.templatesHasMore,
-    }
+        common: Common = { queue: props.queue, connected: props.connected, jobs: props.remote.jobs },
+        saved = savedRows(categories, props.removedDefinitions, (row) => row.name)
     return (
         <div className="role-section">
-            <ConfigForm<"tickets">
-                {...common}
+            <PowerForm<"tickets">
+                section={props}
                 title="Tickets"
-                description="Create a category, choose who can read new tickets, then open the category to post a reaction panel"
-                snapshot={{
-                    revision,
-                    values: { enabled: settings.enabled, retentionDays: String(settings.retentionDays) },
-                }}
-                operation={(values) => ({
-                    type: "settings",
-                    enabled: Boolean(values.enabled),
-                    retentionDays: numberValue(values.retentionDays, 1, 365, "ticket retention days"),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetsBar
-                            presets={TICKET_PRESETS}
-                            values={values}
-                            apply={applyPresetToEdit(edit)}
-                            disabled={disabled}
+                on={settings.enabled}
+                operation={(enabled) => ({ type: "settings", enabled, retentionDays: settings.retentionDays })}
+                expectedBase={(enabled) => ({ enabled, retentionDays: settings.retentionDays })}
+            />
+            {categories.length > 0 && (
+                <Items label="Ticket categories">
+                    {categories.map((category) => (
+                        <Category
+                            key={category.name}
+                            props={props}
+                            common={common}
+                            category={category}
+                            panel={data.panels?.find((row) => row.categoryName === category.name)}
                         />
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Tickets enabled
-                        </label>
-                        <details>
-                            <summary>Retention policy · {values.retentionDays || "?"} days after closing</summary>
-                            <NumberField
-                                label="Ticket body retention (days)"
-                                value={String(values.retentionDays)}
-                                onChange={(value) => edit("retentionDays", value)}
-                                disabled={disabled}
-                                min={1}
-                                max={365}
-                            />
-                        </details>
-                    </>
-                )}
-            />
-            {categories.map((category) => {
-                const { missing, card } = rowCard(common, props.removedDefinitions, category.name)
-                const panel = data.panels?.find((row) => row.categoryName === category.name)
-                const panelChannel = panel
-                    ? (props.catalog?.channels.find((channel) => channel.id === panel.channelId)?.name ??
-                      `channel ${panel.channelId}`)
-                    : undefined
-                return (
-                    <details key={category.name}>
-                        <summary>
-                            {category.name}: {category.visibility === "private" ? "Private" : "Public"},{" "}
-                            {category.enabled ? "Enabled" : "Disabled"}
-                            {panelChannel ? `, panel in ${panelChannel}` : ""}
-                        </summary>
-                        <div className="role-section">
-                            {missing && (
-                                <p className="notice" role="status">
-                                    Not in loaded pages. This draft is kept for copying. Load remaining pages to check
-                                    whether it moved
-                                </p>
-                            )}
-                            <ConfigForm<"tickets">
-                                {...card}
-                                title={`Ticket category: ${category.name}`}
-                                description="Applies to new tickets only. Open tickets keep their current access"
-                                snapshot={{ revision, values: categoryValues(category) }}
-                                operation={(values) => ({
-                                    type: "category-update",
-                                    name: category.name,
-                                    expectedRevision: category.revision,
-                                    patch: {
-                                        enabled: Boolean(values.enabled),
-                                        visibility: values.visibility as TicketVisibility,
-                                        description: String(values.description),
-                                        parentId: values.parentId ? idValue(values.parentId, "parent category") : null,
-                                        supportRoleIds: idsValue(
-                                            values.supportRoleIds,
-                                            TICKET_SUPPORT_ROLES,
-                                            "support roles",
-                                        ),
-                                        questions: stringsValue(
-                                            values.questions,
-                                            TICKET_QUESTIONS,
-                                            200,
-                                            "intake questions",
-                                        ),
-                                    },
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <CategoryFields
-                                        props={props}
-                                        values={values}
-                                        edit={edit}
-                                        disabled={disabled}
-                                        existing
-                                    />
-                                )}
-                            />
-                            <ConfigForm<"tickets">
-                                {...card}
-                                draftKey={`ticket-panel-post:${category.name}`}
-                                title={`Reaction panel: ${category.name}`}
-                                description={
-                                    panel
-                                        ? `Active panel in ${panelChannel}. Posting again replaces the old panel message. Needs Owner or Administrator`
-                                        : "Post a reaction message so members can open a ticket by reacting. NeonFlux needs View channel, Send messages, Add reactions and Read message history there"
-                                }
-                                submitLabel={panel ? "Repost reaction panel" : "Post reaction panel"}
-                                submitUnchanged={Boolean(panel)}
-                                resetAfterApplied
-                                snapshot={{
-                                    revision,
-                                    values: { channelId: panel?.channelId ?? "" },
-                                    context: panel?.messageId ?? "",
-                                }}
-                                operation={(values) => ({
-                                    type: "panel-post",
-                                    categoryName: category.name,
-                                    channelId: idValue(values.channelId, "reaction panel channel"),
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <>
-                                        <SearchPicker
-                                            catalog
-                                            label={`Reaction panel channel for ${category.name}`}
-                                            options={publicationChannels(props.catalog)}
-                                            loading={props.catalogLoading}
-                                            allowManual={props.catalogError}
-                                            value={values.channelId ? [String(values.channelId)] : []}
-                                            disabled={disabled}
-                                            onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                                        />
-                                        <div className="message-preview">
-                                            <strong>🎫 {category.name} · Saved category</strong>
-                                            <p>Reacting starts private intake. Opening answers stay private</p>
-                                            <TicketAudience
-                                                props={props}
-                                                visibility={category.visibility}
-                                                roles={category.supportRoleIds}
-                                            />
-                                            {(!settings.enabled || !category.enabled) && (
-                                                <p>Tickets and this category must both be enabled to open tickets</p>
-                                            )}
-                                        </div>
-                                    </>
-                                )}
-                            />
-                            {panel && (
-                                <ConfigForm<"tickets">
-                                    {...card}
-                                    draftKey={`ticket-panel-remove:${category.name}`}
-                                    title={`Remove reaction panel: ${category.name}`}
-                                    description="Delete the active reaction panel message for this category. Needs Owner or Administrator"
-                                    submitUnchanged
-                                    snapshot={{ revision, values: {}, context: panel.messageId }}
-                                    submitLabel="Remove reaction panel"
-                                    operation={() => ({ type: "panel-remove", categoryName: category.name })}
-                                    fields={() => null}
-                                />
-                            )}
-                            <details>
-                                <summary>Canned replies ({category.cannedReplies.length})</summary>
-                                <div className="role-section">
-                                    {category.cannedReplies.map((reply) => (
-                                        <ConfigForm<"tickets">
-                                            {...card}
-                                            key={reply.name}
-                                            title={`Canned reply: ${category.name}/${reply.name}`}
-                                            description="Choose the template this canned reply uses, or remove it"
-                                            snapshot={{
-                                                revision,
-                                                values: {
-                                                    source: JSON.stringify({
-                                                        kind: "template",
-                                                        name: reply.templateName,
-                                                        revision: reply.templateRevision,
-                                                    }),
-                                                    remove: false,
-                                                },
-                                            }}
-                                            operation={(values) => {
-                                                if (values.remove)
-                                                    return {
-                                                        type: "canned-remove",
-                                                        name: category.name,
-                                                        expectedRevision: category.revision,
-                                                        cannedName: reply.name,
-                                                    }
-                                                const source = templateValue(values.source)
-                                                return {
-                                                    type: "canned-set",
-                                                    name: category.name,
-                                                    expectedRevision: category.revision,
-                                                    cannedName: reply.name,
-                                                    templateName: source.name,
-                                                    expectedTemplateRevision: source.revision,
-                                                }
-                                            }}
-                                            fields={(values, edit, disabled) => (
-                                                <>
-                                                    <label>
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={Boolean(values.remove)}
-                                                            disabled={disabled}
-                                                            onChange={(event) => edit("remove", event.target.checked)}
-                                                        />
-                                                        Remove this canned reply
-                                                    </label>
-                                                    {!values.remove && (
-                                                        <TemplatePicker
-                                                            {...templates}
-                                                            follows
-                                                            label="Canned reply template"
-                                                            value={String(values.source)}
-                                                            onChange={(value) => edit("source", value)}
-                                                            disabled={disabled}
-                                                        />
-                                                    )}
-                                                </>
-                                            )}
-                                        />
-                                    ))}
-                                    <ConfigForm<"tickets">
-                                        {...card}
-                                        title={`Add canned reply: ${category.name}`}
-                                        description="Choose the template this canned reply uses"
-                                        snapshot={{ revision, values: { name: "", source: "" } }}
-                                        submitLabel="Add canned reply"
-                                        operation={(values) => {
-                                            const source = templateValue(values.source)
-                                            return {
-                                                type: "canned-set",
-                                                name: category.name,
-                                                expectedRevision: category.revision,
-                                                cannedName: nameValue(values.name, "canned reply name"),
-                                                templateName: source.name,
-                                                expectedTemplateRevision: source.revision,
-                                            }
-                                        }}
-                                        fields={(values, edit, disabled) => (
-                                            <>
-                                                <label>
-                                                    Canned reply name
-                                                    <input
-                                                        required
-                                                        maxLength={32}
-                                                        value={String(values.name)}
-                                                        disabled={disabled}
-                                                        onChange={(event) => edit("name", event.target.value)}
-                                                    />
-                                                </label>
-                                                <TemplatePicker
-                                                    {...templates}
-                                                    follows
-                                                    label="Canned reply template"
-                                                    value={String(values.source)}
-                                                    onChange={(value) => edit("source", value)}
-                                                    disabled={disabled}
-                                                />
-                                            </>
-                                        )}
-                                    />
-                                </div>
-                            </details>
-                            <ConfigForm<"tickets">
-                                {...card}
-                                title={`Delete ticket category: ${category.name}`}
-                                description="Delete this category. Open tickets stay accessible"
-                                submitUnchanged
-                                snapshot={{ revision, values: {}, context: category.revision }}
-                                submitLabel="Delete ticket category"
-                                operation={() => ({
-                                    type: "category-delete",
-                                    name: category.name,
-                                    expectedRevision: category.revision,
-                                })}
-                                fields={() => null}
-                            />
-                        </div>
-                    </details>
-                )
-            })}
-            <ConfigForm<"tickets">
-                {...common}
-                title="Create ticket category"
-                description="Choose visibility, parent category, and support roles. Add questions and saved replies after creating"
-                snapshot={{ revision, values: categoryValues() }}
-                submitLabel="Create ticket category"
-                operation={(values) => ({
-                    type: "category-create",
-                    name: nameValue(values.name, "ticket category name"),
-                    visibility: values.visibility as TicketVisibility,
-                    description: String(values.description),
-                    parentId: values.parentId ? idValue(values.parentId, "parent category") : null,
-                    supportRoleIds: idsValue(values.supportRoleIds, TICKET_SUPPORT_ROLES, "support roles"),
-                })}
-                fields={(values, edit, disabled) => (
-                    <CategoryFields props={props} values={values} edit={edit} disabled={disabled} />
-                )}
-            />
+                    ))}
+                </Items>
+            )}
+            <Adder label="New category" draftKey="Create ticket category" made={saved.length} open={!categories.length}>
+                <NewCategory props={props} />
+            </Adder>
             <ConfigurationPages
                 nextCursors={props.remote.nextCursors}
                 loadPage={props.loadPage}
                 loading={props.loadingPage}
             />
+            <DraftFold summary="More options" forms={["Closed tickets"]}>
+                {() => (
+                    <ConfigForm<"tickets">
+                        {...common}
+                        embedded
+                        title="Closed tickets"
+                        description=""
+                        snapshot={{
+                            ...snapshotOf(props.remote),
+                            values: { retentionDays: String(settings.retentionDays) },
+                        }}
+                        operation={(values) => ({
+                            type: "settings",
+                            enabled: settings.enabled,
+                            retentionDays: numberValue(values.retentionDays, 1, 365, "a number of days"),
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <NumberAmount
+                                label="Keep what was written in a closed ticket for"
+                                field="Days"
+                                value={String(values.retentionDays)}
+                                options={[
+                                    { value: "30", label: "30 days" },
+                                    { value: "90", label: "90 days" },
+                                    { value: "365", label: "A year" },
+                                ]}
+                                min={1}
+                                max={365}
+                                disabled={disabled}
+                                onChange={(value) => edit("retentionDays", value)}
+                            />
+                        )}
+                    />
+                )}
+            </DraftFold>
         </div>
     )
 }
-function TicketAudience({
-    props,
-    visibility,
-    roles,
-}: {
-    props: ConfigSectionProps<"tickets">
-    visibility: FormValues[string] | undefined
-    roles: readonly string[]
-}) {
-    const names = roles.map((id) => props.catalog?.roles.find((role) => role.id === id)?.name ?? "role " + id)
+
+/** The message members react to, and the questions they get in private once they do, in the bot's own words */
+function TicketPreview({ props, name, values }: { props: Props; name: string; values: FormValues }) {
+    const questions = JSON.parse(String(values.questions)) as string[],
+        channel = values.panelChannelId ? channelName(props.catalog, String(values.panelChannelId)) : undefined,
+        title = name ? name[0]!.toUpperCase() + name.slice(1) : "Support",
+        description = String(values.description).trim()
     return (
-        <p>
-            {visibility === "public"
-                ? "Public ticket · Every server member can read the conversation"
-                : "Private ticket · The requester, owner and administrators can read the conversation" +
-                  (names.length ? ", along with " + names.join(", ") : "")}
-        </p>
+        <div className="ticket-preview">
+            <div>
+                <FluxerMessagePreview
+                    message={{
+                        content: `**${title} tickets**\n${description ? `${description}\n` : ""}React with 🎫 to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`,
+                    }}
+                    channelLabel={channel}
+                    reactions={["🎫"]}
+                    warning=""
+                />
+            </div>
+            <div>
+                <FluxerMessagePreview
+                    message={{
+                        content: questions.length
+                            ? questions
+                                  .map((question, index) => `Question ${index + 1} of ${questions.length}: ${question}`)
+                                  .join("\n\n")
+                            : `Sending opens a ${String(values.visibility)} conversation. Reply send to create the ticket or cancel to stop`,
+                    }}
+                    heading="Direct message"
+                    warning=""
+                />
+            </div>
+        </div>
     )
 }
+
 function CategoryFields({
     props,
     values,
     edit,
     disabled,
-    existing,
 }: {
-    props: ConfigSectionProps<"tickets">
+    props: Props
     values: FormValues
-    edit: (key: string, value: string | boolean) => void
+    edit: Edit
     disabled: boolean
-    existing?: boolean
 }) {
-    const roles = JSON.parse(String(values.supportRoleIds)) as string[]
     const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true }
     return (
         <>
-            {!existing && (
-                <label>
-                    Ticket category name
-                    <input
-                        required
-                        maxLength={32}
-                        value={String(values.name)}
-                        disabled={disabled}
-                        onChange={(event) => edit("name", event.target.value)}
-                    />
-                </label>
-            )}
-            {existing && (
-                <label>
-                    <input
-                        type="checkbox"
-                        checked={Boolean(values.enabled)}
-                        disabled={disabled}
-                        onChange={(event) => edit("enabled", event.target.checked)}
-                    />
-                    Ticket category enabled
-                </label>
-            )}
-            <ChoiceField
-                label="Ticket visibility"
-                value={String(values.visibility)}
-                onChange={(value) => edit("visibility", value)}
-                disabled={disabled}
-                options={[
-                    { value: "private", label: "Private: Requester and support roles" },
-                    { value: "public", label: "Public: Server members" },
-                ]}
-            />
             <label>
-                Ticket category description
+                What it is for
                 <textarea
+                    rows={2}
                     maxLength={1000}
+                    placeholder="Something is broken, or you need a hand"
                     value={String(values.description)}
                     disabled={disabled}
                     onChange={(event) => edit("description", event.target.value)}
@@ -451,36 +201,406 @@ function CategoryFields({
             </label>
             <SearchPicker
                 {...picks}
-                label="Ticket parent category"
+                label="Channel with the ticket message"
+                options={publicationChannels(props.catalog)}
+                value={values.panelChannelId ? [String(values.panelChannelId)] : []}
+                disabled={disabled}
+                onChange={(ids) => edit("panelChannelId", ids[0] ?? "")}
+            />
+            <SearchPicker
+                {...picks}
+                label="Team roles"
+                options={selectableRoles(props.catalog)}
+                multiple
+                value={JSON.parse(String(values.supportRoleIds)) as string[]}
+                disabled={disabled}
+                onChange={(ids) => edit("supportRoleIds", JSON.stringify(ids))}
+            />
+            <StringList
+                label="Questions to ask first"
+                placeholder="One question per line"
+                value={String(values.questions)}
+                onChange={(value) => edit("questions", value)}
+                disabled={disabled}
+                max={TICKET_QUESTIONS}
+                maxLength={200}
+            />
+            <Choices
+                label="Who can read a ticket"
+                value={String(values.visibility)}
+                onChange={(value) => edit("visibility", value)}
+                disabled={disabled}
+                options={[
+                    { value: "private", label: "The member and the team" },
+                    { value: "public", label: "Everyone" },
+                ]}
+            />
+            <SearchPicker
+                {...picks}
+                label="Where new tickets open"
                 options={props.catalog?.channels.filter((channel) => channel.type === 4) ?? []}
                 value={values.parentId ? [String(values.parentId)] : []}
                 disabled={disabled}
                 onChange={(ids) => edit("parentId", ids[0] ?? "")}
             />
-            <SearchPicker
-                {...picks}
-                label="Ticket support roles"
-                options={selectableRoles(props.catalog)}
-                multiple
-                value={roles}
-                disabled={disabled}
-                onChange={(ids) => edit("supportRoleIds", JSON.stringify(ids))}
-            />
-            <span className="field-help">Changing support roles needs a current Owner or Administrator</span>
-            <div className="message-preview">
-                <strong>Sample ticket after saving</strong>
-                <TicketAudience props={props} visibility={values.visibility} roles={roles} />
-            </div>
-            {existing && (
-                <StringList
-                    label="Intake questions"
-                    value={String(values.questions)}
-                    onChange={(value) => edit("questions", value)}
-                    disabled={disabled}
-                    max={TICKET_QUESTIONS}
-                    maxLength={200}
-                />
+        </>
+    )
+}
+
+/** Creates a category, adds its questions and posts its message. The first category also turns tickets on */
+function NewCategory({ props }: { props: Props }) {
+    const { settings, categories } = props.remote.data,
+        run = useSteps<"tickets">(props),
+        made = useRef<string>(undefined),
+        first = !categories.length
+    return (
+        <SettingsForm
+            connected={props.connected}
+            jobs={props.remote.jobs}
+            embedded
+            title="Create ticket category"
+            description=""
+            submitLabel="Create category"
+            fieldLabels={labels}
+            snapshot={{ ...snapshotOf(props.remote), values: { name: "", ...categoryValues() } }}
+            save={async (values, expectedRevision) => {
+                const name = nameValue(values.name, "category name"),
+                    { questions, ...category } = categoryPatch(values),
+                    channelId = values.panelChannelId ? idValue(values.panelChannelId, "channel") : undefined
+                const result = await run(
+                    [
+                        // A second try after a refused step finds the category the first one made
+                        (current) =>
+                            made.current === name && findCategory(current.categories, name)
+                                ? undefined
+                                : { type: "category-create", name, ...category },
+                        (current) => {
+                            made.current = name
+                            const row = findCategory(current.categories, name)
+                            return row && JSON.stringify(row.questions) !== JSON.stringify(questions)
+                                ? {
+                                      type: "category-update",
+                                      name,
+                                      expectedRevision: row.revision,
+                                      patch: { questions },
+                                  }
+                                : undefined
+                        },
+                        () => (channelId ? { type: "panel-post", categoryName: name, channelId } : undefined),
+                        (current) =>
+                            first && !current.settings.enabled
+                                ? { type: "settings", enabled: true, retentionDays: current.settings.retentionDays }
+                                : undefined,
+                    ],
+                    expectedRevision,
+                )
+                if (!("conflict" in result) || !result.conflict) made.current = undefined
+                return result
+            }}
+            fields={(values, edit, disabled) => (
+                <Split preview={<TicketPreview props={props} name={String(values.name).trim()} values={values} />}>
+                    <label>
+                        Name
+                        <input
+                            required
+                            maxLength={32}
+                            placeholder="support"
+                            value={String(values.name)}
+                            disabled={disabled}
+                            onChange={(event) => edit("name", event.target.value)}
+                        />
+                    </label>
+                    <CategoryFields props={props} values={values} edit={edit} disabled={disabled} />
+                    {!first && !settings.enabled && <p className="notice">Tickets are off, so nobody can open one</p>}
+                </Split>
             )}
+        />
+    )
+}
+
+function Category({
+    props,
+    common,
+    category,
+    panel,
+}: {
+    props: Props
+    common: Common
+    category: TicketCategory
+    panel: TicketPanel | undefined
+}) {
+    const { name } = category,
+        { missing, card } = rowCard(common, props.removedDefinitions, name),
+        snapshot = snapshotOf(props.remote),
+        run = useSteps<"tickets">(props)
+    const save = (values: FormValues, expectedRevision: number, meta: FormSaveMeta) => {
+        const changed = categoryKeys.filter((key) => values[key] !== meta.baseValues[key]),
+            all = categoryPatch(values),
+            patch = Object.fromEntries(changed.map((key) => [key, all[key]])),
+            channelId = values.panelChannelId ? idValue(values.panelChannelId, "channel") : undefined,
+            moved = values.panelChannelId !== meta.baseValues.panelChannelId
+        const steps: Parameters<typeof run>[0][number][] = []
+        if (changed.length)
+            steps.push(({ categories }) => {
+                const row = findCategory(categories, name),
+                    now = row && categoryValues(row)
+                if (!row || changed.some((key) => now![key] !== meta.baseValues[key]))
+                    throw new FormInputError(
+                        "Someone changed this category in the meantime. Review it, then save again",
+                    )
+                return { type: "category-update", name, expectedRevision: row.revision, patch }
+            })
+        // The posted message holds the description, so a new description posts it again in place of the old one
+        if (channelId && (moved || changed.includes("description")))
+            steps.push(() => ({ type: "panel-post", categoryName: name, channelId }))
+        else if (moved && !channelId) steps.push(() => ({ type: "panel-remove", categoryName: name }))
+        return run(steps, expectedRevision)
+    }
+    return (
+        <Item
+            row={name}
+            name={<Named fact={panel && `in #${channelName(props.catalog, panel.channelId)}`}>{name}</Named>}
+            mark={category.enabled && !panel ? <Mark tone="setup">Not posted yet</Mark> : undefined}
+            state={category.enabled ? "on" : "off"}
+        >
+            {() => (
+                <>
+                    <Gone missing={missing} />
+                    <ConfigForm<"tickets">
+                        {...card}
+                        embedded
+                        title={`Ticket category on: ${name}`}
+                        description=""
+                        snapshot={{ ...snapshot, values: { enabled: category.enabled } }}
+                        operation={(values) => ({
+                            type: "category-update",
+                            name,
+                            expectedRevision: category.revision,
+                            patch: { enabled: Boolean(values.enabled) },
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(values.enabled)}
+                                    disabled={disabled}
+                                    onChange={(event) => edit("enabled", event.target.checked)}
+                                />
+                                Members can open tickets here
+                            </label>
+                        )}
+                    />
+                    <SettingsForm
+                        {...card}
+                        embedded
+                        title={`Ticket category: ${name}`}
+                        description=""
+                        fieldLabels={labels}
+                        snapshot={{ ...snapshot, values: categoryValues(category, panel) }}
+                        save={async (values, expectedRevision, meta) => save(values, expectedRevision, meta)}
+                        fields={(values, edit, disabled) => (
+                            <Split preview={<TicketPreview props={props} name={name} values={values} />}>
+                                <CategoryFields props={props} values={values} edit={edit} disabled={disabled} />
+                            </Split>
+                        )}
+                    />
+                    <DraftFold
+                        summary={`Ready answers for the team${category.cannedReplies.length ? ` (${category.cannedReplies.length})` : ""}`}
+                        row={name}
+                        forms={[
+                            `Add canned reply: ${name}`,
+                            ...category.cannedReplies.map((reply) => `Canned reply: ${name}/${reply.name}`),
+                        ]}
+                    >
+                        {() => <ReadyAnswers props={props} card={card} category={category} />}
+                    </DraftFold>
+                    {panel && (
+                        <DraftFold summary="Post the message again">
+                            {() => (
+                                <ConfigForm<"tickets">
+                                    {...card}
+                                    embedded
+                                    draftKey={`ticket-panel-post:${name}`}
+                                    title={`Reaction panel: ${name}`}
+                                    description=""
+                                    submitLabel="Replace the old message"
+                                    submitUnchanged
+                                    snapshot={{ ...snapshot, values: {}, context: panel.messageId }}
+                                    operation={() => ({
+                                        type: "panel-post",
+                                        categoryName: name,
+                                        channelId: panel.channelId,
+                                    })}
+                                    fields={() => null}
+                                />
+                            )}
+                        </DraftFold>
+                    )}
+                    <DraftFold summary="Delete">
+                        {() => (
+                            <ConfigForm<"tickets">
+                                {...card}
+                                embedded
+                                title={`Delete ticket category: ${name}`}
+                                description=""
+                                submitUnchanged
+                                snapshot={{ ...snapshot, values: {}, context: category.revision }}
+                                submitLabel="Delete category"
+                                operation={() => ({
+                                    type: "category-delete",
+                                    name,
+                                    expectedRevision: category.revision,
+                                })}
+                                fields={() => null}
+                            />
+                        )}
+                    </DraftFold>
+                </>
+            )}
+        </Item>
+    )
+}
+
+/** Saved messages the team can post in a ticket with one command */
+function ReadyAnswers({
+    props,
+    card,
+    category,
+}: {
+    props: Props
+    card: ReturnType<typeof rowCard<Common>>["card"]
+    category: TicketCategory
+}) {
+    const snapshot = snapshotOf(props.remote),
+        base = { name: category.name, expectedRevision: category.revision }
+    return (
+        <>
+            {category.cannedReplies.length > 0 && (
+                <ul className="panel-list">
+                    {category.cannedReplies.map((reply) => {
+                        const title = `Canned reply: ${category.name}/${reply.name}`
+                        return (
+                            <li key={reply.name}>
+                                <DraftFold
+                                    summary={
+                                        <Named
+                                            fact={reply.templateName !== reply.name && `posts ${reply.templateName}`}
+                                        >
+                                            {reply.name}
+                                        </Named>
+                                    }
+                                    row={category.name}
+                                    forms={[title]}
+                                >
+                                    {() => (
+                                        <>
+                                            <ConfigForm<"tickets">
+                                                {...card}
+                                                embedded
+                                                title={title}
+                                                description=""
+                                                snapshot={{
+                                                    ...snapshot,
+                                                    values: {
+                                                        source: JSON.stringify({
+                                                            kind: "template",
+                                                            name: reply.templateName,
+                                                            revision: reply.templateRevision,
+                                                        }),
+                                                    },
+                                                }}
+                                                operation={(values) => {
+                                                    const source = templateValue(values.source)
+                                                    return {
+                                                        type: "canned-set",
+                                                        ...base,
+                                                        cannedName: reply.name,
+                                                        templateName: source.name,
+                                                        expectedTemplateRevision: source.revision,
+                                                    }
+                                                }}
+                                                fields={(values, edit, disabled) => (
+                                                    <SavedPicker
+                                                        section={props}
+                                                        follows
+                                                        label="Saved message"
+                                                        value={String(values.source)}
+                                                        onChange={(value) => edit("source", value)}
+                                                        disabled={disabled}
+                                                    />
+                                                )}
+                                            />
+                                            <ConfigForm<"tickets">
+                                                {...card}
+                                                embedded
+                                                title={`Remove canned reply: ${category.name}/${reply.name}`}
+                                                description=""
+                                                submitUnchanged
+                                                submitLabel="Remove answer"
+                                                snapshot={{ ...snapshot, values: {}, context: category.revision }}
+                                                operation={() => ({
+                                                    type: "canned-remove",
+                                                    ...base,
+                                                    cannedName: reply.name,
+                                                })}
+                                                fields={() => null}
+                                            />
+                                        </>
+                                    )}
+                                </DraftFold>
+                            </li>
+                        )
+                    })}
+                </ul>
+            )}
+            <ConfigForm<"tickets">
+                {...card}
+                embedded
+                title={`Add canned reply: ${category.name}`}
+                description=""
+                snapshot={{ ...snapshot, values: { name: "", source: "" } }}
+                submitLabel="Add answer"
+                operation={(values) => {
+                    if (!values.source) throw new FormInputError("Choose a saved message")
+                    const source = templateValue(values.source)
+                    return {
+                        type: "canned-set",
+                        ...base,
+                        cannedName: nameValue(values.name || source.name, "name"),
+                        templateName: source.name,
+                        expectedTemplateRevision: source.revision,
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <>
+                        <SavedPicker
+                            section={props}
+                            follows
+                            label="Saved message to add"
+                            value={String(values.source)}
+                            onChange={(value) => edit("source", value)}
+                            disabled={disabled}
+                        />
+                        <label>
+                            Command
+                            <span className="prefixed">
+                                <span aria-hidden="true">!ticket reply canned</span>
+                                <input
+                                    maxLength={32}
+                                    placeholder={
+                                        values.source
+                                            ? (JSON.parse(String(values.source)) as { name: string }).name
+                                            : "refund"
+                                    }
+                                    value={String(values.name)}
+                                    disabled={disabled}
+                                    onChange={(event) => edit("name", event.target.value)}
+                                />
+                            </span>
+                        </label>
+                    </>
+                )}
+            />
         </>
     )
 }

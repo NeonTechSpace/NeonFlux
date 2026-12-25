@@ -117,8 +117,11 @@ function Harness({
         createElement("p", { role: "status" }, state.refreshed ? "Channel and role lists refreshed" : ""),
     )
 }
-const refreshButton = (ui: ReturnType<typeof render>) =>
-    ui.getByRole("button", { name: "Refresh channels and roles for Reward role" }) as HTMLButtonElement
+// The list is loaded again from the end of the opened choices
+const refreshButton = (ui: ReturnType<typeof render>) => {
+    fireEvent.click(ui.getByRole("combobox", { name: "Reward role" }))
+    return ui.getByRole("button", { name: "Refresh channels and roles for Reward role" }) as HTMLButtonElement
+}
 
 test("The catalog loads once per server and a refresh makes one call while keeping the loaded lists usable", async () => {
     const time = manualClock(),
@@ -131,12 +134,12 @@ test("The catalog loads once per server and a refresh makes one call while keepi
     fireEvent.click(refreshButton(ui))
     assert.equal(live.calls.length, 2)
     assert.equal(refreshButton(ui).disabled, true)
-    assert.equal(refreshButton(ui).textContent, "Refreshing…")
+    assert.equal(refreshButton(ui).textContent, "Loading again…")
     // The old list stays searchable while the refresh runs
     assert.equal((ui.getByRole("combobox", { name: "Reward role" }) as HTMLInputElement).disabled, false)
     await live.answer(1, ["Red", "Blue"])
     fireEvent.change(ui.getByRole("combobox", { name: "Reward role" }), { target: { value: "blu" } })
-    assert.ok(ui.getByRole("option", { name: "Blue 41" }))
+    assert.ok(ui.getByRole("option", { name: "Blue" }))
     assert.equal(ui.getByRole("status").textContent, "Channel and role lists refreshed")
     // Nothing polls: Time passing makes no further calls
     await time.advance(10 * CATALOG_REFRESH_MS)
@@ -219,7 +222,7 @@ test("Catalog uses short-TTL sessionStorage cache, revalidates when stale, bypas
     const warm = render(createElement(Harness, { client: live.client, clock: time.clock }))
     assert.equal(live.calls.length, 1)
     fireEvent.change(warm.getByRole("combobox", { name: "Reward role" }), { target: { value: "cri" } })
-    assert.ok(warm.getByRole("option", { name: "Crimson 40" }))
+    assert.ok(warm.getByRole("option", { name: "Crimson" }))
     // Manual refresh explicitly bypasses the fresh cache
     fireEvent.click(refreshButton(warm))
     assert.equal(live.calls.length, 2)
@@ -230,10 +233,10 @@ test("Catalog uses short-TTL sessionStorage cache, revalidates when stale, bypas
     const stale = render(createElement(Harness, { client: live.client, clock: time.clock }))
     assert.equal(live.calls.length, 3)
     fireEvent.change(stale.getByRole("combobox", { name: "Reward role" }), { target: { value: "vio" } })
-    assert.ok(stale.getByRole("option", { name: "Violet 41" }))
+    assert.ok(stale.getByRole("option", { name: "Violet" }))
     await live.answer(2, ["Cyan"])
     fireEvent.change(stale.getByRole("combobox", { name: "Reward role" }), { target: { value: "cya" } })
-    assert.ok(stale.getByRole("option", { name: "Cyan 40" }))
+    assert.ok(stale.getByRole("option", { name: "Cyan" }))
     stale.unmount()
     // Sign-out clears cached catalogs while leaving unrelated sessionStorage keys intact
     window.sessionStorage.setItem("other.key", "keep")
@@ -356,7 +359,7 @@ test("Bot-supplied catalog reuses fresh Convex snapshots with zero mutations, wa
     assert.equal(requests.length, 0)
     assert.equal(activeWatches, 0)
     fireEvent.change(ui.getByRole("combobox", { name: "Reward role" }), { target: { value: "hel" } })
-    assert.ok(ui.getByRole("option", { name: "Helper 40" }))
+    assert.ok(ui.getByRole("option", { name: "Helper" }))
 
     // Manual refresh forces a bot catalog request and unsubscribes as soon as the bot answers
     await time.advance(CATALOG_REFRESH_MS)
@@ -385,7 +388,7 @@ test("Bot-supplied catalog reuses fresh Convex snapshots with zero mutations, wa
     })
     assert.equal(activeWatches, 0)
     fireEvent.change(ui.getByRole("combobox", { name: "Reward role" }), { target: { value: "mod" } })
-    assert.ok(ui.getByRole("option", { name: "Moderator 41" }))
+    assert.ok(ui.getByRole("option", { name: "Moderator" }))
     ui.unmount()
 })
 

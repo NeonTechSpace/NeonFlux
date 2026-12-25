@@ -2,21 +2,22 @@ import { useState } from "react"
 import type { ResponseDefinition, ResponseKind } from "@neonflux/contracts/responses"
 import { RESPONSE_SCOPE_CHANNELS, RESPONSE_SCOPE_ROLES } from "@neonflux/contracts/responses"
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
-import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
+import { ConfigForm, ConfigurationPages, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { ChoiceField, NumberField } from "./configuration-fields"
 import { idsValue, nameValue, numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { messageChannels, selectableRoles } from "./catalog-options"
 import { MessageBuilder } from "./message-builder"
-import { responseMessage, responseReplyMessage } from "./message-content"
+import { argsPlaceholder, responseMessage, responsePlaceholders, responseReplyMessage } from "./message-content"
+import { Item, Items } from "./page-parts"
+import { Adder, channelName, Choices, NumberAmount, PowerForm, roleName, DraftFold, Gone } from "./form-parts"
 import type { FormValues } from "./settings-form"
+
 function values(definition?: ResponseDefinition): FormValues {
     return {
         name: definition?.name ?? "",
         content: JSON.stringify(definition ? responseReplyMessage(definition.reply) : { content: "" }),
-        enabled: definition?.enabled ?? true,
-        triggerMode: definition?.trigger?.mode ?? "exact",
+        triggerMode: definition?.trigger?.mode ?? "contains",
         triggerText: definition?.trigger?.text ?? "",
         channelIds: JSON.stringify(definition?.channelIds ?? []),
         roleIds: JSON.stringify(definition?.roleIds ?? []),
@@ -24,20 +25,41 @@ function values(definition?: ResponseDefinition): FormValues {
         priority: String(definition?.priority ?? 0),
     }
 }
-// A whole definition as the website saves it. Autoresponders carry their trigger and custom commands have none
+/** A name for an automatic reply nobody named, made from the words it listens for */
+function triggerName(text: string, taken: readonly string[]) {
+    const base =
+        text
+            .normalize("NFKD")
+            .replace(/\p{M}/gu, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 28)
+            .replace(/-+$/, "") || "reply"
+    let name = base
+    for (let no = 2; taken.includes(name); no++) name = `${base}-${no}`
+    return name
+}
+// A whole definition as the website saves it. Automatic replies carry their trigger and custom commands have none
 function saveOperation(
     draft: FormValues,
     kind: ResponseKind,
     type: "definition-create" | "definition-update",
+    enabled: boolean,
+    taken: readonly string[] = [],
 ): DashboardConfigurationOperationMap["responses"] {
+    const typed = String(draft.name).trim()
     const definition = {
-        name: nameValue(draft.name, "response name"),
+        name: nameValue(
+            typed || (kind === "auto" ? triggerName(String(draft.triggerText), taken) : ""),
+            kind === "auto" ? "name" : "command name",
+        ),
         reply: responseMessage(String(draft.content)),
-        enabled: Boolean(draft.enabled),
-        channelIds: idsValue(draft.channelIds, RESPONSE_SCOPE_CHANNELS, "response channels"),
-        roleIds: idsValue(draft.roleIds, RESPONSE_SCOPE_ROLES, "response roles"),
-        cooldownSeconds: numberValue(draft.cooldownSeconds, 0, 3600, "cooldown seconds"),
-        priority: numberValue(draft.priority, -100, 100, "priority"),
+        enabled,
+        channelIds: idsValue(draft.channelIds, RESPONSE_SCOPE_CHANNELS, "channels"),
+        roleIds: idsValue(draft.roleIds, RESPONSE_SCOPE_ROLES, "roles"),
+        cooldownSeconds: numberValue(draft.cooldownSeconds, 0, 3600, "a number of seconds"),
+        priority: numberValue(draft.priority, -100, 100, "a number"),
     }
     return kind === "auto"
         ? {
@@ -55,70 +77,91 @@ function saveOperation(
           }
         : { kind, operation: { type, definition } }
 }
+/** The names or the number of a list, short enough for one line */
+const some = (ids: readonly string[], name: (id: string) => string, unit: string) =>
+    ids.length > 2 ? `${ids.length} ${unit}` : ids.map(name).join(" and ")
+
 export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind?: ResponseKind }) {
-    const { data, configRevision: revision, jobs } = props.remote,
-        common = { queue: props.queue, connected: props.connected, jobs }
     const kinds: ResponseKind[] = props.kind ? [props.kind] : ["custom", "auto"]
     return (
         <div className="role-section">
             {kinds.map((kind) => (
-                <div className="role-section" key={kind}>
-                    <ConfigForm<"responses">
-                        {...common}
-                        title={kind === "custom" ? "Custom commands" : "Autoresponders"}
-                        description={
-                            kind === "custom"
-                                ? "Set up saved replies, limits, and cooldowns. Built-in chat commands stay available"
-                                : "Reply automatically when channel messages match your triggers"
-                        }
-                        snapshot={{
-                            revision,
-                            values: {
-                                enabled: kind === "custom" ? data.settings.customEnabled : data.settings.autoEnabled,
-                            },
-                        }}
-                        operation={(draft) => ({
-                            kind,
-                            operation: { type: "module", enabled: Boolean(draft.enabled) },
-                        })}
-                        fields={(draft, edit, disabled) => (
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={Boolean(draft.enabled)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("enabled", event.target.checked)}
-                                />
-                                {kind === "custom" ? "Custom commands enabled" : "Autoresponders enabled"}
-                            </label>
-                        )}
-                    />
-                    {data.definitions
-                        .filter((definition) => definition.kind === kind)
-                        .map((definition) => {
-                            const { missing, card } = rowCard(
-                                common,
-                                props.removedDefinitions,
-                                `${kind}:${definition.name}`,
-                            )
-                            return (
-                                <details key={definition.name}>
-                                    <summary>
-                                        {definition.name}: {definition.enabled ? "Enabled" : "Disabled"}
-                                    </summary>
-                                    <div className="role-section">
-                                        {missing && (
-                                            <p className="notice" role="status">
-                                                Not in loaded pages. This draft is kept for copying. Load remaining
-                                                pages to check whether it moved
-                                            </p>
-                                        )}
+                <Responses key={kind} props={props} kind={kind} />
+            ))}
+            <ConfigurationPages
+                nextCursors={props.remote.nextCursors}
+                loadPage={props.loadPage}
+                loading={props.loadingPage}
+            />
+        </div>
+    )
+}
+function Responses({ props, kind }: { props: ConfigSectionProps<"responses">; kind: ResponseKind }) {
+    const { data, configRevision: revision, jobs } = props.remote,
+        common = { queue: props.queue, connected: props.connected, jobs },
+        custom = kind === "custom",
+        rows = data.definitions.filter((definition) => definition.kind === kind),
+        saved = savedRows(rows, props.removedDefinitions, (row) => `${kind}:${row.name}`),
+        create = custom ? "Create custom command" : "Create autoresponder"
+    const title = (definition: ResponseDefinition) =>
+        custom ? `${props.prefix ?? "!"}${definition.name}` : `“${definition.trigger?.text ?? definition.name}”`
+    return (
+        <>
+            <PowerForm<"responses">
+                section={props}
+                title={custom ? "Custom commands" : "Autoresponders"}
+                on={custom ? data.settings.customEnabled : data.settings.autoEnabled}
+                operation={(enabled) => ({ kind, operation: { type: "module", enabled } })}
+            />
+            {rows.length > 0 && (
+                <Items label={custom ? "Custom commands" : "Automatic replies"}>
+                    {rows.map((definition) => {
+                        const row = `${kind}:${definition.name}`,
+                            { missing, card } = rowCard(common, props.removedDefinitions, row)
+                        return (
+                            <Item
+                                key={definition.name}
+                                row={row}
+                                name={title(definition)}
+                                state={definition.enabled ? "on" : "off"}
+                            >
+                                {() => (
+                                    <>
+                                        <Gone missing={missing} />
                                         <ConfigForm<"responses">
                                             {...card}
+                                            embedded
+                                            title={`Response on: ${definition.name}`}
+                                            description=""
+                                            snapshot={{ revision, values: { enabled: definition.enabled } }}
+                                            operation={(draft) => ({
+                                                kind,
+                                                operation: {
+                                                    type: draft.enabled ? "enable" : "disable",
+                                                    name: definition.name,
+                                                },
+                                            })}
+                                            fields={(draft, edit, disabled) => (
+                                                <label>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(draft.enabled)}
+                                                        disabled={disabled}
+                                                        onChange={(event) => edit("enabled", event.target.checked)}
+                                                    />
+                                                    {custom ? "Members can use it" : "NeonFlux answers"}
+                                                </label>
+                                            )}
+                                        />
+                                        <ConfigForm<"responses">
+                                            {...card}
+                                            embedded
                                             title={`Response: ${definition.name}`}
-                                            description="Edit the reply, trigger, and channel or role limits"
+                                            description=""
                                             snapshot={{ revision, values: values(definition) }}
-                                            operation={(draft) => saveOperation(draft, kind, "definition-update")}
+                                            operation={(draft) =>
+                                                saveOperation(draft, kind, "definition-update", definition.enabled)
+                                            }
                                             fields={(draft, edit, disabled) => (
                                                 <ResponseFields
                                                     props={props}
@@ -130,69 +173,82 @@ export function ResponseSettings(props: ConfigSectionProps<"responses"> & { kind
                                                 />
                                             )}
                                         />
-                                        <ConfigForm<"responses">
-                                            {...card}
-                                            title={`Delete response: ${definition.name}`}
-                                            description="Delete this response"
-                                            submitUnchanged
-                                            snapshot={{
-                                                revision,
-                                                values: {},
-                                                context: definition.updatedAt,
-                                            }}
-                                            submitLabel="Delete response"
-                                            operation={() => ({
-                                                kind,
-                                                operation: { type: "delete", name: definition.name },
-                                            })}
-                                            fields={() => null}
-                                        />
-                                    </div>
-                                </details>
-                            )
-                        })}
-                    <ConfigForm<"responses">
-                        {...common}
-                        title={kind === "custom" ? "Create custom command" : "Create autoresponder"}
-                        description="Choose a name and write a text or embed reply"
-                        snapshot={{ revision, values: values() }}
-                        submitLabel="Create response"
-                        operation={(draft) => saveOperation(draft, kind, "definition-create")}
-                        fields={(draft, edit, disabled) => (
-                            <ResponseFields props={props} kind={kind} values={draft} edit={edit} disabled={disabled} />
-                        )}
-                    />
-                </div>
-            ))}
-            <ConfigurationPages
-                nextCursors={props.remote.nextCursors}
-                loadPage={props.loadPage}
-                loading={props.loadingPage}
-            />
-        </div>
+                                        <DraftFold summary="Delete">
+                                            {() => (
+                                                <ConfigForm<"responses">
+                                                    {...card}
+                                                    embedded
+                                                    title={`Delete response: ${definition.name}`}
+                                                    description=""
+                                                    submitUnchanged
+                                                    snapshot={{ revision, values: {}, context: definition.updatedAt }}
+                                                    submitLabel={`Delete ${title(definition)}`}
+                                                    operation={() => ({
+                                                        kind,
+                                                        operation: { type: "delete", name: definition.name },
+                                                    })}
+                                                    fields={() => null}
+                                                />
+                                            )}
+                                        </DraftFold>
+                                    </>
+                                )}
+                            </Item>
+                        )
+                    })}
+                </Items>
+            )}
+            <Adder
+                label={custom ? "New command" : "New automatic reply"}
+                draftKey={create}
+                made={saved.length}
+                open={!rows.length}
+            >
+                <ConfigForm<"responses">
+                    {...common}
+                    embedded
+                    title={create}
+                    description=""
+                    snapshot={{ revision, values: values() }}
+                    submitLabel={custom ? "Create command" : "Create reply"}
+                    operation={(draft) =>
+                        saveOperation(
+                            draft,
+                            kind,
+                            "definition-create",
+                            true,
+                            data.definitions.map((row) => row.name),
+                        )
+                    }
+                    fields={(draft, edit, disabled) => (
+                        <ResponseFields props={props} kind={kind} values={draft} edit={edit} disabled={disabled} />
+                    )}
+                />
+            </Adder>
+        </>
     )
 }
+/** Tells whether a sentence would set off the reply, as the bot decides it */
 function TriggerExample({ values, prefix }: { values: FormValues; prefix?: string | undefined }) {
     const [sample, setSample] = useState("")
     const text = sample.trim().toLowerCase(),
         needle = String(values.triggerText).trim().toLowerCase()
     const result = !needle
-        ? "Enter the trigger first"
+        ? "Enter the words first"
         : !prefix
           ? "Waiting for the server prefix"
           : sample.trimStart().startsWith(prefix)
-            ? "Commands starting with " + prefix + " skip autoresponders"
+            ? "No answer. Messages that start with " + prefix + " are commands"
             : (values.triggerMode === "exact" ? text === needle : text.includes(needle))
-              ? "Trigger matches"
-              : values.triggerMode === "exact"
-                ? "No match. The whole sentence must match the trigger"
-                : "No match. The sentence must contain the trigger"
+              ? "NeonFlux answers this"
+              : "No answer to this"
     return (
         <>
             <label>
                 Try a sentence
                 <input
                     value={sample}
+                    placeholder="hey, how do I join?"
                     onChange={(event) => setSample(event.target.value)}
                     onKeyDown={(event) => {
                         if (event.key === "Enter") event.preventDefault()
@@ -200,18 +256,29 @@ function TriggerExample({ values, prefix }: { values: FormValues; prefix?: strin
                 />
             </label>
             <p role="status" className="field-help">
-                {sample && result + ". "}Only the text is checked. Nothing is posted
+                {sample && result}
             </p>
         </>
     )
 }
+const waits = [
+    { value: "0", label: "None" },
+    { value: "5", label: "5 seconds" },
+    { value: "30", label: "30 seconds" },
+    { value: "300", label: "5 minutes" },
+]
+const orders = [
+    { value: "10", label: "This one first" },
+    { value: "0", label: "No matter" },
+    { value: "-10", label: "This one last" },
+]
 function ResponseFields({
     props,
     kind,
     values,
     edit,
     disabled,
-    existing,
+    existing = false,
 }: {
     props: ConfigSectionProps<"responses">
     kind: ResponseKind
@@ -220,121 +287,137 @@ function ResponseFields({
     disabled: boolean
     existing?: boolean
 }) {
-    const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true }
+    const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
+        custom = kind === "custom",
+        prefix = props.prefix ?? "!",
+        channels = JSON.parse(String(values.channelIds)) as string[],
+        roles = JSON.parse(String(values.roleIds)) as string[],
+        name = String(values.name).trim().toLowerCase(),
+        trigger = String(values.triggerText).trim(),
+        usesArgs = String(values.content).includes("{args}")
+    const asked = custom ? name && `${prefix}${name}${usesArgs ? ` ${argsPlaceholder.sample}` : ""}` : trigger
     return (
         <>
-            {!existing && (
+            {custom && !existing && (
                 <label>
-                    Response name
-                    <input
-                        required
-                        maxLength={32}
-                        value={String(values.name)}
-                        disabled={disabled}
-                        onChange={(event) => edit("name", event.target.value)}
-                    />
+                    Command
+                    <span className="prefixed">
+                        <span aria-hidden="true">{prefix}</span>
+                        <input
+                            required
+                            maxLength={32}
+                            placeholder="rules"
+                            value={String(values.name)}
+                            disabled={disabled}
+                            onChange={(event) => edit("name", event.target.value)}
+                        />
+                    </span>
                 </label>
             )}
-            <label>
-                <input
-                    type="checkbox"
-                    checked={Boolean(values.enabled)}
-                    disabled={disabled}
-                    onChange={(event) => edit("enabled", event.target.checked)}
-                />
-                Response enabled
-            </label>
-            {kind === "auto" && (
+            {!custom && (
                 <>
-                    <ChoiceField
-                        label="Trigger match"
+                    <Choices
+                        label="Answer when a message"
                         value={String(values.triggerMode)}
                         onChange={(value) => edit("triggerMode", value)}
                         disabled={disabled}
                         options={[
-                            { value: "exact", label: "Exact" },
-                            { value: "contains", label: "Contains" },
+                            { value: "contains", label: "Contains these words" },
+                            { value: "exact", label: "Is exactly this" },
                         ]}
                     />
                     <label>
-                        Trigger text
+                        Words
                         <input
                             required
                             maxLength={200}
+                            placeholder="how do I join"
                             value={String(values.triggerText)}
                             disabled={disabled}
                             onChange={(event) => edit("triggerText", event.target.value)}
                         />
                     </label>
-                    <TriggerExample values={values} prefix={props.prefix} />
                 </>
-            )}
-            {kind === "custom" && (
-                <p>
-                    Member command{" "}
-                    {props.prefix ? (
-                        <code>
-                            {props.prefix}
-                            {String(values.name).trim().toLowerCase() || "hello"} Alex
-                        </code>
-                    ) : (
-                        "Loading server prefix…"
-                    )}{" "}
-                    · Alex fills {"{args}"}
-                </p>
             )}
             <MessageBuilder
                 profile="response"
                 value={String(values.content)}
                 disabled={disabled}
                 onChange={(content) => edit("content", content)}
+                placeholders={custom ? [...responsePlaceholders, argsPlaceholder] : responsePlaceholders}
+                names={props.catalog}
+                preview={{ ...(asked ? { prompt: { name: "Alex", text: asked } } : {}) }}
             />
-            <p className="field-help">
-                Replies support text or a basic embed with title, description and color. Supported placeholders:{" "}
-                {"{user.name}, {user.id}, {user.mention}, {channel.id}, {server.id}, {args}"}
-            </p>
-            <SearchPicker
-                {...picks}
-                label="Allowed response channels"
-                options={messageChannels(props.catalog)}
-                multiple
-                value={JSON.parse(String(values.channelIds)) as string[]}
-                disabled={disabled}
-                onChange={(ids) => edit("channelIds", JSON.stringify(ids))}
-            />
-            <SearchPicker
-                {...picks}
-                label="Required response roles"
-                options={selectableRoles(props.catalog)}
-                multiple
-                value={JSON.parse(String(values.roleIds)) as string[]}
-                disabled={disabled}
-                onChange={(ids) => edit("roleIds", JSON.stringify(ids))}
-            />
-            <p className="field-help">
-                Up to {RESPONSE_SCOPE_CHANNELS} channels and {RESPONSE_SCOPE_ROLES} roles, as many as a server can have.
-                Paste several IDs or mentions at once. Empty selections allow all channels and roles
-            </p>
             <details>
                 <summary>
-                    Limits · priority {values.priority} · {values.cooldownSeconds}s cooldown
+                    <span>
+                        Where and for whom:{" "}
+                        {some(channels, (id) => `#${channelName(props.catalog, id)}`, "channels") || "Everywhere"},{" "}
+                        {some(roles, (id) => roleName(props.catalog, id), "roles") || "everyone"}
+                    </span>
                 </summary>
-                <NumberField
-                    label="Response priority"
-                    value={String(values.priority)}
-                    onChange={(value) => edit("priority", value)}
-                    disabled={disabled}
-                    min={-100}
-                    max={100}
-                />
-                <NumberField
-                    label="Response cooldown (seconds)"
-                    value={String(values.cooldownSeconds)}
-                    onChange={(value) => edit("cooldownSeconds", value)}
-                    disabled={disabled}
-                    min={0}
-                    max={3600}
-                />
+                <div className="talk-fields">
+                    <SearchPicker
+                        {...picks}
+                        label="Only these channels"
+                        options={messageChannels(props.catalog)}
+                        multiple
+                        value={channels}
+                        disabled={disabled}
+                        onChange={(ids) => edit("channelIds", JSON.stringify(ids))}
+                    />
+                    <SearchPicker
+                        {...picks}
+                        label="Only these roles"
+                        options={selectableRoles(props.catalog)}
+                        multiple
+                        value={roles}
+                        disabled={disabled}
+                        onChange={(ids) => edit("roleIds", JSON.stringify(ids))}
+                    />
+                </div>
+            </details>
+            <details>
+                <summary>More options</summary>
+                <div className="talk-fields">
+                    <NumberAmount
+                        label="Wait before the same member gets it again"
+                        field="Seconds"
+                        value={String(values.cooldownSeconds)}
+                        options={waits}
+                        onChange={(value) => edit("cooldownSeconds", value)}
+                        disabled={disabled}
+                        min={0}
+                        max={3600}
+                    />
+                    {!custom && (
+                        <>
+                            <NumberAmount
+                                label="When several replies fit"
+                                field="Rank, higher goes first"
+                                value={String(values.priority)}
+                                options={orders}
+                                onChange={(value) => edit("priority", value)}
+                                disabled={disabled}
+                                min={-100}
+                                max={100}
+                            />
+                            {!existing && (
+                                <label>
+                                    Name for chat commands
+                                    <input
+                                        maxLength={32}
+                                        placeholder={trigger ? triggerName(trigger, []) : "Made from the words"}
+                                        value={String(values.name)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("name", event.target.value)}
+                                    />
+                                </label>
+                            )}
+                            <TriggerExample values={values} prefix={props.prefix} />
+                        </>
+                    )}
+                </div>
             </details>
         </>
     )

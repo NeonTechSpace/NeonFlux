@@ -48,6 +48,14 @@ const submit = (form: ReturnType<typeof within>, name: string) =>
         fireEvent.click(form.getByRole("button", { name, hidden: true }))
     })
 
+/** An item mounts what it holds once it is opened */
+const openAll = async (ui: ReturnType<typeof render>) => {
+    for (const details of ui.container.querySelectorAll("details.item"))
+        await act(async () => {
+            ;(details as HTMLDetailsElement).open = true
+            fireEvent(details, new window.Event("toggle"))
+        })
+}
 const pick = (form: ReturnType<typeof within>, label: string, value: string) => {
     const picker = form.getByRole("combobox", { name: label, hidden: true })
     fireEvent.change(picker, { target: { value } })
@@ -56,9 +64,9 @@ const pick = (form: ReturnType<typeof within>, label: string, value: string) => 
 test("Adding a counter needs a channel and a name with its count, and takes members or a role", async () => {
     const { ui, calls } = setup({ enabled: true, counters: [] })
     const form = section(ui, "Add a counter")
-    const name = form.getByLabelText("Channel name")
-    fireEvent.change(name, { target: { value: "Members: {count}" } })
-    await submit(form, "Add counter")
+    const name = form.getByLabelText(/^Channel name/)
+    fireEvent.change(name, { target: { value: "People: {count}" } })
+    await submit(form, "Create counter")
     assert.match(form.getByRole("alert").textContent ?? "", /Choose a channel/)
     // A forum post's channel cannot hold a counter
     const picker = form.getByRole("combobox", { name: "Channel to rename", hidden: true })
@@ -67,24 +75,26 @@ test("Adding a counter needs a channel and a name with its count, and takes memb
     assert.equal(form.queryByRole("option", { name: /uploads/, hidden: true }) === null, true)
     pick(form, "Channel to rename", "general")
     fireEvent.change(name, { target: { value: "No count" } })
-    await submit(form, "Add counter")
+    await submit(form, "Create counter")
     assert.match(form.getByRole("alert").textContent ?? "", /\{count\}/)
     assert.deepEqual(calls, [])
     fireEvent.change(name, { target: { value: "  Members:   {count} " } })
-    await submit(form, "Add counter")
+    await submit(form, "Create counter")
     assert.deepEqual(calls, [{ type: "add", channelId: "124", kind: "members", template: "Members: {count}" }])
 })
 
 test("A role counter needs its role", async () => {
     const { ui, calls } = setup({ enabled: true, counters: [] })
     const form = section(ui, "Add a counter")
-    fireEvent.change(form.getByLabelText("Count"), { target: { value: "role" } })
+    fireEvent.click(form.getByRole("radio", { name: "Members with a role", hidden: true }))
     pick(form, "Channel to rename", "general")
-    fireEvent.change(form.getByLabelText("Channel name"), { target: { value: "Staff: {count}" } })
-    await submit(form, "Add counter")
+    fireEvent.change(form.getByLabelText(/^Channel name/), { target: { value: "Staff: {count}" } })
+    await submit(form, "Create counter")
     assert.match(form.getByRole("alert").textContent ?? "", /Choose the role/)
-    pick(form, "Counted role", "Staff")
-    await submit(form, "Add counter")
+    pick(form, "Role", "Staff")
+    // A name written by hand stays when the role changes
+    assert.equal((form.getByLabelText(/^Channel name/) as HTMLInputElement).value, "Staff: {count}")
+    await submit(form, "Create counter")
     assert.deepEqual(calls, [{ type: "add", channelId: "124", kind: "role", roleId: "77", template: "Staff: {count}" }])
 })
 
@@ -93,16 +103,17 @@ test("A saved counter changes its name, is removed and turns back on, and the sw
         enabled: true,
         counters: [saved, { ...saved, channelId: "124", enabled: false, problem: "permission" }],
     })
+    await openAll(ui)
     assert.ok(ui.getByText(/NeonFlux cannot rename its channel/))
     const name = section(ui, "Name of Members")
-    fireEvent.change(name.getByLabelText("Channel name"), { target: { value: "Now {count}" } })
-    await submit(name, "Save name")
+    fireEvent.change(name.getByLabelText(/^Channel name/), { target: { value: "Now {count}" } })
+    await submit(name, "Save changes")
     await submit(section(ui, "Stop renaming Members"), "Remove counter")
     // A counter NeonFlux turned off saves without an edit
-    await submit(section(ui, "Name of general"), "Save name")
-    const module = section(ui, "Counter channels")
-    fireEvent.click(module.getByLabelText("Counters on"))
-    await submit(module, "Save counters")
+    await submit(section(ui, "Name of general"), "Save and turn on")
+    const module = section(ui, "Counters")
+    fireEvent.click(module.getByRole("checkbox", { name: "Counters", hidden: true }))
+    await submit(module, "Save changes")
     assert.deepEqual(calls, [
         { type: "set", channelId: "123", template: "Now {count}" },
         { type: "remove", channelId: "123" },
@@ -111,8 +122,9 @@ test("A saved counter changes its name, is removed and turns back on, and the sw
     ])
 })
 
-test("A counter that cannot read its count says why while it stays on", () => {
+test("A counter that cannot read its count says why while it stays on", async () => {
     const { ui } = setup({ enabled: true, counters: [{ ...saved, countProblem: "permission" }] })
+    await openAll(ui)
     assert.ok(ui.getByText(/Its count cannot be read/))
     assert.match(ui.getByText(/Its count cannot be read/).textContent ?? "", /Manage nicknames/)
 })
@@ -122,14 +134,27 @@ test("A full server offers no add form", () => {
         enabled: true,
         counters: ["1", "2", "3", "4", "5"].map((channelId) => ({ ...saved, channelId })),
     })
-    assert.ok(ui.getByText(/has the maximum of 5 counters/))
+    assert.ok(ui.getByText(/can have 5 counters/))
 })
 
 test("A stage channel can be picked for a counter", async () => {
     const { ui, calls } = setup({ enabled: true, counters: [] })
     const form = section(ui, "Add a counter")
     pick(form, "Channel to rename", "town-hall")
-    fireEvent.change(form.getByLabelText("Channel name"), { target: { value: "Members: {count}" } })
-    await submit(form, "Add counter")
+    fireEvent.change(form.getByLabelText(/^Channel name/), { target: { value: "Members: {count}" } })
+    await submit(form, "Create counter")
     assert.deepEqual(calls, [{ type: "add", channelId: "126", kind: "members", template: "Members: {count}" }])
+})
+
+test("The suggested name follows what is counted until someone writes their own", () => {
+    const { ui } = setup({ enabled: true, counters: [] })
+    const form = section(ui, "Add a counter"),
+        name = () => (form.getByLabelText(/^Channel name/) as HTMLInputElement).value
+    assert.equal(name(), "Members: {count}")
+    fireEvent.click(form.getByRole("radio", { name: "Members with a role", hidden: true }))
+    pick(form, "Role", "Staff")
+    assert.equal(name(), "Staff: {count}")
+    fireEvent.change(form.getByLabelText(/^Channel name/), { target: { value: "Crew {count}" } })
+    fireEvent.click(form.getByRole("radio", { name: "Every member", hidden: true }))
+    assert.equal(name(), "Crew {count}")
 })

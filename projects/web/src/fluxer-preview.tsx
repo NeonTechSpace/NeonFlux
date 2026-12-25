@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { createContext, useContext, useState } from "react"
 import type { JSX, ReactNode } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
@@ -7,6 +7,7 @@ import {
     type FluxerMarkdownNode,
     type FluxerMarkdownTimestampNode,
 } from "@neontechspace/fluxerly/core"
+import type { MentionNames } from "./mentions"
 import { validateMessage, validateResponseMessage } from "./message-content"
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const
@@ -15,6 +16,48 @@ const BROADCAST_RE = /^@(everyone|here)(?![A-Za-z0-9_])/
 const PLACEHOLDER_RE =
     /^\{((?:user|member|server|guild|channel|count|args|owner|level|xp|role|years|date|time|event|author)(?:\.[a-z][a-z0-9_]*)?)\}/
 const MENTION_BOUNDARY_RE = /[A-Za-z0-9_]/
+
+/** What the preview shows for a filled-in name, and what the server calls its channels and roles */
+const PreviewNames = createContext<{
+    samples?: Readonly<Record<string, string>> | undefined
+    names?: MentionNames | undefined
+}>({})
+
+/** A name NeonFlux fills in, shown as its sample when the preview has one */
+function Placeholder({ token }: { token: string }): JSX.Element {
+    const sample = useContext(PreviewNames).samples?.[token.slice(1, -1)]
+    if (sample === undefined) return <span className="fx-placeholder">{token}</span>
+    return (
+        <span className={sample.startsWith("@") ? "fx-mention fx-sample" : "fx-sample"} title={token}>
+            {sample}
+        </span>
+    )
+}
+/** Text Fluxer shows as written, such as an embed's title, with its names filled in */
+function Filled({ text }: { text: string }): ReactNode {
+    const { samples } = useContext(PreviewNames)
+    if (!samples) return text
+    return text.split(/(\{[a-z._]+\})/).map((piece, index) => {
+        const token = PLACEHOLDER_RE.exec(piece)?.[0]
+        return token && token === piece ? <Placeholder key={index} token={token} /> : piece
+    })
+}
+function Mention({ kind, id }: { kind: "channel" | "role" | "user"; id: string }): JSX.Element {
+    const { names } = useContext(PreviewNames)
+    const known = (kind === "channel" ? names?.channels : kind === "role" ? names?.roles : undefined)?.find(
+        (item) => item.id === id,
+    )?.name
+    const label = { channel: "Channel", role: "Role", user: "User" }[kind]
+    return (
+        <span className={`fx-mention fx-mention-${kind}`} data-mention={kind} title={`${label} ${id}`}>
+            {kind === "channel"
+                ? `#${known ?? id}`
+                : kind === "role"
+                  ? `@${known?.replace(/^@/, "") ?? `role ${id}`}`
+                  : `@${id}`}
+        </span>
+    )
+}
 
 /** Accepts only clean HTTPS URLs without embedded credentials for untrusted embed and markdown previews */
 export function safeHttpsUrl(raw: string | undefined): string | undefined {
@@ -164,11 +207,7 @@ function renderPlainDecorations(source: string, keyPrefix: string): ReactNode[] 
             const match = PLACEHOLDER_RE.exec(source.slice(i))
             if (match) {
                 flushPlain()
-                out.push(
-                    <span key={nextKey()} className="fx-placeholder">
-                        {match[0]}
-                    </span>,
-                )
+                out.push(<Placeholder key={nextKey()} token={match[0]} />)
                 i += match[0].length
                 continue
             }
@@ -248,40 +287,13 @@ function renderAstNodes(nodes: readonly FluxerMarkdownNode[], keyPrefix: string,
                 break
             }
             case "mention":
-                if (node.kind === "channel") {
-                    out.push(
-                        <span
-                            key={key}
-                            className="fx-mention fx-mention-channel"
-                            data-mention="channel"
-                            title={`Channel ${node.id}`}
-                        >
-                            #{node.id}
-                        </span>,
-                    )
-                } else if (node.kind === "role") {
-                    out.push(
-                        <span
-                            key={key}
-                            className="fx-mention fx-mention-role"
-                            data-mention="role"
-                            title={`Role ${node.id}`}
-                        >
-                            @role {node.id}
-                        </span>,
-                    )
-                } else {
-                    out.push(
-                        <span
-                            key={key}
-                            className="fx-mention fx-mention-user"
-                            data-mention="user"
-                            title={`User ${node.id}`}
-                        >
-                            @{node.id}
-                        </span>,
-                    )
-                }
+                out.push(
+                    <Mention
+                        key={key}
+                        kind={node.kind === "channel" || node.kind === "role" ? node.kind : "user"}
+                        id={node.id}
+                    />,
+                )
                 break
             case "timestamp": {
                 const formatted = formatUtcTimestamp(node.unixSeconds, node.style)
@@ -469,52 +481,10 @@ export function FluxerMarkdown({ text, className }: { text: string; className?: 
     return <div className={className ? `fx-md ${className}` : "fx-md"}>{renderMarkdownBlocks(text)}</div>
 }
 
-function BotAvatar(): JSX.Element {
-    const id = useId()
-    const orbId = `${id}-orb`
-    const waveId = `${id}-wave`
-    return (
-        <span className="fx-msg-avatar" aria-hidden="true">
-            <svg viewBox="0 0 40 40" width="40" height="40" focusable="false">
-                <defs>
-                    <linearGradient id={orbId} x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stopColor="#1e2454" />
-                        <stop offset="52%" stopColor="#3b31a8" />
-                        <stop offset="100%" stopColor="#6546cf" />
-                    </linearGradient>
-                    <linearGradient id={waveId} x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stopColor="#72b0ff" />
-                        <stop offset="55%" stopColor="#b88aff" />
-                        <stop offset="100%" stopColor="#ff86c8" />
-                    </linearGradient>
-                </defs>
-                <rect width="40" height="40" rx="20" fill={`url(#${orbId})`} />
-                <circle cx="20" cy="20" r="19" fill="none" stroke="rgba(216, 228, 255, 0.22)" strokeWidth="1" />
-                <path
-                    d="M8.5 22.8c2.6-5.2 5.4-7.8 8.3-7.8 3.2 0 4.6 5.4 7.4 5.4 2.3 0 4.6-2.4 7.3-6.4"
-                    fill="none"
-                    stroke={`url(#${waveId})`}
-                    strokeWidth="3.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-                <path
-                    d="M10.5 27.2c2.4-3.3 4.8-4.9 7.3-4.9 2.7 0 4.2 3.3 6.8 3.3 1.9 0 3.7-1.4 5.6-3.9"
-                    fill="none"
-                    stroke="rgba(232, 240, 255, 0.56)"
-                    strokeWidth="2.1"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-            </svg>
-        </span>
-    )
-}
-
-function ChannelHashIcon({ muted }: { muted: boolean }): JSX.Element {
+function ChannelHashIcon(): JSX.Element {
     return (
         <svg
-            className={muted ? "fx-channel-hash is-muted" : "fx-channel-hash"}
+            className="fx-channel-hash"
             viewBox="0 0 18 18"
             width="16"
             height="16"
@@ -561,21 +531,7 @@ function PreviewImage({
     )
 }
 
-export function FluxerMessagePreview({
-    message,
-    profile = "publishing",
-    heading = "Fluxer preview",
-    authorName = "NeonFlux",
-    authorBadge = "BOT",
-    channelLabel,
-    channelPrefix,
-    hideChrome = false,
-    timestampLabel = "Today at 12:00",
-    showDisclaimer = true,
-    emptyText = "Add text or an embed to see how it looks in Fluxer",
-    warning,
-    className,
-}: {
+export interface FluxerMessagePreviewProps {
     message: PublishingContent
     profile?: "publishing" | "response" | undefined
     heading?: string | undefined
@@ -589,7 +545,40 @@ export function FluxerMessagePreview({
     emptyText?: string | undefined
     warning?: string | undefined
     className?: string | undefined
-}): JSX.Element {
+    /** What NeonFlux fills in for each name, by the name without its braces */
+    samples?: Readonly<Record<string, string>> | undefined
+    /** The server's channels and roles, so mentions show their names */
+    names?: MentionNames | undefined
+    /** What a member wrote right before, for a message that answers */
+    prompt?: { name: string; text: string } | undefined
+    /** The emojis NeonFlux reacts with */
+    reactions?: readonly string[] | undefined
+    /** Shows the box members write in, for a message that stays right above it */
+    composer?: boolean | undefined
+    /** Holds the place of a picture that is only known once something happens, and says what it will be */
+    picture?: string | undefined
+}
+export function FluxerMessagePreview({
+    message,
+    profile = "publishing",
+    heading = "Fluxer preview",
+    authorName = "NeonFlux",
+    authorBadge = "BOT",
+    channelLabel,
+    channelPrefix,
+    hideChrome = false,
+    timestampLabel = "Today at 12:00",
+    showDisclaimer = true,
+    emptyText,
+    warning,
+    className,
+    samples,
+    names,
+    prompt,
+    reactions,
+    composer = false,
+    picture,
+}: FluxerMessagePreviewProps): JSX.Element {
     const embed = message.embed
     const thumbnailUrl = safeHttpsUrl(embed?.thumbnail?.url)
     const imageUrl = safeHttpsUrl(embed?.image?.url)
@@ -599,8 +588,11 @@ export function FluxerMessagePreview({
     const footerIconUrl = safeHttpsUrl(embed?.footer?.iconUrl)
     const formattedTimestamp = formatEmbedTimestamp(embed?.timestamp)
 
+    const showEmbed = hasVisibleEmbed(embed)
+    const hasContent = Boolean(message.content) || showEmbed
     let computedWarning = warning ?? ""
-    if (warning === undefined) {
+    // Nothing is wrong with a message nobody has started
+    if (warning === undefined && hasContent) {
         try {
             if (profile === "response") validateResponseMessage(message)
             else validateMessage(message, false)
@@ -612,12 +604,10 @@ export function FluxerMessagePreview({
     const displayChannel = channelLabel?.trim() ? channelLabel.trim().replace(/^#\s*/, "") : undefined
     const headerTitle = displayChannel ?? heading
     const resolvedPrefix = channelPrefix !== undefined ? channelPrefix : "#"
-    const badgeLabel =
-        displayChannel && heading && heading !== "Fluxer preview" && heading !== "Live preview"
-            ? heading
-            : "Fluxer preview"
-    const showEmbed = hasVisibleEmbed(embed)
-    const hasContent = Boolean(message.content) || showEmbed
+    // Beside a channel's name the heading says what the message is, unless it says no more than that this is a preview
+    const named = Boolean(heading) && heading !== "Fluxer preview" && heading !== "Live preview",
+        titled = Boolean(displayChannel) || named,
+        badgeLabel = displayChannel && named ? heading : undefined
     const hasAuthor = Boolean(embed?.author && (embed.author.name || authorIconUrl))
     const hasMainContent = hasAuthor || Boolean(embed?.title) || Boolean(embed?.description)
     const hasFields = Boolean(embed?.fields && embed.fields.length > 0)
@@ -629,13 +619,14 @@ export function FluxerMessagePreview({
         .filter(Boolean)
         .join(" ")
 
-    return (
+    const shell = (
         <section className={shellClassName} aria-label="Message preview">
-            {!hideChrome && (
+            {!hideChrome && !titled && <h3 className="visually-hidden">{headerTitle}</h3>}
+            {!hideChrome && titled && (
                 <div className="fx-preview-chrome">
                     <div className="fx-preview-channel">
-                        {resolvedPrefix === "#" ? (
-                            <ChannelHashIcon muted={!displayChannel} />
+                        {!displayChannel ? null : resolvedPrefix === "#" ? (
+                            <ChannelHashIcon />
                         ) : resolvedPrefix ? (
                             <span className="fx-channel-prefix" aria-hidden="true">
                                 {resolvedPrefix}
@@ -643,7 +634,7 @@ export function FluxerMessagePreview({
                         ) : null}
                         <h3 className="fx-preview-title">{headerTitle}</h3>
                     </div>
-                    {showDisclaimer && (
+                    {showDisclaimer && badgeLabel && (
                         <span className="fx-preview-badge" title="Approximate preview. Appearance in Fluxer may vary">
                             {badgeLabel}
                         </span>
@@ -651,9 +642,23 @@ export function FluxerMessagePreview({
                 </div>
             )}
             <div className="fx-chat-stage">
+                {prompt && (
+                    <div className="fx-msg fx-msg-member">
+                        <span className="fx-msg-avatar" aria-hidden="true">
+                            {prompt.name.slice(0, 1).toUpperCase()}
+                        </span>
+                        <div className="fx-msg-body">
+                            <div className="fx-msg-head">
+                                <span className="fx-msg-author">{prompt.name}</span>
+                                <span className="fx-msg-time">{timestampLabel}</span>
+                            </div>
+                            <div className="fx-md fx-msg-content">{prompt.text}</div>
+                        </div>
+                    </div>
+                )}
                 {hasContent ? (
                     <div className="fx-msg">
-                        <BotAvatar />
+                        <span className="fx-msg-avatar" aria-hidden="true" />
                         <div className="fx-msg-body">
                             <div className="fx-msg-head">
                                 <span className="fx-msg-author">{authorName}</span>
@@ -682,7 +687,9 @@ export function FluxerMessagePreview({
                                 <span className="fx-msg-time">{timestampLabel}</span>
                             </div>
                             {message.content && (
-                                <FluxerMarkdown text={message.content} className="fx-msg-content preview-text" />
+                                <div data-part="content">
+                                    <FluxerMarkdown text={message.content} className="fx-msg-content preview-text" />
+                                </div>
                             )}
                             {showEmbed && embed && (
                                 <div
@@ -693,7 +700,7 @@ export function FluxerMessagePreview({
                                         {hasMainContent && (
                                             <div className="fx-embed-main">
                                                 {hasAuthor && embed.author && (
-                                                    <div className="preview-author">
+                                                    <div className="preview-author" data-part="author">
                                                         {authorIconUrl && (
                                                             <PreviewImage
                                                                 className="preview-author-icon"
@@ -711,17 +718,17 @@ export function FluxerMessagePreview({
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
                                                                 >
-                                                                    {embed.author.name}
+                                                                    <Filled text={embed.author.name} />
                                                                 </a>
                                                             ) : (
                                                                 <span className="fx-embed-author-name">
-                                                                    {embed.author.name}
+                                                                    <Filled text={embed.author.name} />
                                                                 </span>
                                                             ))}
                                                     </div>
                                                 )}
                                                 {embed.title && (
-                                                    <div className="fx-embed-title">
+                                                    <div className="fx-embed-title" data-part="title">
                                                         {titleUrl ? (
                                                             <a
                                                                 className="fx-embed-title-link"
@@ -729,18 +736,20 @@ export function FluxerMessagePreview({
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                             >
-                                                                {embed.title}
+                                                                <Filled text={embed.title} />
                                                             </a>
                                                         ) : (
-                                                            embed.title
+                                                            <Filled text={embed.title} />
                                                         )}
                                                     </div>
                                                 )}
                                                 {embed.description && (
-                                                    <FluxerMarkdown
-                                                        text={embed.description}
-                                                        className="fx-embed-desc preview-text"
-                                                    />
+                                                    <div data-part="description">
+                                                        <FluxerMarkdown
+                                                            text={embed.description}
+                                                            className="fx-embed-desc preview-text"
+                                                        />
+                                                    </div>
                                                 )}
                                             </div>
                                         )}
@@ -761,9 +770,10 @@ export function FluxerMessagePreview({
                                                             field.inline ? "preview-field inline" : "preview-field"
                                                         }
                                                         key={index}
+                                                        data-part={`field-${index}`}
                                                     >
                                                         <div className="fx-field-name">
-                                                            {field.name || "Field name"}
+                                                            {field.name ? <Filled text={field.name} /> : "Field name"}
                                                         </div>
                                                         <FluxerMarkdown
                                                             text={field.value}
@@ -774,7 +784,7 @@ export function FluxerMessagePreview({
                                             </div>
                                         )}
                                         {imageUrl && (
-                                            <div className="fx-embed-media">
+                                            <div className="fx-embed-media" data-part="image">
                                                 <PreviewImage
                                                     className="preview-image fx-embed-image"
                                                     src={imageUrl}
@@ -782,8 +792,11 @@ export function FluxerMessagePreview({
                                                 />
                                             </div>
                                         )}
+                                        {picture && !imageUrl && (
+                                            <div className="fx-embed-media fx-picture">{picture}</div>
+                                        )}
                                         {hasFooterRow && (
-                                            <div className="preview-footer fx-embed-footer">
+                                            <div className="preview-footer fx-embed-footer" data-part="footer">
                                                 {footerIconUrl && (
                                                     <PreviewImage
                                                         className="preview-footer-icon"
@@ -794,7 +807,9 @@ export function FluxerMessagePreview({
                                                     />
                                                 )}
                                                 {embed.footer?.text && (
-                                                    <span className="fx-footer-text">{embed.footer.text}</span>
+                                                    <span className="fx-footer-text">
+                                                        <Filled text={embed.footer.text} />
+                                                    </span>
                                                 )}
                                                 {embed.footer?.text && formattedTimestamp && (
                                                     <span className="fx-footer-sep" aria-hidden="true">
@@ -815,27 +830,38 @@ export function FluxerMessagePreview({
                                     </div>
                                 </div>
                             )}
+                            {reactions && (
+                                <div className="fx-reactions">
+                                    {reactions.map((emoji) => (
+                                        <span key={emoji}>
+                                            {emoji} <b>1</b>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     </div>
                 ) : (
-                    <div className="fx-empty">
-                        <span className="fx-empty-hash" aria-hidden="true">
-                            {resolvedPrefix || (
-                                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" focusable="false">
-                                    <path
-                                        d="M3.2 4.6A2.2 2.2 0 0 1 5.4 2.4h7.2a2.2 2.2 0 0 1 2.2 2.2v5.4a2.2 2.2 0 0 1-2.2 2.2H7.4l-2.9 2.2c-.5.4-1.3 0-1.3-.6v-1.6"
-                                        stroke="currentColor"
-                                        strokeWidth="1.6"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                    />
-                                </svg>
+                    <div className="fx-msg">
+                        <span className="fx-msg-avatar" aria-hidden="true" />
+                        <div className="fx-msg-body">
+                            <span className="fx-msg-author">{authorName}</span>
+                            {emptyText ? (
+                                <p className="fx-empty-text">{emptyText}</p>
+                            ) : (
+                                <span className="fx-blank">
+                                    <span className="visually-hidden">Nothing written yet</span>
+                                </span>
                             )}
-                        </span>
-                        <p className="fx-empty-text">{emptyText}</p>
+                        </div>
                     </div>
                 )}
             </div>
+            {composer && (
+                <div className="fx-composer" aria-hidden="true">
+                    Message {displayChannel ? `#${displayChannel}` : "this channel"}
+                </div>
+            )}
             {computedWarning && (
                 <p className="error-text fx-preview-warning" role="status">
                     {computedWarning}
@@ -843,4 +869,5 @@ export function FluxerMessagePreview({
             )}
         </section>
     )
+    return samples || names ? <PreviewNames.Provider value={{ samples, names }}>{shell}</PreviewNames.Provider> : shell
 }

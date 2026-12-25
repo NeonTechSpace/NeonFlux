@@ -150,15 +150,15 @@ function setup(options: { tokens?: McpTokenSummary[]; connected?: boolean; rejec
     return { ui: render(createElement(McpSection, props)), createCalls, revokeCalls, renameCalls }
 }
 
-test("Renders 3 token mode radio cards with no disabled Access level dropdown and collapsible capabilities", () => {
+test("A new key starts as one that only looks, with the three kinds side by side and what none of them gets in a fold", () => {
     const { ui } = setup()
-    const group = ui.getByRole("radiogroup", { name: "Token access mode" })
+    const group = ui.getByRole("radiogroup", { name: "What it may do" })
     const radios = within(group).getAllByRole("radio") as HTMLButtonElement[]
     assert.equal(radios.length, 3)
 
-    const editCard = within(group).getByRole("radio", { name: /Read and edit/i }) as HTMLButtonElement
-    const readCard = within(group).getByRole("radio", { name: /Read only/i }) as HTMLButtonElement
-    const messagesCard = within(group).getByRole("radio", { name: /Read settings and chat/i }) as HTMLButtonElement
+    const editCard = within(group).getByRole("radio", { name: /^Change settings/ }) as HTMLButtonElement
+    const readCard = within(group).getByRole("radio", { name: /^See settings$/ }) as HTMLButtonElement
+    const messagesCard = within(group).getByRole("radio", { name: /read chat$/ }) as HTMLButtonElement
 
     assert.equal(editCard.getAttribute("aria-checked"), "false")
     assert.equal(readCard.getAttribute("aria-checked"), "true")
@@ -173,34 +173,33 @@ test("Renders 3 token mode radio cards with no disabled Access level dropdown an
     assert.equal(selects.length, 1)
     assert.equal(selects[0]!.disabled, false)
 
-    // Default submit button clearly matches Read only mode, and message filter stays hidden
-    assert.ok(ui.getByRole("button", { name: "Create read-only token" }))
-    assert.equal(ui.queryByRole("radiogroup", { name: "Channel filter mode" }), null)
+    // Nothing asks about channels while the key reads no chat
+    assert.equal(ui.queryByRole("radiogroup", { name: "Channels it may read" }), null)
 
-    const details = ui.getByText("What MCP tokens can and cannot access").closest("details")!
+    const details = ui.getByText("What no key ever gets").closest("details")!
     assert.equal(details.open, false)
     fireEvent.click(details.querySelector("summary")!)
     assert.equal(details.open, true)
 })
 
-test("Selecting Read and edit updates submit label and submits read-write without message reading", async () => {
+test("A key that may change things is created without reading chat", async () => {
     const { ui, createCalls } = setup()
-    const group = ui.getByRole("radiogroup", { name: "Token access mode" })
-    fireEvent.click(within(group).getByRole("radio", { name: /Read and edit/i }))
+    const group = ui.getByRole("radiogroup", { name: "What it may do" })
+    fireEvent.click(within(group).getByRole("radio", { name: /^Change settings/ }))
 
     assert.equal(
         within(group)
-            .getByRole("radio", { name: /Read and edit/i })
+            .getByRole("radio", { name: /^Change settings/ })
             .getAttribute("aria-checked"),
         "true",
     )
-    assert.ok(ui.getByRole("button", { name: "Create read-and-edit token" }))
-    assert.equal(ui.queryByRole("radiogroup", { name: "Channel filter mode" }), null)
+    assert.ok(ui.getByRole("button", { name: "Create key" }))
+    assert.equal(ui.queryByRole("radiogroup", { name: "Channels it may read" }), null)
 
-    fireEvent.change(ui.getByLabelText(/^Label/), { target: { value: "  Setup assistant  " } })
-    fireEvent.change(ui.getByLabelText("Expires after"), { target: { value: "60" } })
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "  Setup assistant  " } })
+    fireEvent.change(ui.getByLabelText("Works for"), { target: { value: "60" } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Create read-and-edit token" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Create key" }).closest("form")!)
     })
 
     assert.deepEqual(createCalls, [
@@ -215,11 +214,11 @@ test("Selecting Read and edit updates submit label and submits read-write withou
     ])
 })
 
-test("Default Read only mode submits read scope with readMessages false", async () => {
+test("A key only looks unless something else is chosen", async () => {
     const { ui, createCalls } = setup()
-    fireEvent.change(ui.getByLabelText(/^Label/), { target: { value: "Health inspector" } })
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "Health inspector" } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Create read-only token" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Create key" }).closest("form")!)
     })
 
     assert.deepEqual(createCalls, [
@@ -234,28 +233,25 @@ test("Default Read only mode submits read scope with readMessages false", async 
     ])
 })
 
-test("Selecting Read settings and chat reveals channel choices and submits a filtered read token", async () => {
+test("A key that reads chat asks for its channels and is created with exactly them", async () => {
     const { ui, createCalls } = setup()
-    const group = ui.getByRole("radiogroup", { name: "Token access mode" })
-    fireEvent.click(within(group).getByRole("radio", { name: /Read settings and chat/i }))
+    const group = ui.getByRole("radiogroup", { name: "What it may do" })
+    fireEvent.click(within(group).getByRole("radio", { name: /read chat$/ }))
 
-    assert.ok(ui.getByRole("button", { name: "Create message-reading token" }))
-    const filterGroup = ui.getByRole("radiogroup", { name: "Channel filter mode" })
-    assert.equal(within(filterGroup).getByRole("radio", { name: "Only selected" }).getAttribute("aria-checked"), "true")
-    fireEvent.click(within(filterGroup).getByRole("radio", { name: "Except selected" }))
-    assert.equal(
-        within(filterGroup).getByRole("radio", { name: "Except selected" }).getAttribute("aria-checked"),
-        "true",
-    )
+    assert.ok(ui.getByRole("button", { name: "Create key" }))
+    const filterGroup = ui.getByRole("radiogroup", { name: "Channels it may read" })
+    assert.equal(within(filterGroup).getByRole("radio", { name: "Only these" }).getAttribute("aria-checked"), "true")
+    fireEvent.click(within(filterGroup).getByRole("radio", { name: "All but these" }))
+    assert.equal(within(filterGroup).getByRole("radio", { name: "All but these" }).getAttribute("aria-checked"), "true")
 
-    const pickerInput = ui.getByLabelText("Channels and categories to exclude")
+    const pickerInput = ui.getByLabelText("Channels and categories it may not read")
     fireEvent.focus(pickerInput)
     fireEvent.change(pickerInput, { target: { value: "general" } })
-    fireEvent.click(ui.getByRole("option", { name: "#general 100" }))
+    fireEvent.click(ui.getByRole("option", { name: "#general" }))
 
-    fireEvent.change(ui.getByLabelText(/^Label/), { target: { value: "Chat reader" } })
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "Chat reader" } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Create message-reading token" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Create key" }).closest("form")!)
     })
 
     assert.deepEqual(createCalls, [
@@ -271,13 +267,16 @@ test("Selecting Read settings and chat reveals channel choices and submits a fil
         },
     ])
 
-    // Switching back to Read and edit hides the channel filter drawer again
-    fireEvent.click(within(group).getByRole("radio", { name: /Read and edit/i }))
-    assert.equal(ui.queryByRole("radiogroup", { name: "Channel filter mode" }), null)
-    assert.ok(ui.getByRole("button", { name: "Create read-and-edit token" }))
+    // Switching back to a key without chat hides the channels again
+    cleanup()
+    const again = setup().ui
+    fireEvent.click(again.getByRole("radio", { name: /read chat$/ }))
+    assert.ok(again.getByRole("radiogroup", { name: "Channels it may read" }))
+    fireEvent.click(again.getByRole("radio", { name: /^Change settings/ }))
+    assert.equal(again.queryByRole("radiogroup", { name: "Channels it may read" }), null)
 })
 
-test("Reveals created token once with copy actions, dismisses cleanly, shows friendly token badges, and revokes", async (context) => {
+test("A new key shows once with ways to copy it, every key says what it may do, and removing one needs a confirmation", async (context) => {
     const copiedValues: string[] = []
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
     Object.defineProperty(navigator, "clipboard", {
@@ -324,67 +323,83 @@ test("Reveals created token once with copy actions, dismisses cleanly, shows fri
         ],
     })
 
-    // Human-friendly labels appear instead of raw scope strings
-    const tokensRegion = within(ui.getByRole("region", { name: "Tokens for this server" }))
-    assert.ok(tokensRegion.getByText("Read and edit"))
-    assert.equal(tokensRegion.queryByText("read-write"), null)
-    assert.ok(tokensRegion.getByText("All readable channels"))
-    assert.ok(tokensRegion.getByText("Only selected (1)"))
-    assert.ok(tokensRegion.getByText("Except selected (2)"))
+    // Every key says what it may do and where it reads, in words
+    const tokensRegion = within(ui.getByRole("region", { name: "Keys for this server" }))
+    const says = (name: string) => tokensRegion.getByText(name).nextElementSibling!.textContent!
+    assert.match(says("Config bot"), /^Change settings and send messages, made by .*, ends /)
+    assert.match(says("All chat"), /^See settings and read chat in every channel, made by .*, ends /)
+    assert.match(says("Allowed chat"), /^See settings and read chat in 1 channel, made by .*, ends /)
+    assert.match(says("Filtered chat"), /^See settings and read chat except in 2 channels, made by .*, ended /)
 
     // Create a token and inspect the one-time reveal card
-    fireEvent.change(ui.getByLabelText(/^Label/), { target: { value: "Claude Desktop" } })
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "Laptop" } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Create read-only token" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Create key" }).closest("form")!)
     })
 
     const revealCard = within(ui.getByRole("status"))
     const rawToken = `nf_mcp_${"a".repeat(64)}`
-    assert.equal((revealCard.getByLabelText("New MCP bearer token") as HTMLInputElement).value, rawToken)
-    assert.equal(document.activeElement, revealCard.getByLabelText("New MCP bearer token"))
-    assert.ok(revealCard.getByRole("button", { name: "Copy token" }))
-    assert.ok(revealCard.getByRole("button", { name: "Copy client JSON" }))
-    assert.ok(revealCard.getByRole("button", { name: "Copy URL" }))
+    assert.equal((revealCard.getByLabelText("The new key") as HTMLInputElement).value, rawToken)
+    assert.equal(document.activeElement, revealCard.getByLabelText("The new key"))
+    assert.ok(revealCard.getByRole("button", { name: "Copy key" }))
+    assert.ok(revealCard.getByRole("button", { name: "Copy the JSON" }))
+    assert.ok(revealCard.getByRole("button", { name: "Copy the address" }))
 
     await act(async () => {
-        fireEvent.click(revealCard.getByRole("button", { name: "Copy token" }))
+        fireEvent.click(revealCard.getByRole("button", { name: "Copy key" }))
     })
     assert.deepEqual(copiedValues, [rawToken])
 
-    fireEvent.click(revealCard.getByRole("button", { name: "Dismiss" }))
+    fireEvent.click(revealCard.getByRole("button", { name: "I saved it" }))
     assert.equal(ui.queryByRole("status"), null)
+    assert.equal(ui.container.innerHTML.includes(rawToken), false)
 
-    assert.equal(ui.getAllByRole("region")[0], ui.getByRole("region", { name: "Tokens for this server" }))
+    assert.equal(ui.getAllByRole("region")[0], ui.getByRole("region", { name: "Keys for this server" }))
     assert.equal(tokensRegion.getByText("Filtered chat").closest("details")?.open, false)
     // Only an explicit confirmation for the selected token revokes it
-    const revokeButtons = tokensRegion.getAllByRole("button", { name: "Revoke" })
+    const revokeButtons = tokensRegion.getAllByRole("button", { name: "Remove" })
     assert.equal(revokeButtons.length, 3)
     fireEvent.click(revokeButtons[0]!)
     assert.deepEqual(revokeCalls, [])
-    const confirmation = tokensRegion.getByRole("group", { name: "Revoke Config bot" })
+    const confirmation = tokensRegion.getByRole("group", { name: "Remove Config bot" })
     assert.equal(document.activeElement, within(confirmation).getByRole("button", { name: "Cancel" }))
     fireEvent.keyDown(confirmation, { key: "Escape" })
     assert.deepEqual(revokeCalls, [])
-    assert.equal(document.activeElement, tokensRegion.getAllByRole("button", { name: "Revoke" })[0])
-    fireEvent.click(tokensRegion.getAllByRole("button", { name: "Revoke" })[0]!)
+    assert.equal(document.activeElement, tokensRegion.getAllByRole("button", { name: "Remove" })[0])
+    fireEvent.click(tokensRegion.getAllByRole("button", { name: "Remove" })[0]!)
     await act(async () => {
-        fireEvent.click(tokensRegion.getByRole("button", { name: "Confirm revoke" }))
+        fireEvent.click(tokensRegion.getByRole("button", { name: "Remove the key" }))
     })
     assert.deepEqual(revokeCalls, [{ sessionToken: "synthetic-session", serverId: "2", tokenId: "tok_rw" }])
 })
 
+test("The list says when a key is refused because its creator no longer manages the server, and the key can be removed", () => {
+    const { ui } = setup({
+        tokens: [
+            sampleToken({ id: "tok_ok", name: "Working" }),
+            sampleToken({ id: "tok_refused", name: "Refused", creatorManages: false }),
+            sampleToken({ id: "tok_ended", name: "Ended", creatorManages: false, expiresAt: PAST }),
+        ],
+    })
+    const note = "Its creator no longer manages this server"
+    assert.equal(ui.getAllByText(note).length, 1)
+    const row = ui.getByText(note).closest("li")!
+    assert.ok(within(row).getByText("Refused"))
+    assert.ok(within(row).getByRole("button", { name: "Remove" }))
+})
+
 test("An empty channel selection needs explicit consent for all readable channels, even after changing filters", async () => {
     const { ui, createCalls } = setup()
-    fireEvent.click(ui.getByRole("radio", { name: "Read settings and chat" }))
-    fireEvent.change(ui.getByLabelText(/^Label/), { target: { value: "Chat" } })
-    const submit = ui.getByRole("button", { name: "Create message-reading token" }) as HTMLButtonElement
-    const consent = () => ui.getByRole("checkbox", { name: /Allow all readable channels/ })
+    fireEvent.click(ui.getByRole("radio", { name: "See settings and read chat" }))
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "Chat" } })
+    const submit = ui.getByRole("button", { name: "Create key" }) as HTMLButtonElement
+    const consent = () => ui.getByRole("checkbox", { name: /^Let it read every channel/ })
     assert.equal(submit.disabled, true)
     fireEvent.submit(submit.form!)
     assert.equal(createCalls.length, 0)
     fireEvent.click(consent())
     assert.equal(submit.disabled, false)
-    fireEvent.click(ui.getByRole("radio", { name: "Except selected" }))
+    fireEvent.click(ui.getByRole("radio", { name: "All but these" }))
     assert.equal(submit.disabled, true)
     fireEvent.click(consent())
     await act(async () => {
@@ -405,34 +420,34 @@ test("An empty channel selection needs explicit consent for all readable channel
     assert.equal(submit.disabled, true)
 })
 
-test("Rejects blank token labels and supports arrow-key navigation across token mode cards", async () => {
+test("A key needs a name, and the arrow keys move between the kinds", async () => {
     const { ui, createCalls } = setup()
-    fireEvent.change(ui.getByLabelText(/^Label/), { target: { value: "   " } })
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "   " } })
     await act(async () => {
-        fireEvent.submit(ui.getByRole("button", { name: "Create read-only token" }).closest("form")!)
+        fireEvent.submit(ui.getByRole("button", { name: "Create key" }).closest("form")!)
     })
     assert.equal(createCalls.length, 0)
-    assert.equal(ui.getByRole("alert").textContent, "Enter a token label first")
+    assert.equal(ui.getByRole("alert").textContent, "Give the key a name first")
 
-    const group = ui.getByRole("radiogroup", { name: "Token access mode" })
-    const readCard = within(group).getByRole("radio", { name: /Read only/i })
+    const group = ui.getByRole("radiogroup", { name: "What it may do" })
+    const readCard = within(group).getByRole("radio", { name: /^See settings$/ })
     fireEvent.keyDown(readCard, { key: "ArrowRight" })
     assert.equal(
         within(group)
-            .getByRole("radio", { name: /Read settings and chat/i })
+            .getByRole("radio", { name: /read chat$/ })
             .getAttribute("aria-checked"),
         "true",
     )
-    fireEvent.keyDown(within(group).getByRole("radio", { name: /Read settings and chat/i }), { key: "ArrowLeft" })
+    fireEvent.keyDown(within(group).getByRole("radio", { name: /read chat$/ }), { key: "ArrowLeft" })
     assert.equal(
         within(group)
-            .getByRole("radio", { name: /Read only/i })
+            .getByRole("radio", { name: /^See settings$/ })
             .getAttribute("aria-checked"),
         "true",
     )
 })
 
-test("Rename selects the active token label, cancels cleanly and saves only the trimmed name", async () => {
+test("Rename selects the name of the key, cancels cleanly and saves only the trimmed name", async () => {
     const { ui, renameCalls, revokeCalls } = setup({
         tokens: [
             sampleToken({ id: "old", expiresAt: PAST }),
@@ -442,7 +457,7 @@ test("Rename selects the active token label, cancels cleanly and saves only the 
     })
     const rename = () => ui.getByRole("button", { name: "Rename" })
     fireEvent.click(rename())
-    const input = ui.getByLabelText("Token label") as HTMLInputElement
+    const input = ui.getByLabelText("Name of the key") as HTMLInputElement
     assert.equal(input.value, "Inspector")
     assert.equal(document.activeElement, input)
     const save = () => ui.getByRole("button", { name: "Save" }) as HTMLButtonElement
@@ -454,7 +469,7 @@ test("Rename selects the active token label, cancels cleanly and saves only the 
     assert.equal(document.activeElement, rename())
     assert.equal(renameCalls.length, 0)
     fireEvent.click(rename())
-    fireEvent.change(ui.getByLabelText("Token label"), { target: { value: "  Desktop  " } })
+    fireEvent.change(ui.getByLabelText("Name of the key"), { target: { value: "  Desktop  " } })
     await act(async () => {
         fireEvent.click(save())
     })
@@ -466,11 +481,11 @@ test("Rename selects the active token label, cancels cleanly and saves only the 
     assert.equal(document.activeElement, rename())
 })
 
-test("A failed rename keeps the draft and error in the token row until cancellation", async () => {
+test("A failed rename keeps the draft and the error in its row until it is cancelled", async () => {
     const { ui } = setup({ tokens: [sampleToken()], rejectRename: true })
     const row = within(ui.getByText("Inspector").closest("li")!)
     fireEvent.click(row.getByRole("button", { name: "Rename" }))
-    const input = row.getByLabelText("Token label") as HTMLInputElement
+    const input = row.getByLabelText("Name of the key") as HTMLInputElement
     fireEvent.change(input, { target: { value: "Desktop" } })
     await act(async () => {
         fireEvent.submit(input.form!)

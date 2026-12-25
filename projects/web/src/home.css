@@ -1,0 +1,443 @@
+/* A server's home: who it is, what needs a person, and the five areas */
+.home,
+.area-page {
+    display: grid;
+    gap: clamp(28px, 3.4vw, 44px);
+}
+.home-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 24px 40px;
+}
+.home-head h1,
+.area-head h1 {
+    overflow-wrap: anywhere;
+    font-size: clamp(42px, 7cqi, 82px);
+    font-weight: 780;
+    letter-spacing: -0.04em;
+    line-height: 0.98;
+}
+.home-search {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: min(100%, 520px);
+    min-height: 60px;
+    margin-top: 26px;
+    padding: 0 22px;
+    border: 0;
+    border-radius: 20px;
+    background: rgb(38 42 82 / 80%);
+    color: var(--text);
+    font-size: 18px;
+    text-align: left;
+    transition: background-color 160ms;
+}
+.home-search kbd {
+    margin-left: auto;
+}
+.home-search:hover {
+    background: #323768;
+    color: var(--bright);
+}
+.home .mascot-stage {
+    margin-block: -18px -26px;
+}
+
+.starters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 14px;
+}
+.starter {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 18px 26px 18px 20px;
+    border-radius: 26px;
+    background: linear-gradient(150deg, rgb(var(--area-rgb) / 24%), rgb(var(--area-rgb) / 7%) 70%), var(--sheet);
+    text-decoration: none;
+}
+.starter strong {
+    color: var(--bright);
+    font-family: var(--font-display);
+    font-size: 24px;
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+}
+
+.attention {
+    display: grid;
+    gap: 14px;
+}
+.attention-check {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    color: var(--muted);
+}
+.attention-check p[data-tone="error"] {
+    color: var(--danger);
+}
+.attention-check p[data-tone="ok"]::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 11px;
+    border-radius: 50%;
+    background: var(--mint);
+}
+.attention > ul {
+    display: grid;
+    gap: 10px;
+}
+.attention > ul > li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px 28px;
+    padding: 18px 20px 18px 26px;
+    border-radius: 22px;
+    background: linear-gradient(90deg, rgb(245 194 94 / 15%), rgb(245 194 94 / 5%) 60%), var(--sheet);
+}
+.attention > ul > li[data-tone="warn"] {
+    background: linear-gradient(90deg, rgb(255 143 156 / 17%), rgb(255 143 156 / 5%) 60%), var(--sheet);
+}
+.attention strong {
+    color: var(--bright);
+    font-size: 18px;
+}
+.attention li p {
+    max-width: 78ch;
+    color: var(--muted);
+}
+.attention li .button {
+    flex: none;
+}
+
+.doors {
+    container: doors / inline-size;
+}
+.door-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+}
+.door-tile {
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    padding: 26px 22px 24px;
+    border-radius: 30px;
+    background: linear-gradient(180deg, rgb(var(--area-rgb) / 27%), rgb(var(--area-rgb) / 6%) 56%), var(--sheet);
+}
+.door-tile h2 {
+    font-size: 28px;
+    letter-spacing: -0.025em;
+}
+.door-tile h2 a {
+    color: var(--bright);
+    text-decoration: none;
+}
+/* The whole card opens its area. The features on it lie above and open themselves */
+.door-tile h2 a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+}
+.door-tile ul {
+    display: grid;
+    gap: 2px;
+    margin-inline: -10px;
+}
+.door-tile li a {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 7px 10px 7px 32px;
+    border-radius: 12px;
+    color: var(--muted);
+    font-weight: 550;
+    line-height: 1.25;
+    text-decoration: none;
+}
+.door-tile li a:hover {
+    background: rgb(var(--area-rgb) / 15%);
+    color: var(--bright);
+}
+/* A full dot runs, a half one waits for setup, a ring is off */
+.door-tile li a[data-state]::before,
+.feature-parts a:is([data-state="on"], [data-state="setup"])::before,
+.state-mark::before {
+    content: "";
+    width: 11px;
+    height: 11px;
+    flex: none;
+    border: 2px solid var(--faint);
+    border-radius: 50%;
+}
+.door-tile li a[data-state]::before {
+    position: absolute;
+    left: 10px;
+}
+:is(.door-tile li a, .feature-parts a, .state-mark)[data-state="on"]::before {
+    border-color: var(--area);
+    background: var(--area);
+}
+:is(.door-tile li a, .feature-parts a, .state-mark)[data-state="setup"]::before {
+    border-color: var(--amber);
+    background: linear-gradient(90deg, var(--amber) 50%, transparent 50%);
+}
+.door-tile li a:is([data-state="on"], [data-state="setup"]) {
+    color: var(--bright);
+}
+
+.recent {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 26px;
+    color: var(--muted);
+}
+.recent a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 650;
+}
+
+.area-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+}
+/* One line per feature: what it is called, its parts, and whether it runs */
+.feature-list {
+    container: features / inline-size;
+    display: grid;
+}
+.feature-row {
+    display: grid;
+    grid-template-columns: auto minmax(230px, 0.42fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 26px;
+    min-height: 104px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+}
+.feature-row:first-child {
+    border-top: 0;
+}
+.feature-row h2 {
+    font-size: 27px;
+    letter-spacing: -0.022em;
+}
+.feature-row a {
+    color: var(--bright);
+    text-decoration: none;
+}
+.feature-row a:hover {
+    color: var(--area);
+}
+.feature-row h2 a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+}
+.feature-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 28px;
+}
+.feature-parts a {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: 17px;
+    font-weight: 600;
+}
+.feature-parts a:is([data-state="on"], [data-state="setup"]) {
+    color: var(--bright);
+}
+.feature-row-note {
+    grid-column: 3;
+    color: var(--amber);
+}
+.feature-row > .state-mark {
+    grid-row: 1;
+    grid-column: 4;
+}
+.state-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-weight: 650;
+    white-space: nowrap;
+}
+.state-mark[data-state="on"] {
+    color: var(--area);
+}
+.state-mark[data-state="setup"] {
+    color: var(--amber);
+}
+@container doors (max-width: 1080px) {
+    .door-grid {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .door-tile {
+        grid-column: span 2;
+    }
+    .door-tile:nth-child(-n + 2) {
+        grid-column: span 3;
+    }
+}
+@container page (max-width: 700px) {
+    .home-head {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .home-head .mascot-stage {
+        display: none;
+    }
+    .home-search {
+        margin-top: 20px;
+    }
+    .home-search kbd {
+        display: none;
+    }
+    /* Alone on its line, the words start where the lines above it do */
+    .attention-check > .quiet {
+        margin-left: -20px;
+    }
+    .area-head .art-emblem {
+        --emblem-size: 88px !important;
+    }
+}
+@container doors (max-width: 700px) {
+    .door-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+    .door-grid > .door-tile {
+        grid-column: auto;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        gap: 2px 18px;
+        padding: 14px 18px 14px 14px;
+        border-radius: 24px;
+        background: linear-gradient(90deg, rgb(var(--area-rgb) / 24%), rgb(var(--area-rgb) / 6%) 70%), var(--sheet);
+    }
+    .door-tile .art-emblem {
+        --emblem-size: 72px !important;
+        grid-row: span 2;
+    }
+    .door-tile h2 {
+        align-self: end;
+        font-size: 24px;
+    }
+    .door-tile ul {
+        display: flex;
+        flex-wrap: wrap;
+        align-self: start;
+        gap: 0 5px;
+        margin: 0;
+        color: var(--muted);
+        font-size: 15px;
+    }
+    .door-tile li:not(:last-child)::after {
+        content: ",";
+    }
+    .door-tile li {
+        display: inline;
+    }
+    .door-tile li a,
+    .door-tile li a:hover {
+        display: inline;
+        min-height: 0;
+        padding: 0;
+        background: none;
+        font-weight: 450;
+        pointer-events: none;
+    }
+    .door-tile li a[data-state]::before {
+        content: none;
+    }
+}
+@container features (max-width: 860px) {
+    .feature-row {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0 20px;
+    }
+    .feature-row > :is(.feature-parts, .feature-row-note) {
+        grid-column: 2 / -1;
+    }
+    .feature-row > .state-mark {
+        grid-column: 3;
+    }
+}
+@container features (max-width: 480px) {
+    .feature-row {
+        gap: 0 16px;
+        min-height: 88px;
+    }
+    .feature-row > :is(.art-emblem, .live-object) {
+        --emblem-size: 48px !important;
+        --live-size: 48px !important;
+    }
+    .feature-row h2 {
+        font-size: 23px;
+    }
+    .feature-row > :is(.feature-parts, .feature-row-note) {
+        grid-column: 1 / -1;
+    }
+    .feature-parts {
+        gap: 0 22px;
+    }
+}
+/* The inner screen of a folding phone has room for two */
+@container doors (min-width: 540px) and (max-width: 700px) {
+    .door-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .door-grid > .door-tile:last-child {
+        grid-column: 1 / -1;
+    }
+}
+@container page (min-width: 500px) and (max-width: 700px) {
+    .home-head {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .home-head .mascot-stage {
+        display: block;
+        width: 130px;
+        height: auto;
+        aspect-ratio: 1;
+        margin: 0;
+    }
+}
+@container page (min-width: 500px) and (max-width: 960px) {
+    .starters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .starter:last-child {
+        grid-column: 1 / -1;
+    }
+}
+@container page (max-width: 499px) {
+    .attention > ul > li {
+        flex-wrap: wrap;
+        padding: 18px;
+    }
+    .attention li .button {
+        width: 100%;
+    }
+}

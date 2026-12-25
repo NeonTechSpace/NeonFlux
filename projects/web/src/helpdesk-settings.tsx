@@ -3,53 +3,17 @@ import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { localTime } from "./time"
-import { NumberField } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
+import { MessageBuilder } from "./message-builder"
+import { Item, Items } from "./page-parts"
+import { Adder, channelName, NumberAmount, DraftFold, Gone } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
-import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
 
-const HELPDESK_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "fast",
-        label: "Fast support",
-        summary: "12h reminder · Solved tag · guided greeting",
-        values: {
-            greeting:
-                "Thanks for posting. Share steps, screenshots, or error details to help staff reply faster. Run !solved when finished",
-            solvedTag: "Solved",
-            nudgeHours: "12",
-            autoArchive: true,
-        },
-    },
-    {
-        id: "async",
-        label: "Async Q&A",
-        summary: "48h reminder · Answered tag · calm greeting",
-        values: {
-            greeting:
-                "Thanks for asking. Staff or community members will reply when available. Run !solved once you have an answer",
-            solvedTag: "Answered",
-            nudgeHours: "48",
-            autoArchive: true,
-        },
-    },
-    {
-        id: "quiet",
-        label: "Quiet forum",
-        summary: "No greeting · no reminder · Solved tag",
-        values: {
-            greeting: "",
-            solvedTag: "Solved",
-            nudgeHours: "",
-            autoArchive: true,
-        },
-    },
-]
+const EXAMPLE_GREETING =
+    "Thanks for posting. Share what you tried, a screenshot or the error, so others can help faster. Send !solved once you have your answer"
 
 /** Forum and media channels, which hold posts */
 const forumChannels = (catalog?: DashboardCatalog) =>
@@ -64,314 +28,355 @@ function answerName(value: string | boolean | undefined) {
     const name = typeof value === "string" ? value.trim() : ""
     if (!isHelpDeskAnswerName(name))
         throw new FormInputError(
-            "Use an answer name of 1 to 32 lowercase letters, digits, - or _, other than list, set, remove or help",
+            "Use a name of 1 to 32 lowercase letters, digits, - or _, other than list, set, remove or help",
         )
     return name
 }
+type Edit = (key: string, value: string | boolean) => void
 
-function reminderExample(hours: FormValues[string] | undefined) {
-    if (!hours) return "Reply reminders are off"
-    const wait = Number(hours)
-    if (!Number.isInteger(wait) || wait < 1 || wait > 168) return "Choose 1 to 168 hours"
-    return "If still open and unanswered, one reminder for the author is due " + localTime(Date.now() + wait * 3600000)
+/** A text written in the message box, held by its form as plain text */
+function TextField({
+    label,
+    value,
+    onChange,
+    disabled,
+    max,
+    preview,
+    lead,
+    names,
+}: {
+    label: string
+    value: FormValues[string] | undefined
+    onChange: (value: string) => void
+    disabled: boolean
+    max: number
+    preview: Parameters<typeof MessageBuilder>[0]["preview"]
+    lead?: string | undefined
+    names: DashboardCatalog | undefined
+}) {
+    return (
+        <MessageBuilder
+            profile="text"
+            label={label}
+            maxLength={max}
+            value={JSON.stringify({ content: String(value ?? "") })}
+            disabled={disabled}
+            onChange={(next) => onChange((JSON.parse(next) as { content: string }).content)}
+            preview={preview}
+            lead={lead}
+            names={names}
+        />
+    )
 }
+
 export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         { settings, answers } = data,
         saved = savedRows(answers, props.removedDefinitions, (answer) => `answer:${answer.name}`)
-    const nameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
     const forums = forumChannels(props.catalog).filter((channel) => !settings.forumIds.includes(channel.id))
-    const answerFields = (
-        values: FormValues,
-        edit: (key: string, value: string | boolean) => void,
-        disabled: boolean,
-    ) => (
+    const answerFields = (name: string) => (values: FormValues, edit: Edit, disabled: boolean) => (
         <>
             <label>
                 Title
                 <input
                     required
                     maxLength={100}
+                    placeholder="Where to find your log file"
                     value={String(values.title)}
                     disabled={disabled}
                     onChange={(event) => edit("title", event.target.value)}
                 />
             </label>
-            <label>
-                Answer text
-                <textarea
-                    required
-                    maxLength={2000}
-                    rows={5}
-                    value={String(values.content)}
-                    disabled={disabled}
-                    onChange={(event) => edit("content", event.target.value)}
-                />
-            </label>
+            <TextField
+                label="Answer text"
+                max={2000}
+                value={values.content}
+                disabled={disabled}
+                onChange={(value) => edit("content", value)}
+                names={props.catalog}
+                lead={values.title ? `**${String(values.title).trim()}**` : undefined}
+                preview={{ ...(name ? { prompt: { name: "Robin", text: `!answer ${name}` } } : {}) }}
+            />
         </>
     )
     return (
         <div className="role-section">
-            <section className="panel">
-                <h2>Help desk</h2>
-                <p className="muted">
-                    Greets new forum posts, closes solved ones with !solved, and reminds unanswered authors. Use !answer
-                    for saved replies and !escalate to open a ticket
-                </p>
-            </section>
-            {settings.forumIds.map((id) => (
-                <ConfigForm<"helpdesk">
-                    key={id}
-                    {...common}
-                    draftKey={`helpdesk-forum:${id}`}
-                    title={`Stop serving ${nameOf(id)}`}
-                    description="Posts stay. New posts there are no longer greeted or reminded"
-                    submitLabel="Remove forum"
-                    submitUnchanged
-                    snapshot={{ revision, values: {} }}
-                    operation={() => ({ type: "forum-remove", channelId: id })}
-                    fields={() => null}
-                />
-            ))}
-            {settings.forumIds.length < HELPDESK_FORUM_LIMIT ? (
-                <ConfigForm<"helpdesk">
-                    {...common}
-                    title="Add help desk forum"
-                    description="Choose a forum or media channel. NeonFlux needs View channel, Send messages in threads, Read message history and Manage threads there"
-                    submitLabel="Add forum"
-                    snapshot={{ revision, values: { channelId: "" } }}
-                    operation={(values) => {
-                        const channelId = typeof values.channelId === "string" ? values.channelId : ""
-                        if (!channelId) throw new FormInputError("Choose a forum")
-                        return { type: "forum-add", channelId }
-                    }}
-                    fields={(values, edit, disabled) => (
-                        <SearchPicker
-                            catalog
-                            label="Forum"
-                            options={forums}
-                            loading={props.catalogLoading}
-                            allowManual
-                            value={values.channelId ? [String(values.channelId)] : []}
-                            disabled={disabled}
-                            onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                        />
-                    )}
-                />
-            ) : (
-                <section className="panel">
-                    <h2>Add help desk forum</h2>
+            <section className="panel talk-sheet" aria-labelledby="helpdesk-forums">
+                <h2 id="helpdesk-forums">Forums NeonFlux looks after</h2>
+                {settings.forumIds.length > 0 && (
+                    <ul className="talk-rows">
+                        {settings.forumIds.map((id) => (
+                            <li key={id}>
+                                <strong>#{channelName(props.catalog, id)}</strong>
+                                <ConfigForm<"helpdesk">
+                                    {...common}
+                                    embedded
+                                    draftKey={`helpdesk-forum:${id}`}
+                                    title={`Stop serving ${channelName(props.catalog, id)}`}
+                                    description=""
+                                    submitLabel="Remove"
+                                    submitUnchanged
+                                    snapshot={{ revision, values: {} }}
+                                    operation={() => ({ type: "forum-remove", channelId: id })}
+                                    fields={() => null}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {settings.forumIds.length < HELPDESK_FORUM_LIMIT ? (
+                    <ConfigForm<"helpdesk">
+                        {...common}
+                        embedded
+                        title="Add help desk forum"
+                        description=""
+                        submitLabel="Add forum"
+                        snapshot={{ revision, values: { channelId: "" } }}
+                        operation={(values) => {
+                            const channelId = typeof values.channelId === "string" ? values.channelId : ""
+                            if (!channelId) throw new FormInputError("Choose a forum")
+                            return { type: "forum-add", channelId }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <SearchPicker
+                                catalog
+                                label={settings.forumIds.length ? "Another forum" : "Forum"}
+                                options={forums}
+                                loading={props.catalogLoading}
+                                allowManual
+                                value={values.channelId ? [String(values.channelId)] : []}
+                                disabled={disabled}
+                                onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                            />
+                        )}
+                    />
+                ) : (
                     <p className="muted">
-                        The help desk serves at most {HELPDESK_FORUM_LIMIT} forums. Remove one to add another
+                        That is the maximum of {HELPDESK_FORUM_LIMIT} forums. Remove one to add another
                     </p>
-                </section>
-            )}
-            <ConfigForm<"helpdesk">
-                {...common}
-                draftKey="helpdesk-settings"
-                title="Help desk settings"
-                description="Leave the greeting or the reminder empty to turn it off"
-                snapshot={{
-                    revision,
-                    values: {
-                        greeting: settings.greeting ?? "",
-                        solvedTag: settings.solvedTag,
-                        nudgeHours: settings.nudgeHours === null ? "" : String(settings.nudgeHours),
-                        guardChannelId: settings.guardChannelId ?? "",
-                        autoArchive: settings.autoArchive,
-                    },
-                }}
-                operation={(values) => {
-                    const greeting =
-                        typeof values.greeting === "string" && values.greeting.trim()
-                            ? bounded(values.greeting, 500, "a greeting")
-                            : null
-                    const nudge = typeof values.nudgeHours === "string" ? values.nudgeHours.trim() : ""
-                    const guard =
-                        typeof values.guardChannelId === "string" && values.guardChannelId
-                            ? values.guardChannelId
-                            : null
-                    return {
-                        type: "settings",
-                        greeting,
-                        solvedTag: bounded(values.solvedTag, 50, "a tag name").trim(),
-                        nudgeHours: nudge ? numberValue(nudge, 1, 168, "a reminder wait in hours") : null,
-                        guardChannelId: guard,
-                        autoArchive: Boolean(values.autoArchive),
-                    }
-                }}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetsBar
-                            presets={HELPDESK_PRESETS}
-                            values={values}
-                            apply={applyPresetToEdit(edit)}
-                            disabled={disabled}
-                        />
-                        <label>
-                            Greeting on new posts
-                            <textarea
-                                maxLength={500}
-                                rows={3}
-                                value={String(values.greeting)}
-                                disabled={disabled}
-                                onChange={(event) => edit("greeting", event.target.value)}
-                            />
-                        </label>
-                        <label>
-                            Solved tag
-                            <input
-                                required
-                                maxLength={50}
-                                value={String(values.solvedTag)}
-                                disabled={disabled}
-                                onChange={(event) => edit("solvedTag", event.target.value)}
-                            />
-                        </label>
-                        <p className="field-help">
-                            NeonFlux adds this tag to each help desk forum when it has Manage channels and room for
-                            another tag. !solved applies it and closes the post
-                        </p>
-                        <NumberField
-                            label="Reply reminder after hours"
-                            value={String(values.nudgeHours)}
-                            min={1}
-                            max={168}
-                            disabled={disabled}
-                            required={false}
-                            onChange={(value) => edit("nudgeHours", value)}
-                        />
-                        <div className="message-preview">
-                            <strong>Sample post just opened · “How do I join a group?”</strong>
-                            {values.greeting && <p>{values.greeting}</p>}
-                            <p>{reminderExample(values.nudgeHours)}</p>
-                            {!settings.forumIds.length && <p>Add a forum above to start serving posts</p>}
-                        </div>
-                        <SearchPicker
-                            catalog
-                            label="Thread warnings channel"
-                            options={publicationChannels(props.catalog)}
-                            loading={props.catalogLoading}
-                            allowManual={props.catalogError}
-                            value={values.guardChannelId ? [String(values.guardChannelId)] : []}
-                            disabled={disabled}
-                            onChange={(ids) => edit("guardChannelId", ids[0] ?? "")}
-                        />
-                        <p className="field-help">
-                            Staff are warned there, at most once a day, when the server has 900 of Fluxer's 1000 active
-                            threads
-                        </p>
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.autoArchive)}
-                                disabled={disabled}
-                                onChange={(event) => edit("autoArchive", event.target.checked)}
-                            />
-                            Give threads their channel's default auto-archive time
-                        </label>
-                    </>
-                )}
-            />
-            <section className="panel">
-                <h2>Escalate a post to a ticket</h2>
-                <p>
-                    Enable tickets and a category first. In the post, the owner, an administrator or a support role for
-                    that category can run <code>!escalate support</code> (default prefix). Replace support with the
-                    category name
-                </p>
-                {props.openSection && (
-                    <button type="button" className="secondary" onClick={() => props.openSection?.("tickets")}>
-                        Set up ticket categories
-                    </button>
                 )}
             </section>
-            <section className="panel">
-                <h2>Saved answers</h2>
-                <p className="muted">
-                    Saved answers {saved.length}/{HELPDESK_ANSWER_LIMIT}. Staff post one with !answer &lt;name&gt;
-                </p>
-            </section>
-            {answers.map((answer) => {
-                const { card } = rowCard(common, props.removedDefinitions, `answer:${answer.name}`)
-                return (
-                    <details key={answer.name}>
-                        <summary>
-                            {answer.name}: {answer.title}
-                        </summary>
-                        <div className="role-section">
-                            <ConfigForm<"helpdesk">
-                                {...card}
-                                draftKey={`helpdesk-answer:${answer.name}`}
-                                title={`Answer ${answer.name}`}
-                                description="Saving replaces the title and text"
-                                snapshot={{ revision, values: { title: answer.title, content: answer.content } }}
-                                operation={(values) => ({
-                                    type: "answer-set",
-                                    name: answer.name,
-                                    title: bounded(values.title, 100, "a title").trim(),
-                                    content: bounded(values.content, 2000, "answer text"),
-                                })}
-                                fields={answerFields}
-                            />
-                            <ConfigForm<"helpdesk">
-                                {...card}
-                                draftKey={`helpdesk-answer-remove:${answer.name}`}
-                                title={`Remove answer ${answer.name}`}
-                                description="Staff can no longer post it"
-                                submitLabel="Remove answer"
-                                submitUnchanged
-                                snapshot={{ revision, values: {}, context: answer.updatedAt }}
-                                operation={() => ({ type: "answer-remove", name: answer.name })}
-                                fields={() => null}
-                            />
-                        </div>
-                    </details>
-                )
-            })}
-            {saved.length < HELPDESK_ANSWER_LIMIT ? (
+            <section className="panel talk-sheet" aria-labelledby="helpdesk-posts">
+                <h2 id="helpdesk-posts">In every new post</h2>
                 <ConfigForm<"helpdesk">
                     {...common}
-                    title="Add saved answer"
-                    description="Names use lowercase letters, digits, - and _"
-                    submitLabel="Save answer"
-                    snapshot={{ revision, values: { name: "", title: "", content: "" } }}
+                    embedded
+                    draftKey="helpdesk-settings"
+                    title="Help desk settings"
+                    description=""
+                    fieldLabels={{
+                        greeting: "First answer",
+                        solvedTag: "Tag !solved puts on a post",
+                        nudgeHours: "Reminder",
+                        guardChannelId: "Warn the team in",
+                        autoArchive: "Archive quiet threads",
+                    }}
+                    snapshot={{
+                        revision,
+                        values: {
+                            greeting: settings.greeting ?? "",
+                            solvedTag: settings.solvedTag,
+                            nudgeHours: settings.nudgeHours === null ? "" : String(settings.nudgeHours),
+                            guardChannelId: settings.guardChannelId ?? "",
+                            autoArchive: settings.autoArchive,
+                        },
+                    }}
                     operation={(values) => {
-                        const name = answerName(values.name)
-                        if (saved.some((answer) => answer.name === name))
-                            throw new FormInputError("An answer has this name. Change it above")
+                        const greeting =
+                            typeof values.greeting === "string" && values.greeting.trim()
+                                ? bounded(values.greeting, 500, "a first answer")
+                                : null
+                        const nudge = typeof values.nudgeHours === "string" ? values.nudgeHours.trim() : ""
+                        const guard =
+                            typeof values.guardChannelId === "string" && values.guardChannelId
+                                ? values.guardChannelId
+                                : null
                         return {
-                            type: "answer-set",
-                            name,
-                            title: bounded(values.title, 100, "a title").trim(),
-                            content: bounded(values.content, 2000, "answer text"),
+                            type: "settings",
+                            greeting,
+                            solvedTag: bounded(values.solvedTag, 50, "a tag name").trim(),
+                            nudgeHours: nudge ? numberValue(nudge, 1, 168, "a number of hours") : null,
+                            guardChannelId: guard,
+                            autoArchive: Boolean(values.autoArchive),
                         }
                     }}
                     fields={(values, edit, disabled) => (
                         <>
-                            <label>
-                                Name
-                                <input
-                                    required
-                                    maxLength={32}
-                                    value={String(values.name)}
+                            <TextField
+                                label="First answer"
+                                max={500}
+                                value={values.greeting}
+                                disabled={disabled}
+                                onChange={(value) => edit("greeting", value)}
+                                names={props.catalog}
+                                preview={{
+                                    prompt: { name: "Alex", text: "How do I join a group?" },
+                                }}
+                            />
+                            {!values.greeting && (
+                                <button
+                                    type="button"
+                                    className="secondary"
                                     disabled={disabled}
-                                    onChange={(event) => edit("name", event.target.value)}
-                                />
-                            </label>
-                            {answerFields(values, edit, disabled)}
+                                    onClick={() => edit("greeting", EXAMPLE_GREETING)}
+                                >
+                                    Start with an example
+                                </button>
+                            )}
+                            <NumberAmount
+                                label="Remind the author when nobody answered after"
+                                field="Hours"
+                                value={String(values.nudgeHours)}
+                                options={[
+                                    { value: "", label: "Never" },
+                                    { value: "12", label: "12 hours" },
+                                    { value: "24", label: "A day" },
+                                    { value: "48", label: "2 days" },
+                                ]}
+                                min={1}
+                                max={168}
+                                disabled={disabled}
+                                onChange={(value) => edit("nudgeHours", value)}
+                            />
+                            <details>
+                                <summary>More options</summary>
+                                <div className="talk-fields">
+                                    <label>
+                                        Tag !solved puts on a post
+                                        <input
+                                            required
+                                            maxLength={50}
+                                            value={String(values.solvedTag)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("solvedTag", event.target.value)}
+                                        />
+                                    </label>
+                                    <SearchPicker
+                                        catalog
+                                        label="Warn the team at 900 of 1000 open threads"
+                                        options={publicationChannels(props.catalog)}
+                                        loading={props.catalogLoading}
+                                        allowManual={props.catalogError}
+                                        value={values.guardChannelId ? [String(values.guardChannelId)] : []}
+                                        disabled={disabled}
+                                        onChange={(ids) => edit("guardChannelId", ids[0] ?? "")}
+                                    />
+                                    <label>
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(values.autoArchive)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("autoArchive", event.target.checked)}
+                                        />
+                                        Archive quiet threads after their channel's usual time
+                                    </label>
+                                </div>
+                            </details>
                         </>
                     )}
                 />
-            ) : (
-                <section className="panel">
-                    <h2>Add saved answer</h2>
+            </section>
+            <section className="talk-more" aria-labelledby="ready-answers">
+                <h2 id="ready-answers">Ready answers for the team</h2>
+                {answers.length > 0 && (
+                    <Items label="Ready answers">
+                        {answers.map((answer) => {
+                            const row = `answer:${answer.name}`,
+                                { missing, card } = rowCard(common, props.removedDefinitions, row)
+                            return (
+                                <Item key={answer.name} row={row} name={`!answer ${answer.name}`}>
+                                    {() => (
+                                        <>
+                                            <Gone missing={missing} />
+                                            <ConfigForm<"helpdesk">
+                                                {...card}
+                                                embedded
+                                                draftKey={`helpdesk-answer:${answer.name}`}
+                                                title={`Answer ${answer.name}`}
+                                                description=""
+                                                snapshot={{
+                                                    revision,
+                                                    values: { title: answer.title, content: answer.content },
+                                                }}
+                                                operation={(values) => ({
+                                                    type: "answer-set",
+                                                    name: answer.name,
+                                                    title: bounded(values.title, 100, "a title").trim(),
+                                                    content: bounded(values.content, 2000, "an answer text"),
+                                                })}
+                                                fields={answerFields(answer.name)}
+                                            />
+                                            <DraftFold summary="Remove">
+                                                {() => (
+                                                    <ConfigForm<"helpdesk">
+                                                        {...card}
+                                                        embedded
+                                                        draftKey={`helpdesk-answer-remove:${answer.name}`}
+                                                        title={`Remove answer ${answer.name}`}
+                                                        description=""
+                                                        submitLabel="Remove answer"
+                                                        submitUnchanged
+                                                        snapshot={{ revision, values: {}, context: answer.updatedAt }}
+                                                        operation={() => ({ type: "answer-remove", name: answer.name })}
+                                                        fields={() => null}
+                                                    />
+                                                )}
+                                            </DraftFold>
+                                        </>
+                                    )}
+                                </Item>
+                            )
+                        })}
+                    </Items>
+                )}
+                {saved.length < HELPDESK_ANSWER_LIMIT ? (
+                    <Adder label="New answer" draftKey="Add saved answer" made={saved.length}>
+                        <ConfigForm<"helpdesk">
+                            {...common}
+                            embedded
+                            title="Add saved answer"
+                            description=""
+                            submitLabel="Add answer"
+                            snapshot={{ revision, values: { name: "", title: "", content: "" } }}
+                            operation={(values) => {
+                                const name = answerName(values.name)
+                                if (saved.some((answer) => answer.name === name))
+                                    throw new FormInputError("An answer has this name. Change it above")
+                                return {
+                                    type: "answer-set",
+                                    name,
+                                    title: bounded(values.title, 100, "a title").trim(),
+                                    content: bounded(values.content, 2000, "an answer text"),
+                                }
+                            }}
+                            fields={(values, edit, disabled) => (
+                                <>
+                                    <label>
+                                        Command
+                                        <span className="prefixed">
+                                            <span aria-hidden="true">!answer</span>
+                                            <input
+                                                required
+                                                maxLength={32}
+                                                placeholder="logs"
+                                                value={String(values.name)}
+                                                disabled={disabled}
+                                                onChange={(event) => edit("name", event.target.value)}
+                                            />
+                                        </span>
+                                    </label>
+                                    {answerFields(String(values.name).trim())(values, edit, disabled)}
+                                </>
+                            )}
+                        />
+                    </Adder>
+                ) : (
                     <p className="muted">
-                        This server has the maximum of {HELPDESK_ANSWER_LIMIT} saved answers. Remove one to add another
+                        That is the maximum of {HELPDESK_ANSWER_LIMIT} answers. Remove one to add another
                     </p>
-                </section>
-            )}
+                )}
+            </section>
         </div>
     )
 }

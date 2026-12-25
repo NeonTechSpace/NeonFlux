@@ -86,6 +86,11 @@ function open(initial: DashboardVoiceMember, connected = true) {
     const ui = render(createElement(VoiceRoomMember, { client, sessionToken: "token", serverId: "5", connected }))
     return { ui, requests, publish, settle }
 }
+const flip = async (ui: ReturnType<typeof render>, name: RegExp) => {
+    await act(async () => {
+        fireEvent.click(ui.getByLabelText(name))
+    })
+}
 const click = async (ui: ReturnType<typeof render>, name: string) => {
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name }))
@@ -94,8 +99,8 @@ const click = async (ui: ReturnType<typeof render>, name: string) => {
 
 test("A member without a room is told how to get one and sends nothing", async () => {
     const { ui, requests } = open({ serverId: "5", rooms: [], requests: [] })
-    assert.ok(ui.getByText(/You own no temporary voice room/))
-    assert.equal(ui.queryByRole("button", { name: "Lock" }) === null, true)
+    assert.ok(ui.getByText(/You have no room right now/))
+    assert.equal(ui.queryByLabelText(/^Locked/) === null, true)
     await act(async () => {})
     assert.deepEqual(requests, [])
 })
@@ -108,30 +113,35 @@ test("A room the bot has not read yet asks for one read when the page opens, and
     const recent = open({ serverId: "5", rooms: [room()], requests: [] })
     await act(async () => {})
     assert.deepEqual(recent.requests, [])
-    assert.ok(recent.ui.getByText(/Open to join, visible, up to 4 members, automatic region/))
+    // The controls show the room as it was last read
+    const { ui } = recent
+    assert.equal((ui.getByLabelText(/^Locked/) as HTMLInputElement).checked, false)
+    assert.equal((ui.getByLabelText(/^Hidden/) as HTMLInputElement).checked, false)
+    assert.equal((ui.getByLabelText(/^Room for/) as HTMLInputElement).value, "4")
 })
 
 test("Every control sends its request, and the bot decides the rest", async () => {
     const { ui, requests, settle } = open({ serverId: "5", rooms: [room()], requests: [] })
-    await click(ui, "Lock")
+    const hidden = () => ui.getByLabelText(/^Hidden/) as HTMLInputElement
+    await flip(ui, /^Locked/)
     // Pending-job latch disables follow-up controls until remote.requests settles the queued job
-    assert.equal((ui.getByRole("button", { name: "Hide" }) as HTMLButtonElement).disabled, true)
-    await click(ui, "Hide")
+    assert.equal(hidden().disabled, true)
+    await flip(ui, /^Hidden/)
     assert.equal(requests.length, 1)
     await settle()
-    assert.equal((ui.getByRole("button", { name: "Hide" }) as HTMLButtonElement).disabled, false)
-    await click(ui, "Hide")
+    assert.equal(hidden().disabled, false)
+    await flip(ui, /^Hidden/)
     await settle()
     fireEvent.change(ui.getByLabelText("Room name"), { target: { value: " Late night " } })
     await click(ui, "Rename")
     await settle()
-    fireEvent.change(ui.getByLabelText("Member limit, 0 for none"), { target: { value: "0" } })
+    fireEvent.change(ui.getByLabelText(/^Room for/), { target: { value: "0" } })
     await click(ui, "Set limit")
     await settle()
-    fireEvent.change(ui.getByLabelText("Voice region, empty for automatic"), { target: { value: "eu-west" } })
+    fireEvent.change(ui.getByLabelText(/^Region/), { target: { value: "eu-west" } })
     await click(ui, "Set region")
     await settle()
-    fireEvent.change(ui.getByLabelText("Member ID"), { target: { value: "<@100000000000002>" } })
+    fireEvent.change(ui.getByLabelText(/^Member ID/), { target: { value: "<@100000000000002>" } })
     await click(ui, "Allow")
     await settle()
     await click(ui, "Block")
@@ -158,22 +168,25 @@ test("A locked and hidden room offers unlock and show, and bad values send nothi
         rooms: [room({ view: { ...view, locked: true, hidden: true, region: "eu-west" } })],
         requests: [],
     })
-    assert.ok(ui.getByText(/Locked, hidden, up to 4 members, region eu-west/))
-    await click(ui, "Unlock")
-    assert.equal((ui.getByRole("button", { name: "Show" }) as HTMLButtonElement).disabled, true)
+    const hidden = () => ui.getByLabelText(/^Hidden/) as HTMLInputElement
+    assert.equal((ui.getByLabelText(/^Locked/) as HTMLInputElement).checked, true)
+    assert.equal(hidden().checked, true)
+    assert.equal((ui.getByLabelText(/^Region/) as HTMLInputElement).value, "eu-west")
+    await flip(ui, /^Locked/)
+    assert.equal(hidden().disabled, true)
     await settle()
-    assert.equal((ui.getByRole("button", { name: "Show" }) as HTMLButtonElement).disabled, false)
-    await click(ui, "Show")
+    assert.equal(hidden().disabled, false)
+    await flip(ui, /^Hidden/)
     await settle()
     assert.deepEqual(requests, [
         { type: "unlock", roomId: "100" },
         { type: "show", roomId: "100" },
     ])
-    fireEvent.change(ui.getByLabelText("Member ID"), { target: { value: "someone" } })
+    fireEvent.change(ui.getByLabelText(/^Member ID/), { target: { value: "someone" } })
     assert.equal((ui.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled, true)
-    fireEvent.change(ui.getByLabelText("Member limit, 0 for none"), { target: { value: "abc" } })
+    fireEvent.change(ui.getByLabelText(/^Room for/), { target: { value: "abc" } })
     assert.equal((ui.getByRole("button", { name: "Set limit" }) as HTMLButtonElement).disabled, true)
-    fireEvent.change(ui.getByLabelText("Voice region, empty for automatic"), { target: { value: "not*valid" } })
+    fireEvent.change(ui.getByLabelText(/^Region/), { target: { value: "not*valid" } })
     assert.equal((ui.getByRole("button", { name: "Set region" }) as HTMLButtonElement).disabled, true)
 })
 
@@ -201,10 +214,11 @@ test("A pending request holds the controls and a refusal shows with its reason",
             },
         ],
     })
-    assert.equal((ui.getByRole("button", { name: "Lock" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByLabelText(/^Locked/) as HTMLInputElement).disabled, true)
     assert.ok(ui.getByText("They must be in your room"))
-    assert.ok(ui.getByText("Lock: Failed"))
-    assert.ok(ui.getByText("Hide: Pending"))
+    const listed = ui.getByRole("list", { name: "Not done yet" }).textContent!
+    assert.match(listed, /Lock.*Did not work/)
+    assert.match(listed, /Hide.*Waiting for the bot/)
 })
 
 test("Background observedAt refresh preserves typed fields while syncing unmodified room values", async () => {
@@ -227,7 +241,7 @@ test("Background observedAt refresh preserves typed fields while syncing unmodif
     const ui = render(createElement(VoiceRoomMember, { client, sessionToken: "token", serverId: "5", connected: true }))
 
     const nameInput = ui.getByLabelText("Room name") as HTMLInputElement
-    const memberInput = ui.getByLabelText("Member ID") as HTMLInputElement
+    const memberInput = ui.getByLabelText(/^Member ID/) as HTMLInputElement
     fireEvent.change(nameInput, { target: { value: "Typing draft" } })
     fireEvent.change(memberInput, { target: { value: "100000000000099" } })
 
@@ -243,6 +257,6 @@ test("Background observedAt refresh preserves typed fields while syncing unmodif
 
     // Typed fields stay intact while untouched Member limit updates cleanly
     assert.equal((ui.getByLabelText("Room name") as HTMLInputElement).value, "Typing draft")
-    assert.equal((ui.getByLabelText("Member ID") as HTMLInputElement).value, "100000000000099")
-    assert.equal((ui.getByLabelText("Member limit, 0 for none") as HTMLInputElement).value, "8")
+    assert.equal((ui.getByLabelText(/^Member ID/) as HTMLInputElement).value, "100000000000099")
+    assert.equal((ui.getByLabelText(/^Room for/) as HTMLInputElement).value, "8")
 })

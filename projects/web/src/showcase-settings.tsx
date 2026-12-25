@@ -1,275 +1,244 @@
 import type { MemberAccessLists } from "@neonflux/contracts/shared"
-import { FluxerMessagePreview } from "./fluxer-preview"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { AccessForm, NumberField } from "./configuration-fields"
+import { AccessForm } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { postChannels } from "./catalog-options"
-import type { FormValues } from "./settings-form"
-import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
-
-const SHOWCASE_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "curated",
-        label: "Curated",
-        summary: "3 per member · 24h wait",
-        values: { enabled: true, maxPerMember: "3", intervalMinutes: "1440" },
-    },
-    {
-        id: "balanced",
-        label: "Balanced",
-        summary: "10 per member · 3h wait",
-        values: { enabled: true, maxPerMember: "10", intervalMinutes: "180" },
-    },
-    {
-        id: "open",
-        label: "Open gallery",
-        summary: "No per-member limit · no wait",
-        values: { enabled: true, maxPerMember: "", intervalMinutes: "" },
-    },
-]
-const PROFILE_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "active",
-        label: "Active chat",
-        summary: "Enabled · 30s cooldown",
-        values: { enabled: true, cooldownSeconds: "30" },
-    },
-    {
-        id: "relaxed",
-        label: "Relaxed",
-        summary: "Enabled · 60s cooldown",
-        values: { enabled: true, cooldownSeconds: "60" },
-    },
-    {
-        id: "open",
-        label: "No cooldown",
-        summary: "Enabled · no wait",
-        values: { enabled: true, cooldownSeconds: "" },
-    },
-]
+import { channelName, NumberAmount, Plain, Posted, PowerForm, roleName, snapshotOf, Split } from "./form-parts"
 
 const optionalNumber = (value: string | boolean | undefined, min: number, max: number, label: string) =>
     typeof value === "string" && value.trim() ? numberValue(value.trim(), min, max, label) : null
 
-function SavedAccess({
+/** Someone on both lists stays out, which is easy to miss when a list is long */
+function BlockedAnyway({
     access,
     catalog,
 }: {
     access: MemberAccessLists
     catalog: ConfigSectionProps<"profile">["catalog"]
 }) {
-    const { allowRoleIds, blockRoleIds, allowUserIds, blockUserIds } = access
-    const overlaps = [
-        ...allowRoleIds
-            .filter((id) => blockRoleIds.includes(id))
-            .map((id) => catalog?.roles.find((role) => role.id === id)?.name ?? "role " + id),
-        ...allowUserIds.filter((id) => blockUserIds.includes(id)).map((id) => "member " + id),
+    const both = [
+        ...access.allowRoleIds.filter((id) => access.blockRoleIds.includes(id)).map((id) => roleName(catalog, id)),
+        ...access.allowUserIds.filter((id) => access.blockUserIds.includes(id)).map((id) => `member ${id}`),
     ]
-    const allowed =
-        allowRoleIds.length || allowUserIds.length
-            ? `Selected roles (${allowRoleIds.length}) or members (${allowUserIds.length})`
-            : "Every member"
-    return (
-        <>
-            <p>
-                Saved access · {allowed}
-                {blockRoleIds.length || blockUserIds.length
-                    ? `, except blocked roles (${blockRoleIds.length}) and members (${blockUserIds.length})`
-                    : ""}
-            </p>
-            {overlaps.length > 0 && <p className="notice">Blocked despite being allowed · {overlaps.join(", ")}</p>}
-        </>
-    )
+    return both.length ? (
+        <p className="notice" role="status">
+            On both lists, so blocked: {both.join(", ")}
+        </p>
+    ) : null
 }
+const counts = [
+    { value: "", label: "Any number" },
+    { value: "1", label: "1" },
+    { value: "3", label: "3" },
+    { value: "10", label: "10" },
+]
+const waits = [
+    { value: "", label: "No wait" },
+    { value: "60", label: "1 hour" },
+    { value: "1440", label: "1 day" },
+    { value: "10080", label: "1 week" },
+]
 export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
     const {
-        data: { settings, access },
-        configRevision: revision,
-        jobs,
-    } = props.remote
+            data: { settings, access },
+            jobs,
+        } = props.remote,
+        snapshot = snapshotOf(props.remote)
     return (
         <div className="role-section">
-            <ConfigForm<"showcase">
-                queue={props.queue}
-                connected={props.connected}
-                jobs={jobs}
+            <PowerForm<"showcase">
+                section={props}
                 title="Showcases"
-                description="Choose where members publish their projects and how often"
-                snapshot={{
-                    revision,
-                    values: {
-                        enabled: settings.enabled,
-                        channelId: settings.channelId ?? "",
-                        maxPerMember: settings.maxPerMember === null ? "" : String(settings.maxPerMember),
-                        intervalMinutes: settings.intervalMinutes === null ? "" : String(settings.intervalMinutes),
-                    },
-                }}
-                operation={(values) => ({
-                    type: "settings",
-                    enabled: Boolean(values.enabled),
-                    channelId: typeof values.channelId === "string" && values.channelId ? values.channelId : null,
-                    maxPerMember: optionalNumber(values.maxPerMember, 1, 50, "a limit of 1 to 50 showcases"),
-                    intervalMinutes: optionalNumber(values.intervalMinutes, 1, 10080, "a wait of 1 to 10080 minutes"),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetsBar
-                            presets={SHOWCASE_PRESETS}
-                            values={values}
-                            apply={applyPresetToEdit(edit)}
-                            disabled={disabled}
-                        />
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Showcases enabled
-                        </label>
-                        <SearchPicker
-                            catalog
-                            label="Showcase channel"
-                            options={postChannels(props.catalog)}
-                            loading={props.catalogLoading}
-                            allowManual={props.catalogError}
-                            value={values.channelId ? [String(values.channelId)] : []}
-                            disabled={disabled}
-                            onChange={(next) => edit("channelId", next[0] ?? "")}
-                        />
-                        <p className="field-help">
-                            Text, announcement, forum and media channels work. NeonFlux needs View channel, Send
-                            messages and Embed links there, and Manage threads to delete forum posts. Existing showcases
-                            stay in the channel they were posted in
-                        </p>
-                        <NumberField
-                            label="Showcases per member"
-                            value={String(values.maxPerMember)}
-                            min={1}
-                            max={50}
-                            disabled={disabled}
-                            required={false}
-                            onChange={(value) => edit("maxPerMember", value)}
-                        />
-                        <p className="field-help">Leave empty for no limit. Only showcases that still exist count</p>
-                        <NumberField
-                            label="Minutes between a member's showcases"
-                            value={String(values.intervalMinutes)}
-                            min={1}
-                            max={10080}
-                            disabled={disabled}
-                            required={false}
-                            onChange={(value) => edit("intervalMinutes", value)}
-                        />
-                        <p className="field-help">
-                            Leave empty for no wait. The wait counts from the member's newest showcase that still exists
-                        </p>
-                        <div className="message-preview">
-                            <strong>
-                                {!values.enabled && "Posting off · "}
-                                {values.channelId
-                                    ? "Destination · " +
-                                      (props.catalog?.channels.find((item) => item.id === values.channelId)?.name ??
-                                          String(values.channelId))
-                                    : "Choose a destination"}
-                            </strong>
-                            <p>
-                                {values.maxPerMember ? values.maxPerMember + " per member" : "No post limit"} ·{" "}
-                                {values.intervalMinutes ? values.intervalMinutes + " min between posts" : "No wait"}
-                            </p>
-                            <p>
-                                Automod checks the text and up to three links. Channel readers can see published posts
-                            </p>
-                            <SavedAccess access={access} catalog={props.catalog} />
-                        </div>
-                    </>
-                )}
+                on={settings.enabled}
+                operation={(enabled) => ({ type: "settings", ...settings, enabled })}
+                expectedBase={(enabled) => ({ ...settings, enabled })}
             />
-            <details>
-                <summary>Edit who may post showcases</summary>
-                <AccessForm<"showcase"> {...props} access={access} what="post showcases" />
-            </details>
+            <Plain>
+                <ConfigForm<"showcase">
+                    queue={props.queue}
+                    connected={props.connected}
+                    jobs={jobs}
+                    embedded
+                    title="Posting"
+                    description=""
+                    fieldLabels={{
+                        channelId: "Channel",
+                        maxPerMember: "Showcases per member",
+                        intervalMinutes: "Minutes between two showcases",
+                    }}
+                    snapshot={{
+                        ...snapshot,
+                        values: {
+                            channelId: settings.channelId ?? "",
+                            maxPerMember: settings.maxPerMember === null ? "" : String(settings.maxPerMember),
+                            intervalMinutes: settings.intervalMinutes === null ? "" : String(settings.intervalMinutes),
+                        },
+                    }}
+                    operation={(values) => ({
+                        type: "settings",
+                        enabled: settings.enabled,
+                        channelId: typeof values.channelId === "string" && values.channelId ? values.channelId : null,
+                        maxPerMember: optionalNumber(values.maxPerMember, 1, 50, "a limit of 1 to 50 showcases"),
+                        intervalMinutes: optionalNumber(
+                            values.intervalMinutes,
+                            1,
+                            10080,
+                            "a wait of 1 to 10080 minutes",
+                        ),
+                    })}
+                    expectedBase={(meta) => ({
+                        enabled: settings.enabled,
+                        channelId: meta.baseValues.channelId || null,
+                        maxPerMember: meta.baseValues.maxPerMember ? Number(meta.baseValues.maxPerMember) : null,
+                        intervalMinutes: meta.baseValues.intervalMinutes
+                            ? Number(meta.baseValues.intervalMinutes)
+                            : null,
+                    })}
+                    fields={(values, edit, disabled) => (
+                        <Split
+                            preview={
+                                <Posted
+                                    channel={
+                                        values.channelId
+                                            ? channelName(props.catalog, String(values.channelId))
+                                            : undefined
+                                    }
+                                    message={{
+                                        content: "",
+                                        embed: {
+                                            author: { name: "Rin" },
+                                            title: "A map of the harbor",
+                                            description:
+                                                "Drawn over three weekends, all by hand\n\nhttps://example.org/maps",
+                                        },
+                                    }}
+                                />
+                            }
+                        >
+                            <SearchPicker
+                                catalog
+                                label="Channel"
+                                options={postChannels(props.catalog)}
+                                loading={props.catalogLoading}
+                                allowManual={props.catalogError}
+                                value={values.channelId ? [String(values.channelId)] : []}
+                                disabled={disabled}
+                                onChange={(next) => edit("channelId", next[0] ?? "")}
+                            />
+                            <NumberAmount
+                                label="Showcases per member"
+                                field="Most showcases"
+                                value={String(values.maxPerMember)}
+                                options={counts}
+                                min={1}
+                                max={50}
+                                disabled={disabled}
+                                onChange={(value) => edit("maxPerMember", value)}
+                            />
+                            <NumberAmount
+                                label="Wait between two showcases"
+                                field="Minutes to wait"
+                                value={String(values.intervalMinutes)}
+                                options={waits}
+                                min={1}
+                                max={10080}
+                                disabled={disabled}
+                                onChange={(value) => edit("intervalMinutes", value)}
+                            />
+                        </Split>
+                    )}
+                />
+            </Plain>
+            <BlockedAnyway access={access} catalog={props.catalog} />
+            <AccessForm<"showcase"> {...props} access={access} what="post showcases" />
         </div>
     )
 }
 
+const cooldowns = [
+    { value: "", label: "No wait" },
+    { value: "30", label: "30 seconds" },
+    { value: "60", label: "1 minute" },
+    { value: "300", label: "5 minutes" },
+]
 export function ProfileSettings(props: ConfigSectionProps<"profile">) {
     const {
-        data: { settings, access },
-        configRevision: revision,
-        jobs,
-    } = props.remote
+            data: { settings, access },
+            jobs,
+        } = props.remote,
+        snapshot = snapshotOf(props.remote)
     return (
         <div className="role-section">
-            <ConfigForm<"profile">
-                queue={props.queue}
-                connected={props.connected}
-                jobs={jobs}
+            <PowerForm<"profile">
+                section={props}
                 title="Profiles"
-                description="Members can set a bio, up to 3 links, and an accent color to display with !profile. Automod word and link rules apply"
-                snapshot={{
-                    revision,
-                    values: {
-                        enabled: settings.enabled,
-                        cooldownSeconds: settings.cooldownSeconds === null ? "" : String(settings.cooldownSeconds),
-                    },
-                }}
-                operation={(values) => ({
-                    type: "settings",
-                    enabled: Boolean(values.enabled),
-                    cooldownSeconds: optionalNumber(values.cooldownSeconds, 1, 3600, "a cooldown of 1 to 3600 seconds"),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetsBar
-                            presets={PROFILE_PRESETS}
-                            values={values}
-                            apply={applyPresetToEdit(edit)}
-                            disabled={disabled}
-                        />
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Profiles enabled
-                        </label>
-                        <NumberField
-                            label="Seconds between a member's !profile commands"
-                            value={String(values.cooldownSeconds)}
-                            min={1}
-                            max={3600}
-                            disabled={disabled}
-                            required={false}
-                            onChange={(value) => edit("cooldownSeconds", value)}
-                        />
-                        <p className="field-help">Leave empty for no cooldown</p>
-                        <FluxerMessagePreview
-                            heading={values.enabled ? "Sample profile" : "Sample profile · Profiles off"}
-                            showDisclaimer={false}
-                            message={{
-                                content: "",
-                                embed: {
-                                    title: "Rin",
-                                    description: "Map maker and weekend hiker\nexample.org/maps",
-                                    color: 0x48bca5,
-                                },
-                            }}
-                        />
-                        <SavedAccess access={access} catalog={props.catalog} />
-                        <p className="field-help">
-                            Access applies to both the person asking and the profile shown. Anyone reading the channel
-                            can see the reply
-                        </p>
-                    </>
-                )}
+                on={settings.enabled}
+                operation={(enabled) => ({ type: "settings", ...settings, enabled })}
+                expectedBase={(enabled) => ({ ...settings, enabled })}
             />
+            <Plain>
+                <ConfigForm<"profile">
+                    queue={props.queue}
+                    connected={props.connected}
+                    jobs={jobs}
+                    embedded
+                    title="In chat"
+                    description=""
+                    fieldLabels={{ cooldownSeconds: "Seconds between two !profile commands" }}
+                    snapshot={{
+                        ...snapshot,
+                        values: {
+                            cooldownSeconds: settings.cooldownSeconds === null ? "" : String(settings.cooldownSeconds),
+                        },
+                    }}
+                    operation={(values) => ({
+                        type: "settings",
+                        enabled: settings.enabled,
+                        cooldownSeconds: optionalNumber(values.cooldownSeconds, 1, 3600, "a wait of 1 to 3600 seconds"),
+                    })}
+                    expectedBase={(meta) => ({
+                        enabled: settings.enabled,
+                        cooldownSeconds: meta.baseValues.cooldownSeconds
+                            ? Number(meta.baseValues.cooldownSeconds)
+                            : null,
+                    })}
+                    fields={(values, edit, disabled) => (
+                        <Split
+                            preview={
+                                <Posted
+                                    channel="general"
+                                    message={{
+                                        content: "",
+                                        embed: {
+                                            title: "Rin",
+                                            description: "Map maker and weekend hiker\n\nhttps://example.org/maps",
+                                            color: 0x48bca5,
+                                            fields: [
+                                                { name: "Level", value: "Level 12, rank #4" },
+                                                { name: "Birthday", value: "March 3" },
+                                            ],
+                                        },
+                                    }}
+                                />
+                            }
+                        >
+                            <NumberAmount
+                                label="Wait between two !profile commands"
+                                field="Seconds to wait"
+                                value={String(values.cooldownSeconds)}
+                                options={cooldowns}
+                                min={1}
+                                max={3600}
+                                disabled={disabled}
+                                onChange={(value) => edit("cooldownSeconds", value)}
+                            />
+                        </Split>
+                    )}
+                />
+            </Plain>
+            <BlockedAnyway access={access} catalog={props.catalog} />
             <AccessForm<"profile"> {...props} access={access} what="use profiles" />
         </div>
     )

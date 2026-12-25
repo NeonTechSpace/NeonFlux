@@ -1,0 +1,677 @@
+import { useContext, useEffect, useId, useRef, useState } from "react"
+import type { ReactNode } from "react"
+import type {
+    DashboardCatalog,
+    DashboardConfigurationDataMap,
+    DashboardConfigurationFamily,
+    DashboardConfigurationJob,
+    DashboardConfigurationOperationMap,
+    DashboardOverviewState,
+    FieldRevisionMeta,
+} from "@neonflux/backend/dashboard-contracts"
+import type { PublishingContent, PublishingKind } from "@neonflux/contracts/publishing-base"
+import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
+import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
+import { NumberField } from "./configuration-fields"
+import { hasDraft, useDraftScope, useDraftVersion, hasRowDraft, rowForm } from "./drafts"
+import { FluxerMessagePreview } from "./fluxer-preview"
+import { NewItem } from "./page-parts"
+import { FormInputError } from "./settings-form"
+import type { FormSaveResult, FormValues } from "./settings-form"
+import type { SectionProps } from "./dashboard-sections"
+import { SearchPicker } from "./search-picker"
+import { DisclosureCollapse } from "./neonflux-art"
+
+interface AnyRemote {
+    configRevision: number
+    jobs: DashboardConfigurationJob[]
+    fieldMeta?: Record<string, FieldRevisionMeta>
+}
+/** A form's view of the section's shared revision, with who changed what when the server knows it */
+export function snapshotOf(remote: AnyRemote) {
+    return { revision: remote.configRevision, ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}) }
+}
+
+/** The section's On and Off switch in the page's header. It changes only the switch and leaves every other setting as saved */
+export function PowerForm<F extends DashboardConfigurationFamily>({
+    section,
+    title,
+    on,
+    operation,
+    expectedBase,
+}: {
+    section: ConfigSectionProps<F>
+    title: string
+    on: boolean
+    operation: (enabled: boolean) => DashboardConfigurationOperationMap[F]
+    /** What the change is based on, for an operation that also carries other settings */
+    expectedBase?: ((enabled: boolean) => Record<string, unknown>) | undefined
+}) {
+    const remote: AnyRemote = section.remote
+    return (
+        <ConfigForm<F>
+            queue={section.queue}
+            connected={section.connected}
+            jobs={remote.jobs}
+            power
+            draftKey="power"
+            title={title}
+            description=""
+            fieldLabels={{ enabled: title }}
+            snapshot={{ ...snapshotOf(remote), values: { enabled: on } }}
+            operation={(values) => operation(Boolean(values.enabled))}
+            expectedBase={(meta) =>
+                expectedBase?.(Boolean(meta.baseValues.enabled)) ?? { enabled: Boolean(meta.baseValues.enabled) }
+            }
+            fields={() => null}
+        />
+    )
+}
+
+type Readers<P> = { [K in keyof P]-?: (values: FormValues) => P[K] }
+const readAll = <P,>(read: Readers<P>, keys: readonly (keyof P)[], values: FormValues) =>
+    Object.fromEntries(keys.map((key) => [key, read[key](values)])) as Partial<P>
+/** The settings a form changed, so a save leaves alone what it did not touch and what someone else may have changed */
+export function changedSettings<P>(read: Readers<P>, values: FormValues, base: FormValues): Partial<P> {
+    const keys = Object.keys(read) as (keyof P)[],
+        changed = keys.filter((key) => JSON.stringify(read[key](values)) !== JSON.stringify(read[key](base)))
+    return readAll(read, changed.length ? changed : keys, values)
+}
+/** What the changed settings were before, which the server compares when something else was saved in the meantime */
+export function settingsBefore<P>(read: Readers<P>, patch: object, base: FormValues): Record<string, unknown> {
+    return readAll(read, Object.keys(patch) as (keyof P)[], base) as Record<string, unknown>
+}
+
+const STEP_TIMEOUT_MS = 135_000
+type Step<F extends DashboardConfigurationFamily> = (
+    data: DashboardConfigurationDataMap[F],
+) => DashboardConfigurationOperationMap[F] | undefined
+/** Sends several changes one after the other from a single save. Each is built from what the previous one left behind, and a change the
+ *  bot has to apply is waited for. A refused change stops the ones after it and its reason shows in the form */
+export function useSteps<F extends DashboardConfigurationFamily>(section: ConfigSectionProps<F>) {
+    const fresh = useContext(ConfigurationFreshContext)
+    const latest = useRef({ section, fresh })
+    latest.current = { section, fresh }
+    const waiting = useRef(new Map<() => void, ReturnType<typeof setTimeout>>())
+    const requests = useRef(new Map<string, string>())
+    useEffect(() => {
+        for (const check of [...waiting.current.keys()]) check()
+    })
+    useEffect(() => {
+        const checks = waiting.current
+        return () => {
+            for (const timer of checks.values()) clearTimeout(timer)
+            checks.clear()
+        }
+    }, [])
+    const remote = () =>
+        latest.current.section.remote as unknown as AnyRemote & { data: DashboardConfigurationDataMap[F] }
+    const until = (done: () => boolean) =>
+        new Promise<void>((resolve, reject) => {
+            const settle = (finish: () => void) => {
+                clearTimeout(waiting.current.get(check))
+                waiting.current.delete(check)
+                finish()
+            }
+            const check = () => {
+                try {
+                    if (done()) settle(resolve)
+                } catch (error) {
+                    settle(() => reject(error instanceof Error ? error : new Error("Change failed")))
+                }
+            }
+            waiting.current.set(
+                check,
+                setTimeout(
+                    () =>
+                        settle(() =>
+                            reject(
+                                new FormInputError(
+                                    "The bot did not answer in time. Check the current settings, then save again",
+                                ),
+                            ),
+                        ),
+                    STEP_TIMEOUT_MS,
+                ),
+            )
+            check()
+        })
+    return async function run(steps: readonly Step<F>[], firstRevision?: number): Promise<FormSaveResult> {
+        let first = firstRevision
+        for (const step of steps) {
+            const operation = step(remote().data)
+            if (!operation) continue
+            const expected = first ?? remote().configRevision,
+                key = JSON.stringify([operation, expected]),
+                id = requests.current.get(key) ?? crypto.randomUUID()
+            first = undefined
+            // The same change keeps its request ID when it is tried again after a lost answer, so it is never applied twice
+            requests.current.set(key, id)
+            const result = await latest.current.section.queue(operation, expected, id)
+            requests.current.delete(key)
+            if (result.conflict)
+                return {
+                    saved: false,
+                    conflict: true,
+                    revision: result.revision,
+                    ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+                }
+            if (!result.applied && (!result.queued || !result.jobId)) throw new Error("Change was not queued")
+            await until(() => {
+                if (!latest.current.fresh) return false
+                if (result.applied) return remote().configRevision >= result.revision
+                const job = remote().jobs.find((value) => value.id === result.jobId)
+                if (!job || job.state === "queued") return false
+                if (job.state === "applied") return true
+                throw new FormInputError(
+                    job.state === "conflict"
+                        ? "The settings changed elsewhere in the meantime. Review them, then save again"
+                        : (job.error ?? "The bot could not apply this change"),
+                )
+            })
+        }
+        // Everything is applied and on the page already, so the form takes the current settings over
+        return { saved: true, revision: 0 }
+    }
+}
+
+/** The button that adds a new thing, which folds its form away once that thing is in the list. A form someone still fills in stays open */
+export function Adder({ made, ...item }: Parameters<typeof NewItem>[0] & { made: number }) {
+    const scope = useDraftScope(),
+        version = useDraftVersion(),
+        root = useRef<HTMLDivElement>(null),
+        seen = useRef(made),
+        added = useRef(false)
+    useEffect(() => {
+        if (made > seen.current) added.current = true
+        seen.current = made
+        if (!added.current || hasDraft(scope, item.draftKey)) return
+        added.current = false
+        const fold = root.current?.querySelector("details")
+        if (!fold?.open) return
+        const focused = fold.contains(document.activeElement)
+        fold.open = false
+        if (focused) fold.querySelector("summary")?.focus({ preventScroll: true })
+    }, [made, version, scope, item.draftKey])
+    return (
+        <div ref={root}>
+            <NewItem {...item} />
+        </div>
+    )
+}
+
+/** A sheet for a page's only form, which needs no title of its own and has the whole width for its fields and preview */
+export function Plain({ children }: { children: ReactNode }) {
+    return <div className="panel">{children}</div>
+}
+
+/** A sheet that holds several small forms about one thing */
+export function Sheet({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <section className="panel" aria-label={title}>
+            <div className="panel-head">
+                <h2>{title}</h2>
+            </div>
+            <div className="panel-body">{children}</div>
+        </section>
+    )
+}
+
+/** Fields, and beside them the post or list they make. On a narrow page or phone screen the preview follows the fields */
+export function Split({ children, preview }: { children: ReactNode; preview: ReactNode }) {
+    return (
+        <div className="play-split">
+            <div>
+                <div>{children}</div>
+                {preview}
+            </div>
+        </div>
+    )
+}
+
+/** Settings that are rarely needed. It opens by itself only when the page starts with something in it to see */
+export function Fold({
+    summary,
+    open: start = false,
+    children,
+}: {
+    summary: string
+    open?: boolean
+    children: ReactNode
+}) {
+    const [open, setOpen] = useState(start)
+    return (
+        <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+            <summary>{summary}</summary>
+            <div className="play-fold">{children}</div>
+        </details>
+    )
+}
+
+/** A manager's own member page below the settings. It loads nothing until it is opened, and then keeps what was typed in it */
+export function Mine({ summary, children }: { summary: string; children: () => ReactNode }) {
+    const managing = Boolean(useDraftScope()),
+        [open, setOpen] = useState(false),
+        [opened, setOpened] = useState(false)
+    if (!managing) return <>{children()}</>
+    return (
+        <details
+            open={open}
+            onToggle={(event) => {
+                setOpen(event.currentTarget.open)
+                if (event.currentTarget.open) setOpened(true)
+            }}
+        >
+            <summary>{summary}</summary>
+            <div className="play-mine">{opened && children()}</div>
+        </details>
+    )
+}
+
+/** A word about an item's state in place of On and Off */
+export function Mark({ tone, children }: { tone: DashboardOverviewState; children: ReactNode }) {
+    return (
+        <span className="state-mark" data-state={tone}>
+            {children}
+        </span>
+    )
+}
+
+export interface Choice {
+    value: string
+    label: ReactNode
+}
+/** A few choices side by side, each readable without opening anything */
+export function Choices({
+    label,
+    value,
+    options,
+    onChange,
+    disabled,
+}: {
+    label: string
+    value: string
+    options: readonly Choice[]
+    onChange: (value: string) => void
+    disabled?: boolean | undefined
+}) {
+    const name = useId()
+    return (
+        <fieldset className="play-choices" disabled={disabled}>
+            <legend>{label}</legend>
+            <div>
+                {options.map((option) => (
+                    <label key={option.value} className="play-choice">
+                        <input
+                            type="radio"
+                            name={name}
+                            value={option.value}
+                            checked={option.value === value}
+                            onChange={() => onChange(option.value)}
+                        />
+                        <span>{option.label}</span>
+                    </label>
+                ))}
+            </div>
+        </fieldset>
+    )
+}
+const OTHER = "other"
+/** A few named amounts, and any other one typed in */
+export function Amount({
+    label,
+    value,
+    options,
+    onChange,
+    disabled,
+    onOther,
+    children,
+}: {
+    label: string
+    value: string
+    options: readonly Choice[]
+    onChange: (value: string) => void
+    disabled?: boolean | undefined
+    /** Prepares the field for an amount of one's own */
+    onOther?: (() => void) | undefined
+    /** The field for an amount of one's own */
+    children: ReactNode
+}) {
+    const [picked, setPicked] = useState(false)
+    const known = options.some((option) => option.value === value)
+    return (
+        <div className="play-amount">
+            <Choices
+                label={label}
+                value={picked || !known ? OTHER : value}
+                options={[...options, { value: OTHER, label: "Other" }]}
+                disabled={disabled}
+                onChange={(next) => {
+                    setPicked(next === OTHER)
+                    if (next === OTHER) onOther?.()
+                    else onChange(next)
+                }}
+            />
+            {(picked || !known) && children}
+        </div>
+    )
+}
+/** Named amounts of a whole number, with a number field for any other one */
+export function NumberAmount({
+    field,
+    min,
+    max,
+    ...amount
+}: Omit<Parameters<typeof Amount>[0], "children"> & { field: string; min: number; max: number }) {
+    return (
+        <Amount {...amount}>
+            <NumberField
+                label={field}
+                value={amount.value}
+                min={min}
+                max={max}
+                disabled={amount.disabled}
+                required={false}
+                onChange={amount.onChange}
+            />
+        </Amount>
+    )
+}
+
+export const plural = (count: number, unit: string) => `${count.toLocaleString("en")} ${unit}${count === 1 ? "" : "s"}`
+/** A length in the largest whole units, such as 1 hour 30 minutes */
+export function lengthText(minutes: number) {
+    const days = Math.floor(minutes / 1440),
+        hours = Math.floor((minutes % 1440) / 60),
+        rest = minutes % 60
+    return (
+        [days && plural(days, "day"), hours && plural(hours, "hour"), rest && plural(rest, "minute")]
+            .filter(Boolean)
+            .join(" ") || "0 minutes"
+    )
+}
+
+/** The moment a clock time names in a time zone, or undefined when it does not exist or could mean two moments */
+export function zonedMoment(localMinute: string, zone: string, fold: string): number | undefined {
+    const local = Date.parse(`${localMinute}Z`)
+    if (Number.isNaN(local)) return undefined
+    let format: Intl.DateTimeFormat
+    try {
+        format = new Intl.DateTimeFormat("en-GB", {
+            timeZone: zone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+        })
+    } catch {
+        return undefined
+    }
+    const clock = (at: number) => {
+        const part = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]))
+        return Date.parse(`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}Z`)
+    }
+    const moments = [...new Set([-1, 0, 1].map((day) => clock(local + day * 86400000) - (local + day * 86400000)))]
+        .map((offset) => local - offset)
+        .filter((at) => clock(at) === local)
+        .sort((a, b) => a - b)
+    if (moments.length > 1 && fold === "reject") return undefined
+    return fold === "later" ? moments.at(-1) : moments[0]
+}
+/** A day and time in few words, with the year only when it is another one */
+export function shortTime(at: number) {
+    const date = new Date(at)
+    return date.toLocaleString(undefined, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "numeric",
+        minute: "2-digit",
+        ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+    })
+}
+/** The viewer's own time zone, as the sensible start for anything with a time */
+export const viewerZone = () => {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+    } catch {
+        return "UTC"
+    }
+}
+
+/** What a card says, with names and local times in place of the markup Fluxer resolves */
+export function readable(text: string, catalog: DashboardCatalog | undefined, people: Record<string, string> = {}) {
+    const relative = new Intl.RelativeTimeFormat("en", { numeric: "always" })
+    return text
+        .replace(/<t:(\d+):([a-zA-Z])>/g, (_, seconds: string, style: string) => {
+            const at = Number(seconds) * 1000
+            if (style !== "R") return shortTime(at)
+            const minutes = Math.round((at - Date.now()) / 60000)
+            if (Math.abs(minutes) < 60) return relative.format(minutes, "minute")
+            const hours = Math.round(minutes / 60)
+            return Math.abs(hours) < 48
+                ? relative.format(hours, "hour")
+                : relative.format(Math.round(hours / 24), "day")
+        })
+        .replace(
+            /<@&(\d+)>/g,
+            (_, id: string) => `@${catalog?.roles.find((role) => role.id === id)?.name ?? `role ${id}`}`,
+        )
+        .replace(
+            /<#(\d+)>/g,
+            (_, id: string) => `#${catalog?.channels.find((channel) => channel.id === id)?.name ?? id}`,
+        )
+        .replace(/<@(\d+)>/g, (_, id: string) => `@${people[id] ?? id}`)
+}
+/** A post as members see it in its channel, with the reactions NeonFlux adds */
+export function Posted({
+    message,
+    channel,
+    prefix,
+    author,
+    time = "now",
+    reactions,
+}: {
+    message: PublishingContent
+    channel?: string | undefined
+    /** What stands before the place's name when it is no channel */
+    prefix?: string | undefined
+    /** Someone else than NeonFlux wrote it */
+    author?: string | undefined
+    time?: string
+    reactions?: readonly string[] | undefined
+}) {
+    return (
+        <div
+            className="play-posted"
+            data-reactions={reactions?.length ? "true" : undefined}
+            data-author={author?.slice(0, 1)}
+        >
+            <FluxerMessagePreview
+                message={message}
+                hideChrome={!channel}
+                channelLabel={channel}
+                channelPrefix={prefix}
+                showDisclaimer={false}
+                timestampLabel={time}
+                warning=""
+                {...(author ? { authorName: author, authorBadge: null } : {})}
+            />
+            {reactions && reactions.length > 0 && (
+                <div className="play-posted-reactions" aria-hidden="true">
+                    {reactions.map((reaction) => (
+                        <span key={reaction}>{reaction}</span>
+                    ))}
+                </div>
+            )}
+        </div>
+    )
+}
+export const channelName = (catalog: DashboardCatalog | undefined, id: string) =>
+    catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
+export const roleName = (catalog: DashboardCatalog | undefined, id: string) =>
+    catalog?.roles.find((role) => role.id === id)?.name ?? `Role ${id}`
+/** A time zone as people say it */
+export const zoneName = (zone: string | boolean | undefined) => `${String(zone).replaceAll("_", " ")} time`
+
+/** Rarely needed forms, folded away at the end of a page or an item. They mount only while the fold is open, which it is from the start
+ *  when one of them holds a stored draft. forms names them by their draftKey, or else their title, and rows the items inside */
+export function DraftFold({
+    summary,
+    row,
+    forms = [],
+    rows = [],
+    children,
+}: {
+    summary: ReactNode
+    row?: string | undefined
+    forms?: readonly string[] | undefined
+    rows?: readonly string[] | undefined
+    children: () => ReactNode
+}) {
+    const scope = useDraftScope()
+    const [open, setOpen] = useState(
+        () =>
+            forms.some((form) => hasDraft(scope, row ? rowForm(row, form) : form)) ||
+            rows.some((name) => hasRowDraft(scope, name)),
+    )
+    return (
+        <details className="talk-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+            <summary>{summary}</summary>
+            <DisclosureCollapse open={open}>{children()}</DisclosureCollapse>
+        </details>
+    )
+}
+
+/** An item's name with the one fact that tells it from the others, such as its channel */
+export function Named({ children, fact }: { children: ReactNode; fact?: ReactNode }) {
+    return (
+        <span>
+            {children}
+            {fact && <span className="talk-fact"> {fact}</span>}
+        </span>
+    )
+}
+
+/** Said in an item that was removed elsewhere while it still held a draft */
+export function Gone({ missing }: { missing: boolean | undefined }) {
+    if (!missing) return null
+    return (
+        <p className="notice" role="status">
+            This one is gone from the list. What you changed stays here so you can copy it
+        </p>
+    )
+}
+
+const day = 86400000
+/** A moment the way a person would say it, such as Today, 18:00 or Fri, 8 Jan, 18:00, in the viewer's own time zone */
+export function whenText(at: number, now = Date.now(), locale?: string) {
+    const date = new Date(at),
+        start = new Date(now)
+    start.setHours(0, 0, 0, 0)
+    const days = Math.floor((at - start.getTime()) / day),
+        time = date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+    if (days === 0) return `Today, ${time}`
+    if (days === 1) return `Tomorrow, ${time}`
+    if (days === -1) return `Yesterday, ${time}`
+    const year = date.getFullYear() === start.getFullYear() ? {} : { year: "numeric" as const }
+    return `${date.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short", ...year })}, ${time}`
+}
+
+interface SavedSource {
+    templates?: TemplateOption[] | undefined
+    templatesLoading?: boolean | undefined
+    templatesError?: boolean | undefined
+    templatesHasMore?: boolean | undefined
+    loadTemplatesPage?: (() => void) | undefined
+    openSection?: SectionProps["openSection"] | undefined
+}
+type Binding = Pick<TemplateOption, "kind" | "name" | "revision">
+const bind = ({ kind, name, revision }: Binding) => JSON.stringify({ kind, name, revision })
+/** Chooses one of the saved messages. What uses it keeps the version it chose until the newer one is taken, unless it follows changes */
+export function SavedPicker({
+    section,
+    label,
+    value,
+    onChange,
+    kinds = ["template"],
+    follows = false,
+    disabled,
+}: {
+    section: SavedSource
+    label: string
+    value: string
+    onChange: (value: string) => void
+    kinds?: readonly PublishingKind[] | undefined
+    follows?: boolean | undefined
+    disabled?: boolean | undefined
+}) {
+    const chosen = value ? (JSON.parse(value) as Binding) : undefined,
+        rows = (section.templates ?? []).filter((row) => kinds.includes(row.kind)),
+        same = (row: Binding) => row.kind === chosen?.kind && row.name === chosen.name,
+        latest = rows.find(same)
+    // Two saved messages may share a name when one of them is only for sending
+    const named = (row: Binding) =>
+        rows.some((other) => other.name === row.name && other.kind !== row.kind) && row.kind === "draft"
+            ? `${row.name} (only for sending)`
+            : row.name
+    const options = rows.map((row) => ({ id: same(row) ? value : bind(row), name: named(row) }))
+    if (chosen && !latest) options.unshift({ id: value, name: named(chosen) })
+    const { openSection } = section
+    if (!options.length && !section.templatesLoading && !section.templatesError && !section.templatesHasMore)
+        return (
+            <div className="notice">
+                <p>There is no saved message yet</p>
+                {openSection && (
+                    <button type="button" className="secondary" onClick={() => openSection("publishing")}>
+                        Write one
+                    </button>
+                )}
+            </div>
+        )
+    return (
+        <div className="talk-fields">
+            <SearchPicker
+                label={label}
+                options={options}
+                value={value ? [value] : []}
+                onChange={(ids) => onChange(ids[0] ?? "")}
+                disabled={disabled}
+                loading={Boolean(section.templatesLoading) && !chosen}
+            />
+            {!follows && chosen && latest && latest.revision > chosen.revision && (
+                <p className="notice" role="status">
+                    <span>{chosen.name} was changed since. The older text is still used here</span>
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={disabled}
+                        onClick={() => onChange(bind(latest))}
+                    >
+                        Use the new text
+                    </button>
+                </p>
+            )}
+            {section.templatesError && (
+                <p className="notice error" role="status">
+                    Saved messages could not be loaded. What was chosen stays
+                </p>
+            )}
+            {section.templatesHasMore && section.loadTemplatesPage && (
+                <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled || section.templatesLoading}
+                    onClick={section.loadTemplatesPage}
+                >
+                    Load more saved messages
+                </button>
+            )}
+        </div>
+    )
+}
+
+/** A chat name such as bad-words as people write it: Bad words */
+export const plainName = (name: string) => name.slice(0, 1).toUpperCase() + name.slice(1).replace(/[-_]+/g, " ")

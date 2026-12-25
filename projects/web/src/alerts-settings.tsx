@@ -1,4 +1,3 @@
-import { PolicyForms, PolicyGroup } from "./policy-group"
 import { useContext } from "react"
 import { ALERT_EXPECTED_LIMIT, ALERT_INVITE_PAGE } from "@neonflux/contracts/alerts"
 import type { AlertAction, AlertKind } from "@neonflux/contracts/alerts"
@@ -8,380 +7,287 @@ import { IdList } from "./configuration-fields"
 import { idsValue } from "./configuration-values"
 import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
 import type { FeaturePreset } from "./feature-presets"
+import { Check, Guard, Guards, switchField } from "./protect-parts"
 import { localTime } from "./time"
 
-interface AlertsPresetValues extends Record<string, boolean> {
-    invites: boolean
-    bots: boolean
-    webhooks: boolean
-    privileges: boolean
-    impersonation: boolean
-    kickBots: boolean
-    deleteWebhooks: boolean
-    removePermissions: boolean
+interface Alert {
+    kind: AlertKind
+    name: string
+    act?: { action: AlertAction; name: string; does: string }
+    fine?: { kind: "bot" | "webhook"; label: string }
 }
-
-const ALERTS_PRESETS: readonly FeaturePreset<AlertsPresetValues>[] = [
+const alerts: readonly Alert[] = [
+    {
+        kind: "bots",
+        name: "An unknown bot joins",
+        act: {
+            action: "kickBots",
+            name: "Kick it right away",
+            does: "kicks it",
+        },
+        fine: { kind: "bot", label: "Known bots" },
+    },
+    {
+        kind: "webhooks",
+        name: "An unknown webhook appears or changes",
+        act: {
+            action: "deleteWebhooks",
+            name: "Delete new ones right away",
+            does: "deletes it",
+        },
+        fine: { kind: "webhook", label: "Known webhooks" },
+    },
+    {
+        kind: "privileges",
+        name: "Someone gains dangerous permissions",
+        act: {
+            action: "removePermissions",
+            name: "Take them back from the role",
+            does: "takes them back",
+        },
+    },
+    {
+        kind: "impersonation",
+        name: "Someone copies a staff name",
+    },
+    {
+        kind: "invites",
+        name: "Invites are made, deleted and used",
+    },
+]
+type Switches = Record<AlertKind | AlertAction, boolean>
+const kinds = alerts.map(({ kind }) => kind),
+    acts = alerts.flatMap(({ act }) => (act ? [act.action] : []))
+const switches = (on: (kind: AlertKind) => boolean, act: boolean) =>
+    Object.fromEntries([...kinds.map((kind) => [kind, on(kind)]), ...acts.map((action) => [action, act])]) as Switches
+/** Up to eight switches in one press. Each saves like a flipped switch, one after the other */
+const sets: readonly FeaturePreset<Switches>[] = [
     {
         id: "essential",
         label: "Essential watch",
-        summary: "Bots, webhooks, privileges and impersonation · alerts only",
-        values: {
-            invites: false,
-            bots: true,
-            webhooks: true,
-            privileges: true,
-            impersonation: true,
-            kickBots: false,
-            deleteWebhooks: false,
-            removePermissions: false,
-        },
+        summary: "Everything but invites",
+        values: switches((kind) => kind !== "invites", false),
     },
-    {
-        id: "full",
-        label: "Full watch",
-        summary: "All 5 alert signals · no automatic actions",
-        values: {
-            invites: true,
-            bots: true,
-            webhooks: true,
-            privileges: true,
-            impersonation: true,
-            kickBots: false,
-            deleteWebhooks: false,
-            removePermissions: false,
-        },
-    },
+    { id: "full", label: "Full watch", summary: "Every alert", values: switches(() => true, false) },
     {
         id: "active",
         label: "Active defense",
-        summary: "All 5 alerts · automatic protective actions",
-        values: {
-            invites: true,
-            bots: true,
-            webhooks: true,
-            privileges: true,
-            impersonation: true,
-            kickBots: true,
-            deleteWebhooks: true,
-            removePermissions: true,
-        },
+        summary: "Every alert, and NeonFlux acts right away",
+        values: switches(() => true, true),
     },
 ]
-
-const alerts: ReadonlyArray<readonly [AlertKind, string, string]> = [
-    [
-        "invites",
-        "Invite logs",
-        "Log created and deleted invites (flagging never-expiring or unlimited ones) and show staff which invite each new member used (paused during join bursts)",
-    ],
-    ["bots", "Unexpected bots", "Alert when a bot joins that is not marked expected below"],
-    [
-        "webhooks",
-        "Unexpected webhooks",
-        "Alert when a webhook that is not marked expected is created or changed, with who did it. Needs View activity log",
-    ],
-    [
-        "privileges",
-        "Privilege changes",
-        "Alert when a role gains Administrator, Manage community, Manage roles, Manage channels, Manage webhooks, Ban members, Kick members or Time out members, or a member gains such a role, with who did it. Needs View activity log",
-    ],
-    [
-        "impersonation",
-        "Impersonation",
-        "Alert when a member's username, global display name or server nickname closely matches the owner's or a staff member's name. Needs Manage community",
-    ],
-]
-// The action under each alert that can act
-const actions: Partial<Record<AlertKind, readonly [AlertAction, string, string]>> = {
-    bots: [
-        "kickBots",
-        "Kick unexpected bots",
-        "Kick a bot that joins and is not marked expected, when NeonFlux has Kick members and a higher role",
-    ],
-    webhooks: [
-        "deleteWebhooks",
-        "Delete unexpected webhooks",
-        "Delete a new webhook that is not marked expected, unless the server owner or an expected bot created it. Changed webhooks are only reported. Needs Manage webhooks",
-    ],
-    privileges: [
-        "removePermissions",
-        "Remove gained permissions",
-        "Take back the listed permissions a role gained, unless the server owner or an expected bot made the change. A member given a role is only reported. Needs Manage roles and a higher role than that role",
-    ],
-}
-const when = (iso: string | null) => (iso ? localTime(iso) : "Never")
+const when = (iso: string | null) => (iso ? localTime(iso) : "never")
 
 export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
     const { data, configRevision: revision, jobs } = props.remote,
-        common = { queue: props.queue, connected: props.connected, jobs },
+        common = { queue: props.queue, connected: props.connected, jobs, description: "" },
         settings = data.settings
     // The website knows only who owns the server. The bot checks the owner or Administrator rule when it applies a change
     const owner = props.catalog?.ownerId !== undefined && props.catalog.ownerId === props.userId
-    const channelName = (id: string) =>
-        props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `Channel ${id}`
-    // Each expected list is edited whole, so many IDs are pasted, replaced or cleared in one save
-    const expected = [
-        ["bot", "Expected bots", settings.expectedBotIds],
-        ["webhook", "Expected webhooks", settings.expectedWebhookIds],
-    ] as const
+    const channelName = (id: string) => {
+        const name = props.catalog?.channels.find((channel) => channel.id === id)?.name
+        return name ? `#${name}` : `channel ${id}`
+    }
+    const fresh = useContext(ConfigurationFreshContext),
+        waiting = Boolean(jobs?.some((job) => job.state === "queued")),
+        group = useFeaturePresetGroup<Switches>(
+            Object.fromEntries([...kinds, ...acts].map((key) => [key, settings[key]])) as Switches,
+        )
+    /** Lets a ready-made set reach the one switch of a form */
+    const follow = (
+        key: AlertKind | AlertAction,
+        values: Record<string, string | boolean>,
+        edit: (key: string, value: string | boolean) => void,
+        disabled: boolean,
+    ) => (
+        <FeaturePresetSync
+            signal={group.signal}
+            values={values}
+            edit={edit}
+            disabled={disabled}
+            fields={{ enabled: key }}
+            sync={group.sync}
+        />
+    )
+    const expected = { bot: settings.expectedBotIds, webhook: settings.expectedWebhookIds }
     // The invite list shows one page, and a revocation or page change names the page to read next
     const offset = data.invites?.offset ?? 0,
         page = (start: number) => (start > 0 ? { offset: start } : {})
-    const fresh = useContext(ConfigurationFreshContext)
-    const awaitingQueuedOrConfigured = Boolean(
-        jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"),
+    /** A button that has the bot read a page of invites */
+    const read = (title: string, submitLabel: string, start: number) => (
+        <ConfigForm<"alerts">
+            {...common}
+            key={title}
+            title={title}
+            submitLabel={submitLabel}
+            submitUnchanged
+            snapshot={{ revision, values: {} }}
+            operation={() => ({ type: "invites-refresh", ...page(start) })}
+            fields={() => null}
+        />
     )
-    const presetGroup = useFeaturePresetGroup<AlertsPresetValues>({
-        invites: settings.invites,
-        bots: settings.bots,
-        webhooks: settings.webhooks,
-        privileges: settings.privileges,
-        impersonation: settings.impersonation,
-        kickBots: settings.kickBots,
-        deleteWebhooks: settings.deleteWebhooks,
-        removePermissions: settings.removePermissions,
-    })
     return (
-        <PolicyForms
-            summary={
-                <>
-                    <h2>Security alerts</h2>
-                    <p className="muted">
-                        Route the Security group in Channel logs to a staff-only channel so invite codes stay private.
-                        Actions below only run when their alert is on
-                    </p>
+        <div className="role-section">
+            <Guards
+                name="Tell staff about"
+
+                control={
+                    props.openSection && (
+                        <button type="button" className="secondary" onClick={() => props.openSection?.("logs")}>
+                            Choose their channel
+                        </button>
+                    )
+                }
+            >
+                <div className="guard-part">
                     <FeaturePresetsBar
-                        presets={ALERTS_PRESETS}
-                        values={presetGroup.values}
-                        apply={presetGroup.apply}
-                        disabled={!props.connected || !fresh || awaitingQueuedOrConfigured}
-                        hint="Fill starter values into the alert and action forms below without changing expected lists, then save when ready"
+                        presets={sets}
+                        values={group.values}
+                        apply={group.apply}
+                        disabled={!props.connected || !fresh || waiting}
                     />
-                    <p className="field-help">
-                        Manage community is required. Only the owner or an Administrator can enable automatic actions.
-                        Rows include unsaved edits. Each form saves separately
-                    </p>
-                </>
-            }
-        >
-            {alerts.map(([kind, title, description]) => {
-                const action = actions[kind]
-                return (
-                    <PolicyGroup
+                </div>
+                {alerts.map(({ kind, name, act, fine }) => (
+                    <Guard
                         key={kind}
-                        title={
-                            <span
-                                style={{
-                                    display: "grid",
-                                    gridTemplateColumns: "minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr)",
-                                    gap: "12px",
-                                }}
-                            >
-                                <span>{title}</span>
-                                <span>Alert · {presetGroup.values[kind] ? "On" : "Off"}</span>
-                                <span>
-                                    {action
-                                        ? `Action · ${!presetGroup.values[action[0]] ? "Off" : presetGroup.values[kind] ? "On" : "Paused"}`
-                                        : "Alert only"}
-                                </span>
-                            </span>
+                        name={name}
+                        value={act && settings[kind] && settings[act.action] ? `NeonFlux ${act.does}` : undefined}
+                        control={
+                            <ConfigForm<"alerts">
+                                {...common}
+                                title={name}
+                                snapshot={{ revision, values: { enabled: settings[kind] } }}
+                                operation={(values) => ({ type: "set", alert: kind, enabled: Boolean(values.enabled) })}
+                                fields={(values, edit, disabled) => (
+                                    <>
+                                        {follow(kind, values, edit, disabled)}
+                                        {switchField("enabled", name)(values, edit, disabled)}
+                                    </>
+                                )}
+                            />
                         }
                     >
-                        <div
-                            style={{
-                                display: "grid",
-                                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 20rem), 1fr))",
-                                gap: "12px",
-                            }}
-                        >
-                            <div>
+                        {act && (
+                            <>
                                 <ConfigForm<"alerts">
                                     {...common}
-                                    title={title}
-                                    description={description}
-                                    submitLabel={`Save ${title.toLowerCase()}`}
-                                    snapshot={{ revision, values: { enabled: settings[kind] } }}
+                                    draftKey={act.action}
+                                    title={act.name}
+                                    snapshot={{ revision, values: { enabled: settings[act.action] } }}
                                     operation={(values) => ({
-                                        type: "set",
-                                        alert: kind,
+                                        type: "action",
+                                        action: act.action,
                                         enabled: Boolean(values.enabled),
                                     })}
                                     fields={(values, edit, disabled) => (
                                         <>
-                                            <FeaturePresetSync
-                                                signal={presetGroup.signal}
-                                                values={values}
-                                                edit={edit}
+                                            {follow(act.action, values, edit, disabled)}{" "}
+                                            <Check
+                                                label={act.name}
+                                                help={
+                                                    settings[act.action] && !settings[kind]
+                                                        ? "Waits until the alert itself is on"
+                                                        : owner
+                                                          ? undefined
+                                                          : "Only the owner or an Administrator can turn this on"
+                                                }
+                                                checked={Boolean(values.enabled)}
                                                 disabled={disabled}
-                                                fields={{ enabled: kind }}
-                                                sync={presetGroup.sync}
+                                                onChange={(checked) => edit("enabled", checked)}
                                             />
-                                            <label>
+                                        </>
+                                    )}
+                                />
+                                {fine && (
+                                    <ConfigForm<"alerts">
+                                        {...common}
+                                        title={fine.label}
+                                        fieldLabels={{ ids: fine.label }}
+                                        snapshot={{ revision, values: { ids: JSON.stringify(expected[fine.kind]) } }}
+                                        operation={(values) => ({
+                                            type: "expected-set",
+                                            kind: fine.kind,
+                                            ids: idsValue(values.ids, ALERT_EXPECTED_LIMIT, fine.label.toLowerCase()),
+                                        })}
+                                        fields={(values, edit, disabled) => (
+                                            <IdList
+                                                label={fine.label}
+                                                value={String(values.ids)}
+                                                onChange={(value) => edit("ids", value)}
+                                                disabled={disabled}
+                                                max={ALERT_EXPECTED_LIMIT}
+                                            />
+                                        )}
+                                    />
+                                )}
+                            </>
+                        )}
+                    </Guard>
+                ))}
+            </Guards>
+
+            <Guards
+                name={
+                    data.invites
+                        ? `${data.invites.invites.length || "No"} ${data.invites.invites.length === 1 ? "invite" : "invites"}${offset ? `, from number ${offset + 1}` : ""}, read ${localTime(data.invites.readAt)}`
+                        : "Invites to this server"
+                }
+                control={read("Invite list", data.invites ? "Read them again" : "Show the invites", 0)}
+            >
+                {data.invites?.invites.map((invite) => {
+                    const flags = [
+                        ...(invite.expiresAt === null ? ["Never expires"] : []),
+                        ...(invite.maxUses === 0 ? ["No limit of uses"] : []),
+                        ...(invite.temporary ? ["Temporary membership"] : []),
+                    ]
+                    const title = `Invite ${invite.code ? `${invite.code} ` : ""}to ${channelName(invite.channelId)}`
+                    return (
+                        <Guard
+                            key={invite.ref}
+                            row={invite.ref}
+                            name={title}
+                            value={flags[0] ?? `${invite.uses} of ${invite.maxUses} used`}
+                            warn={flags.length > 0}
+                        >
+                            {() => (
+                                <ConfigForm<"alerts">
+                                    {...common}
+                                    draftKey={invite.ref}
+                                    title={title}
+                                    submitLabel="Revoke invite"
+                                    snapshot={{ revision, values: { confirm: false } }}
+                                    operation={() => ({ type: "invite-revoke", ref: invite.ref, ...page(offset) })}
+                                    fields={(values, edit, disabled) => (
+                                        <>
+                                            <p>
+                                                Made by {invite.inviterId ?? "someone unknown"} on{" "}
+                                                {when(invite.createdAt)}. Expires: {when(invite.expiresAt)}. Used{" "}
+                                                {invite.uses} of {invite.maxUses || "unlimited"} times
+                                                {flags.map((flag) => `. ${flag}`)}
+                                            </p>
+                                            <label className="confirm-check">
                                                 <input
                                                     type="checkbox"
-                                                    checked={Boolean(values.enabled)}
+                                                    checked={Boolean(values.confirm)}
                                                     disabled={disabled}
-                                                    onChange={(event) => edit("enabled", event.target.checked)}
+                                                    onChange={(event) => edit("confirm", event.target.checked)}
                                                 />
-                                                {title} on
+                                                Revoke this invite for good
                                             </label>
                                         </>
                                     )}
                                 />
-                            </div>
-                            {action && (
-                                <div>
-                                    <ConfigForm<"alerts">
-                                        {...common}
-                                        title={action[1]}
-                                        description={`${action[2]}. ${owner ? "Every action starts off" : "Turning it on needs the server owner or an Administrator. Any alerts manager can turn it off"}`}
-                                        submitLabel={`Save ${action[1].toLowerCase()}`}
-                                        snapshot={{ revision, values: { enabled: settings[action[0]] } }}
-                                        operation={(values) => ({
-                                            type: "action",
-                                            action: action[0],
-                                            enabled: Boolean(values.enabled),
-                                        })}
-                                        fields={(values, edit, disabled) => (
-                                            <>
-                                                <FeaturePresetSync
-                                                    signal={presetGroup.signal}
-                                                    values={values}
-                                                    edit={edit}
-                                                    disabled={disabled}
-                                                    fields={{ enabled: action[0] }}
-                                                    sync={presetGroup.sync}
-                                                />
-                                                <label>
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={Boolean(values.enabled)}
-                                                        disabled={disabled}
-                                                        onChange={(event) => edit("enabled", event.target.checked)}
-                                                    />
-                                                    {action[1]} on
-                                                </label>
-                                            </>
-                                        )}
-                                    />
-                                </div>
                             )}
-                        </div>
-                    </PolicyGroup>
-                )
-            })}
-            {expected.map(([kind, title, ids]) => (
-                <ConfigForm<"alerts">
-                    {...common}
-                    key={kind}
-                    title={title}
-                    description={`An expected ${kind} raises no alert. Saving replaces the whole list, up to ${ALERT_EXPECTED_LIMIT.toLocaleString("en-US")} IDs`}
-                    submitLabel={`Save ${title.toLowerCase()}`}
-                    snapshot={{ revision, values: { ids: JSON.stringify(ids) } }}
-                    operation={(values) => ({
-                        type: "expected-set",
-                        kind,
-                        ids: idsValue(values.ids, ALERT_EXPECTED_LIMIT, title.toLowerCase()),
-                    })}
-                    fields={(values, edit, disabled) => (
-                        <IdList
-                            label={title}
-                            value={String(values.ids)}
-                            onChange={(value) => edit("ids", value)}
-                            disabled={disabled}
-                            max={ALERT_EXPECTED_LIMIT}
-                        />
-                    )}
-                />
-            ))}
-            <ConfigForm<"alerts">
-                {...common}
-                title="Invites"
-                description={`NeonFlux reads the server's invites with its own permissions, which needs Manage community, and lists them with their codes, newest first, ${ALERT_INVITE_PAGE} at a time`}
-                submitLabel="Refresh invite list"
-                persistDraft={false}
-                snapshot={{ revision, values: { refresh: false } }}
-                operation={() => ({ type: "invites-refresh" })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        {data.invites ? (
-                            <p className="field-help">
-                                Read {localTime(data.invites.readAt)}. {data.invites.invites.length}{" "}
-                                {data.invites.invites.length === 1 ? "invite" : "invites"}
-                                {offset ? `, from invite ${offset + 1}` : ""}
-                                {data.invites.more ? ", and the server has older ones" : ""}
-                            </p>
-                        ) : (
-                            <p className="field-help">Not read yet</p>
-                        )}
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.refresh)}
-                                disabled={disabled}
-                                onChange={(event) => edit("refresh", event.target.checked)}
-                            />
-                            Read the current invites
-                        </label>
-                    </>
+                        </Guard>
+                    )
+                })}
+                {(offset > 0 || data.invites?.more) && (
+                    <div className="guard-part guard-pages">
+                        {offset > 0 && read("Newer invites", "Show newer invites", offset - ALERT_INVITE_PAGE)}
+                        {data.invites?.more && read("Older invites", "Show older invites", offset + ALERT_INVITE_PAGE)}
+                    </div>
                 )}
-            />
-            {data.invites?.invites.map((invite) => {
-                const flags = [
-                    ...(invite.expiresAt === null ? ["never expires"] : []),
-                    ...(invite.maxUses === 0 ? ["unlimited uses"] : []),
-                    ...(invite.temporary ? ["temporary membership"] : []),
-                ]
-                return (
-                    <ConfigForm<"alerts">
-                        {...common}
-                        key={invite.ref}
-                        draftKey={invite.ref}
-                        title={`Invite ${invite.code ? `${invite.code} ` : ""}to ${channelName(invite.channelId)}`}
-                        description={`Created by ${invite.inviterId ?? "unknown"} on ${when(invite.createdAt)}. ${invite.uses} of ${invite.maxUses || "unlimited"} uses. Expires: ${when(invite.expiresAt)}${flags.length ? `. Flagged: ${flags.join(", ")}` : ""}`}
-                        submitLabel="Revoke invite"
-                        snapshot={{ revision, values: { confirm: false } }}
-                        operation={() => ({ type: "invite-revoke", ref: invite.ref, ...page(offset) })}
-                        fields={(values, edit, disabled) => (
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    className="confirm-check"
-                                    checked={Boolean(values.confirm)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("confirm", event.target.checked)}
-                                />
-                                Confirm revoking this invite. Members who joined with it stay
-                            </label>
-                        )}
-                    />
-                )
-            })}
-            {offset > 0 && (
-                <ConfigForm<"alerts">
-                    {...common}
-                    title="Newer invites"
-                    description={`Read the ${ALERT_INVITE_PAGE} invites before these`}
-                    submitLabel="Show newer invites"
-                    submitUnchanged
-                    snapshot={{ revision, values: {} }}
-                    operation={() => ({ type: "invites-refresh", ...page(offset - ALERT_INVITE_PAGE) })}
-                    fields={() => null}
-                />
-            )}
-            {data.invites?.more && (
-                <ConfigForm<"alerts">
-                    {...common}
-                    title="Older invites"
-                    description={`Read the ${ALERT_INVITE_PAGE} invites after these`}
-                    submitLabel="Show older invites"
-                    submitUnchanged
-                    snapshot={{ revision, values: {} }}
-                    operation={() => ({ type: "invites-refresh", offset: offset + ALERT_INVITE_PAGE })}
-                    fields={() => null}
-                />
-            )}
-        </PolicyForms>
+            </Guards>
+        </div>
     )
 }

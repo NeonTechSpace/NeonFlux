@@ -43,6 +43,15 @@ function setup(data: DashboardConfigurationDataMap["commandrules"]) {
     return { ui: render(createElement(CommandRulesSettings, props)), calls }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+/** Items and folds mount what they hold once they open */
+async function openAll(ui: ReturnType<typeof render>) {
+    for (let round = 0; round < 3; round++)
+        for (const details of ui.container.querySelectorAll<HTMLDetailsElement>("details:not([open])"))
+            await act(async () => {
+                details.open = true
+                fireEvent(details, new window.Event("toggle"))
+            })
+}
 async function pick(form: ReturnType<typeof within>, label: string, option: string) {
     const picker = form.getByRole("combobox", { name: label, hidden: true })
     fireEvent.focus(picker)
@@ -62,7 +71,6 @@ async function submit(form: ReturnType<typeof within>) {
 
 test("A rule is saved with its channels and roles, and only commands a rule can limit are offered", async () => {
     const { ui, calls } = setup({ rules: [] })
-    assert.ok(ui.getByText(/Rules 0\/25/))
     const form = section(ui, "Add or change a rule")
     const input = form.getByRole("combobox", { name: "Command" })
     fireEvent.focus(input)
@@ -71,11 +79,12 @@ test("A rule is saved with its channels and roles, and only commands a rule can 
     assert.ok(options.includes("level"))
     for (const critical of ["mod", "defcon", "help", "commands", "ticket", "lockdown"])
         assert.ok(!options.includes(critical), `${critical} is offered`)
+    await pick(form, "Command", "rank")
     await submit(form)
     assert.deepEqual(calls, [], "a rule needs a channel or a role")
-    assert.ok(ui.getByText("Choose a channel or a role"))
-    await pick(form, "Works in these channels", "bot-commands")
-    await pick(form, "Only these roles can use it", "Members")
+    assert.ok(ui.getByText("Choose a role or a channel"))
+    await pick(form, "Only these channels", "bot-commands")
+    await pick(form, "Only these roles", "Members")
     await submit(form)
     assert.deepEqual(calls, [{ type: "set", command: "rank", channelIds: ["123"], roleIds: ["40"] }])
 })
@@ -84,9 +93,15 @@ test("A saved rule is shown by name, changed and removed", async () => {
     const { ui, calls } = setup({
         rules: [{ command: "rank", channelIds: ["123"], roleIds: [], updatedAt: 1 }],
     })
-    assert.ok(ui.getByText("!rank: bot-commands. Everyone"))
+    assert.match(ui.container.querySelector("summary")?.textContent ?? "", /!rank for everyone in #bot-commands/)
+    // A command with a rule is changed in its own entry, so a new rule never replaces it unseen
+    const add = section(ui, "Add or change a rule")
+    fireEvent.focus(add.getByRole("combobox", { name: "Command", hidden: true }))
+    const offered = add.getAllByRole("option", { hidden: true }).map((option) => option.textContent)
+    assert.ok(offered.includes("!level") && !offered.includes("!rank"))
+    await openAll(ui)
     const change = section(ui, "Rule for !rank")
-    await pick(change, "Only these roles can use it", "Members")
+    await pick(change, "Only these roles", "Members")
     await submit(change)
     assert.deepEqual(calls.at(-1), { type: "set", command: "rank", channelIds: ["123"], roleIds: ["40"] })
     await submit(section(ui, "Remove the rule for !rank"))

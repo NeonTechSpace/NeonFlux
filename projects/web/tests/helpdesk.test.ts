@@ -58,6 +58,15 @@ function setup(data: unknown) {
     return { ui, calls, update }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+/** Items and folds mount what they hold once they open */
+async function openAll(ui: ReturnType<typeof render>) {
+    for (let round = 0; round < 3; round++)
+        for (const details of ui.container.querySelectorAll<HTMLDetailsElement>("details:not([open])"))
+            await act(async () => {
+                details.open = true
+                fireEvent(details, new window.Event("toggle"))
+            })
+}
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
         fireEvent.submit(
@@ -81,19 +90,20 @@ async function clickOnce(form: ReturnType<typeof within>, name: string) {
 test("Forums come from the forum and media channels, and settings turn the greeting and reminder off when left empty", async () => {
     const { ui, calls } = setup({ settings, answers: [] })
     const add = section(ui, "Add help desk forum"),
-        picker = add.getByRole("combobox", { name: "Forum", hidden: true })
+        picker = add.getByRole("combobox", { name: "Another forum", hidden: true })
     fireEvent.change(picker, { target: { value: "general" } })
     assert.ok(add.queryByRole("option", { name: "general", hidden: true }) === null)
     fireEvent.change(picker, { target: { value: "media" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     await submit(add)
     const form = section(ui, "Help desk settings")
-    fireEvent.change(form.getByLabelText("Greeting on new posts"), { target: { value: "" } })
-    fireEvent.change(form.getByLabelText("Reply reminder after hours"), { target: { value: "200" } })
+    fireEvent.change(form.getByLabelText("First answer"), { target: { value: "" } })
+    fireEvent.click(form.getByRole("radio", { name: "Other", hidden: true }))
+    fireEvent.change(form.getByLabelText("Hours"), { target: { value: "200" } })
     await submit(form)
     assert.ok(form.getByRole("alert").textContent?.includes("between 1 and 168"))
-    fireEvent.change(form.getByLabelText("Reply reminder after hours"), { target: { value: "" } })
-    fireEvent.click(form.getByLabelText("Give threads their channel's default auto-archive time"))
+    fireEvent.click(form.getByRole("radio", { name: "Never", hidden: true }))
+    fireEvent.click(form.getByLabelText("Archive quiet threads after their channel's usual time"))
     await submit(form)
     assert.deepEqual(calls, [
         { type: "forum-add", channelId: "151" },
@@ -111,13 +121,14 @@ test("Forums come from the forum and media channels, and settings turn the greet
 test("Saved answers are added with a valid unused name, changed and removed on the first click", async () => {
     const { ui, calls } = setup({ settings, answers: [answer] })
     const add = section(ui, "Add saved answer")
-    fireEvent.change(add.getByLabelText("Name"), { target: { value: "logs" } })
+    fireEvent.change(add.getByRole("textbox", { name: "Command", hidden: true }), { target: { value: "logs" } })
     fireEvent.change(add.getByLabelText("Title"), { target: { value: "Crash" } })
     fireEvent.change(add.getByLabelText("Answer text"), { target: { value: "Reinstall" } })
     await submit(add)
     assert.ok(add.getByRole("alert").textContent?.includes("An answer has this name"))
-    fireEvent.change(add.getByLabelText("Name"), { target: { value: "crash" } })
+    fireEvent.change(add.getByRole("textbox", { name: "Command", hidden: true }), { target: { value: "crash" } })
     await submit(add)
+    await openAll(ui)
     const remove = section(ui, "Remove answer logs")
     await clickOnce(remove, "Remove answer")
     assert.deepEqual(calls, [
@@ -128,6 +139,7 @@ test("Saved answers are added with a valid unused name, changed and removed on t
 
 test("An answer removal after a change elsewhere removes the current answer without a review", async () => {
     const { ui, calls, update } = setup({ settings, answers: [answer] })
+    await openAll(ui)
     update({ settings, answers: [{ ...answer, content: "Open the new settings", updatedAt: 2 }] })
     const remove = section(ui, "Remove answer logs")
     assert.equal(remove.queryByText("Changed elsewhere") === null, true)
@@ -137,7 +149,7 @@ test("An answer removal after a change elsewhere removes the current answer with
 
 test("A served forum is removed on the first click", async () => {
     const { ui, calls } = setup({ settings, answers: [] })
-    await clickOnce(section(ui, "Stop serving help"), "Remove forum")
+    await clickOnce(section(ui, "Stop serving help"), "Remove")
     assert.deepEqual(calls, [{ type: "forum-remove", channelId: "150" }])
 })
 
@@ -162,7 +174,7 @@ test("Forum picker accepts manual channel IDs even when catalog loaded without f
         } as unknown as ConfigSectionProps<"helpdesk">),
     )
     const add = section(ui, "Add help desk forum")
-    const picker = add.getByRole("combobox", { name: "Forum", hidden: true })
+    const picker = add.getByRole("combobox", { name: "Another forum", hidden: true })
     fireEvent.change(picker, { target: { value: "1546006414139338753" } })
     fireEvent.click(add.getByRole("option", { name: /Use ID 1546006414139338753/, hidden: true }))
     await submit(add)

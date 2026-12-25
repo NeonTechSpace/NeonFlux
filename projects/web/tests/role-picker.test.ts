@@ -127,10 +127,10 @@ test("A member who manages nothing gets only the role picker, never a manager se
     await act(async () => {
         fireEvent.click(ui.getByRole("link", { name: "Choose roles in Member server" }))
     })
-    assert.ok(ui.getByRole("heading", { name: "Member server" }))
+    assert.ok(ui.getByRole("button", { name: /Member server/ }))
     assert.ok(ui.getByRole("region", { name: "Role picker" }))
-    assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)
-    assert.ok(ui.queryByRole("region", { name: "General" }) === null)
+    // The areas and features of a manager are not there
+    assert.deepEqual(ui.queryAllByRole("navigation"), [])
     assert.deepEqual(live.watched, ["rolePicker:member:5"])
     assert.deepEqual(live.actions, [])
     cleanup()
@@ -143,7 +143,7 @@ test("A member who manages nothing gets only the role picker, never a manager se
         }),
     )
     assert.ok(single.getByRole("region", { name: "Role picker" }))
-    assert.ok(single.queryByRole("button", { name: "Switch server" }) === null)
+    assert.ok(single.queryByRole("button", { name: /Switch server/ }) === null)
 })
 
 test("The member view looks up roles once, then shows selections and pending, applied or failed requests as they change", async () => {
@@ -181,13 +181,10 @@ test("The member view looks up roles once, then shows selections and pending, ap
     await live.publish(
         member({ snapshot: snapshot(["40"]), requests: [claim, request("job1", "applied", { type: "lookup" })] }),
     )
-    const recent = () =>
-        within(ui.getByRole("region", { name: "Your recent requests" }))
-            .getAllByRole("listitem")
-            .map((item) => item.textContent)
-    assert.equal(ui.getByRole("button", { name: "Claim Blue" }).textContent, "Pending…")
+    // The role that is on its way shows it, and nothing reads as a problem
+    assert.equal(ui.getByRole("button", { name: "Claim Blue" }).dataset.busy, "true")
     assert.equal((ui.getByRole("button", { name: "Claim Blue" }) as HTMLButtonElement).disabled, true)
-    assert.deepEqual(recent(), ["Claim Blue: Pending", "Check my roles: Done"])
+    assert.ok(ui.queryByRole("alert") === null)
     await live.publish(
         member({
             snapshot: snapshot(["41"]),
@@ -195,7 +192,7 @@ test("The member view looks up roles once, then shows selections and pending, ap
         }),
     )
     assert.ok(ui.getByRole("button", { name: "Drop Blue" }))
-    assert.deepEqual(recent(), ["Claim Blue: Done", "Check my roles: Done"])
+    assert.ok(ui.queryByRole("alert") === null)
     await live.publish(
         member({
             snapshot: snapshot(["41"]),
@@ -209,9 +206,21 @@ test("The member view looks up roles once, then shows selections and pending, ap
             ],
         }),
     )
-    assert.deepEqual(recent(), [
-        "Drop Blue: FailedFluxer refused the role change. Ask a moderator to check the bot's role position",
-    ])
+    assert.equal(
+        ui.getByRole("alert").textContent,
+        "Blue was not removedFluxer refused the role change. Ask a moderator to check the bot's role position",
+    )
+    // A later request that worked replaces the problem of the earlier one
+    await live.publish(
+        member({
+            snapshot: snapshot([]),
+            requests: [
+                request("job4", "applied", { type: "drop", menu: "colors", roleId: "41" }),
+                request("job3", "failed", { type: "drop", menu: "colors", roleId: "41" }, "Fluxer refused"),
+            ],
+        }),
+    )
+    assert.ok(ui.queryByRole("alert") === null)
     // A blocked member sees why and cannot send claims or drops
     await live.publish(member({ snapshot: snapshot(["41"], false) }))
     assert.equal(ui.getByRole("alert").textContent, "You cannot use the role picker in this server")
@@ -344,36 +353,39 @@ test("Managers add menus and set access lists through queued role picker saves",
             },
         }),
     )
-    const add = within(ui.getByRole("region", { name: "Add menu" }))
-    fireEvent.change(add.getByLabelText("Menu name"), { target: { value: "Colors" } })
-    fireEvent.change(add.getByLabelText("New menu description"), { target: { value: "One colour" } })
-    fireEvent.change(add.getByLabelText("New menu choice"), { target: { value: "single" } })
-    const roles = add.getByRole("combobox", { name: "New menu roles" })
+    const add = within(ui.getByRole("region", { name: "Add menu", hidden: true }))
+    const save = () =>
+        act(async () => {
+            fireEvent.submit(add.getByLabelText("Name").closest("form")!)
+        })
+    fireEvent.change(add.getByLabelText("Name"), { target: { value: "Pick Colors" } })
+    fireEvent.change(add.getByLabelText(/^Description/), { target: { value: "One colour" } })
+    fireEvent.click(add.getByRole("radio", { name: "Only one", hidden: true }))
+    const roles = add.getByRole("combobox", { name: "Roles", hidden: true })
     for (const query of ["red", "blue"]) {
         fireEvent.change(roles, { target: { value: query } })
         fireEvent.keyDown(roles, { key: "Enter" })
     }
-    assert.ok(add.getByText(/Blue replaces Red/))
-    await act(async () => {
-        fireEvent.submit(add.getByLabelText("Menu name").closest("form")!)
-    })
+    const preview = within(add.getByRole("group", { name: "What members see", hidden: true }))
+    assert.ok(preview.getByText("One colour"))
+    assert.ok(preview.getByText("Red") && preview.getByText("Blue"))
+    await save()
     assert.deepEqual(calls.at(-1), {
         operation: {
             type: "menu-set",
-            name: "colors",
+            name: "pick-colors",
             mode: "single",
             roleIds: ["40", "41"],
             description: "One colour",
         },
         revision: 7,
     })
-    fireEvent.change(add.getByLabelText("Menu name"), { target: { value: "games" } })
-    await act(async () => {
-        fireEvent.submit(add.getByLabelText("Menu name").closest("form")!)
-    })
+    // A name that is taken never reaches the queue
+    fireEvent.change(add.getByLabelText("Name"), { target: { value: "games" } })
+    await save()
     assert.equal(calls.length, 1)
-    const access = within(ui.getByRole("region", { name: "Who may use the role picker" }))
-    const blocked = access.getByRole("combobox", { name: "Blocked roles" })
+    const access = within(ui.getByRole("region", { name: "Who may use the role picker", hidden: true }))
+    const blocked = access.getByRole("combobox", { name: "Never these roles", hidden: true })
     fireEvent.change(blocked, { target: { value: "red" } })
     fireEvent.keyDown(blocked, { key: "Enter" })
     await act(async () => {
@@ -412,11 +424,16 @@ test("Saving the on switch elsewhere keeps an access draft without a false confl
     const ui = render(
         createElement(RolePickerSettings, { connected: true, queue, catalog, remote: remote(7, false, ["40"]) }),
     )
-    const access = within(ui.getByRole("region", { name: "Who may use the role picker" })),
-        blocked = access.getByRole("combobox", { name: "Blocked roles" })
+    const access = within(ui.getByRole("region", { name: "Who may use the role picker", hidden: true })),
+        blocked = access.getByRole("combobox", { name: "Never these roles", hidden: true })
     fireEvent.change(blocked, { target: { value: "red" } })
     fireEvent.keyDown(blocked, { key: "Enter" })
-    const removal = within(ui.getByRole("region", { name: "Remove menu games", hidden: true }))
+    const item = ui.container.querySelector<HTMLDetailsElement>("details.item")!
+    await act(async () => {
+        item.open = true
+        fireEvent(item, new window.Event("toggle"))
+    })
+    const removal = within(ui.getByRole("region", { name: "Remove games", hidden: true }))
     // Another manager turns the role picker on, which moves the shared revision
     ui.rerender(createElement(RolePickerSettings, { connected: true, queue, catalog, remote: remote(8, true, ["40"]) }))
     assert.ok(!access.queryByText("Changed elsewhere"), "the access draft is not flagged by an unrelated save")
@@ -442,7 +459,7 @@ test("Saving the on switch elsewhere keeps an access draft without a false confl
     assert.deepEqual(calls.at(-1), { operation: { type: "menu-remove", name: "games" }, revision: 9 })
 })
 
-test("Access lists take pasted member IDs at once, are replaced or cleared whole, and keep entries that are not IDs or past 5000 in the box", async () => {
+test("Access lists take pasted member IDs at once, are cleared whole, and refuse entries that are not IDs or past 5000", async () => {
     const calls: Array<{ operation: DashboardConfigurationOperationMap["rolepicker"]; revision: number }> = []
     const queue = async (operation: DashboardConfigurationOperationMap["rolepicker"], revision: number) => {
         calls.push({ operation, revision })
@@ -474,34 +491,30 @@ test("Access lists take pasted member IDs at once, are replaced or cleared whole
             },
         })
     const ui = render(settings(7, ["500"], ["600"]))
-    const access = within(ui.getByRole("region", { name: "Who may use the role picker" }))
-    const box = (label: string) =>
-        access.getByLabelText(`Add several ${label}, separated by spaces, commas, or new lines`) as HTMLTextAreaElement
-    const listed = (label: string) =>
-        access.queryAllByLabelText(new RegExp(`^${label} \\d+$`)).map((input) => (input as HTMLInputElement).value)
-    const click = (name: string, index = 0) =>
-        fireEvent.click(access.getAllByRole("button", { name, hidden: true })[index]!)
+    const access = within(ui.getByRole("region", { name: "Who may use the role picker", hidden: true }))
+    const box = (label: string) => access.getByLabelText(new RegExp(`^${label}`)) as HTMLTextAreaElement
+    const write = (label: string, value: string) => fireEvent.change(box(label), { target: { value } })
     // Each save comes back as the stored lists at the next revision, as the backend applies the job
     const save = async () => {
+        const before = calls.length
         await act(async () => {
-            fireEvent.submit(box("allowed user IDs").closest("form")!)
+            fireEvent.submit(box("Only these people").closest("form")!)
         })
+        if (calls.length === before) return undefined
         const saved = calls.at(-1)!
         const operation = saved.operation as Extract<typeof saved.operation, { type: "access-set" }>
         ui.rerender(settings(saved.revision + 1, operation.allowUserIds, operation.blockUserIds))
         return operation
     }
-    // Spaces, commas, lines and mentions split the pasted IDs. A repeat or one already listed is added once, and text that is no ID stays
-    fireEvent.change(box("allowed user IDs"), { target: { value: "501, 502\n<@503> <@!504>\n501 500 not-an-id 0123" } })
-    click("Add IDs")
-    assert.deepEqual(listed("Allowed user IDs"), ["500", "501", "502", "503", "504"])
-    assert.equal(box("allowed user IDs").value, "not-an-id\n0123")
-    assert.ok(access.getByText(/^Added 4\. 2 left in the box, each entry is an exact ID and the list at most 5000$/))
-    fireEvent.change(box("blocked user IDs"), { target: { value: "700 701" } })
-    click("Replace the list with these IDs", 1)
-    assert.deepEqual(listed("Blocked user IDs"), ["700", "701"])
-    // The box keeps what was not added, so it is cleared before the list is saved
-    fireEvent.change(box("allowed user IDs"), { target: { value: "" } })
+    assert.equal(box("Only these people").value, "500")
+    // Spaces, commas, lines and mentions split the pasted IDs. Text that is no ID stays in the box, is named and stops the save
+    write("Only these people", "500 501, 502\n<@503> <@!504>\n501 500 not-an-id")
+    assert.ok(access.getByText(/“not-an-id” is not an ID/))
+    assert.equal(box("Only these people").validity.valid, false)
+    assert.equal(await save(), undefined)
+    write("Only these people", "500 501, 502\n<@503> <@!504>\n501 500")
+    write("Never these people", "700 701")
+    // A repeated ID counts once
     assert.deepEqual(await save(), {
         type: "access-set",
         allowRoleIds: [],
@@ -509,9 +522,8 @@ test("Access lists take pasted member IDs at once, are replaced or cleared whole
         allowUserIds: ["500", "501", "502", "503", "504"],
         blockUserIds: ["700", "701"],
     })
-    click("Remove all allowed user IDs")
-    click("Remove all blocked user IDs")
-    assert.deepEqual([listed("Allowed user IDs"), listed("Blocked user IDs")], [[], []])
+    write("Only these people", "")
+    write("Never these people", "")
     assert.deepEqual(await save(), {
         type: "access-set",
         allowRoleIds: [],
@@ -519,13 +531,12 @@ test("Access lists take pasted member IDs at once, are replaced or cleared whole
         allowUserIds: [],
         blockUserIds: [],
     })
-    // A replacement past 5000 keeps the first 5000 and leaves the rest in the box
     const many = Array.from({ length: 5002 }, (_, index) => String(10000 + index))
-    fireEvent.change(box("allowed user IDs"), { target: { value: many.join(" ") } })
-    click("Replace the list with these IDs")
-    assert.equal(listed("Allowed user IDs").length, 5000)
-    assert.equal(box("allowed user IDs").value, many.slice(5000).join("\n"))
-    assert.deepEqual((await save()).allowUserIds, many.slice(0, 5000))
+    write("Only these people", many.join(" "))
+    assert.ok(access.getByText("5002 entries, and 5000 fit"))
+    assert.equal(await save(), undefined)
+    write("Only these people", many.slice(0, 5000).join(" "))
+    assert.deepEqual((await save())?.allowUserIds, many.slice(0, 5000))
 })
 
 test("A multi-select role list empties in one click, which an access save sends, and a single choice offers no such control", async () => {
@@ -558,13 +569,13 @@ test("A multi-select role list empties in one click, which an access save sends,
             },
         }),
     )
-    const access = within(ui.getByRole("region", { name: "Who may use the role picker" }))
+    const access = within(ui.getByRole("region", { name: "Who may use the role picker", hidden: true }))
     // Only a list that holds roles offers it
-    assert.equal(access.queryAllByRole("button", { name: "Remove all allowed roles", hidden: true }).length, 0)
-    fireEvent.click(access.getByRole("button", { name: "Remove all blocked roles", hidden: true }))
-    assert.equal(access.queryAllByRole("button", { name: "Remove all blocked roles", hidden: true }).length, 0)
+    assert.equal(access.queryAllByRole("button", { name: "Clear Only these roles", hidden: true }).length, 0)
+    fireEvent.click(access.getByRole("button", { name: "Clear Never these roles", hidden: true }))
+    assert.equal(access.queryAllByRole("button", { name: "Clear Never these roles", hidden: true }).length, 0)
     await act(async () => {
-        fireEvent.submit(access.getByRole("combobox", { name: "Blocked roles" }).closest("form")!)
+        fireEvent.submit(access.getByRole("combobox", { name: "Never these roles", hidden: true }).closest("form")!)
     })
     assert.deepEqual(calls, [
         { type: "access-set", allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] },
@@ -579,7 +590,7 @@ test("A multi-select role list empties in one click, which an access save sends,
             onChange: () => {},
         }),
     )
-    assert.equal(single.queryAllByRole("button", { name: /^Remove all/, hidden: true }).length, 0)
+    assert.equal(single.queryAllByRole("button", { name: /^Clear/, hidden: true }).length, 0)
     assert.ok(single.getByRole("button", { name: "Remove logs", hidden: true }))
 })
 
@@ -620,7 +631,7 @@ test("Failed role lookup clears Checking indicator cleanly for both queued-then-
 
     // 2. Clicking Refresh my roles after a prior failed lookup shows Checking until the new lookup fails directly
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Refresh my roles" }))
+        fireEvent.click(ui.getByRole("button", { name: "Check my roles again" }))
     })
     assert.match(ui.getByRole("status").textContent!, /Checking your current roles…/)
 

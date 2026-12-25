@@ -8,6 +8,7 @@ import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
+import { Fold } from "./form-parts"
 
 /** A room's state is read again when the page opens after this long */
 const STALE_MS = 600000
@@ -87,99 +88,77 @@ function RoomControls({
         regionValid = !region.trim() || isVoiceRegion(region.trim()),
         memberValid = validMember(member)
     return (
-        <fieldset className="mapping-row">
-            <legend>{view?.name ?? `Room ${roomId}`}</legend>
-            {view ? (
-                <p className="field-help">
-                    {view.locked ? "Locked" : "Open to join"}, {view.hidden ? "hidden" : "visible"},{" "}
-                    {view.userLimit ? `up to ${view.userLimit} members` : "no member limit"},{" "}
-                    {view.region ? `region ${view.region}` : "automatic region"}. Checked {localTime(view.observedAt)}
-                </p>
-            ) : (
+        <div className="play-room" role="group" aria-label={view?.name ?? `Room ${roomId}`}>
+            <h3>{view?.name ?? `Room ${roomId}`}</h3>
+            {!view && (
                 <p role="status" className="notice">
                     The bot has not read this room yet
                 </p>
             )}
-            <div className="actions">
-                <button
-                    type="button"
-                    disabled={disabled || !view}
-                    onClick={() => send({ type: view?.locked ? "unlock" : "lock", roomId })}
-                >
-                    {view?.locked ? "Unlock" : "Lock"}
-                </button>
-                <button
-                    type="button"
-                    disabled={disabled || !view}
-                    onClick={() => send({ type: view?.hidden ? "show" : "hide", roomId })}
-                >
-                    {view?.hidden ? "Show" : "Hide"}
-                </button>
+            <div className="play-room-switches">
+                <label>
+                    <input
+                        type="checkbox"
+                        checked={Boolean(view?.locked)}
+                        disabled={disabled || !view}
+                        onChange={() => send({ type: view?.locked ? "unlock" : "lock", roomId })}
+                    />
+                    Locked: Only people you allow can join
+                </label>
+                <label>
+                    <input
+                        type="checkbox"
+                        checked={Boolean(view?.hidden)}
+                        disabled={disabled || !view}
+                        onChange={() => send({ type: view?.hidden ? "show" : "hide", roomId })}
+                    />
+                    Hidden: Only people you allow can see it
+                </label>
             </div>
-            <label>
-                Room name
-                <input
-                    maxLength={100}
-                    value={name}
-                    disabled={disabled}
-                    onChange={(event) => setName(event.target.value)}
-                />
-            </label>
-            <div className="actions">
+            <div className="play-inline-fields">
+                <label>
+                    Room name
+                    <input
+                        maxLength={100}
+                        value={name}
+                        disabled={disabled}
+                        onChange={(event) => setName(event.target.value)}
+                    />
+                </label>
                 <button
                     type="button"
-                    disabled={disabled || !nameValid}
+                    className="secondary"
+                    disabled={disabled || !nameValid || name.trim() === remoteName}
                     onClick={() => send({ type: "rename", roomId, name: name.trim() })}
                 >
                     Rename
                 </button>
             </div>
-            <label>
-                Member limit, 0 for none
-                <input
-                    inputMode="numeric"
-                    maxLength={2}
-                    value={limit}
-                    disabled={disabled}
-                    onChange={(event) => setLimit(event.target.value)}
-                />
-            </label>
-            <div className="actions">
+            <div className="play-inline-fields">
+                <label>
+                    Room for, 0 for everyone
+                    <input
+                        inputMode="numeric"
+                        maxLength={2}
+                        value={limit}
+                        disabled={disabled}
+                        onChange={(event) => setLimit(event.target.value)}
+                    />
+                </label>
                 <button
                     type="button"
-                    disabled={disabled || !limitValid}
+                    className="secondary"
+                    disabled={disabled || !limitValid || limit.trim() === remoteLimit}
                     onClick={() => send({ type: "limit", roomId, limit: limitNumber })}
                 >
                     Set limit
                 </button>
             </div>
-            <label>
-                Voice region, empty for automatic
-                <input
-                    maxLength={64}
-                    value={region}
-                    disabled={disabled}
-                    onChange={(event) => setRegion(event.target.value)}
-                />
-            </label>
-            <div className="actions">
-                <button
-                    type="button"
-                    disabled={disabled || !regionValid}
-                    onClick={() => send({ type: "region", roomId, region: region.trim() || null })}
-                >
-                    Set region
-                </button>
-            </div>
-            <label>
-                Member ID
-                <input value={member} disabled={disabled} onChange={(event) => setMember(event.target.value)} />
-            </label>
-            <p className="field-help">
-                Allowing lets a member see and join your room. Blocking stops them, and does not disconnect a member
-                already inside. You can give your room only to a member who is in it
-            </p>
-            <div className="actions">
+            <div className="play-inline-fields">
+                <label>
+                    Member ID or mention
+                    <input value={member} disabled={disabled} onChange={(event) => setMember(event.target.value)} />
+                </label>
                 {(["allow", "block", "transfer"] as const).map((type) => (
                     <button
                         key={type}
@@ -192,7 +171,28 @@ function RoomControls({
                     </button>
                 ))}
             </div>
-        </fieldset>
+            <Fold summary="Voice region">
+                <div className="play-inline-fields">
+                    <label>
+                        Region, empty for automatic
+                        <input
+                            maxLength={64}
+                            value={region}
+                            disabled={disabled}
+                            onChange={(event) => setRegion(event.target.value)}
+                        />
+                    </label>
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={disabled || !regionValid || region.trim() === remoteRegion}
+                        onClick={() => send({ type: "region", roomId, region: region.trim() || null })}
+                    >
+                        Set region
+                    </button>
+                </div>
+            </Fold>
+        </div>
     )
 }
 
@@ -274,15 +274,15 @@ export function VoiceRoomMember({
                 </p>
             </section>
         )
-    if (!remote) return <SectionSkeleton variant="form" label="Loading your voice room…" />
+    if (!remote) return <SectionSkeleton label="Loading your voice room…" />
     const disabled = !connected || sending || pending
     return (
         <>
             <section className="panel" aria-label="Your voice room">
-                <h2>Your voice room</h2>
-                <p className="muted">Manage your temporary voice room below, or use !voice commands in chat</p>
                 {!remote.rooms.length && (
-                    <p className="muted">You own no temporary voice room. Join a generator channel to create one</p>
+                    <p className="muted">
+                        You have no room right now. Join a voice channel that opens rooms to get one
+                    </p>
                 )}
                 {remote.rooms.map((row) => (
                     <RoomControls
@@ -296,12 +296,19 @@ export function VoiceRoomMember({
                     <div className="actions">
                         <button
                             type="button"
-                            className="secondary"
+                            className="quiet"
                             disabled={disabled}
                             onClick={() => void send({ type: "lookup" })}
                         >
                             Check my room again
                         </button>
+                        <span className="muted" role="status">
+                            {sending || pending
+                                ? "Working on it…"
+                                : room.view
+                                  ? `Checked ${localTime(room.view.observedAt)}`
+                                  : ""}
+                        </span>
                     </div>
                 )}
                 {notice && (

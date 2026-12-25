@@ -3,7 +3,8 @@ import { afterEach, test, type TestContext } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import type { WebSession } from "../src/dashboard-api.ts"
-import type { VerificationView } from "@neonflux/backend/verification-contracts"
+import type { VerificationRide, VerificationView } from "@neonflux/backend/verification-contracts"
+import { encodeMotionFrames, MOTION_CAPTCHA_VERSION } from "@neonflux/contracts/motion-captcha"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -46,7 +47,10 @@ function motionCanvas(context: TestContext) {
         Reflect.deleteProperty(window, "requestAnimationFrame")
         Reflect.deleteProperty(window, "cancelAnimationFrame")
     })
-    const surface = { fillStyle: "", fillRect: () => {} }
+    const surface = new Proxy<Record<string, unknown>>(
+        { createRadialGradient: () => ({ addColorStop: () => {} }) },
+        { get: (known, name) => known[String(name)] ?? (() => {}), set: () => true },
+    )
     context.mock.method(window.HTMLCanvasElement.prototype, "getContext", () => surface)
     return {
         pending: () => callbacks.size,
@@ -57,8 +61,18 @@ function motionCanvas(context: TestContext) {
         },
     }
 }
-const motionFrames = (color: number) =>
-    Buffer.from([1, 2, 10, 255, 1, 0, 128, 128, color, 1, 0, 129, 128, color]).toString("base64")
+const frames = (count: number) => encodeMotionFrames(Array.from({ length: count }, () => [{ x: 9, y: 9, color: 0 }]))
+/** Takes the spark with an arrow key and plays on for some milliseconds, at twenty pictures a second */
+async function rideFor(
+    ui: { getByRole: (role: string) => HTMLElement },
+    motion: { frame: (time: number) => void },
+    ms: number,
+) {
+    await act(async () => motion.frame(0))
+    await act(async () => motion.frame(16))
+    fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
+    for (let time = 66; time <= ms; time += 50) await act(async () => motion.frame(time))
+}
 
 test("Start waits for Turnstile, clears expired tokens and resets after a failed submission", async (context) => {
     context.mock.method(Date, "now", () => 100000)
@@ -97,7 +111,7 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
             linkExpiresAt: 700000,
             expiresAt: 700000,
             attemptsRemaining: 2,
-            instruction: "Test",
+            turnstile: true,
             turnstileSiteKey: "synthetic-public-key",
         })
     })
@@ -105,7 +119,7 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    const start = ui.getByRole("button", { name: "Start challenge" }) as HTMLButtonElement
+    const start = ui.getByRole("button", { name: "Start" }) as HTMLButtonElement
     assert.equal(start.disabled, true)
     assert.equal(callbacks?.action, "verification_start")
     assert.equal(callbacks?.theme, "dark")
@@ -126,6 +140,7 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
     })
     assert.deepEqual(requests[1], {
         operation: "start",
+        version: MOTION_CAPTCHA_VERSION,
         linkToken: "a".repeat(32),
         turnstileToken: "synthetic-next-token",
     })
@@ -158,26 +173,83 @@ test("Start waits for Turnstile, clears expired tokens and resets after a failed
     }
 })
 
-test("An unconfigured browser check cannot start verification", async (context) => {
+test("Without Cloudflare the check starts at once, loads nothing of it and does not name it", async (context) => {
     context.mock.method(Date, "now", () => 100000)
+    motionCanvas(context)
+    const requests: Array<Record<string, unknown>> = [],
+        { motion: _motion, ...base } = activeView(),
+        issued: VerificationView = { ...base, status: "issued", expiresAt: 700000 }
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+        const data = JSON.parse(String(init.body)) as Record<string, unknown>
+        requests.push(data)
+        return Response.json(data.operation === "start" ? activeView() : issued)
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    assert.equal(ui.container.querySelector(".turnstile-slot"), null)
+    assert.equal(document.querySelector('script[src*="cloudflare"]'), null)
+    assert.doesNotMatch(ui.container.textContent ?? "", /Cloudflare/)
+    assert.match(ui.getByLabelText("Verification privacy notice").textContent ?? "", /!mydata/)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Start" }))
+    })
+    assert.deepEqual(requests[1], {
+        operation: "start",
+        linkToken: "a".repeat(32),
+        version: MOTION_CAPTCHA_VERSION,
+    })
+    assert.ok(ui.getByRole("application"))
+})
+
+test("A server that asks Cloudflare on a website without its key says so instead of failing on Start", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    const { motion: _motion, ...base } = activeView()
     context.mock.method(globalThis, "fetch", async () =>
-        Response.json({
-            challengeId: "test",
-            panelName: "Verify",
-            serverId: "2",
-            status: "issued",
-            linkExpiresAt: 700000,
-            expiresAt: 700000,
-            attemptsRemaining: 2,
-            instruction: "Test",
-        }),
+        Response.json({ ...base, status: "issued", expiresAt: 700000, turnstile: true }),
     )
     let ui!: ReturnType<typeof render>
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    assert.equal((ui.getByRole("button", { name: "Start challenge" }) as HTMLButtonElement).disabled, true)
-    assert.ok(ui.getByRole("alert").textContent?.includes("Browser verification is not configured"))
+    assert.equal((ui.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled, true)
+    assert.match(ui.getByRole("alert").textContent ?? "", /Cloudflare's part of this check is missing here/)
+})
+
+test("A page read before the server turned Cloudflare on shows its check after the refusal", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    let rendered = 0
+    window.turnstile = {
+        ready: () => {},
+        render: () => {
+            rendered++
+            return "synthetic-widget"
+        },
+        reset: () => {},
+        remove: () => {},
+    }
+    const { motion: _motion, ...base } = activeView()
+    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) =>
+        JSON.parse(String(init.body)).operation === "start"
+            ? Response.json(
+                  {
+                      error: "Cloudflare did not accept this browser. Try its check again",
+                      turnstileSiteKey: "synthetic-public-key",
+                  },
+                  { status: 400 },
+              )
+            : Response.json({ ...base, status: "issued", expiresAt: 700000 }),
+    )
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Start" }))
+    })
+    assert.equal(rendered, 1)
+    assert.equal((ui.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled, true)
 })
 
 test("A final rejection shows its message without a retry that cannot succeed", async (context) => {
@@ -210,43 +282,72 @@ const activeView = (): VerificationView => ({
     linkExpiresAt: 700000,
     expiresAt: 190000,
     attemptsRemaining: 2,
-    instruction: "Guide the spark along the moving current",
-    motionFrames: motionFrames(0),
+    motion: frames(120),
 })
 
-test("Guide the spark submits one timed path and waits for role confirmation", async (context) => {
-    context.mock.method(Date, "now", () => 100000)
-    const motion = motionCanvas(context),
-        requests: Array<Record<string, unknown>> = []
-    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
+/** A backend that answers a beginning with motion and each check with what the test gives */
+function rideBackend(context: TestContext, check: (body: Record<string, unknown>) => VerificationRide | Response) {
+    const requests: Array<Record<string, unknown>> = [],
+        urls: string[] = []
+    context.mock.method(globalThis, "fetch", async (url: unknown, init: RequestInit) => {
         const data = JSON.parse(String(init.body)) as Record<string, unknown>
         requests.push(data)
-        return Response.json(
-            data.operation === "answer" ? { ...activeView(), status: "solved", motionFrames: undefined } : activeView(),
-        )
+        urls.push(String(url))
+        if (data.operation !== "ride") return Response.json(activeView())
+        if (data.from !== undefined) return Response.json({ ride: 7, light: 0.25, motion: frames(46) })
+        const answer = check(data)
+        return answer instanceof Response ? answer : Response.json(answer)
+    })
+    return { requests, urls }
+}
+const ended = (status: VerificationView["status"], attemptsRemaining: number): VerificationView => {
+    const { motion: _motion, ...rest } = activeView()
+    return { ...rest, status, attemptsRemaining }
+}
+
+test("A won ride ends the check and waits for the role", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    const motion = motionCanvas(context),
+        { requests, urls } = rideBackend(context, () => ({ light: 1, view: ended("solved", 1) }))
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    assert.ok(ui.getByRole("heading", { name: "Keep the spark in the whirl" }))
+    assert.ok(ui.queryByText("internal_lowercase_name") === null)
+    assert.ok(ui.getByRole("timer", { name: "90 seconds remaining" }))
+    await rideFor(ui, motion, 2500)
+    assert.deepEqual(urls.slice(0, 3), ["/api/verification", "/api/verification?ride", "/api/verification?ride"])
+    assert.equal(requests[1]!.challengeId, "spark1")
+    assert.equal(typeof requests[1]!.from, "number")
+    assert.deepEqual(Object.keys(requests[2]!).sort(), ["challengeId", "frames", "operation", "path", "ride"])
+    assert.equal(ui.queryByText("You are in"), null)
+    assert.ok(ui.getByRole("heading", { name: "You passed" }))
+    assert.ok(ui.queryByRole("application") === null)
+})
+
+test("A lost ride counts the tries down and keeps the field, and the last one ends the check", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    const motion = motionCanvas(context)
+    let left = 2
+    rideBackend(context, () => {
+        left--
+        return { light: 0, whirl: { x: 60, y: 60 }, view: ended(left ? "started" : "failed", left) }
     })
     let ui!: ReturnType<typeof render>
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    assert.ok(ui.getByRole("heading", { name: "Server verification" }))
-    assert.ok(ui.queryByText("internal_lowercase_name") === null)
-    assert.ok(ui.getByRole("timer", { name: "90 seconds remaining" }))
+    assert.ok(ui.getByText("2 tries left"))
+    await rideFor(ui, motion, 3500)
+    assert.ok(ui.getByText("1 try left"))
+    assert.ok(ui.getByText("The spark went out. Try again"))
+    assert.ok(ui.getByRole("application"))
     fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
-    await act(async () => {
-        motion.frame(0)
-        motion.frame(16)
-        for (let t = 116; t <= 5516; t += 100) motion.frame(t)
-    })
-    assert.equal(requests.length, 2)
-    assert.equal(requests[1]!.operation, "answer")
-    assert.equal(requests[1]!.challengeId, "spark1")
-    const path = requests[1]!.path as Array<{ x: number; y: number; t: number }>
-    assert.deepEqual(path[0], { x: 24, y: 128, t: 0 })
-    assert.ok(path.length > 2 && path.length <= 256)
-    assert.equal(ui.queryByText("Verification complete"), null)
-    assert.ok(ui.getByText("Challenge passed"))
-    assert.ok(ui.queryByRole("application") === null)
+    await act(async () => motion.frame(3550))
+    assert.equal(ui.queryByText("The spark went out. Try again"), null)
+    for (let time = 3600; time < 7000; time += 50) await act(async () => motion.frame(time))
+    assert.ok(ui.getByRole("heading", { name: "No tries left" }))
 })
 
 test("Staff assistance pauses the canvas and expiry shows how to get a new link", async (context) => {
@@ -281,8 +382,8 @@ test("Staff assistance pauses the canvas and expiry shows how to get a new link"
     await act(async () => {
         tick?.()
     })
-    assert.ok(ui.getByText("Time's up"))
-    assert.ok(ui.getByText("Return to the server and react to the verification panel for a new link"))
+    assert.ok(ui.getByRole("heading", { name: "Time is up" }))
+    assert.ok(ui.getByText(/rules message.*for a new link/))
     assert.ok(ui.queryByRole("application") === null)
     assert.equal(motion.pending(), 0)
 })
@@ -296,20 +397,18 @@ test("The assistance block gives the request reference until the request is solv
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    const assistance = ui.container.querySelector(".verification-assistance")!
-    assert.equal(assistance.querySelector("code")?.textContent, "spark1")
-    assert.ok(assistance.textContent?.includes("Give them this reference"))
+    const assistance = ui.container.querySelector(".gate-help")!
     assert.deepEqual(
         [...assistance.querySelectorAll("code")].map((code) => code.textContent),
-        ["spark1", "??verify review spark1"],
+        ["??verify review spark1"],
     )
     assert.ok(!assistance.textContent?.includes("a".repeat(32)))
-    view = { ...view, status: "solved", motionFrames: "" }
+    view = { ...view, status: "solved" }
     await act(async () => {
         ui.unmount()
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    assert.equal(ui.container.querySelectorAll(".verification-assistance code").length, 0)
+    assert.equal(ui.container.querySelectorAll(".gate-help code").length, 0)
 })
 
 test("A final error shows no request reference", async (context) => {
@@ -323,116 +422,47 @@ test("A final error shows no request reference", async (context) => {
     assert.equal(ui.container.querySelectorAll("code").length, 0)
 })
 
-for (const lostResponse of [false, true])
-    test(
-        "Connection recovery " + (lostResponse ? "resets after a consumed attempt" : "retries the saved answer path"),
-        async (context) => {
-            context.mock.method(Date, "now", () => 100000)
-            const motion = motionCanvas(context)
-            let view = activeView(),
-                fail = true
-            const operations: string[] = []
-            context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
-                const data = JSON.parse(String(init.body)) as Record<string, unknown>
-                operations.push(String(data.operation))
-                if (data.operation === "answer" && fail) {
-                    if (lostResponse) view = { ...view, attemptsRemaining: 1 }
-                    throw new Error("Synthetic connection failure")
-                }
-                return Response.json(view)
-            })
-            let ui!: ReturnType<typeof render>
-            await act(async () => {
-                ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
-            })
-            fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
-            await act(async () => {
-                motion.frame(0)
-                motion.frame(16)
-                for (let t = 116; t <= 5516; t += 100) motion.frame(t)
-            })
-            assert.ok(ui.getByRole("alert"))
-            assert.ok(ui.getByRole("button", { name: "Submit path again" }))
-            fail = false
-            await act(async () => {
-                fireEvent.click(ui.getByRole("button", { name: "Try again" }))
-            })
-            assert.deepEqual(operations, ["inspect", "answer", "answer"])
-            assert.ok(ui.queryByRole("alert") === null)
-            assert.equal(ui.queryByRole("button", { name: "Submit path again" }), null)
-            if (lostResponse) {
-                assert.ok(ui.getByText("1 attempt remaining"))
-                assert.equal(motion.pending(), 1)
-            }
-        },
-    )
-
-test("Double-clicking Submit path again while in flight sends only one answer request", async (context) => {
+test("A refused ride stops play with the reason", async (context) => {
     context.mock.method(Date, "now", () => 100000)
     const motion = motionCanvas(context)
-    let answerAttempts = 0
-    let resolveRetry: ((response: Response) => void) | undefined
-    const operations: string[] = []
-    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
-        const data = JSON.parse(String(init.body)) as Record<string, unknown>
-        operations.push(String(data.operation))
-        if (data.operation === "answer") {
-            answerAttempts++
-            if (answerAttempts === 1) throw new Error("Synthetic connection failure")
-            return new Promise<Response>((resolve) => {
-                resolveRetry = resolve
-            })
-        }
-        return Response.json(activeView())
-    })
-    let ui!: ReturnType<typeof render>
-    await act(async () => {
-        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
-    })
-    fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
-    await act(async () => {
-        motion.frame(0)
-        motion.frame(16)
-        for (let t = 116; t <= 5516; t += 100) motion.frame(t)
-    })
-    const submitAgain = ui.getByRole("button", { name: "Submit path again" })
-    act(() => {
-        fireEvent.click(submitAgain)
-        fireEvent.click(submitAgain)
-    })
-    assert.deepEqual(operations, ["inspect", "answer", "answer"])
-    assert.equal(ui.queryByRole("button", { name: "Submit path again" }), null)
-
-    await act(async () => {
-        resolveRetry?.(
-            Response.json({ ...activeView(), status: "solved", deliveryOutcome: "succeeded", motionFrames: undefined }),
-        )
-    })
-    assert.deepEqual(operations, ["inspect", "answer", "answer"])
-    assert.ok(ui.getByText("Verification complete"))
-})
-
-test("A final answer rejection stops play", async (context) => {
-    context.mock.method(Date, "now", () => 100000)
-    const motion = motionCanvas(context)
-    context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) =>
-        JSON.parse(String(init.body)).operation === "answer"
-            ? Response.json({ final: true, error: "This verification link can no longer be used" }, { status: 409 })
-            : Response.json(activeView()),
+    rideBackend(context, () =>
+        Response.json({ final: true, error: "This verification link can no longer be used" }, { status: 409 }),
     )
     let ui!: ReturnType<typeof render>
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
-    await act(async () => {
-        motion.frame(0)
-        motion.frame(16)
-        for (let t = 116; t <= 5516; t += 100) motion.frame(t)
-    })
+    await rideFor(ui, motion, 1200)
     assert.ok(ui.getByText("This verification link can no longer be used"))
     assert.ok(ui.queryByRole("application") === null)
     assert.equal(motion.pending(), 0)
+})
+
+test("A lost connection says so, and the spark can be taken again when it is back", async (context) => {
+    context.mock.method(Date, "now", () => 100000)
+    // The canvas waits a little longer before each repeat
+    context.mock.method(window, "setTimeout", (callback: () => void) => {
+        queueMicrotask(callback)
+        return 0
+    })
+    const motion = motionCanvas(context)
+    let fail = true
+    rideBackend(context, () => {
+        if (fail) throw new Error("Synthetic connection failure")
+        return { light: 0.3, motion: frames(12) }
+    })
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    await rideFor(ui, motion, 1200)
+    await until(() => ui.queryByRole("alert") !== null)
+    assert.match(ui.getByRole("alert").textContent ?? "", /connection was lost/)
+    fail = false
+    fireEvent.keyUp(ui.getByRole("application"), { key: "ArrowRight" })
+    fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
+    for (let time = 1250; time < 2500; time += 50) await act(async () => motion.frame(time))
+    assert.equal(ui.queryByRole("alert"), null)
 })
 
 test("Role delivery failure shows a warning state instead of a green completion, failed shows an error mark, and Copy copies the reference", async (context) => {
@@ -447,7 +477,7 @@ test("Role delivery failure shows a warning state instead of a green completion,
             },
         },
     })
-    const { motionFrames: _frames, ...baseView } = activeView()
+    const { motion: _motion, ...baseView } = activeView()
     let view: VerificationView = { ...baseView, status: "solved", deliveryOutcome: "failed" }
     context.mock.method(globalThis, "fetch", async () => Response.json(view))
     let ui!: ReturnType<typeof render>
@@ -455,23 +485,22 @@ test("Role delivery failure shows a warning state instead of a green completion,
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
     const warning = ui.getByRole("alert")
-    assert.equal(warning.classList.contains("warning"), true)
-    assert.ok(warning.querySelector(".result-mark svg.result-icon"))
-    assert.ok(ui.getByRole("heading", { name: "Role delivery failed" }))
-    assert.equal(ui.queryByText("Verification complete"), null)
+    assert.equal(warning.dataset.tone, "problem")
+    assert.ok(ui.getByRole("heading", { name: "You passed, but the role is missing" }))
+    assert.equal(ui.queryByText("You are in"), null)
     cleanup()
     view = { ...baseView, status: "failed", attemptsRemaining: 0 }
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
     const failed = ui.getByRole("alert")
-    assert.equal(failed.classList.contains("failed"), true)
-    assert.ok(failed.querySelector(".result-mark svg.result-icon"))
-    const copyRef = ui.getByRole("button", { name: "Copy request reference" })
+    assert.equal(failed.dataset.tone, "problem")
+    assert.ok(ui.getByRole("heading", { name: "No tries left" }))
+    const copyRef = ui.getByRole("button", { name: "Copy review command" })
     await act(async () => {
         fireEvent.click(copyRef)
     })
-    assert.deepEqual(copied, ["spark1"])
+    assert.deepEqual(copied, ["!verify review spark1"])
     assert.equal(copyRef.textContent, "Copied")
 })
 
@@ -483,7 +512,7 @@ test("CopyButton shows Select to copy when clipboard write fails or is unavailab
         if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard)
         else Reflect.deleteProperty(navigator, "clipboard")
     })
-    const { motionFrames: _frames, ...baseView } = activeView()
+    const { motion: _motion, ...baseView } = activeView()
     const failedView: VerificationView = { ...baseView, status: "failed", attemptsRemaining: 0 }
     context.mock.method(globalThis, "fetch", async () => Response.json(failedView))
 
@@ -500,12 +529,12 @@ test("CopyButton shows Select to copy when clipboard write fails or is unavailab
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    const copyRef = ui.getByRole("button", { name: "Copy request reference" })
+    const copyRef = ui.getByRole("button", { name: "Copy review command" })
     await act(async () => {
         fireEvent.click(copyRef)
     })
     assert.equal(copyRef.textContent, "Select to copy")
-    assert.equal(copyRef.getAttribute("aria-label"), "Select request reference to copy")
+    assert.equal(copyRef.getAttribute("aria-label"), "Select review command to copy")
     assert.equal(copyRef.classList.contains("is-failed"), true)
     cleanup()
 
@@ -540,7 +569,7 @@ test("Verification countdown interval stops once the challenge is solved or expi
         nativeClearInterval(id)
     })
     context.mock.method(Date, "now", () => 100000)
-    const { motionFrames: _frames, ...baseView } = activeView()
+    const { motion: _motion, ...baseView } = activeView()
     const solvedView: VerificationView = { ...baseView, status: "solved" }
     context.mock.method(globalThis, "fetch", async () => Response.json(solvedView))
     await act(async () => {
@@ -565,10 +594,10 @@ test("Verification countdown interval stops once the challenge is solved or expi
     assert.equal(clears, 1)
 })
 
-test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare policy link, !verify review and !mydata", async (context) => {
+test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare policy link and !mydata, and offers a person's decision", async (context) => {
     context.mock.method(Date, "now", () => 100000)
-    const { motionFrames: _frames, ...baseView } = activeView()
-    const issuedView = { ...baseView, status: "issued" as const, linkExpiresAt: 700000 }
+    const { motion: _motion, ...baseView } = activeView()
+    const issuedView = { ...baseView, status: "issued" as const, linkExpiresAt: 700000, turnstile: true }
     context.mock.method(globalThis, "fetch", async () => Response.json(issuedView))
     let ui!: ReturnType<typeof render>
     await act(async () => {
@@ -584,8 +613,9 @@ test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare
     assert.equal(link.rel, "noreferrer")
     assert.match(privacy.textContent ?? "", /does not save your IP/i)
     assert.match(privacy.textContent ?? "", /track you across servers/i)
-    assert.match(privacy.textContent ?? "", /!verify review/)
     assert.match(privacy.textContent ?? "", /!mydata/)
+    const staff = ui.getByText("Let the staff decide instead").closest("details")!
+    assert.match(staff.textContent ?? "", /!verify review spark1/)
 })
 
 test("Verification page surfaces a 429 velocity error directing the member to !verify review", async (context) => {
@@ -600,11 +630,12 @@ test("Verification page surfaces a 429 velocity error directing the member to !v
         reset: () => {},
         remove: () => {},
     }
-    const { motionFrames: _frames, ...baseView } = activeView()
+    const { motion: _motion, ...baseView } = activeView()
     const issuedView = {
         ...baseView,
         status: "issued" as const,
         linkExpiresAt: 700000,
+        turnstile: true,
         turnstileSiteKey: "synthetic-public-key",
     }
     context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
@@ -626,7 +657,7 @@ test("Verification page surfaces a 429 velocity error directing the member to !v
         callbacks?.callback("synthetic-token")
     })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Start challenge" }))
+        fireEvent.click(ui.getByRole("button", { name: "Start" }))
     })
     assert.match(ui.getByRole("alert").textContent ?? "", /!verify review/)
     assert.equal(ui.queryByRole("button", { name: "Try again" }), null)
@@ -644,18 +675,19 @@ test("4xx Turnstile rejection surfaces server error message without offering a b
         reset: () => {},
         remove: () => {},
     }
-    const { motionFrames: _frames, ...baseView } = activeView()
+    const { motion: _motion, ...baseView } = activeView()
     const issuedView = {
         ...baseView,
         status: "issued" as const,
         linkExpiresAt: 700000,
+        turnstile: true,
         turnstileSiteKey: "synthetic-public-key",
     }
     context.mock.method(globalThis, "fetch", async (_: unknown, init: RequestInit) => {
         const data = JSON.parse(String(init.body)) as Record<string, unknown>
         if (data.operation === "start")
             return Response.json(
-                { error: "The browser check was not accepted. Complete it again, then start the challenge" },
+                { error: "Cloudflare did not accept this browser. Try its check again" },
                 { status: 403 },
             )
         return Response.json(issuedView)
@@ -668,9 +700,9 @@ test("4xx Turnstile rejection surfaces server error message without offering a b
         callbacks?.callback("synthetic-token")
     })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Start challenge" }))
+        fireEvent.click(ui.getByRole("button", { name: "Start" }))
     })
-    assert.match(ui.getByRole("alert").textContent ?? "", /The browser check was not accepted/)
+    assert.match(ui.getByRole("alert").textContent ?? "", /Cloudflare did not accept this browser/)
     assert.equal(ui.queryByRole("button", { name: "Try again" }), null)
 })
 
@@ -710,11 +742,12 @@ test("VerificationPage lets signed-in users sign out in place without losing the
     })
     const ui = render(createElement(VerificationPage, { token }))
     await until(() => ui.container.textContent?.includes("Signed in as Wrong account") ?? false)
+    // Beside the account's name, so someone signed in as the wrong one finds it without opening a menu
     const signOutBtn = ui.getByRole("button", { name: "Sign out" })
     await act(async () => {
         fireEvent.click(signOutBtn)
     })
-    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    await until(() => ui.container.textContent?.includes("Sign in to get in") ?? false)
     assert.equal(deleteCalls, 1)
     assert.equal(window.sessionStorage.length, 0)
     const signInLink = ui.getByRole("link", { name: /Sign in with Fluxer/ })
@@ -727,7 +760,7 @@ test("VerificationPage lets signed-in users sign out in place without losing the
 
     // Validated authError is passed into SignIn on /verify
     const errUi = render(createElement(VerificationPage, { token, authError: "denied" }))
-    await until(() => errUi.container.textContent?.includes("Sign in to continue") ?? false)
+    await until(() => errUi.container.textContent?.includes("Sign in to get in") ?? false)
     assert.match(errUi.getByRole("alert").textContent ?? "", /Sign-in was cancelled/)
 })
 
@@ -755,9 +788,9 @@ test("VerificationPage refetches session and shows SignIn when /api/verification
         )
     })
     const ui = render(createElement(VerificationPage, { token }))
-    await until(() => ui.container.textContent?.includes("Sign in to continue") ?? false)
+    await until(() => ui.container.textContent?.includes("Sign in to get in") ?? false)
     assert.equal(sessionCalls, 2)
-    assert.equal(ui.queryByText("Signed in as Expired account"), null)
+    assert.equal(ui.queryByRole("button", { name: "Account: Expired account" }), null)
     const signInLink = ui.getByRole("link", { name: /Sign in with Fluxer/ })
     assert.equal(
         signInLink.getAttribute("href"),
@@ -765,7 +798,7 @@ test("VerificationPage refetches session and shows SignIn when /api/verification
     )
 })
 
-test("VerificationPage omits duplicate AmbientLava, keeps steady heading while loading sign-in, and reserves Turnstile slot", async (context) => {
+test("VerificationPage omits duplicate AmbientLava, and keeps a steady heading and button while loading sign-in", async (context) => {
     context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
     notifyManager.setScheduler(queueMicrotask)
     context.mock.method(Date, "now", () => 100000)
@@ -790,7 +823,7 @@ test("VerificationPage omits duplicate AmbientLava, keeps steady heading while l
             linkExpiresAt: 700000,
             expiresAt: 700000,
             attemptsRemaining: 2,
-            instruction: "Test",
+            turnstile: true,
             turnstileSiteKey: "synthetic-public-key",
         })
     })
@@ -798,8 +831,9 @@ test("VerificationPage omits duplicate AmbientLava, keeps steady heading while l
     // No duplicate AmbientLava canvas (lifted to __root.tsx), MotionToggle stays, and heading is already steady
     assert.equal(ui.container.querySelector("canvas.ambient-lava"), null)
     assert.ok(ui.container.querySelector("button.motion-toggle"))
-    assert.ok(ui.getByRole("heading", { name: "Server verification" }))
     assert.ok(ui.getByText("Checking sign-in…"))
+    assert.equal((ui.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled, true)
+    const steady = ui.getByRole("heading", { level: 1 }).textContent
 
     await act(async () => {
         resolveSession?.(
@@ -815,6 +849,7 @@ test("VerificationPage omits duplicate AmbientLava, keeps steady heading while l
     })
     await until(() => ui.container.querySelector(".turnstile-slot .turnstile-widget") !== null)
     assert.ok(ui.container.querySelector(".turnstile-slot .turnstile-widget"))
+    assert.equal(ui.getByRole("heading", { level: 1 }).textContent, steady)
 })
 
 test("VerificationPage seeds SessionProvider from initialBootstrap without flashing Checking sign-in", async (context) => {
@@ -835,13 +870,12 @@ test("VerificationPage seeds SessionProvider from initialBootstrap without flash
             linkExpiresAt: Date.now() + 600_000,
             expiresAt: Date.now() + 600_000,
             attemptsRemaining: 2,
-            instruction: "Test",
         })
     })
 
     // Unauthenticated bootstrap renders SignIn immediately without Checking sign-in or /api/session fetch
     const unauth = render(createElement(VerificationPage, { token, initialBootstrap: { status: "unauthenticated" } }))
-    assert.ok(unauth.getByText("Sign in to continue"))
+    assert.ok(unauth.getByText("Sign in to get in"))
     assert.equal(unauth.queryByText("Checking sign-in…"), null)
     assert.equal(sessionFetches, 0)
     unauth.unmount()
@@ -858,9 +892,9 @@ test("VerificationPage seeds SessionProvider from initialBootstrap without flash
     const auth = render(
         createElement(VerificationPage, { token, initialBootstrap: { status: "authenticated", session } }),
     )
-    assert.ok(auth.getByText("Signed in as Bootstrapped Member"))
+    assert.ok(auth.getByRole("button", { name: "Account: Bootstrapped Member" }))
     assert.equal(auth.queryByText("Checking sign-in…"), null)
-    await until(() => auth.container.textContent?.includes("Guide the spark") ?? false)
+    await until(() => auth.container.querySelector(".gate-privacy") !== null)
 })
 
 test("Pending delivery backs off only while visible, preserves manual checks and stops on confirmation", async (context) => {
@@ -891,7 +925,7 @@ test("Pending delivery backs off only while visible, preserves manual checks and
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test" }))
     })
     assert.equal(timers.size, 0)
-    assert.equal(ui.queryByText("Verification complete"), null)
+    assert.equal(ui.queryByText("You are in"), null)
     const visibility = (value: boolean) => {
         hidden = value
         document.dispatchEvent(new window.Event("visibilitychange"))
@@ -906,9 +940,9 @@ test("Pending delivery backs off only while visible, preserves manual checks and
     assert.equal(timers.size, 0)
     visibility(false)
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Check access status" }))
+        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     })
-    assert.ok(ui.getByText("Verification complete"))
+    assert.ok(ui.getByRole("heading", { name: "You are in" }))
     assert.equal(timers.size, 0)
     assert.equal(calls, 3)
 })
@@ -945,7 +979,7 @@ test("A staff review is available before starting and a timed out role grant poi
     })
     const details = ui.container.querySelector("details")!
     assert.ok(
-        details.compareDocumentPosition(ui.getByRole("button", { name: "Start challenge" })) &
+        details.compareDocumentPosition(ui.getByRole("button", { name: "Start" })) &
             window.Node.DOCUMENT_POSITION_FOLLOWING,
     )
     await act(async () => {
@@ -954,7 +988,7 @@ test("A staff review is available before starting and a timed out role grant poi
     assert.deepEqual(received, ["$$verify review spark1"])
     checked = true
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Check review status" }))
+        fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     })
     assert.match(ui.getByRole("alert").textContent!, /\$\$verify status/)
     assert.equal(ui.queryByRole("button", { name: "Copy review command" }), null)

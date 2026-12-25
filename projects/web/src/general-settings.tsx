@@ -23,22 +23,22 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
         <>
             {error && (
                 <p className="notice error" role="alert">
-                    Live settings are unavailable. Refresh your sign-in or check your server permission. Your draft has
-                    been kept
+                    The settings could not be loaded. Refresh your sign-in or check your server permission. Your draft
+                    has been kept
                 </p>
             )}
             {!remote ? (
-                !error && <SectionSkeleton variant="form" label="Loading live settings…" />
+                !error && <SectionSkeleton label="Loading live settings…" />
             ) : (
                 <SettingsForm
                     title="General"
-                    description="Set the command prefix and reply style for this server"
+                    description=""
                     snapshot={{
                         revision: remote.revision,
                         values: { prefix: remote.prefix, replyStyle: remote.replyStyle },
                         ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
                     }}
-                    fieldLabels={{ prefix: "Command prefix", replyStyle: "Reply style" }}
+                    fieldLabels={{ prefix: "Prefix", replyStyle: "Reply style" }}
                     connected={connected && !error}
                     fresh={fresh}
                     save={(values, expectedRevision, meta) => {
@@ -69,61 +69,65 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                         })
                     }}
                     fields={(values, edit, disabled) => (
-                        <>
-                            <label>
-                                Command prefix
-                                <input
-                                    required
-                                    minLength={1}
-                                    maxLength={5}
-                                    value={String(values.prefix)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("prefix", event.target.value)}
+                        <div className="with-preview">
+                            <div>
+                                <label>
+                                    Prefix
+                                    <input
+                                        className="short-input"
+                                        required
+                                        minLength={1}
+                                        maxLength={5}
+                                        autoCapitalize="off"
+                                        autoComplete="off"
+                                        spellCheck={false}
+                                        value={String(values.prefix)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("prefix", event.target.value)}
+                                    />
+                                </label>
+                                <label>
+                                    Reply style
+                                    <select
+                                        value={String(values.replyStyle)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("replyStyle", event.target.value)}
+                                    >
+                                        <option value="embed">In a box</option>
+                                        <option value="text">Plain text</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div className="command-preview">
+                                <FluxerMessagePreview
+                                    hideChrome
+                                    showDisclaimer={false}
+                                    authorName="You"
+                                    authorBadge=""
+                                    message={{ content: String(values.prefix) + "help" }}
                                 />
-                                <span className="field-help">
-                                    One to five punctuation characters, such as ! or ?. Commands remain available in
-                                    chat
-                                </span>
-                            </label>
-                            <label>
-                                Reply style
-                                <select
-                                    value={String(values.replyStyle)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("replyStyle", event.target.value)}
-                                >
-                                    <option value="embed">Embeds</option>
-                                    <option value="text">Plain text</option>
-                                </select>
-                                <span className="field-help">
-                                    How status, detail and list replies look. Short confirmations are plain text either
-                                    way
-                                </span>
-                            </label>
-                            <p>
-                                Example command <code>{String(values.prefix)}help</code>
-                            </p>
-                            <FluxerMessagePreview
-                                heading="Example reply"
-                                showDisclaimer={false}
-                                message={
-                                    values.replyStyle === "text"
-                                        ? {
-                                              content:
-                                                  "**Commands you can use**\nTry " +
-                                                  String(values.prefix) +
-                                                  "help basics",
-                                          }
-                                        : {
-                                              content: "",
-                                              embed: {
-                                                  title: "Commands you can use",
-                                                  description: "Try " + String(values.prefix) + "help basics",
-                                              },
-                                          }
-                                }
-                            />
-                        </>
+                                <FluxerMessagePreview
+                                    hideChrome
+                                    showDisclaimer={false}
+                                    message={
+                                        values.replyStyle === "text"
+                                            ? {
+                                                  content:
+                                                      "**Commands you can use**\nTry " +
+                                                      String(values.prefix) +
+                                                      "help basics",
+                                              }
+                                            : {
+                                                  content: "",
+                                                  embed: {
+                                                      title: "Commands you can use",
+                                                      description: "Try " + String(values.prefix) + "help basics",
+                                                  },
+                                              }
+                                    }
+                                />
+                            </div>
+                        </div>
                     )}
                 />
             )}
@@ -149,11 +153,11 @@ function NicknameSection({
         <>
             {state.error && (
                 <p className="notice error" role="alert">
-                    The bot nickname is unavailable. Refresh your sign-in or check your server permission
+                    The bot's nickname could not be loaded. Refresh your sign-in or check your server permission
                 </p>
             )}
             {!remote ? (
-                !state.error && <SectionSkeleton variant="compact" label="Loading bot nickname…" />
+                !state.error && <SectionSkeleton label="Loading bot nickname…" />
             ) : (
                 <ConfigurationFreshContext.Provider value={state.fresh}>
                     <NicknameSettings
@@ -266,17 +270,18 @@ export function NicknameSettings({
             if (mountedRef.current) setSaving(false)
         }
     }
+    const refused = !waiting && (result?.state === "failed" || job?.state === "failed" || job?.state === "conflict")
     const status = waiting
-        ? "Waiting for the bot to apply the change"
+        ? "Waiting for the bot to change its name"
         : job && (job.state === "failed" || job.state === "conflict")
           ? `Not applied: ${job.error ?? "The bot could not apply this change"}`
           : !result
-            ? "No nickname has been applied from NeonFlux yet"
+            ? undefined
             : result.state === "pending"
               ? "The bot has not confirmed the last change"
               : result.state === "applied"
-                ? `Applied: ${result.nickname ?? "the bot's username is shown"}`
-                : `Failed: ${result.error ?? "Fluxer did not confirm the nickname change"}`
+                ? undefined
+                : `Not applied: ${result.error ?? "Fluxer did not confirm the new name"}`
     return (
         <>
             <ConfigForm<"nickname">
@@ -284,7 +289,7 @@ export function NicknameSettings({
                 connected={connected && !saving && !pendingLatch}
                 jobs={remote.jobs}
                 title="Bot nickname"
-                description="Set the bot's display name in this server. The bot applies it as itself and needs the Change own nickname permission"
+                description=""
                 submitLabel="Apply nickname"
                 // A nickname Fluxer refused is stored as the wanted one, so applying it again needs no change. A failed reset leaves the field empty
                 submitUnchanged={result?.state === "failed" && Boolean(settings.nickname)}
@@ -304,42 +309,30 @@ export function NicknameSettings({
                             <input
                                 aria-label="Nickname"
                                 maxLength={32}
+                                placeholder="The bot's username"
                                 value={String(values.nickname)}
                                 disabled={formDisabled || saving || pendingLatch}
                                 onChange={(event) => edit("nickname", event.target.value)}
                             />
-                            <span className="field-help">
-                                Current nickname: {settings.nickname ?? "none, so the bot's username is shown"}. A
-                                nickname changed directly in Fluxer is kept until the next change here or in chat
-                            </span>
                         </label>
-                        <section aria-label="Bot nickname result">
-                            <div className="actions">
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    disabled={disabled || formDisabled}
-                                    onClick={() => void reset()}
-                                >
-                                    Reset to username
-                                </button>
-                            </div>
-                            <p
-                                role="status"
-                                className={
-                                    result?.state === "failed" || job?.state === "failed" || job?.state === "conflict"
-                                        ? "error-text"
-                                        : "muted"
-                                }
-                            >
-                                Last result: {status}
+                        {status && (
+                            <p role="status" className={refused ? "error-text" : "field-help"}>
+                                {status}
                             </p>
-                            {error && (
-                                <p className="notice error" role="alert">
-                                    {error}
-                                </p>
-                            )}
-                        </section>
+                        )}
+                        <button
+                            type="button"
+                            className="secondary"
+                            disabled={disabled || formDisabled}
+                            onClick={() => void reset()}
+                        >
+                            Use the bot's username
+                        </button>
+                        {error && (
+                            <p className="notice error" role="alert">
+                                {error}
+                            </p>
+                        )}
                     </>
                 )}
             />

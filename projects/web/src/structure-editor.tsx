@@ -67,25 +67,25 @@ const kindTitles: Record<StructureChannelType, string> = {
 }
 
 const failures: Record<StructureFailure, string> = {
-    unanswered: "NeonFlux did not answer. Check that the bot is online, then check again",
-    access: "NeonFlux could not find you in the server, so it cannot show or change the structure for you",
-    error: "NeonFlux could not read the server right now. Check again shortly",
+    unanswered: "NeonFlux did not answer. Check that the bot is online, then load the channels again",
+    access: "NeonFlux could not find you in the server, so it cannot show or change its channels for you",
+    error: "NeonFlux could not read the channels right now. Try again shortly",
     uncertain:
         "NeonFlux could not confirm what this save changed. Check the server before saving again. NeonFlux never repeats a change on its own",
 }
 
 const working = {
-    read: "Asking NeonFlux to read the server…",
-    threads: "Asking NeonFlux for closed threads…",
+    read: "NeonFlux is reading the channels…",
+    threads: "NeonFlux is looking for closed threads…",
     save: "Waiting for NeonFlux to save your changes…",
 }
 
 const dispositions: Record<StructureDisposition, string> = {
     apply: "Will be saved",
-    skip: "Already so",
-    conflict: "Conflicts",
-    blocked: "Blocked",
-    refused: "Refused",
+    skip: "Already like this",
+    conflict: "Changed elsewhere",
+    blocked: "Not possible",
+    refused: "Not allowed",
 }
 
 const dispositionPriority: Record<StructureDisposition, number> = {
@@ -98,7 +98,7 @@ const dispositionPriority: Record<StructureDisposition, number> = {
 
 const outcomes: Record<StructureOutcome, string> = {
     applied: "Saved",
-    skipped: "Already so",
+    skipped: "Already like this",
     conflict: "Not saved, changed elsewhere",
     blocked: "Not saved",
     refused: "Not saved",
@@ -260,15 +260,7 @@ function SpinnerIcon() {
     )
 }
 
-function formatCompactChange(change: StructureChange): string {
-    if (change.type === "rename") return `${change.from} → ${change.to}`
-    const fromParent = change.from.parentName ?? "Top level"
-    const toParent = change.to.parentName ?? "Top level"
-    if (fromParent !== toParent) return `${fromParent} → ${toParent}`
-    return change.to.afterName ? `Moved after ${change.to.afterName}` : "Moved to first"
-}
-
-/** Fluxer-native channel sidebar workbench for reading, renaming, and reordering server categories and channels */
+/** The server's channel list as a draft: Rename and sort it, see what saving would do, then save it all at once */
 export function StructureSection({
     client,
     sessionToken,
@@ -469,7 +461,7 @@ export function StructureSection({
                             clearRequestTimer()
                             setRequesting(false)
                             setProblem(
-                                "NeonFlux could not be asked to read the server. Refresh your sign-in or try again",
+                                "NeonFlux could not be asked for the channels. Refresh your sign-in or try again",
                             )
                             return false
                         },
@@ -491,7 +483,7 @@ export function StructureSection({
                     () => {
                         if (!mountedRef.current || autoRequestSeqRef.current !== seq) return false
                         requestInFlightRef.current = false
-                        setProblem("NeonFlux could not be asked to read the server. Refresh your sign-in or try again")
+                        setProblem("NeonFlux could not be asked for the channels. Refresh your sign-in or try again")
                         return false
                     },
                 )
@@ -916,14 +908,14 @@ export function StructureSection({
                     if (result) setPreview(result)
                     else {
                         setPreview(undefined)
-                        setProblem("NeonFlux has not read the server yet. Check again first")
+                        setProblem("NeonFlux has not read the channels yet. Load them again first")
                     }
                 },
                 () => {
                     if (!mountedRef.current || ticket !== reviews.current) return
                     reviewInFlightRef.current = false
                     setPreview(undefined)
-                    setProblem("The review could not be loaded. Refresh your sign-in or try again")
+                    setProblem("The changes could not be checked. Refresh your sign-in or try again")
                 },
             )
     }, [base.value, named, connected, busy, saving, sent, client, serverId])
@@ -1045,12 +1037,6 @@ export function StructureSection({
     const previewPresence = useAnimatedMount(Boolean(read && activePreview), 220)
     const shownPreview = activePreview ?? lastPreviewRef.current
 
-    const lastDraftReadAtRef = useRef<number | undefined>(undefined)
-    if (read && draft.value) lastDraftReadAtRef.current = base.value?.readAt ?? read.readAt
-    const draftNotePresence = useAnimatedMount(Boolean(read && draft.value), 220)
-    const displayedDraftReadAt =
-        (read && draft.value ? (base.value?.readAt ?? read.readAt) : lastDraftReadAtRef.current) ?? read?.readAt
-
     const reviewedItemsByChannel = useMemo(() => {
         const map = new Map<string, StructureItem[]>()
         if (activePreview) {
@@ -1121,6 +1107,11 @@ export function StructureSection({
             treeRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()
         }
     }, [inspect])
+    const changesRef = useRef<HTMLElement>(null)
+    const jumpToChanges = () => {
+        changesRef.current?.focus({ preventScroll: true })
+        changesRef.current?.scrollIntoView?.({ block: "start", behavior: canAnimateUi() ? "smooth" : "auto" })
+    }
     const returnToTree = () => {
         returning.current = true
         setInspect(false)
@@ -1248,7 +1239,7 @@ export function StructureSection({
                 dispositionPriority[item.disposition] > dispositionPriority[best.disposition] ? item : best,
             )
             return (
-                <span className="fx-status-pill" data-disposition={top.disposition}>
+                <span className="fx-state" data-disposition={top.disposition}>
                     {dispositions[top.disposition]}
                 </span>
             )
@@ -1259,7 +1250,7 @@ export function StructureSection({
         const hasMove = rowChanges.some((change) => change.type === "move")
         const pillText = hasRename && hasMove ? "Edited" : hasRename ? "Renamed" : "Moved"
         return (
-            <span className="fx-status-pill is-draft" data-change-badge={pillText.toLowerCase()}>
+            <span className="fx-state is-draft" data-change-badge={pillText.toLowerCase()}>
                 {pillText}
             </span>
         )
@@ -1440,24 +1431,16 @@ export function StructureSection({
                 )}
 
                 {isCategory && isCollapsed && childCount > 0 && (
-                    <span className="fx-count-pill" aria-label={`${childCount} channels`}>
+                    <span className="fx-count" aria-label={`${childCount} channels`}>
                         {childCount}
                     </span>
                 )}
 
-                {rowDropPosition === "into" && isCategory && (
-                    <span className="fx-drop-hint">Drop into {entry.name}</span>
-                )}
-
                 <span className="fx-row-meta">
-                    {missingFromRead && (
-                        <span className="fx-tag is-warn" title="Not in the latest read">
-                            Removed
-                        </span>
-                    )}
+                    {missingFromRead && <span className="fx-tag is-warn">Gone</span>}
                     {locked && (
                         <span
-                            className="fx-lock-badge"
+                            className="fx-lock"
                             title="You need Manage channels to change this"
                             aria-label="You need Manage channels to change this"
                         >
@@ -1468,7 +1451,7 @@ export function StructureSection({
                     {activeThreads.length > 0 && (
                         <button
                             type="button"
-                            className="fx-thread-pill"
+                            className="fx-threads"
                             aria-expanded={threadsOpen}
                             aria-label={`Toggle threads in ${nameOf(entry.id)}`}
                             title={`${activeThreads.length} active ${activeThreads.length === 1 ? "thread" : "threads"}`}
@@ -1577,8 +1560,6 @@ export function StructureSection({
     const selectedNameInvalid = Boolean(
         selectedEntry && (!selectedEntry.name.trim() || selectedEntry.name.trim().length > 100),
     )
-    const selectedMarks = selectedEntry ? (marks.get(selectedEntry.id) ?? []) : []
-    const selectedReviewed = selectedEntry ? (reviewedItemsByChannel.get(selectedEntry.id) ?? []) : []
     const selectedCanHaveThreads = Boolean(
         selectedEntry && threadParents.has(selectedEntry.type) && current.has(selectedEntry.id),
     )
@@ -1591,6 +1572,26 @@ export function StructureSection({
     const isLoadingSelectedThreads = Boolean(selectedEntry && loadingThreadsFor === selectedEntry.id)
 
     const results = data?.save
+    const loadAgain = (
+        <>
+            {cooldownNote && (
+                <span className="muted" role="status">
+                    Checked just now
+                </span>
+            )}
+            <button
+                type="button"
+                className="quiet"
+                data-refreshing={isChecking ? "true" : undefined}
+                title={read ? `Read ${localTime(read.readAt)}` : undefined}
+                disabled={isChecking || busy || saving || !connected}
+                onClick={() => void sendRequest(true)}
+            >
+                <RefreshIcon />
+                <span>{isChecking ? "Loading…" : "Load again"}</span>
+            </button>
+        </>
+    )
 
     return (
         <div
@@ -1598,106 +1599,61 @@ export function StructureSection({
             data-connecting={!connected && isConnecting ? "true" : undefined}
             onKeyDown={handleWorkbenchKeyDown}
         >
-            <section className="panel fx-header-panel" aria-labelledby="structure-title">
-                <div className="fx-header-bar">
-                    <div className="fx-header-copy">
-                        <h2 id="structure-title">Server structure</h2>
-                        <p className="muted">
-                            Select a channel to inspect it. Drag to reorder, or double-click to rename. Create, delete,
-                            and edit permissions in Fluxer
-                        </p>
-                    </div>
-                    {data !== undefined && (
-                        <div className="fx-header-meta">
-                            {read && (
-                                <span className="fx-freshness-pill">
-                                    <span className="fx-freshness-dot" aria-hidden="true" />
-                                    <span>Read {localTime(read.readAt)}</span>
-                                </span>
-                            )}
-                            {cooldownNote && (
-                                <span className="fx-cooldown-note" role="status">
-                                    Checked just now
-                                </span>
-                            )}
-                            <button
-                                type="button"
-                                className="ghost-action fx-refresh-btn"
-                                data-refreshing={isChecking ? "true" : undefined}
-                                disabled={isChecking || busy || saving || !connected}
-                                onClick={() => void sendRequest(true)}
-                            >
-                                <RefreshIcon />
-                                <span>{isChecking ? "Checking…" : "Check again"}</span>
-                            </button>
-                        </div>
-                    )}
+            {data !== undefined && !read && <div className="actions">{loadAgain}</div>}
+            {read?.threadsTruncated && (
+                <p className="muted">
+                    The server has more active threads than the {STRUCTURE_THREADS.toLocaleString("en")} shown
+                </p>
+            )}
+            {error && (
+                <p className="notice error" role="alert">
+                    The channels could not be loaded. Refresh your sign-in or check your server permission
+                </p>
+            )}
+            {problem && (
+                <p className="notice error" role="alert">
+                    {problem}
+                </p>
+            )}
+            {data !== undefined && busy && (
+                <p className="fx-working" role="status">
+                    <SpinnerIcon />
+                    <span>{data?.state === "applying" ? "NeonFlux is saving your changes…" : working[data!.work]}</span>
+                </p>
+            )}
+            {data?.state === "failed" && data.failure && (
+                <p className="notice error" role="alert">
+                    {failures[data.failure]}
+                </p>
+            )}
+            {data?.changedAt !== undefined && !busy && (
+                <div className="notice fx-stale" role="status">
+                    <span>
+                        The channels changed on the server in the meantime
+                        {draft.value ? ". Your changes are kept" : ""}
+                    </span>
+                    <button
+                        type="button"
+                        className="secondary fx-stale-btn"
+                        data-refreshing={isChecking ? "true" : undefined}
+                        disabled={isChecking || busy || saving || !connected}
+                        onClick={() => void sendRequest(true)}
+                    >
+                        <RefreshIcon />
+                        <span>{isChecking ? "Loading…" : "Show them as they are now"}</span>
+                    </button>
                 </div>
-
-                {read?.threadsTruncated && (
-                    <p className="muted fx-truncated-note">
-                        The server has more active threads than the {STRUCTURE_THREADS.toLocaleString("en")} shown
-                    </p>
-                )}
-
-                {error && (
-                    <p className="notice error" role="alert">
-                        The structure is unavailable. Refresh your sign-in or check your server permission
-                    </p>
-                )}
-
-                {problem && (
-                    <p className="notice error" role="alert">
-                        {problem}
-                    </p>
-                )}
-
-                {data !== undefined && busy && (
-                    <p className="fx-working-strip" role="status">
-                        <SpinnerIcon />
-                        <span>
-                            {data?.state === "applying" ? "NeonFlux is saving your changes…" : working[data!.work]}
-                        </span>
-                    </p>
-                )}
-
-                {data?.state === "failed" && data.failure && (
-                    <p className="notice error" role="alert">
-                        {failures[data.failure]}
-                    </p>
-                )}
-
-                {data?.changedAt !== undefined && !busy && (
-                    <div className="notice fx-stale-banner" role="status">
-                        <span>
-                            The server changed after this read
-                            {draft.value
-                                ? ". Your draft keeps the structure it started from, and the review shows which of your changes still apply"
-                                : ""}
-                        </span>
-                        <button
-                            type="button"
-                            className="secondary fx-stale-btn"
-                            data-refreshing={isChecking ? "true" : undefined}
-                            disabled={isChecking || busy || saving || !connected}
-                            onClick={() => void sendRequest(true)}
-                        >
-                            <RefreshIcon />
-                            <span>{isChecking ? "Checking…" : "Load the current structure"}</span>
-                        </button>
-                    </div>
-                )}
-            </section>
+            )}
 
             {data === undefined ? (
-                !error && <SectionSkeleton inline variant="structure" label="Loading server structure…" />
+                !error && <SectionSkeleton inline label="Loading channels…" />
             ) : read ? (
                 <div className="fx-workbench" data-inspecting={inspect || undefined}>
-                    <section className="fx-sidebar" aria-labelledby="structure-tree-title">
+                    <section className="panel fx-sidebar" aria-labelledby="structure-tree-title">
                         <div className="fx-sidebar-head">
-                            <h3 id="structure-tree-title" className="visually-hidden">
+                            <h2 id="structure-tree-title" className="visually-hidden">
                                 Categories and channels
-                            </h3>
+                            </h2>
                             <div className="fx-search-wrap">
                                 <svg
                                     className="fx-search-icon"
@@ -1718,8 +1674,8 @@ export function StructureSection({
                                 <input
                                     type="search"
                                     className="fx-search-input"
-                                    aria-label="Filter channels"
-                                    placeholder="Filter channels…"
+                                    aria-label="Search channels"
+                                    placeholder="Search channels"
                                     value={searchQuery}
                                     onChange={(event) => setSearchQuery(event.target.value)}
                                 />
@@ -1727,7 +1683,7 @@ export function StructureSection({
                                     <button
                                         type="button"
                                         className="fx-search-clear"
-                                        aria-label="Clear filter"
+                                        aria-label="Clear search"
                                         onClick={() => setSearchQuery("")}
                                     >
                                         ×
@@ -1735,32 +1691,27 @@ export function StructureSection({
                                 )}
                             </div>
                             <div className="fx-sidebar-controls">
-                                <span className="fx-sidebar-count">
-                                    {normalizedSearch
-                                        ? `${visibleRows.length} matching`
-                                        : `${layout.length} ${layout.length === 1 ? "item" : "items"}`}
-                                </span>
+                                {normalizedSearch && (
+                                    <span className="muted" role="status">
+                                        {visibleRows.length} found
+                                    </span>
+                                )}
                                 <div className="fx-sidebar-toggles">
                                     {draft.value && (
-                                        <label className={`fx-changes-pill${only ? " is-active" : ""}`}>
+                                        <label>
                                             <input
                                                 type="checkbox"
-                                                className="confirm-check fx-changes-check"
                                                 checked={kept !== undefined}
                                                 onChange={(event) =>
                                                     setKept(event.target.checked ? new Set(marks.keys()) : undefined)
                                                 }
                                             />
-                                            <span>Changes only</span>
-                                            <span className="fx-pill-count">{marks.size}</span>
+                                            Changes only
                                         </label>
                                     )}
+                                    {loadAgain}
                                     {categories.length > 0 && (
-                                        <button
-                                            type="button"
-                                            className="fx-collapse-all-btn"
-                                            onClick={toggleAllCategories}
-                                        >
+                                        <button type="button" className="quiet" onClick={toggleAllCategories}>
                                             {allCategoriesCollapsed ? "Expand all" : "Collapse all"}
                                         </button>
                                     )}
@@ -1790,7 +1741,7 @@ export function StructureSection({
                                         setDropTarget(undefined)
                                     }}
                                 >
-                                    Drop here for top level (no category)
+                                    Drop here to take it out of its category
                                 </div>
                             )}
                         </div>
@@ -1804,18 +1755,14 @@ export function StructureSection({
                                 normalizedSearch ? (
                                     <div className="fx-empty-state">
                                         <p>No channels match &ldquo;{searchQuery.trim()}&rdquo;</p>
-                                        <button
-                                            type="button"
-                                            className="ghost-action fx-mini-btn"
-                                            onClick={() => setSearchQuery("")}
-                                        >
-                                            Clear filter
+                                        <button type="button" className="quiet" onClick={() => setSearchQuery("")}>
+                                            Clear search
                                         </button>
                                     </div>
                                 ) : only && marks.size === 0 ? (
                                     <p className="fx-empty-state">No changes yet</p>
                                 ) : !only ? (
-                                    <p className="fx-empty-state">No categories or channels were returned for you</p>
+                                    <p className="fx-empty-state">There is no channel here that you can see</p>
                                 ) : null
                             ) : (
                                 <ol
@@ -1855,7 +1802,12 @@ export function StructureSection({
                         </div>
                     </section>
 
-                    <aside className="fx-inspector-rail" aria-label="Channel inspector and staged changes">
+                    {pendingChanges.length > 0 && (
+                        <button type="button" className="button fx-jump" onClick={jumpToChanges}>
+                            {pendingChanges.length === 1 ? "See 1 change" : `See ${pendingChanges.length} changes`}
+                        </button>
+                    )}
+                    <aside className="fx-inspector-rail" aria-label="The chosen channel and your changes">
                         <button
                             className="secondary fx-back-channels"
                             type="button"
@@ -1867,33 +1819,14 @@ export function StructureSection({
                         <section className="panel fx-card fx-inspector-card" aria-labelledby="fx-inspector-title">
                             {selectedEntry ? (
                                 <>
-                                    <div className="fx-inspector-head">
-                                        <span className="fx-inspector-icon" data-kind={selectedEntry.type}>
-                                            <FluxerChannelGlyph kind={selectedEntry.type} size={18} />
-                                        </span>
-                                        <div className="fx-inspector-title-group">
-                                            <h3 id="fx-inspector-title">{selectedEntry.name || "Untitled"}</h3>
-                                            <div className="fx-inspector-badges">
-                                                <span className="fx-type-badge" data-kind={selectedEntry.type}>
-                                                    {kindTitles[selectedEntry.type]}
-                                                </span>
-                                                {selectedMissing && (
-                                                    <span className="fx-tag is-warn">Not in the latest read</span>
-                                                )}
-                                                {selectedLocked && (
-                                                    <span className="fx-tag is-locked">
-                                                        <FluxerLockIcon size={11} />
-                                                        <span>Locked</span>
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <h2 id="fx-inspector-title" className="fx-inspector-title">
+                                        <FluxerChannelGlyph kind={selectedEntry.type} size={22} />
+                                        <span className="visually-hidden">{kindTitles[selectedEntry.type]}</span>
+                                        <span>{selectedEntry.name || "Untitled"}</span>
+                                    </h2>
 
                                     {selectedMissing && (
-                                        <p className="fx-inspector-notice">
-                                            This item is not in the latest read from Fluxer
-                                        </p>
+                                        <p className="fx-inspector-notice">It is no longer on the server</p>
                                     )}
 
                                     {selectedLocked && (
@@ -1912,7 +1845,7 @@ export function StructureSection({
                                             {selectedRenamed && selectedBaseEntry && selectedEditable && (
                                                 <button
                                                     type="button"
-                                                    className="ghost-action fx-mini-btn"
+                                                    className="quiet"
                                                     onClick={() =>
                                                         edit(
                                                             layout.map((item) =>
@@ -1923,7 +1856,7 @@ export function StructureSection({
                                                         )
                                                     }
                                                 >
-                                                    Revert name
+                                                    Reset name
                                                 </button>
                                             )}
                                         </div>
@@ -1965,7 +1898,7 @@ export function StructureSection({
                                                     move(selectedEntry.id, parentId, siblings(layout, parentId).length)
                                                 }}
                                             >
-                                                <option value="">No category (top level)</option>
+                                                <option value="">No category</option>
                                                 {categories.map((category) => (
                                                     <option key={category.id} value={category.id}>
                                                         {category.name}
@@ -1978,17 +1911,14 @@ export function StructureSection({
                                     <div className="fx-field">
                                         <div className="fx-field-label-row">
                                             <span className="fx-field-caption">Position</span>
-                                            <span className="fx-position-meta">
-                                                <span>
-                                                    {selectedIndex + 1} of {selectedSiblings.length}
-                                                </span>
-                                                <kbd className="fx-kbd">Alt + ↑ / ↓</kbd>
+                                            <span className="muted">
+                                                {selectedIndex + 1} of {selectedSiblings.length}
                                             </span>
                                         </div>
                                         <div className="fx-position-controls">
                                             <button
                                                 type="button"
-                                                className="secondary fx-pos-btn"
+                                                className="secondary"
                                                 disabled={!selectedEditable || selectedIndex <= 0}
                                                 onClick={() =>
                                                     move(selectedEntry.id, selectedEntry.parentId, selectedIndex - 1)
@@ -1998,7 +1928,7 @@ export function StructureSection({
                                             </button>
                                             <button
                                                 type="button"
-                                                className="secondary fx-pos-btn"
+                                                className="secondary"
                                                 disabled={
                                                     !selectedEditable ||
                                                     selectedIndex < 0 ||
@@ -2013,50 +1943,21 @@ export function StructureSection({
                                         </div>
                                     </div>
 
-                                    {(selectedMarks.length > 0 || selectedReviewed.length > 0) && (
-                                        <div className="fx-inspector-diff">
-                                            <span className="fx-field-caption">Staged edits</span>
-                                            <ul
-                                                className="fx-diff-list"
-                                                aria-label={`Changes for ${nameOf(selectedEntry.id)}`}
-                                            >
-                                                {selectedMarks.map((mark) => (
-                                                    <li key={mark} className="fx-diff-chip is-mark">
-                                                        {mark}
-                                                    </li>
-                                                ))}
-                                                {selectedReviewed.map((item) => (
-                                                    <li
-                                                        key={`${item.itemNo}-${item.change.type}`}
-                                                        className="fx-diff-chip is-review"
-                                                        data-disposition={item.disposition}
-                                                    >
-                                                        {item.change.type === "rename" ? "Rename" : "Move"}:{" "}
-                                                        {dispositions[item.disposition]}
-                                                        {item.reason ? ` (${reason(item.reason)})` : ""}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    )}
-
                                     {selectedCanHaveThreads && (
                                         <div className="fx-inspector-threads">
                                             <div className="fx-field-label-row">
                                                 <span className="fx-field-caption">Threads</span>
-                                                <span className="fx-thread-count-label">
-                                                    {selectedActiveThreads.length} active
+                                                <span className="muted">
+                                                    {selectedActiveThreads.length || "None"} active
                                                 </span>
                                             </div>
-                                            {selectedActiveThreads.length > 0 ? (
+                                            {selectedActiveThreads.length > 0 && (
                                                 <ul
                                                     className="fx-inspector-thread-list"
                                                     aria-label={`Threads in ${nameOf(selectedEntry.id)}`}
                                                 >
                                                     {selectedActiveThreads.map(renderInspectorThreadItem)}
                                                 </ul>
-                                            ) : (
-                                                <p className="muted fx-thread-empty">No active threads</p>
                                             )}
 
                                             {selectedClosedPage ? (
@@ -2069,10 +1970,10 @@ export function StructureSection({
                                                             {selectedClosedPage.threads.map(renderInspectorThreadItem)}
                                                         </ul>
                                                     ) : (
-                                                        <p className="muted fx-thread-empty">No closed threads</p>
+                                                        <p className="muted">No closed threads</p>
                                                     )}
                                                     {selectedClosedPage.more && (
-                                                        <p className="muted fx-thread-note">
+                                                        <p className="muted">
                                                             Only the {STRUCTURE_ARCHIVED} most recently closed threads
                                                             are shown
                                                         </p>
@@ -2081,7 +1982,7 @@ export function StructureSection({
                                             ) : (
                                                 <button
                                                     type="button"
-                                                    className="secondary fx-load-threads-btn"
+                                                    className="secondary"
                                                     aria-label={`Show closed threads of ${nameOf(selectedEntry.id)}`}
                                                     data-refreshing={isLoadingSelectedThreads ? "true" : undefined}
                                                     disabled={
@@ -2091,7 +1992,7 @@ export function StructureSection({
                                                 >
                                                     {isLoadingSelectedThreads && <RefreshIcon />}
                                                     <span>
-                                                        {isLoadingSelectedThreads ? "Loading…" : "Load closed threads"}
+                                                        {isLoadingSelectedThreads ? "Loading…" : "Show closed threads"}
                                                     </span>
                                                 </button>
                                             )}
@@ -2099,252 +2000,210 @@ export function StructureSection({
                                     )}
                                 </>
                             ) : (
-                                <p className="muted">Select a category or channel to inspect its details</p>
+                                <p className="muted">Choose a category or channel</p>
                             )}
                         </section>
 
-                        <section
-                            className="panel fx-card fx-changes-card"
-                            data-dirty={pendingChanges.length > 0 ? "true" : undefined}
-                            aria-labelledby="fx-changes-title"
-                        >
-                            <div className="fx-changes-head">
-                                <div className="fx-changes-title-wrap">
-                                    <h3 id="fx-changes-title">Pending changes</h3>
-                                    {pendingChanges.length > 0 && (
-                                        <span className="fx-changes-count">{pendingChanges.length}</span>
-                                    )}
-                                </div>
-                                <div className="fx-changes-head-actions">
-                                    {undoStack.length > 0 && (
-                                        <button
-                                            type="button"
-                                            className="ghost-action fx-mini-btn"
-                                            disabled={!connected || busy || saving || sent !== undefined}
-                                            onClick={undo}
-                                        >
-                                            Undo
-                                        </button>
-                                    )}
-                                    {draft.value && (
-                                        <button
-                                            type="button"
-                                            className="ghost-action fx-mini-btn"
-                                            disabled={saving || sent !== undefined}
-                                            onClick={discard}
-                                        >
-                                            Discard draft
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-
-                            {draftNotePresence.mounted && displayedDraftReadAt !== undefined && (
-                                <div
-                                    className="notice-collapse"
-                                    data-state={draftNotePresence.state}
-                                    aria-hidden={draftNotePresence.isClosing || undefined}
-                                    inert={draftNotePresence.isClosing ? true : undefined}
-                                    onTransitionEnd={draftNotePresence.onTransitionEnd}
-                                >
-                                    <div className="notice-collapse-inner">
-                                        <p className="fx-draft-meta" role="status">
-                                            Unsaved draft, started from the read of {localTime(displayedDraftReadAt)}
-                                        </p>
+                        {draft.value && (
+                            <section
+                                ref={changesRef}
+                                tabIndex={-1}
+                                className="panel fx-card fx-changes-card"
+                                aria-labelledby="fx-changes-title"
+                            >
+                                <div className="fx-changes-head">
+                                    <h2 id="fx-changes-title">
+                                        {pendingChanges.length
+                                            ? `${pendingChanges.length} unsaved ${pendingChanges.length === 1 ? "change" : "changes"}`
+                                            : "Nothing to save"}
+                                    </h2>
+                                    <div className="fx-changes-head-actions">
+                                        {undoStack.length > 0 && (
+                                            <button
+                                                type="button"
+                                                className="quiet"
+                                                disabled={!connected || busy || saving || sent !== undefined}
+                                                onClick={undo}
+                                            >
+                                                Undo
+                                            </button>
+                                        )}
+                                        {draft.value && (
+                                            <button
+                                                type="button"
+                                                className="quiet"
+                                                disabled={saving || sent !== undefined}
+                                                onClick={discard}
+                                            >
+                                                Discard all
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
-                            )}
 
-                            {!draft.value ? (
-                                <p className="fx-empty-hint">
-                                    Drag channels to reorder, double-click or select any item to rename. Changes stay as
-                                    a draft until you review and save
-                                </p>
-                            ) : (
-                                <>
-                                    {diffList.length > 0 ? (
-                                        <ul className="fx-staged-list" aria-label="Staged changes">
-                                            {diffList.map((rowDiff) => {
-                                                const entry = byId.get(rowDiff.id)
-                                                if (!entry) return null
-                                                const rowChanges = changesByChannel.get(rowDiff.id) ?? []
-                                                const rowReviewed = reviewedTextByChannel.get(rowDiff.id) ?? []
-                                                const rowReviewedItems = reviewedItemsByChannel.get(rowDiff.id) ?? []
-                                                return (
-                                                    <li
-                                                        key={rowDiff.id}
-                                                        className={`fx-staged-item${effectiveSelectedId === rowDiff.id ? " is-selected" : ""}`}
-                                                        data-staged-id={rowDiff.id}
-                                                    >
-                                                        <button
-                                                            type="button"
-                                                            className="fx-staged-select"
-                                                            onClick={() => selectAndReveal(rowDiff.id)}
+                                {draft.value && (
+                                    <>
+                                        {diffList.length > 0 ? (
+                                            <ul className="fx-staged-list" aria-label="Staged changes">
+                                                {diffList.map((rowDiff) => {
+                                                    const entry = byId.get(rowDiff.id)
+                                                    if (!entry) return null
+                                                    const rowReviewed = reviewedTextByChannel.get(rowDiff.id) ?? []
+                                                    return (
+                                                        <li
+                                                            key={rowDiff.id}
+                                                            className={`fx-staged-item${effectiveSelectedId === rowDiff.id ? " is-selected" : ""}`}
+                                                            data-staged-id={rowDiff.id}
                                                         >
-                                                            <span className="fx-staged-top">
-                                                                <FluxerChannelGlyph
-                                                                    kind={entry.type}
-                                                                    size={14}
-                                                                    className="fx-staged-glyph"
-                                                                />
-                                                                <span className="fx-staged-name">
-                                                                    {entry.name || "Untitled"}
+                                                            <button
+                                                                type="button"
+                                                                className="fx-staged-select"
+                                                                onClick={() => selectAndReveal(rowDiff.id)}
+                                                            >
+                                                                <span className="fx-staged-top">
+                                                                    <FluxerChannelGlyph
+                                                                        kind={entry.type}
+                                                                        size={14}
+                                                                        className="fx-staged-glyph"
+                                                                    />
+                                                                    <span className="fx-staged-name">
+                                                                        {entry.name || "Untitled"}
+                                                                    </span>
                                                                 </span>
-                                                                {rowReviewedItems.map((item) => (
-                                                                    <span
-                                                                        key={`${item.itemNo}-${item.change.type}`}
-                                                                        className="fx-status-pill"
-                                                                        data-disposition={item.disposition}
-                                                                    >
-                                                                        {dispositions[item.disposition]}
-                                                                    </span>
-                                                                ))}
-                                                            </span>
-                                                            <span className="fx-staged-summary">
-                                                                {rowChanges.map(formatCompactChange).join(" · ")}
-                                                            </span>
-                                                            <span className="fx-staged-details">
-                                                                {[...rowDiff.marks, ...rowReviewed].map((line) => (
-                                                                    <span key={line} className="fx-staged-line">
-                                                                        {line}
-                                                                    </span>
-                                                                ))}
-                                                            </span>
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="fx-staged-revert"
-                                                            aria-label={`Revert changes to ${nameOf(rowDiff.id)}`}
-                                                            title={`Revert ${nameOf(rowDiff.id)}`}
-                                                            disabled={
-                                                                !connected || busy || saving || sent !== undefined
-                                                            }
-                                                            onClick={() => revertRow(rowDiff.id)}
+                                                                <span className="fx-staged-details">
+                                                                    {[...rowDiff.marks, ...rowReviewed].map((line) => (
+                                                                        <span key={line} className="fx-staged-line">
+                                                                            {line}
+                                                                        </span>
+                                                                    ))}
+                                                                </span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="fx-staged-revert"
+                                                                aria-label={`Revert changes to ${nameOf(rowDiff.id)}`}
+                                                                title={`Revert ${nameOf(rowDiff.id)}`}
+                                                                disabled={
+                                                                    !connected || busy || saving || sent !== undefined
+                                                                }
+                                                                onClick={() => revertRow(rowDiff.id)}
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        </li>
+                                                    )
+                                                })}
+                                            </ul>
+                                        ) : (
+                                            <p className="muted">Everything is as it was</p>
+                                        )}
+                                    </>
+                                )}
+                            </section>
+                        )}
+                        {draft.value && (
+                            <div className="fx-save" role="group" aria-label="Save the changes">
+                                {invalid && (
+                                    <p className="error-text" role="alert">
+                                        Every name needs 1 to 100 characters
+                                    </p>
+                                )}
+                                {previewPresence.mounted && shownPreview && (
+                                    <div
+                                        className="notice-collapse"
+                                        data-state={previewPresence.state}
+                                        aria-hidden={previewPresence.isClosing || undefined}
+                                        inert={previewPresence.isClosing ? true : undefined}
+                                        onTransitionEnd={previewPresence.onTransitionEnd}
+                                    >
+                                        <div className="notice-collapse-inner">
+                                            {shownPreview.items.length === 0 && (
+                                                <p className="muted">Nothing would change</p>
+                                            )}
+                                            {shownPreview.items.length > STRUCTURE_CHANGES && (
+                                                <p className="error-text" role="alert">
+                                                    Save at most {STRUCTURE_CHANGES} changes at once
+                                                </p>
+                                            )}
+                                            {summaryItems.length > 0 && (
+                                                <ul className="fx-summary" aria-label="Review summary">
+                                                    {summaryItems.map((item) => (
+                                                        <li
+                                                            key={item.kind}
+                                                            className="fx-state"
+                                                            data-disposition={item.kind}
                                                         >
-                                                            ×
-                                                        </button>
-                                                    </li>
-                                                )
-                                            })}
-                                        </ul>
-                                    ) : (
-                                        <p className="fx-empty-hint">Your draft matches the starting structure</p>
-                                    )}
-
-                                    {invalid && (
-                                        <p className="error-text" role="alert">
-                                            Every name needs 1 to 100 characters
-                                        </p>
-                                    )}
-
-                                    <div className="fx-changes-actions">
+                                                            {item.label}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                                <div className="actions">
+                                    {activePreview && (
                                         <button
                                             type="button"
+                                            className="button"
+                                            data-saving={
+                                                saving || sent !== undefined || data?.state === "applying"
+                                                    ? "true"
+                                                    : undefined
+                                            }
                                             disabled={
-                                                invalid ||
-                                                preview === "loading" ||
                                                 !connected ||
                                                 busy ||
                                                 saving ||
-                                                sent !== undefined
+                                                sent !== undefined ||
+                                                activePreview.items.length > STRUCTURE_CHANGES ||
+                                                !activePreview.items.some((item) => item.disposition === "apply")
                                             }
-                                            onClick={review}
+                                            onClick={save}
                                         >
-                                            {preview === "loading" && <SpinnerIcon />}
-                                            <span>{preview === "loading" ? "Reviewing…" : "Review changes"}</span>
+                                            Save changes
                                         </button>
-                                    </div>
-
-                                    {previewPresence.mounted && shownPreview && (
-                                        <div
-                                            className="notice-collapse fx-review-box"
-                                            data-state={previewPresence.state}
-                                            aria-hidden={previewPresence.isClosing || undefined}
-                                            inert={previewPresence.isClosing ? true : undefined}
-                                            onTransitionEnd={previewPresence.onTransitionEnd}
-                                        >
-                                            <div className="notice-collapse-inner fx-review-inner">
-                                                <h4>What saving changes</h4>
-                                                <p className="muted fx-review-note">
-                                                    Checked against the read of {localTime(shownPreview.readAt)}. Saving
-                                                    reads the server again and checks every change once more
-                                                </p>
-                                                {shownPreview.items.length === 0 && (
-                                                    <p className="muted">Your draft changes nothing</p>
-                                                )}
-                                                {shownPreview.items.length > STRUCTURE_CHANGES && (
-                                                    <p className="error-text" role="alert">
-                                                        Save at most {STRUCTURE_CHANGES} changes at once
-                                                    </p>
-                                                )}
-                                                {summaryItems.length > 0 && (
-                                                    <ul className="fx-summary-pills" aria-label="Review summary">
-                                                        {summaryItems.map((item) => (
-                                                            <li
-                                                                key={item.kind}
-                                                                className="fx-status-pill"
-                                                                data-disposition={item.kind}
-                                                            >
-                                                                {item.label}
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                )}
-                                                <div className="fx-save-actions">
-                                                    <button
-                                                        type="button"
-                                                        data-saving={
-                                                            saving || sent !== undefined || data?.state === "applying"
-                                                                ? "true"
-                                                                : undefined
-                                                        }
-                                                        disabled={
-                                                            !connected ||
-                                                            busy ||
-                                                            saving ||
-                                                            sent !== undefined ||
-                                                            shownPreview.items.length > STRUCTURE_CHANGES ||
-                                                            !shownPreview.items.some(
-                                                                (item) => item.disposition === "apply",
-                                                            )
-                                                        }
-                                                        onClick={save}
-                                                    >
-                                                        Save changes
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
                                     )}
-                                </>
-                            )}
-                        </section>
+                                    <button
+                                        type="button"
+                                        className={activePreview ? "secondary" : "button"}
+                                        disabled={
+                                            invalid ||
+                                            preview === "loading" ||
+                                            !connected ||
+                                            busy ||
+                                            saving ||
+                                            sent !== undefined
+                                        }
+                                        onClick={review}
+                                    >
+                                        {preview === "loading" && <SpinnerIcon />}
+                                        <span>{preview === "loading" ? "Checking…" : "Review changes"}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </aside>
                 </div>
             ) : null}
 
             {results && (
-                <section className="panel fx-results-card" aria-labelledby="structure-results-title">
-                    <div className="fx-results-head">
-                        <h3 id="structure-results-title">Last save</h3>
-                        <p className="muted">
-                            Requested {localTime(results.requestedAt)}. Saved changes are in the audit log
-                        </p>
-                    </div>
-                    <table className="audit-table fx-results-table">
+                <section className="panel sheet-stack" aria-labelledby="structure-results-title">
+                    <h2 id="structure-results-title">Last save, {localTime(results.requestedAt)}</h2>
+                    <table className="audit-table">
                         <thead>
                             <tr>
                                 <th>Change</th>
-                                <th>Outcome</th>
+                                <th>Result</th>
                             </tr>
                         </thead>
                         <tbody>
                             {results.results.map((result) => (
                                 <tr key={result.itemNo}>
                                     <td data-label="Change">{changeText(result.change)}</td>
-                                    <td data-label="Outcome">
+                                    <td data-label="Result">
                                         <span className="fx-outcome-cell">
-                                            <span className="fx-outcome-pill" data-outcome={result.outcome}>
+                                            <span className="fx-outcome" data-outcome={result.outcome}>
                                                 {outcomes[result.outcome]}
                                             </span>
                                             {result.reason && (

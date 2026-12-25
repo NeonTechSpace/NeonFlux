@@ -1,5 +1,6 @@
+import { plainName } from "./form-parts"
 import { useState } from "react"
-import { PolicyForms, PolicyGroup } from "./policy-group"
+import type { ReactNode } from "react"
 import { SERVER_ROLES, STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
 import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type {
@@ -10,222 +11,35 @@ import type {
     StaffClass,
 } from "@neonflux/contracts/moderation"
 import {
-    DANGEROUS_ATTACHMENT_EXTENSIONS,
     isValidAttachmentExtension,
     matchesAttachmentRule,
     normalizeAttachmentExtension,
 } from "@neonflux/contracts/security-guards"
+import { messageChannels, selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, NumberField, StringList } from "./configuration-fields"
 import { idValue, idsValue, nameValue, numberValue, stringsValue } from "./configuration-values"
+import { NewItem } from "./page-parts"
+import { Check, Choices, DurationField, Guard, Guards, LeftPages, spell, switchField } from "./protect-parts"
+import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
-import { SearchPicker } from "./search-picker"
-import { messageChannels, publicationChannels, selectableRoles } from "./catalog-options"
-import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
-import { DisclosureCollapse } from "./neonflux-art"
 
-const WARNING_LIMIT_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "relaxed",
-        label: "Light touch",
-        summary: "5 warnings in 30d · 30m timeout",
-        values: { enabled: true, count: "5", days: "30", seconds: "1800" },
-    },
-    {
-        id: "balanced",
-        label: "Balanced guard",
-        summary: "3 warnings in 30d · 1h timeout",
-        values: { enabled: true, count: "3", days: "30", seconds: "3600" },
-    },
-    {
-        id: "strict",
-        label: "Strict defense",
-        summary: "2 warnings in 30d · 6h timeout",
-        values: { enabled: true, count: "2", days: "30", seconds: "21600" },
-    },
-]
-const AUTOMOD_POLICY_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "light",
-        label: "Light touch",
-        summary: "Dry run · log matches only",
-        values: { enabled: true, mode: "dry-run", bots: false },
-    },
-    {
-        id: "balanced",
-        label: "Balanced guard",
-        summary: "Enforce rules · skip bots",
-        values: { enabled: true, mode: "enforce", bots: false },
-    },
-    {
-        id: "strict",
-        label: "Strict defense",
-        summary: "Enforce rules · check webhooks and bots",
-        values: { enabled: true, mode: "enforce", bots: true },
-    },
-]
-const SECURITY_POLICY_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "light",
-        label: "Light touch",
-        summary: "Security on · join-burst off",
-        values: { enabled: true, mode: "enforce", joinEnabled: false, joinDefcon2: false, joinPauseInvites: false },
-    },
-    {
-        id: "balanced",
-        label: "Balanced guard",
-        summary: "10 joins in 30s · pause invites",
-        values: {
-            enabled: true,
-            mode: "enforce",
-            joinEnabled: true,
-            joinThreshold: "10",
-            joinWindowSeconds: "30",
-            joinDefcon2: false,
-            joinPauseInvites: true,
-        },
-    },
-    {
-        id: "strict",
-        label: "Strict defense",
-        summary: "5 joins in 30s · DEFCON 2 and pause invites",
-        values: {
-            enabled: true,
-            mode: "enforce",
-            joinEnabled: true,
-            joinThreshold: "5",
-            joinWindowSeconds: "30",
-            joinDefcon2: true,
-            joinPauseInvites: true,
-        },
-    },
-]
-const ALT_GUARD_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "light",
-        label: "Light touch",
-        summary: "12h age · log suspicious accounts",
-        values: {
-            altGuardEnabled: true,
-            altMinAccountAgeHours: "12",
-            altRequireAvatar: false,
-            altFlagSpammer: true,
-            altBanEvaderNames: true,
-            altSuspiciousNames: true,
-            altAction: "log",
-        },
-    },
-    {
-        id: "balanced",
-        label: "Balanced guard",
-        summary: "24h age · log suspicious accounts",
-        values: {
-            altGuardEnabled: true,
-            altMinAccountAgeHours: "24",
-            altRequireAvatar: false,
-            altFlagSpammer: true,
-            altBanEvaderNames: true,
-            altSuspiciousNames: true,
-            altAction: "log",
-        },
-    },
-    {
-        id: "strict",
-        label: "Strict defense",
-        summary: "72h age · avatar required · 1h quarantine",
-        values: {
-            altGuardEnabled: true,
-            altMinAccountAgeHours: "72",
-            altRequireAvatar: true,
-            altFlagSpammer: true,
-            altBanEvaderNames: true,
-            altSuspiciousNames: true,
-            altAction: "quarantine",
-            altQuarantineSeconds: "3600",
-        },
-    },
-]
-const PROBATION_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "light",
-        label: "Light touch",
-        summary: "10m · block invites · delete",
-        values: {
-            probationEnabled: true,
-            probationMinutes: "10",
-            probationBlockLinks: false,
-            probationBlockInvites: true,
-            probationBlockAttachments: false,
-            probationBlockForwards: false,
-            probationAction: "delete",
-        },
-    },
-    {
-        id: "balanced",
-        label: "Balanced guard",
-        summary: "15m · block links and invites · delete",
-        values: {
-            probationEnabled: true,
-            probationMinutes: "15",
-            probationBlockLinks: true,
-            probationBlockInvites: true,
-            probationBlockAttachments: false,
-            probationBlockForwards: false,
-            probationAction: "delete",
-        },
-    },
-    {
-        id: "strict",
-        label: "Strict defense",
-        summary: "30m · block all · 10m timeout",
-        values: {
-            probationEnabled: true,
-            probationMinutes: "30",
-            probationBlockLinks: true,
-            probationBlockInvites: true,
-            probationBlockAttachments: true,
-            probationBlockForwards: true,
-            probationAction: "timeout",
-            probationDurationSeconds: "600",
-        },
-    },
-]
+type Edit = (key: string, value: string | boolean) => void
+type Patch = Partial<ModerationSettings>
 
 const staffScopes: StaffClass[] = ["moderation", "cases", "automod", "security", "appeals"]
-const flags = ["manualModerationEnabled", "appealsEnabled"] as const
-const flagLabels = { manualModerationEnabled: "Manual moderation enabled", appealsEnabled: "Appeals enabled" }
-// Mentions and links over time add up a member's messages in the window. Deceptive links protect a built-in list of domains and the rule's patterns.
-// Cross-channel burst, attachments and coordinated raid wave catch multi-channel spam, dangerous file extensions and synchronized raids
-const ruleTypes: Record<AutomodRule["type"], string> = {
-    spam: "Spam",
-    repeat: "Repeat",
-    mentions: "Mentions in one message",
-    "mention-rate": "Mentions over time",
-    "link-rate": "Links over time",
-    words: "Words",
-    domains: "Domains",
-    invites: "Invites",
-    "deceptive-links": "Deceptive links",
-    "channel-burst": "Cross-channel burst",
-    attachments: "Attachments",
-    "raid-wave": "Coordinated raid wave",
+const staffJobs: Record<StaffClass, string> = {
+    moderation: "Warn, kick, ban and time out",
+    cases: "Read cases",
+    automod: "Look at the filters",
+    security: "Lock channels and the server",
+    appeals: "Decide appeals",
 }
-const ruleTypeDescriptions: Partial<Record<AutomodRule["type"], string>> = {
-    "channel-burst":
-        "Flags one member posting across at least the threshold number of distinct channels within the window",
-    attachments:
-        "Checks attachment filenames without downloading files. Block mode blocks built-in dangerous extensions plus any listed extensions, and allow mode allows only listed extensions",
-    "raid-wave": "Flags several accounts posting the same message or file together within the window",
-}
-/** Only the settings the user edited relative to base, so untouched remote changes are never reverted or falsely sent as staff changes */
-function changedSettings(
-    patch: Partial<ModerationSettings>,
-    base: Partial<ModerationSettings>,
-    allowedKeys?: ReadonlySet<string>,
-): Partial<ModerationSettings> {
+const listOf = (value: FormValues[string] | undefined) => JSON.parse(String(value)) as string[]
+/** Only the settings that differ from base, so an untouched change made elsewhere is never reverted or sent as a staff change */
+function changedSettings(patch: Patch, base: Patch, allowed: ReadonlySet<string>): Patch {
     // Stored settings may list the staff scopes in another order, which is not a change
     const canonical = (value: unknown) =>
         JSON.stringify(value, (_, nested) =>
@@ -235,104 +49,176 @@ function changedSettings(
         )
     const changed = Object.fromEntries(
         Object.entries(patch).filter(
-            ([key, value]) =>
-                (!allowedKeys || allowedKeys.has(key)) &&
-                canonical(value) !== canonical(base[key as keyof ModerationSettings]),
+            ([key, value]) => allowed.has(key) && canonical(value) !== canonical(base[key as keyof ModerationSettings]),
         ),
     )
     if (!Object.keys(changed).length) throw new FormInputError("These values match the current settings")
     return changed
 }
-function parseModerationStaff(values: FormValues): Partial<ModerationSettings> {
-    return {
-        manualModerationEnabled: Boolean(values.manualModerationEnabled),
-        appealsEnabled: Boolean(values.appealsEnabled),
-        staffRoleIds: Object.fromEntries(
-            staffScopes.map((scope) => [
-                scope,
-                idsValue(values[`staff:${scope}`], SERVER_ROLES, `${scope} staff roles`),
-            ]),
-        ) as ModerationSettings["staffRoleIds"],
-        caseRetentionDays:
-            values.keepCases === "days" ? numberValue(values.caseRetentionDays, 1, 3650, "days to keep cases") : null,
+const pickBase = (base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.keys(patch).map((key) => [key, base[key]]))
+/** The settings behind the fields a person edited. The staff roles are one setting, and keeping cases is one with two fields */
+const editedSettings = (dirtyKeys: ReadonlySet<string>) =>
+    new Set(
+        Array.from(dirtyKeys, (key) =>
+            key.startsWith("staff:") ? "staffRoleIds" : key === "keepCases" ? "caseRetentionDays" : key,
+        ),
+    )
+
+const parseFlag =
+    (key: keyof ModerationSettings) =>
+    (values: FormValues): Patch => ({ [key]: Boolean(values[key]) })
+const parseStaff = (values: FormValues): Patch => ({
+    staffRoleIds: Object.fromEntries(
+        staffScopes.map((scope) => [scope, idsValue(values[`staff:${scope}`], SERVER_ROLES, "staff roles")]),
+    ) as ModerationSettings["staffRoleIds"],
+})
+const parseKeep = (values: FormValues): Patch => ({
+    caseRetentionDays:
+        values.keepCases === "days" ? numberValue(values.caseRetentionDays, 1, 3650, "days to keep cases") : null,
+})
+const parseWarnings = (values: FormValues): Patch => ({
+    warningPenaltyCount: numberValue(values.warningPenaltyCount, 2, 20, "warnings before a time-out"),
+    warningPenaltyDays: numberValue(values.warningPenaltyDays, 1, 365, "days a warning counts"),
+    warningPenaltySeconds: numberValue(values.warningPenaltySeconds, 1, 31536000, "seconds of time-out"),
+})
+const parseJoins = (values: FormValues): Patch => ({
+    joinThreshold: numberValue(values.joinThreshold, 2, 100, "people"),
+    joinWindowSeconds: numberValue(values.joinWindowSeconds, 1, 300, "seconds"),
+    joinDefcon2: Boolean(values.joinDefcon2),
+    joinPauseInvites: Boolean(values.joinPauseInvites),
+})
+const parseTraps = (values: FormValues): Patch => ({
+    honeypotChannelIds: idsValue(values.honeypotChannelIds, STRUCTURE_CHANNELS, "trap channels"),
+})
+const parseAccounts = (values: FormValues): Patch => ({
+    altMinAccountAgeHours: numberValue(values.altMinAccountAgeHours, 0, 8760, "hours of account age"),
+    altRequireAvatar: Boolean(values.altRequireAvatar),
+    altFlagSpammer: Boolean(values.altFlagSpammer),
+    altBanEvaderNames: Boolean(values.altBanEvaderNames),
+    altSuspiciousNames: Boolean(values.altSuspiciousNames),
+    altAction: values.altAction as AltGuardAction,
+    altQuarantineSeconds: numberValue(values.altQuarantineSeconds, 60, 604800, "seconds to hold an account"),
+})
+const parseProbation = (values: FormValues): Patch => ({
+    probationMinutes: numberValue(values.probationMinutes, 1, 10080, "minutes after joining"),
+    probationBlockLinks: Boolean(values.probationBlockLinks),
+    probationBlockInvites: Boolean(values.probationBlockInvites),
+    probationBlockAttachments: Boolean(values.probationBlockAttachments),
+    probationBlockForwards: Boolean(values.probationBlockForwards),
+    probationAction: values.probationAction as ProbationAction,
+    probationDurationSeconds: numberValue(values.probationDurationSeconds, 60, 86400, "seconds of time-out"),
+    probationExemptRoleIds: idsValue(values.probationExemptRoleIds, SERVER_ROLES, "roles"),
+})
+const parseLevel = (values: FormValues): Patch => ({
+    defcon: numberValue(values.defcon, 1, 3, "level") as 1 | 2 | 3,
+})
+
+/** Filters and join checks are off, write down what they would do, or act. The words are the values, so the save bar reads well */
+type Power = "Off" | "Only watch" | "Act"
+const powerOf = (enabled: boolean, mode: ModerationSettings["automodMode"]): Power =>
+    !enabled ? "Off" : mode === "enforce" ? "Act" : "Only watch"
+const powers: ReadonlyArray<{ value: Power; label: string }> = [
+    { value: "Off", label: "Off" },
+    { value: "Only watch", label: "Only watch" },
+    { value: "Act", label: "Act" },
+]
+/** What a choice changes of one module. Switching off sends the switch alone, which level 1 still allows */
+function powerPatch(kind: "automod" | "security", power: Power, settings: ModerationSettings): Patch {
+    const next: Patch = {
+        [`${kind}Enabled`]: power !== "Off",
+        ...(power === "Off" ? {} : { [`${kind}Mode`]: power === "Act" ? "enforce" : "dry-run" }),
     }
+    return changedSettings(next, settings, new Set(Object.keys(next)))
 }
-function parseWarningLimit(values: FormValues): Partial<ModerationSettings> {
-    return {
-        warningPenaltyEnabled: Boolean(values.enabled),
-        warningPenaltyCount: numberValue(values.count, 2, 20, "warnings before a timeout"),
-        warningPenaltyDays: numberValue(values.days, 1, 365, "days warnings count"),
-        warningPenaltySeconds: numberValue(values.seconds, 1, 31536000, "timeout seconds"),
-    }
+
+const levels = [
+    { value: "3", label: "Normal", effect: "Everything works" },
+    {
+        value: "2",
+        label: "Staff only",
+        effect: "NeonFlux listens to staff only. Members can still appeal",
+        tone: "warn",
+    },
+    {
+        value: "1",
+        label: "Emergency",
+        effect: "Only the owner and Administrators control NeonFlux, and its posts pause",
+        tone: "danger",
+    },
+] as const
+
+/** What each filter catches. Its amounts are where most servers start */
+const filters: Record<
+    AutomodRule["type"],
+    { label: string; start?: Partial<Pick<AutomodRule, "threshold" | "windowSeconds" | "patterns">> }
+> = {
+    spam: { label: "Too many messages", start: { threshold: 5, windowSeconds: 10 } },
+    repeat: {
+        label: "Repeated messages",
+        start: { threshold: 3, windowSeconds: 30 },
+    },
+    "channel-burst": {
+        label: "Many channels at once",
+        start: { threshold: 4, windowSeconds: 15 },
+    },
+    "raid-wave": {
+        label: "Many accounts, one message",
+        start: { threshold: 4, windowSeconds: 20 },
+    },
+    mentions: {
+        label: "Mentions in one message",
+        start: { threshold: 5 },
+    },
+    "mention-rate": {
+        label: "Mentions over time",
+        start: { threshold: 10, windowSeconds: 30 },
+    },
+    "link-rate": {
+        label: "Links over time",
+        start: { threshold: 6, windowSeconds: 30 },
+    },
+    "deceptive-links": {
+        label: "Fake links",
+    },
+    invites: {
+        label: "Server invites",
+        start: { patterns: ["fluxer.gg/", "discord.gg/", "discord.com/invite/"] },
+    },
+    domains: { label: "Websites" },
+    words: { label: "Words" },
+    attachments: {
+        label: "Files",
+    },
 }
-function parseAutomodPolicy(values: FormValues): Partial<ModerationSettings> {
-    return {
-        automodEnabled: Boolean(values.enabled),
-        automodMode: values.mode as "dry-run" | "enforce",
-        automodBotMessagesEnabled: Boolean(values.bots),
-    }
+const counted: Partial<Record<AutomodRule["type"], string>> = {
+    spam: "Messages",
+    repeat: "Times",
+    "channel-burst": "Channels",
+    "raid-wave": "Accounts",
+    mentions: "Mentions",
+    "mention-rate": "Mentions",
+    "link-rate": "Links",
 }
-function parseSecurityPolicy(values: FormValues): Partial<ModerationSettings> {
-    return {
-        securityEnabled: Boolean(values.enabled),
-        securityMode: values.mode as "dry-run" | "enforce",
-        joinEnabled: Boolean(values.joinEnabled),
-        joinThreshold: numberValue(values.joinThreshold, 2, 100, "join threshold"),
-        joinWindowSeconds: numberValue(values.joinWindowSeconds, 1, 300, "join window"),
-        joinDefcon2: Boolean(values.joinDefcon2),
-        joinPauseInvites: Boolean(values.joinPauseInvites),
-        honeypotEnabled: Boolean(values.honeypotEnabled),
-        honeypotChannelIds: idsValue(values.honeypotChannelIds, STRUCTURE_CHANNELS, "honeypot channels"),
-        watchlistEnabled: Boolean(values.watchlistEnabled),
-    }
-}
-function parseAltGuard(values: FormValues): Partial<ModerationSettings> {
-    return {
-        altGuardEnabled: Boolean(values.altGuardEnabled),
-        altMinAccountAgeHours: numberValue(values.altMinAccountAgeHours, 0, 8760, "minimum account age in hours"),
-        altRequireAvatar: Boolean(values.altRequireAvatar),
-        altFlagSpammer: Boolean(values.altFlagSpammer),
-        altBanEvaderNames: Boolean(values.altBanEvaderNames),
-        altSuspiciousNames: Boolean(values.altSuspiciousNames),
-        altAction: values.altAction as AltGuardAction,
-        altQuarantineSeconds: numberValue(values.altQuarantineSeconds, 60, 604800, "quarantine or jail duration"),
-    }
-}
-function parseProbation(values: FormValues): Partial<ModerationSettings> {
-    return {
-        probationEnabled: Boolean(values.probationEnabled),
-        probationMinutes: numberValue(values.probationMinutes, 1, 10080, "probation window in minutes"),
-        probationBlockLinks: Boolean(values.probationBlockLinks),
-        probationBlockInvites: Boolean(values.probationBlockInvites),
-        probationBlockAttachments: Boolean(values.probationBlockAttachments),
-        probationBlockForwards: Boolean(values.probationBlockForwards),
-        probationAction: values.probationAction as ProbationAction,
-        probationDurationSeconds: numberValue(values.probationDurationSeconds, 60, 86400, "probation timeout duration"),
-        probationExemptRoleIds: idsValue(values.probationExemptRoleIds, SERVER_ROLES, "probation exempt roles"),
-    }
-}
-function pickBase(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
-    return Object.fromEntries(Object.keys(patch).map((key) => [key, base[key]]))
-}
-function dirtyPatchKeys(dirtyKeys: ReadonlySet<string>, map: Record<string, string>): Set<string> {
-    const allowed = new Set<string>()
-    for (const key of dirtyKeys) {
-        if (key.startsWith("staff:")) allowed.add("staffRoleIds")
-        else if (map[key]) allowed.add(map[key]!)
-        else allowed.add(key)
-    }
-    return allowed
-}
+const leastCount = (type: AutomodRule["type"]) => (type === "channel-burst" || type === "raid-wave" ? 2 : 1)
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
+const filterAction = (rule: Pick<AutomodRule, "action" | "durationSeconds">) =>
+    ({
+        log: "Only write it down",
+        delete: "Delete the message",
+        warn: "Warn the member",
+        timeout: `Time out for ${spell(rule.durationSeconds)}`,
+    })[rule.action]
+
 function ruleValues(rule?: AutomodRule): FormValues {
     return {
         name: rule?.name ?? "",
         type: rule?.type ?? "spam",
-        enabled: rule?.enabled ?? true,
         priority: String(rule?.priority ?? 0),
-        action: rule?.action ?? "log",
+        action: rule?.action ?? "delete",
         threshold: String(rule?.threshold ?? 5),
         windowSeconds: String(rule?.windowSeconds ?? 10),
-        durationSeconds: String(rule?.durationSeconds ?? 60),
+        durationSeconds: String(rule?.durationSeconds ?? 600),
         patterns: JSON.stringify(rule?.patterns ?? []),
         domainMode: rule?.domainMode ?? "block",
         channelIds: JSON.stringify(rule?.channelIds ?? []),
@@ -340,37 +226,33 @@ function ruleValues(rule?: AutomodRule): FormValues {
         exemptRoleIds: JSON.stringify(rule?.exemptRoleIds ?? []),
     }
 }
-function ruleValue(values: FormValues): AutomodRule {
+function ruleValue(values: FormValues): Omit<AutomodRule, "enabled"> {
     const type = values.type as AutomodRule["type"]
-    const thresholdMin = type === "channel-burst" || type === "raid-wave" ? 2 : 1
     const domainMode = values.domainMode as AutomodRule["domainMode"]
-    const rawPatterns = stringsValue(values.patterns, 1000, 200, "patterns")
+    const rawPatterns = stringsValue(values.patterns, 1000, 200, "entries")
     if (type === "attachments") {
         if (domainMode === "allow" && rawPatterns.length === 0)
-            throw new FormInputError("Add at least one file extension when allowing only listed extensions")
+            throw new FormInputError("Add at least one file type that stays allowed")
         const invalid = rawPatterns.find((pattern) => !isValidAttachmentExtension(pattern))
         if (invalid)
-            throw new FormInputError(
-                `Enter valid file extensions such as exe, scr, bat, js, ps1 or zip (invalid: ${invalid})`,
-            )
+            throw new FormInputError(`Write file types such as exe, bat or zip. This one does not fit: ${invalid}`)
     }
-    const patterns = type === "attachments" ? rawPatterns.map(normalizeAttachmentExtension) : rawPatterns
     return {
-        name: nameValue(values.name, "rule name"),
+        name: nameValue(values.name || type, "filter name"),
         type,
-        enabled: Boolean(values.enabled),
-        priority: numberValue(values.priority, -100, 100, "priority"),
+        priority: numberValue(values.priority, -100, 100, "the order"),
         action: values.action as AutomodRule["action"],
-        threshold: numberValue(values.threshold, thresholdMin, 100, "threshold"),
-        windowSeconds: numberValue(values.windowSeconds, 1, 300, "window seconds"),
-        durationSeconds: numberValue(values.durationSeconds, 1, 31536000, "timeout seconds"),
-        patterns,
+        threshold: numberValue(values.threshold, leastCount(type), 100, "the count"),
+        windowSeconds: numberValue(values.windowSeconds, 1, 300, "seconds"),
+        durationSeconds: numberValue(values.durationSeconds, 1, 31536000, "seconds of time-out"),
+        patterns: type === "attachments" ? rawPatterns.map(normalizeAttachmentExtension) : rawPatterns,
         domainMode,
-        channelIds: idsValue(values.channelIds, STRUCTURE_CHANNELS, "rule channels"),
-        exemptChannelIds: idsValue(values.exemptChannelIds, STRUCTURE_CHANNELS, "exempt channels"),
-        exemptRoleIds: idsValue(values.exemptRoleIds, SERVER_ROLES, "exempt roles"),
+        channelIds: idsValue(values.channelIds, STRUCTURE_CHANNELS, "channels"),
+        exemptChannelIds: idsValue(values.exemptChannelIds, STRUCTURE_CHANNELS, "channels"),
+        exemptRoleIds: idsValue(values.exemptRoleIds, SERVER_ROLES, "roles"),
     }
 }
+
 export function SafetySettings(props: ConfigSectionProps<"moderation">) {
     const { remote, queue, connected } = props,
         { data, configRevision: revision, jobs } = remote,
@@ -379,611 +261,390 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
     const owner = props.catalog?.ownerId !== undefined && props.catalog.ownerId === props.userId
     const common = { queue, connected, jobs },
         picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
-        channels = publicationChannels(props.catalog),
-        roles = selectableRoles(props.catalog)
+        roles = selectableRoles(props.catalog),
+        roleName = (id: string) => roles.find((role) => role.id === id)?.name ?? `Role ${id}`,
+        channelName = (id: string) =>
+            `#${props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `channel ${id}`}`
     const limit = warningLimit(settings),
-        altGuard = altGuardSettings(settings),
+        accounts = altGuardSettings(settings),
         probation = probationSettings(settings)
-    const activeModerationChannel = settings.logChannelId
-        ? channels.find((channel) => channel.id === settings.logChannelId)?.name
-            ? `#${channels.find((channel) => channel.id === settings.logChannelId)!.name}`
-            : `Channel ${settings.logChannelId}`
-        : "Not configured"
-    const settingValues: FormValues = {
-        manualModerationEnabled: settings.manualModerationEnabled,
-        appealsEnabled: settings.appealsEnabled,
-        keepCases: settings.caseRetentionDays ? "days" : "keep",
-        caseRetentionDays: String(settings.caseRetentionDays ?? 180),
-        ...Object.fromEntries(
-            staffScopes.map((scope) => [`staff:${scope}`, JSON.stringify(settings.staffRoleIds[scope])]),
-        ),
-    }
-    return (
-        <PolicyForms
-            searchable
-            summary={
-                <>
-                    <h2>Current protections</h2>
-                    <p>
-                        <strong>DEFCON {settings.defcon}</strong> ·{" "}
-                        {settings.defcon === 1
-                            ? "Emergency, normal commands and deliveries paused"
-                            : settings.defcon === 2
-                              ? "Restricted"
-                              : "Normal"}
-                    </p>
-                    <p className="muted">
-                        Automod · {settings.automodEnabled ? settings.automodMode : "off"} · Security ·{" "}
-                        {settings.securityEnabled ? settings.securityMode : "off"}
-                    </p>
-                </>
+
+    /** A form over some of the settings. It sends only what the person changed, and what those settings were when they started */
+    const settingsForm = (form: {
+        title: string
+        values: FormValues
+        parse: (values: FormValues) => Patch
+        fields: (values: FormValues, edit: Edit, disabled: boolean) => ReactNode
+        fieldLabels?: Record<string, string>
+    }) => (
+        <ConfigForm<"moderation">
+            {...common}
+            title={form.title}
+            description=""
+            {...(form.fieldLabels ? { fieldLabels: form.fieldLabels } : {})}
+            snapshot={{
+                revision,
+                values: form.values,
+                ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
+            }}
+            operation={(values, meta) => ({
+                type: "settings",
+                patch: changedSettings(form.parse(values), form.parse(meta.baseValues), editedSettings(meta.dirtyKeys)),
+            })}
+            expectedBase={(meta, op) =>
+                op.type === "settings" ? pickBase(form.parse(meta.baseValues), op.patch) : undefined
             }
-        >
-            <PolicyGroup
-                title={`Staff and cases · Moderation ${settings.manualModerationEnabled ? "on" : "off"} · Appeals ${settings.appealsEnabled ? "on" : "off"}`}
-            >
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Moderation and staff"
-                    description="Configure moderation, appeals, staff roles and case retention"
-                    snapshot={{
-                        revision,
-                        values: settingValues,
-                        ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
-                    }}
-                    operation={(values, meta) => ({
-                        type: "settings",
-                        patch: changedSettings(
-                            parseModerationStaff(values),
-                            parseModerationStaff(meta.baseValues),
-                            dirtyPatchKeys(meta.dirtyKeys, {
-                                keepCases: "caseRetentionDays",
-                                caseRetentionDays: "caseRetentionDays",
-                            }),
-                        ),
-                    })}
-                    expectedBase={(meta, op) =>
-                        op.type === "settings"
-                            ? pickBase(parseModerationStaff(meta.baseValues) as Record<string, unknown>, op.patch)
-                            : undefined
-                    }
-                    fields={(values, edit, disabled) => (
-                        <>
-                            {flags.map((key) => (
-                                <label key={key}>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values[key])}
+            fields={form.fields}
+        />
+    )
+    /** The switch of one setting, which saves at once */
+    const flag = (key: keyof ModerationSettings, title: string, value: boolean) =>
+        settingsForm({ title, values: { [key]: value }, parse: parseFlag(key), fields: switchField(key, title) })
+    /** The control of a whole module: Off, only watch or act */
+    const power = (kind: "automod" | "security", title: string) => (
+        <ConfigForm<"moderation">
+            {...common}
+            title={title}
+            description=""
+            fieldLabels={{ power: title }}
+            snapshot={{ revision, values: { power: powerOf(settings[`${kind}Enabled`], settings[`${kind}Mode`]) } }}
+            operation={(values) => ({
+                type: "settings",
+                patch: powerPatch(kind, values.power as Power, settings),
+            })}
+            expectedBase={(_, op) =>
+                op.type === "settings" ? pickBase(settings as Record<string, unknown>, op.patch) : undefined
+            }
+            fields={(values, edit, disabled) => (
+                <Choices
+                    slim
+                    hideLabel
+                    label={title}
+                    value={String(values.power)}
+                    options={powers}
+                    disabled={disabled}
+                    onChange={(value) => edit("power", value)}
+                />
+            )}
+        />
+    )
+
+    const staffIds = new Set(staffScopes.flatMap((scope) => settings.staffRoleIds[scope]))
+    const savedRules = rules.filter((rule) => !props.removedDefinitions?.includes(`rule:${rule.name}`))
+    const level = levels.find((entry) => entry.value === String(settings.defcon))!
+    const short = (names: readonly string[]) =>
+        names.length > 2 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ")
+    const limitWaits = limit.warningPenaltyEnabled && settings.automodMode !== "enforce"
+
+    return (
+        <div className="role-section">
+            <Guards
+                name="Emergency level"
+                note={settings.defcon === 3 ? undefined : level.effect}
+                tone={settings.defcon === 1 ? "danger" : settings.defcon === 2 ? "warn" : undefined}
+                control={
+                    <div className="guards-level">
+                        {settingsForm({
+                            title: "Emergency level",
+                            values: { defcon: String(settings.defcon) },
+                            parse: parseLevel,
+                            fieldLabels: { defcon: "Level (DEFCON)" },
+                            fields: (values, edit, disabled) => (
+                                <>
+                                    <Choices
+                                        slim
+                                        hideLabel
+                                        label="Emergency level"
+                                        value={String(values.defcon)}
+                                        options={levels}
                                         disabled={disabled}
-                                        onChange={(event) => edit(key, event.target.checked)}
+                                        onChange={(value) => edit("defcon", value)}
                                     />
-                                    {flagLabels[key]}
-                                </label>
-                            ))}
-                            <div className="field-help field-help-inline">
-                                <span>Moderation log channel: {activeModerationChannel}</span>
-                                {props.openSection ? (
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        onClick={() => props.openSection?.("logs")}
-                                    >
-                                        Configure in Channel logs
-                                    </button>
-                                ) : null}
-                            </div>
-                            <span className="field-help">
-                                Changing staff roles needs a current Owner or Administrator
-                            </span>
-                            <div className="staff-roles-grid">
-                                {staffScopes.map((scope) => (
-                                    <SearchPicker
-                                        {...picks}
-                                        key={scope}
-                                        label={`${scope[0]!.toUpperCase()}${scope.slice(1)} staff roles`}
-                                        options={roles}
-                                        value={JSON.parse(String(values[`staff:${scope}`])) as string[]}
-                                        multiple
-                                        disabled={disabled}
-                                        onChange={(ids) => edit(`staff:${scope}`, JSON.stringify(ids))}
-                                    />
-                                ))}
-                            </div>
-                            <ChoiceField
-                                label="Keep cases"
-                                value={String(values.keepCases)}
-                                onChange={(value) => edit("keepCases", value)}
-                                disabled={disabled}
-                                options={[
-                                    { value: "keep", label: "Until erased" },
-                                    { value: "days", label: "For a number of days" },
-                                ]}
-                            />
-                            <DisclosureCollapse open={values.keepCases === "days"}>
-                                <NumberField
-                                    label="Days to keep cases"
-                                    value={String(values.caseRetentionDays)}
-                                    onChange={(value) => edit("caseRetentionDays", value)}
-                                    disabled={disabled}
-                                    min={1}
-                                    max={3650}
-                                />
-                            </DisclosureCollapse>
-                        </>
-                    )}
-                />
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Warning limit"
-                    description="Time out a member automatically after repeated warnings within a number of days. The member then starts again from zero"
-                    snapshot={{
-                        revision,
-                        values: {
-                            enabled: limit.warningPenaltyEnabled,
-                            count: String(limit.warningPenaltyCount),
-                            days: String(limit.warningPenaltyDays),
-                            seconds: String(limit.warningPenaltySeconds),
-                        },
-                    }}
-                    operation={(values, meta) => ({
-                        type: "settings",
-                        patch: changedSettings(
-                            parseWarningLimit(values),
-                            parseWarningLimit(meta.baseValues),
-                            dirtyPatchKeys(meta.dirtyKeys, {
-                                enabled: "warningPenaltyEnabled",
-                                count: "warningPenaltyCount",
-                                days: "warningPenaltyDays",
-                                seconds: "warningPenaltySeconds",
-                            }),
-                        ),
-                    })}
-                    expectedBase={(meta, op) =>
-                        op.type === "settings"
-                            ? pickBase(parseWarningLimit(meta.baseValues) as Record<string, unknown>, op.patch)
-                            : undefined
-                    }
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <FeaturePresetsBar
-                                presets={WARNING_LIMIT_PRESETS}
-                                values={values}
-                                apply={applyPresetToEdit(edit)}
-                                disabled={disabled}
-                            />
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={Boolean(values.enabled)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("enabled", event.target.checked)}
-                                />
-                                Warning limit enabled
-                            </label>
-                            <NumberField
-                                label="Warnings before a timeout"
-                                value={String(values.count)}
-                                onChange={(value) => edit("count", value)}
-                                disabled={disabled}
-                                min={2}
-                                max={20}
-                            />
-                            <NumberField
-                                label="Days warnings count"
-                                value={String(values.days)}
-                                onChange={(value) => edit("days", value)}
-                                disabled={disabled}
-                                min={1}
-                                max={365}
-                            />
-                            <NumberField
-                                label="Timeout (seconds)"
-                                value={String(values.seconds)}
-                                onChange={(value) => edit("seconds", value)}
-                                disabled={disabled}
-                                min={1}
-                                max={31536000}
-                            />
-                            {settings.automodMode !== "enforce" && (
-                                <p className="field-help">
-                                    Automod mode is dry run, so reaching the limit is only logged until the mode is
-                                    Enforce
-                                </p>
-                            )}
-                        </>
-                    )}
-                />
-                <ConfigForm<"moderation">
-                    {...common}
-                    connected={connected && owner}
-                    title="Private data role"
-                    description={`Members with this role and the server owner can view private cases, appeals and member history on this website. Administrators also need the role. ${owner ? "Leave it empty so only you can view them" : "Only the server owner can change it"}`}
-                    snapshot={{ revision, values: { roleId: privateDataRoleId ?? "" } }}
-                    operation={(values) => ({
-                        type: "private-role",
-                        roleId: values.roleId ? idValue(values.roleId, "private data role") : null,
-                    })}
-                    fields={(values, edit, disabled) => (
-                        <SearchPicker
-                            {...picks}
-                            label="Private data role"
-                            options={roles}
-                            value={values.roleId ? [String(values.roleId)] : []}
-                            disabled={disabled}
-                            onChange={(ids) => edit("roleId", ids[0] ?? "")}
-                        />
-                    )}
-                />
-            </PolicyGroup>
-            <PolicyGroup
-                title={`Automod · ${rules.filter((rule) => rule.enabled && !props.removedDefinitions?.includes(`rule:${rule.name}`)).length} enabled rules loaded`}
-            >
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Automod policy"
-                    description="Choose dry run or enforce before adding rules"
-                    snapshot={{
-                        revision,
-                        values: {
-                            enabled: settings.automodEnabled,
-                            mode: settings.automodMode,
-                            bots: settings.automodBotMessagesEnabled,
-                        },
-                    }}
-                    operation={(values, meta) => ({
-                        type: "settings",
-                        patch: changedSettings(
-                            parseAutomodPolicy(values),
-                            parseAutomodPolicy(meta.baseValues),
-                            dirtyPatchKeys(meta.dirtyKeys, {
-                                enabled: "automodEnabled",
-                                mode: "automodMode",
-                                bots: "automodBotMessagesEnabled",
-                            }),
-                        ),
-                    })}
-                    expectedBase={(meta, op) =>
-                        op.type === "settings"
-                            ? pickBase(parseAutomodPolicy(meta.baseValues) as Record<string, unknown>, op.patch)
-                            : undefined
-                    }
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <FeaturePresetsBar
-                                presets={AUTOMOD_POLICY_PRESETS}
-                                values={values}
-                                apply={applyPresetToEdit(edit)}
-                                disabled={disabled}
-                            />
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={Boolean(values.enabled)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("enabled", event.target.checked)}
-                                />
-                                Automod enabled
-                            </label>
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={Boolean(values.bots)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("bots", event.target.checked)}
-                                />
-                                Check webhook and other bots' messages
-                            </label>
-                            <p className="muted">
-                                NeonFlux never checks its own messages. On these messages a warning only logs and a
-                                timeout deletes the message
-                            </p>
-                            <ChoiceField
-                                label="Automod mode"
-                                value={String(values.mode)}
-                                onChange={(value) => edit("mode", value)}
-                                disabled={disabled}
-                                options={[
-                                    { value: "dry-run", label: "Dry run" },
-                                    { value: "enforce", label: "Enforce" },
-                                ]}
-                            />
-                        </>
-                    )}
-                />
-                <section className="panel">
-                    <h2>Automod rules</h2>
-                    <p className="muted">
-                        Each rule keeps its type and name. Create a new rule to use a different type
-                    </p>
-                </section>
+                                    {values.defcon !== String(settings.defcon) && (
+                                        <p className="field-help" role="status">
+                                            {levels.find((entry) => entry.value === values.defcon)?.effect}
+                                        </p>
+                                    )}
+                                </>
+                            ),
+                        })}
+                        {props.openSection && (
+                            <button type="button" className="secondary" onClick={() => props.openSection?.("lockdown")}>
+                                Lock the server
+                            </button>
+                        )}
+                    </div>
+                }
+            />
+
+            <Guards name="Spam and link filters" control={power("automod", "Spam and link filters")}>
                 {rules.map((rule) => {
                     const { missing, card } = rowCard(common, props.removedDefinitions, `rule:${rule.name}`)
                     return (
-                        <details key={rule.name}>
-                            <summary>
-                                {rule.name}: {rule.enabled ? "Enabled" : "Disabled"} {rule.type} rule
-                            </summary>
-                            <div className="role-section">
-                                {missing && (
-                                    <p className="notice" role="status">
-                                        Not in loaded pages. This draft is kept for copying. Load remaining pages to
-                                        check whether it moved
-                                    </p>
-                                )}
+                        <Guard
+                            key={rule.name}
+                            row={`rule:${rule.name}`}
+                            name={rule.name === rule.type ? filters[rule.type].label : plainName(rule.name)}
+                            value={filterAction(rule)}
+                            control={
                                 <ConfigForm<"moderation">
                                     {...card}
-                                    title={`Rule: ${rule.name}`}
-                                    description="Edit the rule's limits, patterns, action and exemptions"
-                                    snapshot={{ revision, values: ruleValues(rule) }}
-                                    operation={(values, meta) => {
-                                        const { name, type, ...all } = ruleValue(values)
-                                        const patch = meta.dirtyKeys.size
-                                            ? Object.fromEntries(
-                                                  Object.entries(all).filter(([key]) => meta.dirtyKeys.has(key)),
-                                              )
-                                            : all
-                                        return { type: "rule-update", name, patch }
-                                    }}
-                                    expectedBase={(meta, op) => {
-                                        if (op.type !== "rule-update") return undefined
-                                        const { name: _name, type: _type, ...baseRule } = ruleValue(meta.baseValues)
-                                        return pickBase(baseRule as Record<string, unknown>, op.patch)
-                                    }}
-                                    fields={(values, edit, disabled) => (
-                                        <RuleFields
-                                            values={values}
-                                            edit={edit}
-                                            disabled={disabled}
-                                            existing
-                                            props={props}
-                                        />
-                                    )}
+                                    draftKey={`switch:${rule.name}`}
+                                    title={`Filter ${rule.name}: On`}
+                                    description=""
+                                    snapshot={{ revision, values: { enabled: rule.enabled } }}
+                                    operation={(values) => ({
+                                        type: "rule-update",
+                                        name: rule.name,
+                                        patch: { enabled: Boolean(values.enabled) },
+                                    })}
+                                    expectedBase={(meta) => ({ enabled: Boolean(meta.baseValues.enabled) })}
+                                    fields={switchField("enabled", `Filter ${rule.name}`)}
                                 />
-                                <ConfigForm<"moderation">
-                                    {...card}
-                                    title={`Delete rule: ${rule.name}`}
-                                    description="Delete this rule"
-                                    submitUnchanged
-                                    snapshot={{ revision, values: {}, context: rule }}
-                                    operation={() => ({ type: "rule-delete", name: rule.name })}
-                                    submitLabel="Delete rule"
-                                    fields={() => null}
-                                />
-                            </div>
-                        </details>
+                            }
+                        >
+                            {() => (
+                                <>
+                                    {missing && <LeftPages />}
+                                    <ConfigForm<"moderation">
+                                        {...card}
+                                        title={`Filter: ${rule.name}`}
+                                        description=""
+                                        snapshot={{ revision, values: ruleValues(rule) }}
+                                        operation={(values, meta) => {
+                                            const { name, type: _type, ...all } = ruleValue(values)
+                                            const patch = meta.dirtyKeys.size
+                                                ? Object.fromEntries(
+                                                      Object.entries(all).filter(([key]) => meta.dirtyKeys.has(key)),
+                                                  )
+                                                : all
+                                            return { type: "rule-update", name, patch }
+                                        }}
+                                        expectedBase={(meta, op) => {
+                                            if (op.type !== "rule-update") return undefined
+                                            const { name: _name, type: _type, ...base } = ruleValue(meta.baseValues)
+                                            return pickBase(base as Record<string, unknown>, op.patch)
+                                        }}
+                                        fields={(values, edit, disabled) => (
+                                            <FilterFields
+                                                values={values}
+                                                edit={edit}
+                                                disabled={disabled}
+                                                existing={rule}
+                                                props={props}
+                                            />
+                                        )}
+                                    />
+                                    <ConfigForm<"moderation">
+                                        {...card}
+                                        title={`Delete filter: ${rule.name}`}
+                                        description=""
+                                        submitUnchanged
+                                        snapshot={{ revision, values: {}, context: rule }}
+                                        operation={() => ({ type: "rule-delete", name: rule.name })}
+                                        submitLabel="Delete filter"
+                                        fields={() => null}
+                                    />
+                                </>
+                            )}
+                        </Guard>
                     )
                 })}
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Create automod rule"
-                    description="Create an automod rule"
-                    snapshot={{ revision, values: ruleValues() }}
-                    submitLabel="Create rule"
-                    operation={(values) => ({ type: "rule-create", rule: ruleValue(values) })}
-                    fields={(values, edit, disabled) => (
-                        <RuleFields values={values} edit={edit} disabled={disabled} props={props} />
+                {remote.nextCursors?.rules && (
+                    <button
+                        type="button"
+                        className="secondary"
+                        disabled={props.loadingPage}
+                        onClick={() => props.loadPage?.("rules", remote.nextCursors!.rules!)}
+                    >
+                        Show more filters
+                    </button>
+                )}
+                <NewItem label="Add a filter" draftKey="New filter" open={!rules.length}>
+                    <ConfigForm<"moderation">
+                        {...common}
+                        title="New filter"
+                        description=""
+                        snapshot={{ revision, values: ruleValues() }}
+                        submitLabel="Add filter"
+                        operation={(values) => {
+                            const rule = { ...ruleValue(values), enabled: true }
+                            if (savedRules.some((saved) => saved.name === rule.name))
+                                throw new FormInputError(
+                                    `A filter named ${rule.name} exists. Give this one another name`,
+                                )
+                            return { type: "rule-create", rule }
+                        }}
+                        fields={(values, edit, disabled) => (
+                            <FilterFields values={values} edit={edit} disabled={disabled} props={props} />
+                        )}
+                    />
+                </NewItem>
+                <Guard
+                    name="Check bots and webhooks too"
+
+                    control={flag(
+                        "automodBotMessagesEnabled",
+                        "Check bots and webhooks",
+                        settings.automodBotMessagesEnabled,
                     )}
                 />
-                {remote.nextCursors?.rules && (
-                    <div className="actions">
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={props.loadingPage}
-                            onClick={() => props.loadPage?.("rules", remote.nextCursors!.rules!)}
-                        >
-                            Load more rules
-                        </button>
-                    </div>
-                )}
-            </PolicyGroup>
-            <PolicyGroup
-                title={`Join protection · ${[settings.joinEnabled && "Join bursts", altGuard.altGuardEnabled && "Alt-account guard", probation.probationEnabled && "Probation", settings.honeypotEnabled && "Honeypots"].filter(Boolean).join(" · ") || "No guards selected"}`}
-            >
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Security policy"
-                    description="Configure join bursts, honeypots and the user watchlist"
-                    snapshot={{
-                        revision,
+            </Guards>
+
+            <Guards name="When someone joins" control={power("security", "Join checks")}>
+                <Guard
+                    name="Many people at once"
+                    value={`${settings.joinThreshold} in ${spell(settings.joinWindowSeconds)}`}
+                    control={flag("joinEnabled", "Many people at once", settings.joinEnabled)}
+                >
+                    {settingsForm({
+                        title: "A flood of joins",
                         values: {
-                            enabled: settings.securityEnabled,
-                            mode: settings.securityMode,
-                            joinEnabled: settings.joinEnabled,
                             joinThreshold: String(settings.joinThreshold),
                             joinWindowSeconds: String(settings.joinWindowSeconds),
+                            joinPauseInvites: accounts.joinPauseInvites,
                             joinDefcon2: settings.joinDefcon2,
-                            joinPauseInvites: altGuard.joinPauseInvites,
-                            honeypotEnabled: settings.honeypotEnabled,
-                            honeypotChannelIds: JSON.stringify(settings.honeypotChannelIds),
-                            watchlistEnabled: settings.watchlistEnabled,
                         },
-                    }}
-                    operation={(values, meta) => ({
-                        type: "settings",
-                        patch: changedSettings(
-                            parseSecurityPolicy(values),
-                            parseSecurityPolicy(meta.baseValues),
-                            dirtyPatchKeys(meta.dirtyKeys, {
-                                enabled: "securityEnabled",
-                                mode: "securityMode",
-                            }),
+                        parse: parseJoins,
+                        fieldLabels: {
+                            joinThreshold: "People",
+                            joinWindowSeconds: "Within (seconds)",
+                            joinPauseInvites: "Pause invites",
+                            joinDefcon2: "Raise the emergency level",
+                        },
+                        fields: (values, edit, disabled) => (
+                            <>
+                                <div className="field-pair">
+                                    <NumberField
+                                        label="People"
+                                        value={String(values.joinThreshold)}
+                                        onChange={(value) => edit("joinThreshold", value)}
+                                        disabled={disabled}
+                                        min={2}
+                                        max={100}
+                                    />
+                                    <DurationField
+                                        label="Within"
+                                        value={String(values.joinWindowSeconds)}
+                                        onChange={(value) => edit("joinWindowSeconds", value)}
+                                        disabled={disabled}
+                                        min={1}
+                                        max={300}
+                                        choices={[10, 30, 60, 300]}
+                                    />
+                                </div>
+                                <Check
+                                    label="Pause all invites"
+                                    help="They stay paused until someone turns them on again in Fluxer"
+                                    checked={Boolean(values.joinPauseInvites)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("joinPauseInvites", value)}
+                                />
+                                <Check
+                                    label="Raise the emergency level to staff only"
+                                    checked={Boolean(values.joinDefcon2)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("joinDefcon2", value)}
+                                />
+                            </>
                         ),
                     })}
-                    expectedBase={(meta, op) =>
-                        op.type === "settings"
-                            ? pickBase(parseSecurityPolicy(meta.baseValues) as Record<string, unknown>, op.patch)
-                            : undefined
+                </Guard>
+                <Guard
+                    name="Suspicious accounts"
+                    value={
+                        accounts.altAction === "log"
+                            ? "Only write it down"
+                            : `${accounts.altAction === "jail" ? "Jail" : "Time out"} for ${spell(accounts.altQuarantineSeconds)}`
                     }
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <FeaturePresetsBar
-                                presets={SECURITY_POLICY_PRESETS}
-                                values={values}
-                                apply={applyPresetToEdit(edit)}
-                                disabled={disabled}
-                            />
-                            {[
-                                ["enabled", "Security enabled"],
-                                ["joinEnabled", "Join burst detection enabled"],
-                                ["joinDefcon2", "Raise DEFCON to level 2 on a join burst"],
-                                ["joinPauseInvites", "Pause server invites automatically during join bursts"],
-                                ["honeypotEnabled", "Honeypots enabled"],
-                                ["watchlistEnabled", "Watchlist enabled"],
-                            ].map(([key, label]) => (
-                                <label key={key}>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values[key!])}
-                                        disabled={disabled}
-                                        onChange={(event) => edit(key!, event.target.checked)}
-                                    />
-                                    {label}
-                                </label>
-                            ))}
-                            <p className="field-help">
-                                Pausing server invites automatically during join bursts requires the Manage Server
-                                permission
-                            </p>
-                            <ChoiceField
-                                label="Security mode"
-                                value={String(values.mode)}
-                                onChange={(value) => edit("mode", value)}
-                                disabled={disabled}
-                                options={[
-                                    { value: "dry-run", label: "Dry run" },
-                                    { value: "enforce", label: "Enforce" },
-                                ]}
-                            />
-                            <NumberField
-                                label="Join burst threshold"
-                                value={String(values.joinThreshold)}
-                                onChange={(value) => edit("joinThreshold", value)}
-                                disabled={disabled}
-                                min={2}
-                                max={100}
-                            />
-                            <NumberField
-                                label="Join burst window (seconds)"
-                                value={String(values.joinWindowSeconds)}
-                                onChange={(value) => edit("joinWindowSeconds", value)}
-                                disabled={disabled}
-                                min={1}
-                                max={300}
-                            />
-                            <SearchPicker
-                                {...picks}
-                                label="Honeypot channels"
-                                options={messageChannels(props.catalog)}
-                                multiple
-                                value={JSON.parse(String(values.honeypotChannelIds)) as string[]}
-                                disabled={disabled}
-                                onChange={(ids) => edit("honeypotChannelIds", JSON.stringify(ids))}
-                            />
-                        </>
-                    )}
-                />
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Alt-account guard"
-                    description="Flag suspicious new accounts by age, missing avatar, spam flags, or names matching recent bans"
-                    snapshot={{
-                        revision,
+                    control={flag("altGuardEnabled", "Suspicious accounts", accounts.altGuardEnabled)}
+                >
+                    {settingsForm({
+                        title: "Signs of a fake account",
                         values: {
-                            altGuardEnabled: altGuard.altGuardEnabled,
-                            altMinAccountAgeHours: String(altGuard.altMinAccountAgeHours),
-                            altRequireAvatar: altGuard.altRequireAvatar,
-                            altFlagSpammer: altGuard.altFlagSpammer,
-                            altBanEvaderNames: altGuard.altBanEvaderNames,
-                            altSuspiciousNames: altGuard.altSuspiciousNames,
-                            altAction: altGuard.altAction,
-                            altQuarantineSeconds: String(altGuard.altQuarantineSeconds),
+                            altMinAccountAgeHours: String(accounts.altMinAccountAgeHours),
+                            altRequireAvatar: accounts.altRequireAvatar,
+                            altFlagSpammer: accounts.altFlagSpammer,
+                            altBanEvaderNames: accounts.altBanEvaderNames,
+                            altSuspiciousNames: accounts.altSuspiciousNames,
+                            altAction: accounts.altAction,
+                            altQuarantineSeconds: String(accounts.altQuarantineSeconds),
                         },
-                        ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
-                    }}
-                    operation={(values, meta) => ({
-                        type: "settings",
-                        patch: changedSettings(
-                            parseAltGuard(values),
-                            parseAltGuard(meta.baseValues),
-                            dirtyPatchKeys(meta.dirtyKeys, {}),
+                        parse: parseAccounts,
+                        fieldLabels: {
+                            altMinAccountAgeHours: "Account younger than (hours)",
+                            altRequireAvatar: "No profile picture",
+                            altFlagSpammer: "Marked as a spammer by Fluxer",
+                            altBanEvaderNames: "Name like a recently banned member",
+                            altSuspiciousNames: "Hidden letters or bait in the name",
+                            altAction: "What happens",
+                            altQuarantineSeconds: "For how long (seconds)",
+                        },
+                        fields: (values, edit, disabled) => (
+                            <>
+                                <DurationField
+                                    label="Account younger than"
+                                    value={String(values.altMinAccountAgeHours)}
+                                    onChange={(value) => edit("altMinAccountAgeHours", value)}
+                                    disabled={disabled}
+                                    min={0}
+                                    max={8760}
+                                    per={3600}
+                                    zero="Any age is fine"
+                                    choices={[12, 24, 72, 168, 720]}
+                                />
+                                <div className="guard-checks">
+                                    {(
+                                        [
+                                            ["altFlagSpammer", "Marked as a spammer by Fluxer"],
+                                            ["altBanEvaderNames", "Name like a recently banned or jailed member"],
+                                            ["altSuspiciousNames", "Hidden letters or bait in the name"],
+                                            ["altRequireAvatar", "No profile picture"],
+                                        ] as const
+                                    ).map(([key, label]) => (
+                                        <Check
+                                            key={key}
+                                            label={label}
+                                            checked={Boolean(values[key])}
+                                            disabled={disabled}
+                                            onChange={(value) => edit(key, value)}
+                                        />
+                                    ))}
+                                </div>
+                                <Choices
+                                    label="What happens"
+                                    value={String(values.altAction)}
+                                    onChange={(value) => edit("altAction", value)}
+                                    disabled={disabled}
+                                    options={[
+                                        { value: "log", label: "Only write it down" },
+                                        { value: "quarantine", label: "Time out" },
+                                        { value: "jail", label: "Jail", about: "Needs the jail to be on" },
+                                    ]}
+                                />
+                                {values.altAction !== "log" && (
+                                    <DurationField
+                                        label="For how long"
+                                        value={String(values.altQuarantineSeconds)}
+                                        onChange={(value) => edit("altQuarantineSeconds", value)}
+                                        disabled={disabled}
+                                        min={60}
+                                        max={604800}
+                                        choices={[600, 3600, 21600, 86400, 604800]}
+                                    />
+                                )}
+                            </>
                         ),
                     })}
-                    expectedBase={(meta, op) =>
-                        op.type === "settings"
-                            ? pickBase(parseAltGuard(meta.baseValues) as Record<string, unknown>, op.patch)
-                            : undefined
-                    }
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <FeaturePresetsBar
-                                presets={ALT_GUARD_PRESETS}
-                                values={values}
-                                apply={applyPresetToEdit(edit)}
-                                disabled={disabled}
-                            />
-                            {[
-                                ["altGuardEnabled", "Alt-account guard enabled"],
-                                ["altRequireAvatar", "Flag accounts without a custom avatar"],
-                                ["altFlagSpammer", "Flag accounts with the Fluxer spammer flag"],
-                                ["altBanEvaderNames", "Flag names resembling recently banned or jailed accounts"],
-                                ["altSuspiciousNames", "Flag suspicious, hidden-character or lure handles"],
-                            ].map(([key, label]) => (
-                                <label key={key}>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values[key!])}
-                                        disabled={disabled}
-                                        onChange={(event) => edit(key!, event.target.checked)}
-                                    />
-                                    {label}
-                                </label>
-                            ))}
-                            <NumberField
-                                label="Minimum account age (hours)"
-                                value={String(values.altMinAccountAgeHours)}
-                                onChange={(value) => edit("altMinAccountAgeHours", value)}
-                                disabled={disabled}
-                                min={0}
-                                max={8760}
-                            />
-                            <p className="field-help">Set to 0 to skip account age screening</p>
-                            <ChoiceField
-                                label="Alt-account action"
-                                value={String(values.altAction)}
-                                onChange={(value) => edit("altAction", value)}
-                                disabled={disabled}
-                                options={[
-                                    { value: "log", label: "Log only" },
-                                    { value: "quarantine", label: "Quarantine (timeout)" },
-                                    { value: "jail", label: "Jail" },
-                                ]}
-                            />
-                            <NumberField
-                                label="Quarantine or jail duration (seconds)"
-                                value={String(values.altQuarantineSeconds)}
-                                onChange={(value) => edit("altQuarantineSeconds", value)}
-                                disabled={disabled}
-                                min={60}
-                                max={604800}
-                            />
-                            {(!settings.securityEnabled || settings.securityMode !== "enforce") && (
-                                <p className="field-help">
-                                    Security must be enabled in Enforce mode before quarantine or jail actions apply
-                                    automatically
-                                </p>
-                            )}
-                        </>
-                    )}
-                />
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="New-member probation"
-                    description="Restrict links, invites, attachments and forwarded messages right after a member joins. Starts off"
-                    snapshot={{
-                        revision,
+                </Guard>
+                <Guard
+                    name="Limits right after joining"
+                    value={spell(probation.probationMinutes * 60)}
+                    control={flag("probationEnabled", "First minutes", probation.probationEnabled)}
+                >
+                    {settingsForm({
+                        title: "The first minutes of a new member",
                         values: {
-                            probationEnabled: probation.probationEnabled,
                             probationMinutes: String(probation.probationMinutes),
                             probationBlockLinks: probation.probationBlockLinks,
                             probationBlockInvites: probation.probationBlockInvites,
@@ -993,229 +654,460 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             probationDurationSeconds: String(probation.probationDurationSeconds),
                             probationExemptRoleIds: JSON.stringify(probation.probationExemptRoleIds),
                         },
-                        ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
-                    }}
-                    operation={(values, meta) => ({
-                        type: "settings",
-                        patch: changedSettings(
-                            parseProbation(values),
-                            parseProbation(meta.baseValues),
-                            dirtyPatchKeys(meta.dirtyKeys, {}),
+                        parse: parseProbation,
+                        fieldLabels: {
+                            probationMinutes: "After joining, for (minutes)",
+                            probationBlockLinks: "Links",
+                            probationBlockInvites: "Server invites",
+                            probationBlockAttachments: "Files",
+                            probationBlockForwards: "Forwarded messages",
+                            probationAction: "What happens",
+                            probationDurationSeconds: "Time out for (seconds)",
+                            probationExemptRoleIds: "Not for these roles",
+                        },
+                        fields: (values, edit, disabled) => (
+                            <>
+                                <DurationField
+                                    label="After joining, for"
+                                    value={String(values.probationMinutes)}
+                                    onChange={(value) => edit("probationMinutes", value)}
+                                    disabled={disabled}
+                                    min={1}
+                                    max={10080}
+                                    per={60}
+                                    choices={[10, 30, 60, 1440, 10080]}
+                                />
+                                <fieldset className="guard-checks">
+                                    <legend>Not allowed</legend>
+                                    {(
+                                        [
+                                            ["probationBlockLinks", "Links"],
+                                            ["probationBlockInvites", "Server invites"],
+                                            ["probationBlockAttachments", "Files"],
+                                            ["probationBlockForwards", "Forwarded messages"],
+                                        ] as const
+                                    ).map(([key, label]) => (
+                                        <Check
+                                            key={key}
+                                            label={label}
+                                            checked={Boolean(values[key])}
+                                            disabled={disabled}
+                                            onChange={(value) => edit(key, value)}
+                                        />
+                                    ))}
+                                </fieldset>
+                                <Choices
+                                    label="What happens"
+                                    value={String(values.probationAction)}
+                                    onChange={(value) => edit("probationAction", value)}
+                                    disabled={disabled}
+                                    options={[
+                                        { value: "log", label: "Only write it down" },
+                                        { value: "delete", label: "Delete the message" },
+                                        { value: "timeout", label: "Time out" },
+                                    ]}
+                                />
+                                {values.probationAction === "timeout" && (
+                                    <DurationField
+                                        label="Time out for"
+                                        value={String(values.probationDurationSeconds)}
+                                        onChange={(value) => edit("probationDurationSeconds", value)}
+                                        disabled={disabled}
+                                        min={60}
+                                        max={86400}
+                                        choices={[600, 3600, 21600, 86400]}
+                                    />
+                                )}
+                                <SearchPicker
+                                    {...picks}
+                                    label="Not for these roles"
+                                    options={roles}
+                                    multiple
+                                    value={listOf(values.probationExemptRoleIds)}
+                                    disabled={disabled}
+                                    onChange={(ids) => edit("probationExemptRoleIds", JSON.stringify(ids))}
+                                />
+                            </>
                         ),
                     })}
-                    expectedBase={(meta, op) =>
-                        op.type === "settings"
-                            ? pickBase(parseProbation(meta.baseValues) as Record<string, unknown>, op.patch)
-                            : undefined
-                    }
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <FeaturePresetsBar
-                                presets={PROBATION_PRESETS}
-                                values={values}
-                                apply={applyPresetToEdit(edit)}
-                                disabled={disabled}
-                            />
-                            {[
-                                ["probationEnabled", "New-member probation enabled"],
-                                ["probationBlockLinks", "Block links"],
-                                ["probationBlockInvites", "Block server invites"],
-                                ["probationBlockAttachments", "Block attachments"],
-                                ["probationBlockForwards", "Block forwarded messages"],
-                            ].map(([key, label]) => (
-                                <label key={key}>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(values[key!])}
-                                        disabled={disabled}
-                                        onChange={(event) => edit(key!, event.target.checked)}
-                                    />
-                                    {label}
-                                </label>
-                            ))}
-                            <NumberField
-                                label="Probation window (minutes)"
-                                value={String(values.probationMinutes)}
-                                onChange={(value) => edit("probationMinutes", value)}
-                                disabled={disabled}
-                                min={1}
-                                max={10080}
-                            />
-                            <ChoiceField
-                                label="Probation action"
-                                value={String(values.probationAction)}
-                                onChange={(value) => edit("probationAction", value)}
-                                disabled={disabled}
-                                options={[
-                                    { value: "log", label: "Log only" },
-                                    { value: "delete", label: "Delete message" },
-                                    { value: "timeout", label: "Delete and time out" },
-                                ]}
-                            />
-                            <NumberField
-                                label="Probation timeout (seconds)"
-                                value={String(values.probationDurationSeconds)}
-                                onChange={(value) => edit("probationDurationSeconds", value)}
-                                disabled={disabled}
-                                min={60}
-                                max={86400}
-                            />
+                </Guard>
+                <Guard
+                    name="Trap channels for spam bots"
+                    value={short(settings.honeypotChannelIds.map(channelName)) || "No channel yet"}
+                    warn={settings.honeypotEnabled && !settings.honeypotChannelIds.length}
+                    control={flag("honeypotEnabled", "Trap channels", settings.honeypotEnabled)}
+                >
+                    {settingsForm({
+                        title: "Channels that are traps",
+                        values: { honeypotChannelIds: JSON.stringify(settings.honeypotChannelIds) },
+                        parse: parseTraps,
+                        fieldLabels: { honeypotChannelIds: "Trap channels" },
+                        fields: (values, edit, disabled) => (
                             <SearchPicker
                                 {...picks}
-                                label="Probation exempt roles"
-                                options={roles}
+                                label="Whoever writes here is timed out for 15 minutes"
+                                options={messageChannels(props.catalog)}
                                 multiple
-                                value={JSON.parse(String(values.probationExemptRoleIds)) as string[]}
+                                value={listOf(values.honeypotChannelIds)}
                                 disabled={disabled}
-                                onChange={(ids) => edit("probationExemptRoleIds", JSON.stringify(ids))}
+                                onChange={(ids) => edit("honeypotChannelIds", JSON.stringify(ids))}
                             />
-                            {(!settings.securityEnabled || settings.securityMode !== "enforce") && (
-                                <p className="field-help">
-                                    Security must be enabled in Enforce mode before probation deletes messages or times
-                                    members out
-                                </p>
-                            )}
-                        </>
-                    )}
-                />
-            </PolicyGroup>
-            <PolicyGroup
-                title={`Incident response · DEFCON ${settings.defcon} · Watchlist ${settings.watchlistEnabled ? "on" : "off"}`}
-            >
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="DEFCON"
-                    description="Set the server security level (Owner or Admin only). Level 1 pauses normal commands and deliveries"
-                    snapshot={{ revision, values: { defcon: String(settings.defcon) } }}
-                    operation={(values) => ({
-                        type: "settings",
-                        patch: { defcon: numberValue(values.defcon, 1, 3, "DEFCON level") as 1 | 2 | 3 },
+                        ),
                     })}
-                    fields={(values, edit, disabled) => (
-                        <ChoiceField
-                            label="DEFCON level"
-                            value={String(values.defcon)}
-                            onChange={(value) => edit("defcon", value)}
-                            disabled={disabled}
-                            options={[
-                                { value: "3", label: "3: Normal" },
-                                { value: "2", label: "2: Restricted" },
-                                { value: "1", label: "1: Emergency" },
-                            ]}
-                        />
-                    )}
-                />
-                <section className="panel">
-                    <h2>User watchlist</h2>
-                    <p className="muted">Watch specific user IDs, even before they join</p>
-                </section>
-                {watchlist.map((entry) => {
-                    const { missing, card } = rowCard(common, props.removedDefinitions, `watchlist:${entry.userId}`)
-                    return (
-                        <details key={entry.userId}>
-                            <summary>User {entry.userId}</summary>
-                            <div className="role-section">
-                                {missing && (
-                                    <p className="notice" role="status">
-                                        Not in loaded pages. This draft is kept for copying. Load remaining pages to
-                                        check whether it moved
-                                    </p>
+                </Guard>
+                <Guard
+                    name="Watchlist"
+                    value={
+                        watchlist.length ? `${watchlist.length}${remote.nextCursors?.watchlist ? "+" : ""}` : undefined
+                    }
+                    control={flag("watchlistEnabled", "Watchlist", settings.watchlistEnabled)}
+                >
+                    {watchlist.map((entry) => {
+                        const { missing, card } = rowCard(common, props.removedDefinitions, `watchlist:${entry.userId}`)
+                        return (
+                            <Guard
+                                key={entry.userId}
+                                row={`watchlist:${entry.userId}`}
+                                name={entry.userId}
+                                value={entry.reason}
+                            >
+                                {() => (
+                                    <>
+                                        {missing && <LeftPages />}
+                                        <ConfigForm<"moderation">
+                                            {...card}
+                                            title={`Watched member: ${entry.userId}`}
+                                            description=""
+                                            snapshot={{ revision, values: { reason: entry.reason } }}
+                                            operation={(values) => ({
+                                                type: "watchlist-add",
+                                                userId: entry.userId,
+                                                reason: String(values.reason),
+                                            })}
+                                            fields={(values, edit, disabled) => (
+                                                <ReasonField values={values} edit={edit} disabled={disabled} />
+                                            )}
+                                        />
+                                        <ConfigForm<"moderation">
+                                            {...card}
+                                            title={`Stop watching: ${entry.userId}`}
+                                            description=""
+                                            submitUnchanged
+                                            snapshot={{ revision, values: {}, context: entry }}
+                                            submitLabel="Remove from the list"
+                                            operation={() => ({ type: "watchlist-remove", userId: entry.userId })}
+                                            fields={() => null}
+                                        />
+                                    </>
                                 )}
-                                <ConfigForm<"moderation">
-                                    {...card}
-                                    title={`Watchlist user: ${entry.userId}`}
-                                    description="Update the note for this user"
-                                    snapshot={{ revision, values: { reason: entry.reason } }}
-                                    operation={(values) => ({
-                                        type: "watchlist-add",
-                                        userId: entry.userId,
-                                        reason: String(values.reason),
-                                    })}
-                                    fields={(values, edit, disabled) => (
-                                        <label>
-                                            Watchlist reason
-                                            <textarea
-                                                required
-                                                maxLength={512}
-                                                value={String(values.reason)}
-                                                disabled={disabled}
-                                                onChange={(event) => edit("reason", event.target.value)}
-                                            />
-                                        </label>
-                                    )}
-                                />
-                                <ConfigForm<"moderation">
-                                    {...card}
-                                    title={`Remove watchlist user: ${entry.userId}`}
-                                    description="Remove from watchlist"
-                                    submitUnchanged
-                                    snapshot={{ revision, values: {}, context: entry }}
-                                    submitLabel="Remove watchlist entry"
-                                    operation={() => ({ type: "watchlist-remove", userId: entry.userId })}
-                                    fields={() => null}
-                                />
-                            </div>
-                        </details>
-                    )
-                })}
-                <ConfigForm<"moderation">
-                    {...common}
-                    title="Add watchlist user"
-                    description="Enter a user ID and note"
-                    snapshot={{ revision, values: { userId: "", reason: "" } }}
-                    submitLabel="Add watchlist entry"
-                    operation={(values) => ({
-                        type: "watchlist-add",
-                        userId: idValue(values.userId, "watchlist user ID"),
-                        reason: String(values.reason),
+                            </Guard>
+                        )
                     })}
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <label>
-                                Watchlist user ID
-                                <input
-                                    required
-                                    inputMode="numeric"
-                                    maxLength={19}
-                                    value={String(values.userId)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("userId", event.target.value)}
-                                />
-                            </label>
-                            <label>
-                                Watchlist reason
-                                <textarea
-                                    required
-                                    maxLength={512}
-                                    value={String(values.reason)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("reason", event.target.value)}
-                                />
-                            </label>
-                        </>
-                    )}
-                />
-                {remote.nextCursors?.watchlist && (
-                    <div className="actions">
+                    {remote.nextCursors?.watchlist && (
                         <button
                             type="button"
                             className="secondary"
                             disabled={props.loadingPage}
                             onClick={() => props.loadPage?.("watchlist", remote.nextCursors!.watchlist!)}
                         >
-                            Load more watchlist users
+                            Show more people
                         </button>
-                    </div>
-                )}
-            </PolicyGroup>
-        </PolicyForms>
+                    )}
+                    <ConfigForm<"moderation">
+                        {...common}
+                        title="Watch someone"
+                        description=""
+                        snapshot={{ revision, values: { userId: "", reason: "" } }}
+                        submitLabel="Add to the list"
+                        operation={(values) => ({
+                            type: "watchlist-add",
+                            userId: idValue(values.userId, "member ID"),
+                            reason: String(values.reason),
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <label>
+                                    Member ID
+                                    <input
+                                        required
+                                        inputMode="numeric"
+                                        maxLength={19}
+                                        value={String(values.userId)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("userId", event.target.value)}
+                                    />
+                                </label>
+                                <ReasonField values={values} edit={edit} disabled={disabled} />
+                            </>
+                        )}
+                    />
+                </Guard>
+            </Guards>
+
+            <Guards name="Staff">
+                <Guard
+                    name="!warn, !mute, !kick, !ban and more in chat"
+
+                    control={flag("manualModerationEnabled", "Staff commands", settings.manualModerationEnabled)}
+                />
+                <Guard name="Who is staff" value={short(Array.from(staffIds, roleName)) || "Administrators only"}>
+                    {settingsForm({
+                        title: "Staff roles",
+                        values: Object.fromEntries(
+                            staffScopes.map((scope) => [
+                                `staff:${scope}`,
+                                JSON.stringify(settings.staffRoleIds[scope]),
+                            ]),
+                        ),
+                        parse: parseStaff,
+                        fieldLabels: Object.fromEntries(
+                            staffScopes.map((scope) => [`staff:${scope}`, staffJobs[scope]]),
+                        ),
+                        fields: (values, edit, disabled) => (
+                            <StaffFields
+                                values={values}
+                                edit={edit}
+                                disabled={disabled}
+                                picks={{ ...picks, options: roles }}
+                            />
+                        ),
+                    })}
+                </Guard>
+                <Guard
+                    name={`After ${plural(limit.warningPenaltyCount, "warning")} in ${plural(limit.warningPenaltyDays, "day")}`}
+                    value={limitWaits ? "Only written down" : `Time out for ${spell(limit.warningPenaltySeconds)}`}
+                    warn={limitWaits}
+                    control={flag("warningPenaltyEnabled", "Warning limit", limit.warningPenaltyEnabled)}
+                >
+                    {settingsForm({
+                        title: "How many warnings are too many",
+                        values: {
+                            warningPenaltyCount: String(limit.warningPenaltyCount),
+                            warningPenaltyDays: String(limit.warningPenaltyDays),
+                            warningPenaltySeconds: String(limit.warningPenaltySeconds),
+                        },
+                        parse: parseWarnings,
+                        fieldLabels: {
+                            warningPenaltyCount: "Warnings",
+                            warningPenaltyDays: "Within (days)",
+                            warningPenaltySeconds: "Time out for (seconds)",
+                        },
+                        fields: (values, edit, disabled) => (
+                            <div className="field-pair">
+                                <NumberField
+                                    label="Warnings"
+                                    value={String(values.warningPenaltyCount)}
+                                    onChange={(value) => edit("warningPenaltyCount", value)}
+                                    disabled={disabled}
+                                    min={2}
+                                    max={20}
+                                />
+                                <DurationField
+                                    label="Within"
+                                    value={String(values.warningPenaltyDays)}
+                                    onChange={(value) => edit("warningPenaltyDays", value)}
+                                    disabled={disabled}
+                                    min={1}
+                                    max={365}
+                                    per={86400}
+                                    choices={[7, 14, 30, 90, 365]}
+                                />
+                                <DurationField
+                                    label="Time out for"
+                                    value={String(values.warningPenaltySeconds)}
+                                    onChange={(value) => edit("warningPenaltySeconds", value)}
+                                    disabled={disabled}
+                                    min={1}
+                                    max={31536000}
+                                    choices={[600, 3600, 21600, 86400, 604800]}
+                                />
+                            </div>
+                        ),
+                    })}
+                    {/* The limit follows the filters' own choice between watching and acting */}
+                    {settings.automodMode !== "enforce" &&
+                        (settings.automodEnabled ? (
+                            <p className="notice" role="status">
+                                This only writes things down until the filters above are set to Act
+                            </p>
+                        ) : (
+                            <ConfigForm<"moderation">
+                                {...common}
+                                title="Let the warning limit act"
+                                description=""
+                                submitUnchanged
+                                snapshot={{ revision, values: {}, context: settings.automodEnabled }}
+                                submitLabel="Let the limit time members out"
+                                operation={() => ({ type: "settings", patch: { automodMode: "enforce" } })}
+                                expectedBase={() => ({ automodMode: settings.automodMode })}
+                                fields={() => null}
+                            />
+                        ))}
+                </Guard>
+                <Guard
+                    name="Members can appeal a punishment"
+
+                    control={flag("appealsEnabled", "Appeals", settings.appealsEnabled)}
+                />
+                <Guard
+                    name="Staff log"
+                    value={settings.logChannelId ? channelName(settings.logChannelId) : "No channel yet"}
+                    warn={!settings.logChannelId}
+                    control={
+                        props.openSection && (
+                            <button
+                                type="button"
+                                className="secondary"
+                                aria-label={`${settings.logChannelId ? "Change" : "Choose"} the staff log channel`}
+                                onClick={() => props.openSection?.("logs")}
+                            >
+                                {settings.logChannelId ? "Change" : "Choose"}
+                            </button>
+                        )
+                    }
+                />
+                <Guard
+                    name="Case files"
+                    value={
+                        settings.caseRetentionDays
+                            ? `Kept for ${plural(settings.caseRetentionDays, "day")}`
+                            : "Kept until erased"
+                    }
+                >
+                    {settingsForm({
+                        title: "How long cases are kept",
+                        values: {
+                            keepCases: settings.caseRetentionDays ? "days" : "keep",
+                            caseRetentionDays: String(settings.caseRetentionDays ?? 180),
+                        },
+                        parse: parseKeep,
+                        fieldLabels: { keepCases: "Keep cases", caseRetentionDays: "Days to keep cases" },
+                        fields: (values, edit, disabled) => (
+                            <>
+                                <Choices
+                                    label="Keep cases"
+                                    value={String(values.keepCases)}
+                                    onChange={(value) => edit("keepCases", value)}
+                                    disabled={disabled}
+                                    options={[
+                                        { value: "keep", label: "Until someone erases them" },
+                                        { value: "days", label: "For a while" },
+                                    ]}
+                                />
+                                {values.keepCases === "days" && (
+                                    <DurationField
+                                        label="Delete cases after"
+                                        value={String(values.caseRetentionDays)}
+                                        onChange={(value) => edit("caseRetentionDays", value)}
+                                        disabled={disabled}
+                                        min={1}
+                                        max={3650}
+                                        per={86400}
+                                        choices={[30, 90, 180, 365]}
+                                    />
+                                )}
+                            </>
+                        ),
+                    })}
+                    <ConfigForm<"moderation">
+                        {...common}
+                        connected={connected && owner}
+                        title="Who reads cases here"
+                        description=""
+                        fieldLabels={{ roleId: "Role that may read cases here" }}
+                        snapshot={{ revision, values: { roleId: privateDataRoleId ?? "" } }}
+                        operation={(values) => ({
+                            type: "private-role",
+                            roleId: values.roleId ? idValue(values.roleId, "role") : null,
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <SearchPicker
+                                    {...picks}
+                                    label="Role that may read cases on this website"
+                                    options={roles}
+                                    value={values.roleId ? [String(values.roleId)] : []}
+                                    disabled={disabled || !owner}
+                                    onChange={(ids) => edit("roleId", ids[0] ?? "")}
+                                />
+                                {!owner && <p className="field-help">Only the server owner can change this</p>}
+                            </>
+                        )}
+                    />
+                </Guard>
+            </Guards>
+        </div>
     )
 }
-// An invalid value still needs a visible field if the rule type or action changes.
-function validNumber(value: FormValues[string] | undefined, min: number, max: number) {
-    return typeof value === "string" && /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max
+
+function ReasonField({ values, edit, disabled }: { values: FormValues; edit: Edit; disabled: boolean }) {
+    return (
+        <label>
+            Why
+            <textarea
+                required
+                rows={2}
+                maxLength={512}
+                value={String(values.reason)}
+                disabled={disabled}
+                onChange={(event) => edit("reason", event.target.value)}
+            />
+        </label>
+    )
 }
-function RuleFields({
+
+/** Most servers have one set of staff roles, so one field fills all five jobs until a server tells them apart */
+function StaffFields({
+    values,
+    edit,
+    disabled,
+    picks,
+}: {
+    values: FormValues
+    edit: Edit
+    disabled: boolean
+    picks: Omit<Parameters<typeof SearchPicker>[0], "label" | "value" | "onChange">
+}) {
+    const same = staffScopes.every((scope) => values[`staff:${scope}`] === values["staff:moderation"])
+    const [apart, setApart] = useState(!same)
+    const picker = (label: string, scope: StaffClass, scopes: readonly StaffClass[]) => (
+        <SearchPicker
+            {...picks}
+            key={scope}
+            label={label}
+            multiple
+            value={listOf(values[`staff:${scope}`])}
+            disabled={disabled}
+            onChange={(ids) => scopes.forEach((each) => edit(`staff:${each}`, JSON.stringify(ids)))}
+        />
+    )
+    return (
+        <>
+            {apart || !same ? (
+                staffScopes.map((scope) => picker(staffJobs[scope], scope, [scope]))
+            ) : (
+                <>
+                    {picker("Staff roles", "moderation", staffScopes)}
+                    <button type="button" className="quiet" onClick={() => setApart(true)}>
+                        Different roles for each job
+                    </button>
+                </>
+            )}
+        </>
+    )
+}
+
+// An invalid value still needs a visible field if the filter's kind or action changes
+const validNumber = (value: FormValues[string] | undefined, min: number, max: number) =>
+    typeof value === "string" && /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max
+const lists: Partial<Record<AutomodRule["type"], { label: string; placeholder?: string }>> = {
+    words: { label: "Words and phrases", placeholder: "free nitro\nscam*" },
+    domains: { label: "Websites", placeholder: "example.org" },
+    invites: { label: "What counts as an invite" },
+    "deceptive-links": { label: "Your own websites to protect from copies", placeholder: "example.org" },
+    attachments: { label: "File types", placeholder: "zip" },
+}
+function FilterFields({
     values,
     edit,
     disabled,
@@ -1223,193 +1115,172 @@ function RuleFields({
     props,
 }: {
     values: FormValues
-    edit: (key: string, value: string | boolean) => void
+    edit: Edit
     disabled: boolean
-    existing?: boolean
+    existing?: AutomodRule
     props: ConfigSectionProps<"moderation">
 }) {
     const picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
         channels = messageChannels(props.catalog),
         roles = selectableRoles(props.catalog),
-        ruleType = values.type as AutomodRule["type"],
-        ruleDescription = ruleTypeDescriptions[ruleType],
-        usesThreshold = [
-            "spam",
-            "repeat",
-            "channel-burst",
-            "raid-wave",
-            "mentions",
-            "mention-rate",
-            "link-rate",
-        ].includes(ruleType),
-        thresholdMin = ruleType === "channel-burst" || ruleType === "raid-wave" ? 2 : 1
+        type = values.type as AutomodRule["type"],
+        countLabel = counted[type],
+        list = lists[type]
+    // A new kind starts from its usual amounts, and keeps a list the person already wrote
+    const choose = (next: AutomodRule["type"]) => {
+        const start = filters[next].start,
+            untouched = values.patterns === JSON.stringify(filters[type].start?.patterns ?? [])
+        edit("type", next)
+        edit("threshold", String(start?.threshold ?? 5))
+        edit("windowSeconds", String(start?.windowSeconds ?? 10))
+        if (untouched) edit("patterns", JSON.stringify(start?.patterns ?? []))
+    }
     return (
         <>
             {!existing && (
-                <>
-                    <label>
-                        Rule name
-                        <input
-                            required
-                            maxLength={32}
-                            value={String(values.name)}
-                            disabled={disabled}
-                            onChange={(event) => edit("name", event.target.value)}
-                        />
-                    </label>
-                    <ChoiceField
-                        label="Rule type"
-                        value={String(values.type)}
-                        onChange={(value) => edit("type", value)}
+                <Choices
+                    tiles
+                    label="What to stop"
+                    value={type}
+                    disabled={disabled}
+                    onChange={(value) => choose(value as AutomodRule["type"])}
+                    options={Object.entries(filters).map(([value, { label }]) => ({ value, label }))}
+                />
+            )}
+            <div className="field-pair">
+                {(countLabel || !validNumber(values.threshold, leastCount(type), 100)) && (
+                    <NumberField
+                        label={countLabel ?? "Count"}
+                        value={String(values.threshold)}
+                        onChange={(value) => edit("threshold", value)}
                         disabled={disabled}
-                        options={Object.entries(ruleTypes).map(([value, label]) => ({ value, label }))}
+                        min={leastCount(type)}
+                        max={100}
                     />
-                </>
-            )}
-            {ruleDescription && <p className="field-help">{ruleDescription}</p>}
-            <label>
-                <input
-                    type="checkbox"
-                    checked={Boolean(values.enabled)}
+                )}
+                {((countLabel && type !== "mentions") || !validNumber(values.windowSeconds, 1, 300)) && (
+                    <DurationField
+                        label="Within"
+                        value={String(values.windowSeconds)}
+                        onChange={(value) => edit("windowSeconds", value)}
+                        disabled={disabled}
+                        min={1}
+                        max={300}
+                        choices={[5, 10, 15, 30, 60, 300]}
+                    />
+                )}
+            </div>
+            {(type === "attachments" || type === "domains") && (
+                <Choices
+                    label="Which ones"
+                    value={String(values.domainMode)}
+                    onChange={(value) => edit("domainMode", value)}
                     disabled={disabled}
-                    onChange={(event) => edit("enabled", event.target.checked)}
-                />
-                Rule enabled
-            </label>
-            <ChoiceField
-                label="Rule action"
-                value={String(values.action)}
-                onChange={(value) => edit("action", value)}
-                disabled={disabled}
-                options={["log", "delete", "warn", "timeout"].map((value) => ({
-                    value,
-                    label: value[0]!.toUpperCase() + value.slice(1),
-                }))}
-            />
-            <NumberField
-                label="Rule priority"
-                value={String(values.priority)}
-                onChange={(value) => edit("priority", value)}
-                disabled={disabled}
-                min={-100}
-                max={100}
-            />
-            {(usesThreshold || !validNumber(values.threshold, thresholdMin, 100)) && (
-                <NumberField
-                    label="Rule threshold"
-                    value={String(values.threshold)}
-                    onChange={(value) => edit("threshold", value)}
-                    disabled={disabled}
-                    min={thresholdMin}
-                    max={100}
+                    options={
+                        type === "attachments"
+                            ? [
+                                  { value: "block", label: "Dangerous files and the types below" },
+                                  { value: "allow", label: "Everything except the types below" },
+                              ]
+                            : [
+                                  { value: "block", label: "The websites below" },
+                                  { value: "allow", label: "Every website except those below" },
+                              ]
+                    }
                 />
             )}
-            {ruleType === "channel-burst" && (
-                <p className="field-help">
-                    Minimum distinct channels one member must post in within the window (at least 2)
-                </p>
-            )}
-            {ruleType === "raid-wave" && (
-                <p className="field-help">
-                    Minimum accounts posting the same message or file within the window (at least 2)
-                </p>
-            )}
-            {((usesThreshold && ruleType !== "mentions") || !validNumber(values.windowSeconds, 1, 300)) && (
-                <NumberField
-                    label="Rule window (seconds)"
-                    value={String(values.windowSeconds)}
-                    onChange={(value) => edit("windowSeconds", value)}
-                    disabled={disabled}
-                    min={1}
-                    max={300}
-                />
-            )}
-            {(values.action === "timeout" || !validNumber(values.durationSeconds, 1, 31536000)) && (
-                <NumberField
-                    label="Rule timeout (seconds)"
-                    value={String(values.durationSeconds)}
-                    onChange={(value) => edit("durationSeconds", value)}
-                    disabled={disabled}
-                    min={1}
-                    max={31536000}
-                />
-            )}
-            {(!usesThreshold || values.patterns !== "[]") && (
+            {(list || values.patterns !== "[]") && (
                 <StringList
-                    label="Rule patterns"
+                    label={list?.label ?? "List"}
                     value={String(values.patterns)}
                     onChange={(value) => edit("patterns", value)}
                     disabled={disabled}
                     max={1000}
                     maxLength={200}
-                    paste
-                    placeholder={ruleType === "attachments" ? "exe, scr, bat, js, ps1, zip" : undefined}
+                    placeholder={list?.placeholder}
                 />
             )}
-            {ruleType === "words" && (
-                <p className="field-help">Whole words. Put * at the start or end to match part of a word</p>
-            )}
-            {ruleType === "attachments" && (
-                <p className="field-help">
-                    File extensions such as exe, scr, bat, js, ps1, zip (one per line when pasting). Block mode already
-                    blocks {DANGEROUS_ATTACHMENT_EXTENSIONS.length} built-in dangerous extensions even with an empty
-                    list
-                </p>
-            )}
-            {(ruleType === "attachments" || ruleType === "domains") && (
-                <ChoiceField
-                    label={ruleType === "attachments" ? "Attachment match mode" : "Domain match mode"}
-                    value={String(values.domainMode)}
-                    onChange={(value) => edit("domainMode", value)}
+            <Choices
+                label="What happens"
+                value={String(values.action)}
+                onChange={(value) => edit("action", value)}
+                disabled={disabled}
+                options={[
+                    { value: "delete", label: "Delete the message" },
+                    { value: "warn", label: "Warn the member" },
+                    { value: "timeout", label: "Time out" },
+                    { value: "log", label: "Only write it down" },
+                ]}
+            />
+            {(values.action === "timeout" || !validNumber(values.durationSeconds, 1, 31536000)) && (
+                <DurationField
+                    label="Time out for"
+                    value={String(values.durationSeconds)}
+                    onChange={(value) => edit("durationSeconds", value)}
                     disabled={disabled}
-                    options={
-                        ruleType === "attachments"
-                            ? [
-                                  { value: "block", label: "Block dangerous and listed extensions" },
-                                  { value: "allow", label: "Allow only listed extensions" },
-                              ]
-                            : [
-                                  { value: "block", label: "Block listed domains" },
-                                  { value: "allow", label: "Allow listed domains" },
-                              ]
-                    }
+                    min={1}
+                    max={31536000}
+                    choices={[60, 600, 3600, 86400, 604800]}
                 />
             )}
-            <SearchPicker
-                {...picks}
-                label="Rule channels"
-                options={channels}
-                multiple
-                value={JSON.parse(String(values.channelIds)) as string[]}
-                disabled={disabled}
-                onChange={(ids) => edit("channelIds", JSON.stringify(ids))}
-            />
-            <SearchPicker
-                {...picks}
-                label="Exempt channels"
-                options={channels}
-                multiple
-                value={JSON.parse(String(values.exemptChannelIds)) as string[]}
-                disabled={disabled}
-                onChange={(ids) => edit("exemptChannelIds", JSON.stringify(ids))}
-            />
-            <SearchPicker
-                {...picks}
-                label="Exempt roles"
-                options={roles}
-                multiple
-                value={JSON.parse(String(values.exemptRoleIds)) as string[]}
-                disabled={disabled}
-                onChange={(ids) => edit("exemptRoleIds", JSON.stringify(ids))}
-            />
-            {ruleType === "attachments" && (
-                <AttachmentPreview values={values} props={props} existing={Boolean(existing)} />
-            )}
+            <details>
+                <summary>More options</summary>
+                <div className="guard-fold">
+                    {!existing && (
+                        <label>
+                            Name
+                            <input
+                                maxLength={32}
+                                placeholder={type}
+                                value={String(values.name)}
+                                disabled={disabled}
+                                onChange={(event) => edit("name", event.target.value)}
+                            />
+                        </label>
+                    )}
+                    <SearchPicker
+                        {...picks}
+                        label="Only in these channels"
+                        options={channels}
+                        multiple
+                        value={listOf(values.channelIds)}
+                        disabled={disabled}
+                        onChange={(ids) => edit("channelIds", JSON.stringify(ids))}
+                    />
+                    <SearchPicker
+                        {...picks}
+                        label="Not in these channels"
+                        options={channels}
+                        multiple
+                        value={listOf(values.exemptChannelIds)}
+                        disabled={disabled}
+                        onChange={(ids) => edit("exemptChannelIds", JSON.stringify(ids))}
+                    />
+                    <SearchPicker
+                        {...picks}
+                        label="Not for these roles"
+                        options={roles}
+                        multiple
+                        value={listOf(values.exemptRoleIds)}
+                        disabled={disabled}
+                        onChange={(ids) => edit("exemptRoleIds", JSON.stringify(ids))}
+                    />
+                    <NumberField
+                        label="Priority, the higher acts first"
+                        value={String(values.priority)}
+                        onChange={(value) => edit("priority", value)}
+                        disabled={disabled}
+                        min={-100}
+                        max={100}
+                    />
+                    {type === "attachments" && <AttachmentPreview values={values} props={props} existing={existing} />}
+                </div>
+            </details>
         </>
     )
 }
 
-// A synthetic upload only. Use the same extension matcher as protection.ts, with no message or member data.
+// A made-up upload only. It uses the matcher of the real filter, with no message or member data
 function AttachmentPreview({
     values,
     props,
@@ -1417,27 +1288,28 @@ function AttachmentPreview({
 }: {
     values: FormValues
     props: ConfigSectionProps<"moderation">
-    existing: boolean
+    existing: AutomodRule | undefined
 }) {
     const [filename, setFilename] = useState("sample.exe")
     const [channel, setChannel] = useState("")
     const [role, setRole] = useState("")
     const { settings, rules } = props.remote.data
     const samples = new Set(["sample.exe", "sample.zip", "sample.png", "sample.pdf", "no-extension", filename])
-    for (const pattern of JSON.parse(String(values.patterns)) as string[]) {
+    for (const pattern of listOf(values.patterns)) {
         if (isValidAttachmentExtension(pattern)) samples.add(`sample.${normalizeAttachmentExtension(pattern)}`)
     }
     const saved = rules.filter(
         (rule) => rule.type === "attachments" && !props.removedDefinitions?.includes(`rule:${rule.name}`),
     )
     const result = (candidates: AutomodRule[]) => {
-        if (!settings.automodEnabled) return "Automod off"
+        if (!settings.automodEnabled) return "Nothing, the filters are off"
         if (
             !channel &&
             candidates.some((rule) => rule.enabled && (rule.channelIds.length || rule.exemptChannelIds.length))
         )
-            return "Choose a sample channel"
-        if (role && Object.values(settings.staffRoleIds).some((ids) => ids.includes(role))) return "Staff role exempt"
+            return "Choose a channel"
+        if (role && Object.values(settings.staffRoleIds).some((ids) => ids.includes(role)))
+            return "Nothing, staff are never filtered"
         const hit = candidates
             .filter(
                 (rule) =>
@@ -1448,14 +1320,13 @@ function AttachmentPreview({
                     matchesAttachmentRule([{ filename }], rule.patterns, rule.domainMode),
             )
             .sort((a, b) => b.priority - a.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))[0]
-        if (!hit) return "No matching attachment rule"
-        const action = hit.action === "timeout" ? `timeout for ${hit.durationSeconds}s` : hit.action
-        return `${hit.name} · ${settings.automodMode === "dry-run" ? `log only (dry run, set to ${action})` : action}`
+        if (!hit) return "Nothing"
+        return `${filterAction(hit)}, by ${hit.name}${settings.automodMode === "dry-run" && hit.action !== "log" ? ". Only written down while the filters watch" : ""}`
     }
     function previewDraft() {
         try {
-            const draft = ruleValue(values)
-            if (!existing && rules.some((rule) => rule.name === draft.name)) return "Choose a different rule name"
+            const draft = { ...ruleValue(values), enabled: existing?.enabled ?? true }
+            if (!existing && rules.some((rule) => rule.name === draft.name)) return "Give the filter another name"
             return result([...saved.filter((rule) => rule.name !== draft.name), draft])
         } catch (error) {
             if (error instanceof FormInputError) return error.message
@@ -1464,39 +1335,32 @@ function AttachmentPreview({
     }
     return (
         <fieldset className="mapping-row">
-            <legend>Try a sample attachment</legend>
+            <legend>Try it</legend>
             <ChoiceField
-                label="Sample file"
+                label="A member uploads"
                 value={filename}
                 disabled={false}
                 onChange={setFilename}
-                options={Array.from(samples, (value) => ({
-                    value,
-                    label: value,
-                }))}
+                options={Array.from(samples, (value) => ({ value, label: value }))}
             />
             <SearchPicker
-                label="Sample channel"
+                label="In channel"
                 options={messageChannels(props.catalog)}
                 value={channel ? [channel] : []}
                 onChange={(ids) => setChannel(ids[0] ?? "")}
             />
             <SearchPicker
-                label="Sample member role"
+                label="With role"
                 options={selectableRoles(props.catalog)}
                 value={role ? [role] : []}
                 onChange={(ids) => setRole(ids[0] ?? "")}
             />
             <div role="status">
-                <p>Saved · {result(saved)}</p>
+                <p>Now: {result(saved)}</p>
                 <p>
-                    <strong>With this edit · {previewDraft()}</strong>
+                    <strong>With this edit: {previewDraft()}</strong>
                 </p>
             </div>
-            <span className="field-help">
-                Local example for a regular member. Only loaded attachment rules and the saved automod mode apply. Other
-                rules, join protections and live permissions can change the outcome
-            </span>
         </fieldset>
     )
 }

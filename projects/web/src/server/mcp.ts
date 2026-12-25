@@ -79,6 +79,11 @@ const STRUCTURE_CHANNEL_TYPES = new Set<StructureChannelType>([
 
 const ipLimiter = createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
 const tokenLimiter = createSlidingWindowRateLimiter({ limit: 120, windowMs: 60_000 })
+// When each key in use asks for the next check of its creator, as the backend last said. The backend keeps the real time, so losing
+// this map costs one more call per key
+const creatorChecks = new Map<string, number>()
+const MAX_CREATOR_CHECKS = 10_000
+const CREATOR_CHECK_RETRY_MS = 60_000
 
 export interface McpReadConfigOptions {
     cursors?: Record<string, string>
@@ -109,6 +114,7 @@ type McpCapabilities = Pick<McpOverviewResult, "scope" | "readMessages">
 
 export interface McpBackendClient {
     capabilities(bearerToken: string): Promise<McpCapabilities>
+    checkCreator(bearerToken: string): Promise<{ nextAt: number }>
     readOverview(bearerToken: string): Promise<McpOverviewResult>
     readHealth(bearerToken: string): Promise<DashboardSetupCheck | null>
     requestHealth(bearerToken: string): Promise<{ requested: boolean; state: string }>
@@ -265,7 +271,7 @@ const RAW_MCP_TOOLS: readonly (McpToolDefinition & { access: "read" | "write" | 
         name: "neonflux_read_config",
         access: "read",
         description:
-            "Read live settings, revisions, and recent jobs for any of the 37 configuration families or special sections (general, roles, messages, logs, analytics, recovery). Always read before writing to obtain the current revision",
+            "Read live settings, revisions, and recent jobs for any of the 38 configuration families or special sections (general, roles, messages, logs, analytics, recovery). Always read before writing to obtain the current revision",
         inputSchema: {
             type: "object",
             properties: {
@@ -478,7 +484,7 @@ const RAW_MCP_TOOLS: readonly (McpToolDefinition & { access: "read" | "write" | 
         name: "neonflux_apply_config",
         access: "write",
         description:
-            "Queue a validated, revision-checked configuration operation for any of the 37 server configuration families. Call neonflux_describe_family first to inspect exact operation shapes. Requires a read-write MCP token",
+            "Queue a validated, revision-checked configuration operation for any of the 38 server configuration families. Call neonflux_describe_family first to inspect exact operation shapes. Requires a read-write MCP token",
         inputSchema: {
             type: "object",
             properties: {
@@ -699,6 +705,9 @@ function extractConvexError(error: unknown): { status?: number; message: string 
     }
     return { message: "Request failed" }
 }
+
+/** Whether a refusal over the key's creator is old enough to ask the bot again */
+const creatorCheckDue = (error: unknown) => asRecord(asRecord(error)?.data)?.creatorCheckDue === true
 
 function jsonRpcSuccess(id: string | number | null, result: unknown, headers: Record<string, string>): Response {
     return Response.json({ jsonrpc: "2.0", id, result }, { status: 200, headers })
@@ -1232,6 +1241,7 @@ export interface McpHandlerDeps {
     now?: () => number
     sleep?: (ms: number) => Promise<void>
     rateLimiters?: { ip: RateLimiter; token: RateLimiter }
+    creatorChecks?: Map<string, number>
 }
 
 /** Creates a stateless MCP v2 (2026-07-28) Streamable HTTP handler for /api/mcp */
@@ -1239,6 +1249,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
     const now = deps.now ?? Date.now
     const sleep = deps.sleep ?? delay
     const limiters = deps.rateLimiters ?? { ip: ipLimiter, token: tokenLimiter }
+    const checks = deps.creatorChecks ?? creatorChecks
     const expectedOrigin = allowedOrigin(deps.origin)
     const baseHeaders = (): Record<string, string> => ({
         ...apiSecurityHeaders(deps.origin),
@@ -1390,10 +1401,31 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 return new Response(null, { status: 202, headers })
             }
 
+            // Asks for a new check of the key's creator when one is due. The request goes on with the last answer
+            const checkCreator = async () => {
+                checks.delete(tokenKey)
+                checks.set(tokenKey, now() + CREATOR_CHECK_RETRY_MS)
+                if (checks.size > MAX_CREATOR_CHECKS) checks.delete(checks.keys().next().value!)
+                try {
+                    checks.set(tokenKey, (await deps.backend.checkCreator(bearerToken)).nextAt)
+                } catch {
+                    // The next request after the retry time asks again
+                }
+            }
+            const keyWorked = () => {
+                if (now() >= (checks.get(tokenKey) ?? 0)) void checkCreator()
+            }
+            const keyRefused = (error: unknown) => {
+                if (creatorCheckDue(error)) void checkCreator()
+            }
+
             const verifyToken = async (): Promise<Response | McpCapabilities> => {
                 try {
-                    return await deps.backend.capabilities(bearerToken)
+                    const grant = await deps.backend.capabilities(bearerToken)
+                    keyWorked()
+                    return grant
                 } catch (error) {
+                    keyRefused(error)
                     const detail = extractConvexError(error)
                     if (detail.status === 401 || detail.status === 403) {
                         return Response.json(
@@ -1461,16 +1493,18 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 }
                 try {
                     const data = await invokeTool(deps.backend, bearerToken, toolName, params?.arguments, sleep, now)
+                    keyWorked()
                     return jsonRpcSuccess(id, toolResult(data), headers)
                 } catch (error) {
+                    keyRefused(error)
+                    // invokeTool throws plain { status, message } objects. An Error comes from the backend, whose own message holds the
+                    // server's stack instead of the refusal
+                    const thrown = error instanceof Error ? undefined : asRecord(error)
                     const detail =
-                        asRecord(error)?.message && typeof asRecord(error)?.message === "string"
+                        typeof thrown?.message === "string" && thrown.message
                             ? {
-                                  status:
-                                      typeof asRecord(error)?.status === "number"
-                                          ? (asRecord(error)!.status as number)
-                                          : undefined,
-                                  message: asRecord(error)!.message as string,
+                                  status: typeof thrown.status === "number" ? thrown.status : undefined,
+                                  message: thrown.message,
                               }
                             : extractConvexError(error)
                     if (detail.status === 401) {
@@ -1502,6 +1536,7 @@ export async function mcpRoute(request: Request): Promise<Response> {
     const { client, settings, deployment } = current
     const backend: McpBackendClient = {
         capabilities: (bearerToken) => client.query(dashboardApi.mcpCapabilities, { bearerToken }),
+        checkCreator: (bearerToken) => client.mutation(dashboardApi.mcpCheckCreator, { bearerToken }),
         readOverview: (bearerToken) => client.query(dashboardApi.mcpReadOverview, { bearerToken }),
         readHealth: (bearerToken) => client.query(dashboardApi.mcpReadHealth, { bearerToken }),
         requestHealth: (bearerToken) => client.mutation(dashboardApi.mcpRequestHealth, { bearerToken }),
@@ -1530,11 +1565,12 @@ export async function mcpRoute(request: Request): Promise<Response> {
             if (
                 input.section === "verification" &&
                 !settings.turnstileSiteKey &&
-                asRecord(asRecord(input.operation)?.patch)?.advancedVerificationEnabled === true
+                asRecord(asRecord(input.operation)?.patch)?.turnstileEnabled === true
             )
                 throw {
                     status: 400,
-                    message: "Configure the dashboard Turnstile site key before enabling the visual challenge",
+                    message:
+                        "Cloudflare Turnstile has no site key on this website. The visual check works without it, so leave turnstileEnabled out",
                 }
             return client.mutation(dashboardApi.mcpQueueRoles, { bearerToken, ...input })
         },

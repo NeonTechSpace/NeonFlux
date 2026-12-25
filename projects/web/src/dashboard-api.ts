@@ -69,6 +69,7 @@ export const dashboardApi = {
     mcpRename: api.dashboardMcp.rename,
     mcpRevoke: api.dashboardMcp.revoke,
     mcpCapabilities: api.dashboardMcp.capabilities,
+    mcpCheckCreator: api.dashboardMcp.checkCreator,
     mcpReadOverview: api.dashboardMcp.readOverview,
     mcpReadHealth: api.dashboardMcp.readHealth,
     mcpRequestHealth: api.dashboardMcp.requestHealth,

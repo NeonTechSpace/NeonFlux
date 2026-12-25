@@ -9,7 +9,6 @@ import {
     createAuthHandlers,
     discoverProvider,
     hasSessionCookie,
-    peekSessionBootstrap,
     peekSessionBootstrapWithCookies,
 } from "../src/server/auth.ts"
 import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
@@ -1503,7 +1502,7 @@ test("hasSessionCookie and peekServerSession short-circuit unauthenticated SSR r
     }
 })
 
-test("peekSessionBootstrap enforces token format, HTTPS cookie prefix, host match, api rate limit, cookie clearing, leaseRemainingMs, fail-closed clientToken, and abortable timeout", async () => {
+test("The session peek enforces token format, HTTPS cookie prefix, host match, api rate limit, cookie clearing, leaseRemainingMs, fail-closed clientToken, and abortable timeout", async () => {
     const httpConfig = {
         origin,
         clientId: syntheticClientId,
@@ -1569,17 +1568,19 @@ test("peekSessionBootstrap enforces token format, HTTPS cookie prefix, host matc
     // Single-server mode omits inviteUrl and falls back to expiresAt - now when peek omits leaseRemainingMs
     const { leaseRemainingMs: _omitPeekLease, ...activeWithoutLease } = activeMulti
     const { leaseRemainingMs: _omitSessionLease, ...sessionWithoutLease } = activeMulti.session
-    const singleOk = await peekSessionBootstrap(
-        new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
-        {
-            config: httpConfig,
-            now: () => 200_000,
-            peek: async () => ({
-                ...activeWithoutLease,
-                session: { ...sessionWithoutLease, mode: "single" as const },
-            }),
-        },
-    )
+    const singleOk = (
+        await peekSessionBootstrapWithCookies(
+            new Request(`${origin}/`, { headers: { cookie: `neonflux_session=${cookieSecret}` } }),
+            {
+                config: httpConfig,
+                now: () => 200_000,
+                peek: async () => ({
+                    ...activeWithoutLease,
+                    session: { ...sessionWithoutLease, mode: "single" as const },
+                }),
+            },
+        )
+    ).bootstrap
     assert.equal(singleOk.status, "authenticated")
     assert.equal(singleOk.session.inviteUrl, undefined)
     assert.equal(singleOk.leaseRemainingMs, 300_000)
@@ -1710,15 +1711,17 @@ test("peekSessionBootstrap enforces token format, HTTPS cookie prefix, host matc
         new Request(`${origin}/`, {
             headers: { "cf-connecting-ip": "198.51.100.44", cookie: `neonflux_session=${cookieSecret}` },
         })
-    const first = await peekSessionBootstrap(req(), {
-        config: httpConfig,
-        now: () => 200_000,
-        rateLimiters: { api: apiLimiter },
-        peek: async () => {
-            peekCalls++
-            return activeMulti
-        },
-    })
+    const first = (
+        await peekSessionBootstrapWithCookies(req(), {
+            config: httpConfig,
+            now: () => 200_000,
+            rateLimiters: { api: apiLimiter },
+            peek: async () => {
+                peekCalls++
+                return activeMulti
+            },
+        })
+    ).bootstrap
     assert.equal(first.status, "authenticated")
     const second = await peekSessionBootstrapWithCookies(req(), {
         config: httpConfig,

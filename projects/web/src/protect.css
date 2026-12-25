@@ -1,0 +1,835 @@
+/* Protect: Sheets of protections. Each row names one, says what it does now, and carries its own switch */
+.guards {
+    container: guards / inline-size;
+    min-width: 0;
+    padding: clamp(18px, 2.4vw, 30px) clamp(18px, 2.6vw, 34px);
+    border-radius: var(--radius);
+    background: var(--sheet);
+}
+.guards[data-tone="warn"] {
+    background: linear-gradient(rgb(245 194 94 / 13%), rgb(245 194 94 / 13%)), var(--sheet);
+}
+.guards[data-tone="danger"] {
+    background: linear-gradient(rgb(201 50 69 / 30%), rgb(201 50 69 / 30%)), var(--sheet);
+}
+.guards-head {
+    display: grid;
+    gap: 14px 28px;
+}
+.guards-head p {
+    margin-top: 4px;
+    font-weight: 600;
+}
+.guards-level {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: 12px;
+}
+@container guards (min-width: 640px) {
+    .guards-head {
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+    }
+}
+.guards > :is(.secondary, .new-item) {
+    margin-top: 16px;
+}
+.guards > .new-item + .guard {
+    margin-top: 16px;
+}
+.guards > .new-item[open] {
+    margin-top: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    background: none;
+}
+.guards > .new-item[open] > :is(summary, :not(summary)) {
+    padding-inline: 0;
+}
+.guards .new-item .panel.panel {
+    display: block;
+}
+
+.guard {
+    border-top: 1px solid var(--line);
+}
+.guards-head + .guard,
+.guards-head + .new-item {
+    margin-top: 18px;
+}
+.guard-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 16px;
+    min-height: 62px;
+}
+.guard-head > h3 {
+    flex: 1 1 200px;
+    min-width: 0;
+    font: inherit;
+    letter-spacing: 0;
+    text-wrap: auto;
+}
+.guard-head > h3 > * {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 20px;
+    width: 100%;
+    min-height: 44px;
+    align-content: center;
+    padding: 13px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.guard-head > h3 > button {
+    position: relative;
+    padding-right: 34px;
+}
+.guard-head > h3 > button:active:not(:disabled) {
+    transform: none;
+}
+.guard-head > h3 > button::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 8px);
+    right: 6px;
+    width: 10px;
+    height: 10px;
+    border: solid var(--muted);
+    border-width: 0 2.5px 2.5px 0;
+    border-radius: 2px;
+    rotate: 45deg;
+    transition: rotate 220ms var(--ease);
+}
+.guard-head > h3 > button:hover::after {
+    border-color: var(--bright);
+}
+.guard-head > h3 > button[aria-expanded="true"]::after {
+    top: calc(50% - 2px);
+    rotate: 225deg;
+}
+.guard-name {
+    color: var(--bright);
+    font-size: 18px;
+    font-weight: 650;
+}
+/* What a row is set to sits across from its name. Beside a switch a narrow page leaves it to the open row, unless it is a problem */
+.guard-value {
+    color: var(--muted);
+    font-weight: 500;
+    text-align: right;
+}
+.guard-value[data-warn] {
+    color: var(--amber);
+    font-weight: 600;
+}
+@container guards (max-width: 520px) {
+    .guard-head:has(.guard-switch, .state-mark, .secondary) .guard-value:not([data-warn]) {
+        display: none;
+    }
+    .guard-value[data-warn] {
+        text-align: left;
+    }
+}
+/* A switch or a choice in a head is only that. What went wrong with it still shows, below the name */
+.guards :is(.guard-head, .guards-head) .panel.panel {
+    display: block;
+    container-type: normal;
+    padding: 0;
+    background: none;
+}
+:is(.guard-head, .guards-head) .panel > .panel-head {
+    display: none;
+}
+:is(.guard-head, .guards-head) .panel.panel > .panel-body {
+    gap: 8px;
+    margin: 0;
+}
+:is(.guard-head, .guards-head) .panel-body > :is(.success, .muted, .field-help),
+.guard-head > .panel:has(.notice) {
+    flex-basis: 100%;
+    padding-bottom: 14px;
+}
+.guard-switch {
+    justify-content: flex-end;
+}
+.guard-body > .guard-forms {
+    display: grid;
+    gap: 24px;
+    padding: 6px 0 26px;
+}
+.guards .guard-body .panel.panel {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+.guard-body .panel > .panel-head {
+    display: none;
+}
+.guard-body .panel.panel > .panel-body {
+    margin: 0;
+}
+.guard-body .panel + .panel {
+    padding-top: 0;
+}
+.guard-body > .guard-forms > .guard:first-child {
+    border-top: 0;
+}
+.guard-body .guard + .panel.panel {
+    margin-top: 4px;
+}
+.guard-body .guard {
+    padding-left: 18px;
+    border-left: 3px solid var(--line-strong);
+}
+.guard-fold {
+    display: grid;
+    gap: 20px;
+}
+
+/* A yes or no value with a word of help */
+.guard-check small,
+.guard-choices small {
+    display: block;
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 450;
+    line-height: 1.4;
+}
+.guard-checks {
+    display: grid;
+    gap: 4px;
+}
+.guard-checks > legend,
+.guard-choices > legend {
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+
+/* A choice between a few ways */
+.guard-choices > div {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 8px;
+}
+.guard-choices label {
+    align-items: start;
+    gap: 12px;
+    padding: 13px 16px;
+    border-radius: 16px;
+    background: var(--sheet-2);
+    transition: background-color 160ms var(--ease);
+}
+.guard-choices label:hover:not(:has(:disabled)) {
+    background: var(--sheet-3);
+}
+.guard-choices label:has(:checked) {
+    background: rgb(var(--area-rgb) / 16%);
+    color: var(--bright);
+}
+.guard-choices label:has(:focus-visible) {
+    outline: 3px solid var(--bright);
+    outline-offset: 2px;
+}
+.guard-choices input[type="radio"] {
+    border-radius: 50%;
+    width: 22px;
+    height: 22px;
+    margin-top: 1px;
+    outline: none;
+}
+.guard-choices[data-slim] > div {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 12px;
+    background: var(--well);
+}
+.guard-choices[data-slim] label {
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 6px 18px;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    font-weight: 650;
+}
+.guard-choices[data-slim] label:hover:not(:has(:disabled)) {
+    color: var(--bright);
+}
+@container guards (max-width: 420px) {
+    .guard-choices[data-slim] > div {
+        display: flex;
+    }
+    .guard-choices[data-slim] label {
+        flex: 1 1 auto;
+        padding-inline: 8px;
+    }
+}
+.guard-choices[data-slim] input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+.guard-choices[data-slim] label:has(:checked) {
+    background: var(--sheet-3);
+    color: var(--bright);
+}
+.guard-choices[data-slim] label:has([value="Act"]:checked) {
+    background: var(--area);
+    color: #0b0c1d;
+}
+.guard-choices[data-slim] label[data-tone="warn"]:has(:checked) {
+    background: var(--amber);
+    color: #1c1405;
+}
+.guard-choices[data-slim] label[data-tone="danger"]:has(:checked) {
+    background: var(--danger-solid);
+    color: #fff;
+}
+/* Many names at once: Tiles without the dot, two beside each other on a phone */
+.guard-choices[data-tiles] > div {
+    grid-template-columns: repeat(auto-fill, minmax(min(46%, 220px), 1fr));
+}
+.guard-choices[data-tiles] label {
+    align-items: center;
+    padding: 10px 14px;
+    line-height: 1.3;
+}
+.guard-choices[data-tiles] input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+.guard-choices[data-tiles] label:has(:checked) {
+    box-shadow: inset 0 0 0 2px var(--area);
+}
+
+/* A length of time: usual ones, or any other in its own unit */
+.guard-length {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    max-width: 560px;
+}
+.guard-length-other {
+    display: grid;
+    grid-template-columns: minmax(70px, 0.8fr) minmax(110px, 1fr);
+    gap: 10px;
+}
+.guards .field-pair {
+    max-width: 760px;
+}
+.guards .field-pair:empty {
+    display: none;
+}
+/* Something in a sheet that is no row, such as a choice for all of it */
+.guard-part {
+    padding: 18px 0;
+    border-top: 1px solid var(--line);
+}
+.guards-head + .guard-part {
+    margin-top: 18px;
+}
+.guards .guard-part .panel.panel {
+    display: block;
+    padding: 0;
+    background: none;
+}
+.guard-part .panel > .panel-head {
+    display: none;
+}
+.guard-part .panel.panel > .panel-body {
+    margin: 0;
+}
+.guards .feature-presets-head {
+    display: none;
+}
+
+/* Lockdown: The state and the one button that matters, large enough to find in a hurry */
+.lockdown {
+    container: guards / inline-size;
+    display: grid;
+    gap: 24px;
+    padding: clamp(24px, 4vw, 48px) clamp(20px, 4vw, 48px);
+    border-radius: var(--radius);
+    background: var(--sheet);
+}
+.lockdown[data-state="on"] {
+    background: radial-gradient(120% 160% at 0% 0%, #6d1c2c 0%, #3a1220 55%, #241025 100%);
+}
+.lockdown:is([data-state="restoring"], [data-state="owes"]) {
+    background: linear-gradient(rgb(245 194 94 / 13%), rgb(245 194 94 / 13%)), var(--sheet);
+}
+.lockdown-now {
+    display: grid;
+    gap: 10px;
+}
+.lockdown-now h2 {
+    font-size: clamp(28px, 6cqi, 44px);
+    letter-spacing: -0.03em;
+    line-height: 1.08;
+}
+.lockdown-now > p {
+    max-width: 60ch;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+.lockdown:not([data-state="off"]) .lockdown-now > p {
+    color: var(--text);
+}
+.lockdown progress {
+    width: 100%;
+    height: 12px;
+    margin-top: 10px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 4px;
+    background: rgb(8 9 23 / 55%);
+    appearance: none;
+}
+.lockdown progress::-webkit-progress-bar {
+    background: none;
+}
+.lockdown progress::-webkit-progress-value {
+    border-radius: 4px;
+    background: var(--bright);
+    transition: inline-size 400ms var(--ease);
+}
+.lockdown progress::-moz-progress-bar {
+    border-radius: 4px;
+    background: var(--bright);
+}
+.lockdown-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    font-weight: 600;
+}
+.lockdown-facts [data-tone="problem"] {
+    color: var(--amber);
+}
+.lockdown .panel.panel.panel {
+    display: block;
+    padding: 0;
+    background: none;
+}
+.lockdown .panel > .panel-head {
+    display: none;
+}
+.lockdown .panel.panel > .panel-body {
+    margin: 0;
+}
+.lockdown .panel:not(:has([data-armed])) > .panel-body > form:has(.lockdown-button) > .actions {
+    display: none;
+}
+.lockdown .lockdown-button {
+    justify-self: start;
+    min-height: 64px;
+    padding: 14px 34px;
+    border-radius: 20px;
+    font-size: 20px;
+}
+@container guards (max-width: 420px) {
+    .lockdown .lockdown-button {
+        width: 100%;
+    }
+}
+.lockdown-armed {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 18px;
+}
+.lockdown-armed > p {
+    grid-row: 1;
+    font-size: 18px;
+}
+.lockdown-armed > label {
+    grid-column: 1 / -1;
+}
+.lockdown form:has([data-armed]) button[type="submit"] {
+    min-height: 60px;
+    padding: 12px 30px;
+    border-radius: 18px;
+    font-size: 19px;
+}
+.lockdown-problems {
+    display: grid;
+    gap: 14px;
+}
+.lockdown-problems > ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 22px;
+    color: var(--text);
+}
+.guard-rights {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+}
+/* Taking something off a list is a quiet matter until it is confirmed */
+.guards .guard-body button.danger-button:not(:disabled) {
+    background: rgb(255 143 156 / 12%);
+    color: var(--danger);
+}
+.guards .guard-body button.danger-button:hover:not(:disabled) {
+    background: var(--danger-solid);
+    color: #fff;
+}
+/* Several short forms of one kind beside each other */
+.guard-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+    gap: 22px 36px;
+}
+.guard-grid .field-pair {
+    grid-template-columns: minmax(76px, 0.7fr) minmax(130px, 1fr);
+    gap: 14px;
+}
+.guard-pages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.log-topics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+    gap: 24px 32px;
+}
+.log-topics > li {
+    display: grid;
+    gap: 8px;
+    padding-left: 16px;
+    border-left: 4px solid;
+    border-radius: 3px;
+}
+.log-topics .field-help {
+    margin: 0;
+}
+
+/* Cases: A drawer of files. Each has a colored edge for how heavy it was, and opens into its story */
+.cases {
+    container: guards / inline-size;
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+}
+.cases-bar.cases-bar {
+    margin: 0;
+}
+.cases-find {
+    display: flex;
+    gap: 10px;
+    flex: 0 1 380px;
+}
+.cases-find input {
+    min-width: 0;
+}
+.cases-find button {
+    flex: none;
+}
+@container guards (max-width: 640px) {
+    .cases-find {
+        flex-basis: 100%;
+    }
+    .case-views {
+        gap: 0 20px;
+    }
+}
+.case-views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 26px;
+}
+.case-views button {
+    min-height: 44px;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 17px;
+    font-weight: 650;
+}
+.case-views button:hover {
+    color: var(--bright);
+}
+.case-views button[aria-pressed="true"] {
+    color: var(--area);
+}
+.private-view-stage {
+    display: grid;
+    gap: 16px;
+    transition: opacity 160ms;
+}
+.private-view-stage[data-stale] {
+    opacity: 0.55;
+}
+.private-view-stage[data-dir="forward"] {
+    animation: case-in 200ms var(--ease) backwards;
+    --from: 12px;
+}
+.private-view-stage[data-dir="back"] {
+    animation: case-in 200ms var(--ease) backwards;
+    --from: -12px;
+}
+@keyframes case-in {
+    from {
+        opacity: 0;
+        translate: var(--from) 0;
+    }
+}
+.cases h2:not(.case-title, header > h2) {
+    font-size: 20px;
+}
+:is(.case-files, .case-appeals) {
+    display: grid;
+    gap: 10px;
+}
+.case-files > li,
+.case-appeals > li,
+.case-file {
+    --edge: var(--field-line);
+    position: relative;
+    min-width: 0;
+    padding: 18px clamp(18px, 3cqi, 28px);
+    border-left: 6px solid var(--edge);
+    border-radius: 8px 20px 20px 8px;
+    background: var(--sheet);
+    overflow-wrap: anywhere;
+}
+.cases [data-weight="heavy"] {
+    --edge: #ff5d73;
+}
+.cases [data-weight="firm"] {
+    --edge: var(--amber);
+}
+.cases [data-weight="undone"] {
+    --edge: var(--mint);
+}
+.case-files > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 20px;
+}
+.case-files > li > div:last-child {
+    display: grid;
+    justify-items: end;
+    color: var(--muted);
+}
+.case-files > li > div:first-of-type {
+    display: grid;
+    flex: 1 1 260px;
+    gap: 3px;
+    min-width: 0;
+}
+.case-files > li:has(.case-open:hover) {
+    background: var(--sheet-2);
+}
+/* The whole file opens. Its member stays a button of its own above it */
+.case-open {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+}
+.case-files > li > div {
+    pointer-events: none;
+}
+.case-files .case-member {
+    pointer-events: auto;
+}
+@container guards (max-width: 640px) {
+    .case-files > li > div:last-child {
+        justify-items: start;
+        width: 100%;
+    }
+}
+:is(.case-files, .case-appeals) > li > :is(strong, div > strong),
+.case-files strong {
+    color: var(--bright);
+    font-size: 18px;
+}
+.case-files p {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+:is(.case-files, .case-appeals) small {
+    color: var(--muted);
+    font-size: 15px;
+}
+.case-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-left: 14px;
+    color: var(--amber);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0;
+}
+.case-mark::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.case-appeals > li[data-status="accepted"] .case-mark {
+    color: var(--mint);
+}
+.case-appeals > li:is([data-status="rejected"], [data-status="withdrawn"]) .case-mark,
+.cases [data-weight="undone"] .case-mark {
+    color: var(--muted);
+}
+.case-member {
+    position: relative;
+    min-height: 44px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+:is(small, .case-story) .case-member {
+    min-height: 0;
+    padding: 0;
+}
+.case-appeals > li {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+}
+.case-appeals > li[data-status="open"] {
+    --edge: var(--amber);
+}
+.case-appeals > li[data-status="accepted"] {
+    --edge: var(--mint);
+}
+.cases blockquote {
+    margin: 0;
+    color: var(--bright);
+    font-size: 18px;
+    white-space: pre-line;
+}
+.case-decision {
+    display: grid;
+    gap: 14px;
+    width: 100%;
+    margin-top: 6px;
+}
+.case-decision > button {
+    justify-self: start;
+}
+.case-title {
+    color: var(--bright);
+    font-family: var(--font-display);
+    font-size: clamp(26px, 5cqi, 36px);
+    font-weight: 740;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+}
+.case-file {
+    display: grid;
+    gap: 26px;
+    padding-block: 26px;
+}
+.case-file > header {
+    display: grid;
+    gap: 6px;
+}
+.case-file > header > blockquote {
+    margin-top: 10px;
+}
+.case-file .case-appeals > li {
+    background: var(--sheet-2);
+}
+.case-story {
+    display: grid;
+    gap: 18px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.case-story > li {
+    position: relative;
+    display: grid;
+    gap: 2px;
+    padding-left: 28px;
+}
+.case-story > li::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 0;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--edge);
+}
+.case-story > li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 25px;
+    bottom: -19px;
+    left: 5px;
+    width: 2px;
+    background: var(--line-strong);
+}
+.case-story time {
+    color: var(--muted);
+    font-size: 15px;
+}
+.case-story del {
+    color: var(--muted);
+}
+.case-story ins {
+    color: var(--bright);
+    text-decoration: none;
+}
+.case-next {
+    display: grid;
+    gap: 8px;
+    padding: 18px 20px;
+    border-radius: 16px;
+    background: rgb(127 227 166 / 9%);
+}
+.case-actions {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+}
+.case-actions > details {
+    width: 100%;
+}
+.case-actions summary {
+    min-height: 52px;
+}
+.case-actions form {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+    padding: 4px 0 14px;
+}
+.case-actions form > label {
+    width: 100%;
+}

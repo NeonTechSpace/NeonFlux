@@ -1,19 +1,8 @@
 import type { ConvexReactClient } from "convex/react"
-import {
-    forwardRef,
-    memo,
-    useCallback,
-    useEffect,
-    useId,
-    useImperativeHandle,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-} from "react"
-import type { CSSProperties, ComponentType, ReactNode, RefObject } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import type { ComponentType, ReactNode, RefObject } from "react"
 import type { DashboardMemberFeature } from "@neonflux/backend/dashboard-contracts"
-import { MotionToggle, useCardTilt } from "./motion-preference"
+import { AreaPage } from "./area-page"
 import { BrandMark } from "./brand-mark"
 import {
     CatalogRefreshProvider,
@@ -25,263 +14,53 @@ import {
 import type { CatalogClock } from "./catalog"
 import { CommandPalette } from "./command-palette"
 import { sessionIdentity, type WebSession } from "./dashboard-api"
-import { SessionProvider, SignIn, useSession, useSessionBootstrap, type SessionBootstrap } from "./session"
-import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
-import { clearLiveQueryCache } from "./live-query"
-import { ServerIcon, ServerPicker } from "./server-picker"
 import {
+    areas,
     dashboardHref,
     dashboardSearch,
+    isAreaId,
     isSectionId,
     isServerId,
     parseAuthError,
-    searchSections,
-    taskTarget,
-    sectionDescriptions,
+    placeOf,
     readRecentTasks,
     recentTasksKey,
     RECENT_TASKS_PREFIX,
-    sectionGroups,
+    type AreaId,
     type AuthError,
     type DashboardLocation,
 } from "./dashboard-location"
-import { ArtEmblem, LiveObject, NeonFluxMascot, SECTION_ART, canAnimateUi, useAnimatedMount } from "./neonflux-art"
-import {
-    Icon,
-    navigation,
-    prefetchSection,
-    sectionIcons,
-    sectionLink,
-    sectionNames,
-    useMemberView,
-    useSection,
-} from "./dashboard-sections"
+import { sectionLink, sectionNames, useMemberView, useSection } from "./dashboard-sections"
 import type { SectionId, SectionProps } from "./dashboard-sections"
 import {
     DraftScopeProvider,
     clearAllDrafts,
     clearServerDrafts,
+    hasTemporaryDraft,
     useDraftForms,
     useDraftScope,
     type DraftForm,
-    hasTemporaryDraft,
 } from "./drafts"
 import { EditingPresenceProvider } from "./editing-presence"
-import { DashboardTour, useDashboardTour } from "./dashboard-tour"
-import {
-    OverviewLoadingShell,
-    SectionSkeleton,
-    sectionSkeletonVariant,
-    type SectionSkeletonVariant,
-} from "./section-skeleton"
+import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
+import { clearLiveQueryCache } from "./live-query"
+import { NeonFluxMascot, useAnimatedMount } from "./neonflux-art"
+import { SaveBar, SaveBarProvider } from "./save-bar"
+import { SectionSkeleton } from "./section-skeleton"
+import { SessionProvider, SignIn, useSession, useSessionBootstrap, type SessionBootstrap } from "./session"
+import { NamesContext, PowerSlotContext, reveal } from "./settings-form"
+import { ServerPicker } from "./server-picker"
+import { AccountContext, AreaNav, FeatureHead, FeatureNav, placeLink, TopBar, type Account } from "./shell"
 
-const SIDEBAR_STORAGE_KEY = "neonflux:sidebar-collapsed"
-const SIDEBAR_GROUPS_STORAGE_KEY = "neonflux:sidebar-groups"
 const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
-const NAVIGATION_GROUPS = new Set<string>(navigation.map(([group]) => group))
-const RAIL_GROUP_LABELS: Record<string, string> = {
-    Basics: "Basics",
-    Moderation: "Mod",
-    Roles: "Roles",
-    Messaging: "Msgs",
-    Community: "Comm",
-    Insights: "Insights",
-}
 const SESSION_FRESH_MS = 5 * 60 * 1000
 const TAB_RETURN_REVERIFY_MS = 60 * 1000
-const DRAWER_FOCUSABLE_SELECTOR =
-    'a[href]:not([tabindex="-1"]), button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])'
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
-
-interface RailTooltipState {
-    label: string
-    groupKey?: string | undefined
-    top: number
-    left: number
-    draft: boolean
-}
-
-interface RailTooltipHandle {
-    show: (tip: RailTooltipState) => void
-    hide: () => void
-    clearNow: () => void
-}
-
-const SidebarRailTooltip = memo(
-    forwardRef<RailTooltipHandle, { active: boolean }>(function SidebarRailTooltip({ active }, ref) {
-        const [railTip, setRailTip] = useState<RailTooltipState | null>(null)
-        const lastTipRef = useRef<RailTooltipState | null>(null)
-        const tipPresence = useAnimatedMount(Boolean(active && railTip), 140)
-        const closeNow = tipPresence.closeNow
-        if (railTip) lastTipRef.current = railTip
-        useEffect(() => {
-            if (!active) setRailTip(null)
-        }, [active])
-        useImperativeHandle(
-            ref,
-            () => ({
-                show: (tip) => setRailTip(tip),
-                hide: () => setRailTip(null),
-                clearNow: () => {
-                    lastTipRef.current = null
-                    setRailTip(null)
-                    closeNow()
-                },
-            }),
-            [closeNow],
-        )
-        const shownTip = railTip ?? lastTipRef.current
-        if (!tipPresence.mounted || !shownTip) return null
-        return (
-            <div
-                className="sidebar-rail-tooltip"
-                data-group={shownTip.groupKey}
-                aria-hidden="true"
-                data-state={tipPresence.state}
-                onTransitionEnd={tipPresence.onTransitionEnd}
-                style={{ "--tip-x": `${shownTip.left}px`, "--tip-y": `${shownTip.top}px` } as CSSProperties}
-            >
-                <span className="sidebar-rail-tooltip-label">{shownTip.label}</span>
-                {shownTip.draft && <span className="sidebar-rail-tooltip-draft">Draft</span>}
-            </div>
-        )
-    }),
-)
-
-interface SidebarNavLinkProps {
-    id: SectionId
-    name: string
-    groupKey?: string | undefined
-    href: string
-    isCurrent: boolean
-    hasDraft: boolean
-    collapsedRef: RefObject<boolean>
-    onOpen: (id: SectionId) => void
-    onShowTip: (tip: RailTooltipState) => void
-    onHideTip: () => void
-    onClearTip: () => void
-}
-
-const SidebarNavLink = memo(function SidebarNavLink({
-    id,
-    name,
-    groupKey,
-    href,
-    isCurrent,
-    hasDraft,
-    collapsedRef,
-    onOpen,
-    onShowTip,
-    onHideTip,
-    onClearTip,
-}: SidebarNavLinkProps) {
-    return (
-        <a
-            href={href}
-            data-group={groupKey}
-            aria-current={isCurrent ? "page" : undefined}
-            aria-label={hasDraft ? `${name}, unsaved draft` : name}
-            onMouseEnter={() => prefetchSection(id)}
-            onClick={(event) => {
-                onClearTip()
-                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                event.preventDefault()
-                onOpen(id)
-            }}
-            onPointerEnter={(event) => {
-                if (!collapsedRef.current || event.pointerType !== "mouse") return
-                const rect = event.currentTarget.getBoundingClientRect()
-                if (rect.width > 0)
-                    onShowTip({
-                        label: name,
-                        ...(groupKey ? { groupKey } : {}),
-                        top: rect.top + rect.height / 2,
-                        left: rect.right + 10,
-                        draft: hasDraft,
-                    })
-            }}
-            onPointerLeave={onHideTip}
-            onFocus={(event) => {
-                prefetchSection(id)
-                if (!collapsedRef.current) return
-                const rect = event.currentTarget.getBoundingClientRect()
-                if (rect.width > 0)
-                    onShowTip({
-                        label: name,
-                        ...(groupKey ? { groupKey } : {}),
-                        top: rect.top + rect.height / 2,
-                        left: rect.right + 10,
-                        draft: hasDraft,
-                    })
-            }}
-            onBlur={onHideTip}
-        >
-            <Icon path={sectionIcons[id]} />
-            <span className="nav-name">{name}</span>
-            {hasDraft && (
-                <span className="nav-draft" title="Unsaved draft">
-                    <span className="visually-hidden">, unsaved draft</span>
-                </span>
-            )}
-        </a>
-    )
-})
-
-function safeAvatarUrl(raw: string | null | undefined): string | undefined {
-    const trimmed = raw?.trim()
-    if (!trimmed) return undefined
-    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed
-    try {
-        const parsed = new URL(trimmed)
-        if (parsed.protocol !== "https:" || parsed.username || parsed.password) return undefined
-        return parsed.href
-    } catch {
-        return undefined
-    }
-}
-
-function UserAvatar({ name, avatar }: { name: string; avatar?: string | null | undefined }) {
-    const [failedUrl, setFailedUrl] = useState<string | undefined>(undefined)
-    const avatarUrl = safeAvatarUrl(avatar)
-    const failed = Boolean(avatarUrl && failedUrl === avatarUrl)
-    if (avatarUrl && !failed) {
-        return (
-            <img
-                className="account-avatar"
-                src={avatarUrl}
-                alt=""
-                width={22}
-                height={22}
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={() => setFailedUrl(avatarUrl)}
-            />
-        )
-    }
-    return (
-        <span className="account-monogram" aria-hidden="true">
-            {name.trim().slice(0, 1).toUpperCase() || "?"}
-        </span>
-    )
-}
-
-function isVisibleInContainer(element: HTMLElement, container: HTMLElement): boolean {
-    let node: HTMLElement | null = element
-    while (node) {
-        if (node.hidden || node.getAttribute("aria-hidden") === "true") return false
-        if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
-            const style = window.getComputedStyle(node)
-            if (style.display === "none" || style.visibility === "hidden") return false
-        }
-        if (node === container) break
-        node = node.parentElement
-    }
-    return true
-}
 
 export {
     dashboardHref,
     dashboardSearch,
+    isAreaId,
     isSectionId,
     isServerId,
     parseAuthError,
@@ -301,42 +80,6 @@ function readWindowAuthError(): AuthError | undefined {
     return parseAuthError(new URLSearchParams(window.location.search).get("authError"))
 }
 
-function readSidebarCollapsed(): boolean {
-    try {
-        return typeof window !== "undefined" && window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1"
-    } catch {
-        return false
-    }
-}
-const groupOfSection = (id: SectionId): string | undefined => (id === "overview" ? undefined : sectionGroups[id])
-function readSidebarGroups(initialSection: SectionId): ReadonlySet<string> {
-    const activeGroup = groupOfSection(initialSection)
-    try {
-        if (typeof window !== "undefined") {
-            const raw = window.localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY)
-            if (raw !== null) {
-                const parsed: unknown = JSON.parse(raw)
-                if (Array.isArray(parsed)) {
-                    const restored = new Set(
-                        parsed.filter(
-                            (value): value is string => typeof value === "string" && NAVIGATION_GROUPS.has(value),
-                        ),
-                    )
-                    if (activeGroup) restored.add(activeGroup)
-                    return restored
-                }
-            }
-        }
-    } catch {}
-    return new Set([activeGroup ?? "Basics"])
-}
-function writeSidebarGroups(groups: ReadonlySet<string>) {
-    try {
-        if (typeof window !== "undefined") {
-            window.localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify([...groups]))
-        }
-    } catch {}
-}
 function clearOverviewModeHints(): void {
     try {
         if (typeof window === "undefined") return
@@ -362,20 +105,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
     if (element.isContentEditable || element.getAttribute?.("contenteditable") === "true") return true
     const tag = (element.tagName ?? "").toUpperCase()
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT"
-}
-function useDocumentMotionEnabled(active: boolean): boolean {
-    const [enabled, setEnabled] = useState(true)
-    useEffect(() => {
-        if (!active || typeof document === "undefined") return
-        const root = document.documentElement
-        const sync = () => setEnabled(!root.hasAttribute("data-still"))
-        sync()
-        if (typeof MutationObserver === "undefined") return
-        const observer = new MutationObserver(sync)
-        observer.observe(root, { attributes: true, attributeFilter: ["data-still"] })
-        return () => observer.disconnect()
-    }, [active])
-    return enabled
 }
 function useShortcutLabel(): string {
     const [label, setLabel] = useState("Ctrl K")
@@ -409,27 +138,11 @@ export function Dashboard({
         </SessionProvider>
     )
 }
-function SessionVerifyingCard({ message }: { message: string }) {
+function SessionVerifyingCard() {
     return (
-        <section className="panel status-card verifying-card" aria-busy="true">
-            <div className="status-card-emblem">
-                <NeonFluxMascot size="compact" />
-            </div>
-            <p className="eyebrow">NeonFlux</p>
-            <p role="status" className="verifying-label">
-                {message}
-            </p>
-            <div className="verifying-skeleton" aria-hidden="true">
-                <span className="skeleton-bar wide" style={{ height: "4px" }} />
-                <div className="verifying-skeleton-row">
-                    <span className="skeleton-block" style={{ width: "36px", height: "36px", borderRadius: "10px" }} />
-                    <div className="verifying-skeleton-copy">
-                        <span className="skeleton-bar" style={{ width: "68%", height: "12px" }} />
-                        <span className="skeleton-bar" style={{ width: "44%", height: "10px" }} />
-                    </div>
-                    <span className="skeleton-pill" style={{ width: "60px" }} />
-                </div>
-            </div>
+        <section className="lobby-card" aria-busy="true">
+            <NeonFluxMascot size="compact" />
+            <p role="status">Checking your sign-in…</p>
         </section>
     )
 }
@@ -458,8 +171,6 @@ function DashboardSession({
     const checkBaselineRef = useRef(0)
     const updatedAtRef = useRef(0)
     const localExpiresAtRef = useRef<number | undefined>(undefined)
-    const mainRef = useRef<HTMLElement | null>(null)
-    useCardTilt(mainRef)
     updatedAtRef.current = session.dataUpdatedAt
     if (session.data) hadSessionRef.current = true
 
@@ -591,66 +302,87 @@ function DashboardSession({
         }
     }, [session.refetch])
 
+    const onSignOut = async () => {
+        if (signingOutRef.current || signingOut) return
+        if (
+            hasTemporaryDraft() &&
+            !window.confirm("Signing out clears all drafts, including edits that could not be stored. Continue?")
+        )
+            return
+        signingOutRef.current = true
+        setSigningOut(true)
+        setLogoutError("")
+        try {
+            const response = await fetch("/api/session", { method: "DELETE" })
+            if (!response.ok) throw new Error()
+            clearAllDrafts()
+            clearCatalogCache()
+            clearOverviewModeHints()
+            if (client) clearLiveQueryCache(client)
+            window.location.replace("/")
+        } catch {
+            signingOutRef.current = false
+            setLogoutError("Sign-out failed. Try again")
+            setSigningOut(false)
+        }
+    }
+    const retrySession = (
+        <button
+            type="button"
+            className="secondary"
+            disabled={session.isFetching}
+            onClick={() => void session.refetch({ cancelRefetch: false })}
+        >
+            Try again
+        </button>
+    )
+    const account: Account | undefined = activeSession && {
+        name: activeSession.user.name,
+        avatar: activeSession.user.avatar,
+        signingOut,
+        onSignOut: () => void onSignOut(),
+        notice: (logoutError || session.isError) && (
+            <div className="page-notice" role="alert">
+                <p className="notice error">
+                    <span>{logoutError || "Unable to refresh your sign-in. Check draft storage before leaving"}</span>
+                    {!logoutError && retrySession}
+                </p>
+            </div>
+        ),
+    }
+    if (activeSession)
+        return (
+            <AccountContext.Provider value={account}>
+                <ManagedDashboard
+                    session={activeSession}
+                    client={client}
+                    clientManaged
+                    accessAvailable={!session.isError && !revalidatingTab}
+                    refreshSession={() => void session.refetch({ cancelRefetch: false })}
+                    refreshingSession={session.isFetching}
+                    clientFactory={clientFactory}
+                    catalogClock={catalogClock}
+                    location={location}
+                    navigate={navigate}
+                />
+            </AccountContext.Provider>
+        )
+    const verifying = session.isPending || verifyingReturn
     return (
-        <div className="app">
-            <AppHeader
-                userName={activeSession?.user.name}
-                userAvatar={activeSession?.user.avatar}
-                checkingSession={session.isPending || verifyingReturn}
-                onNavigateHome={navigate ? () => navigate({}) : undefined}
-                signingOut={signingOut}
-                onSignOut={async () => {
-                    if (signingOutRef.current || signingOut) return
-                    if (
-                        hasTemporaryDraft() &&
-                        !window.confirm(
-                            "Signing out clears all drafts, including edits that could not be stored. Continue?",
-                        )
-                    )
-                        return
-                    signingOutRef.current = true
-                    setSigningOut(true)
-                    setLogoutError("")
-                    try {
-                        const response = await fetch("/api/session", { method: "DELETE" })
-                        if (!response.ok) throw new Error()
-                        clearAllDrafts()
-                        clearCatalogCache()
-                        clearOverviewModeHints()
-                        if (client) clearLiveQueryCache(client)
-                        window.location.replace("/")
-                    } catch {
-                        signingOutRef.current = false
-                        setLogoutError("Sign-out failed. Try again")
-                        setSigningOut(false)
-                    }
-                }}
-            />
-            <main className="app-main" ref={mainRef}>
-                {logoutError && (
+        <div className="shell shell-lobby">
+            <TopBar />
+            <main className="lobby">
+                {session.isError && !verifyingReturn && (
                     <p role="alert" className="notice error">
-                        {logoutError}
+                        <span>Unable to refresh your sign-in. Check draft storage before leaving</span>
+                        {retrySession}
                     </p>
                 )}
-                {session.isPending && <SessionVerifyingCard message="Checking your sign-in…" />}
-                {!session.isPending && verifyingReturn && <SessionVerifyingCard message="Checking your sign-in…" />}
-                {session.isError && !verifyingReturn && (
-                    <div role="alert" className="notice error">
-                        <span>Unable to refresh your sign-in. Check draft storage before leaving</span>
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={session.isFetching}
-                            onClick={() => void session.refetch({ cancelRefetch: false })}
-                        >
-                            Try again
-                        </button>
-                    </div>
-                )}
+                {verifying && <SessionVerifyingCard />}
                 {session.data === null && !verifyingReturn && (
                     <>
                         {hadSession && (
-                            <p className="notice status-banner" role="status">
+                            <p className="notice" role="status">
                                 Your sign-in expired. Sign in again before saving
                             </p>
                         )}
@@ -660,178 +392,8 @@ function DashboardSession({
                         />
                     </>
                 )}
-                {activeSession && (
-                    <ManagedDashboard
-                        session={activeSession}
-                        client={client}
-                        clientManaged
-                        accessAvailable={!session.isError && !revalidatingTab}
-                        refreshSession={() => void session.refetch({ cancelRefetch: false })}
-                        refreshingSession={session.isFetching}
-                        clientFactory={clientFactory}
-                        catalogClock={catalogClock}
-                        location={location}
-                        navigate={navigate}
-                        tiltHandled
-                    />
-                )}
             </main>
         </div>
-    )
-}
-function AppHeader({
-    userName,
-    userAvatar,
-    checkingSession = false,
-    motionEnabled,
-    onToggleMotion,
-    signingOut = false,
-    onSignOut,
-    onNavigateHome,
-}: {
-    userName?: string | undefined
-    userAvatar?: string | null | undefined
-    checkingSession?: boolean | undefined
-    motionEnabled?: boolean | undefined
-    onToggleMotion?: (() => void) | undefined
-    signingOut?: boolean
-    onSignOut: () => void
-    onNavigateHome?: (() => void) | undefined
-}) {
-    const brandContent = (
-        <>
-            <BrandMark size="sm" />
-            <h1>
-                Neon<span className="brand-flux">Flux</span>
-            </h1>
-        </>
-    )
-    return (
-        <header className="header">
-            {userName ? (
-                <a
-                    className="brand brand-link"
-                    href="/"
-                    onClick={(event) => {
-                        if (
-                            !onNavigateHome ||
-                            event.defaultPrevented ||
-                            event.button !== 0 ||
-                            event.metaKey ||
-                            event.ctrlKey ||
-                            event.shiftKey ||
-                            event.altKey
-                        )
-                            return
-                        event.preventDefault()
-                        onNavigateHome()
-                    }}
-                >
-                    {brandContent}
-                </a>
-            ) : (
-                <div className="brand">{brandContent}</div>
-            )}
-            <div className="header-actions">
-                <MotionToggle
-                    {...(motionEnabled !== undefined ? { enabled: motionEnabled } : {})}
-                    {...(onToggleMotion ? { onToggle: onToggleMotion } : {})}
-                />
-                {userName ? (
-                    <>
-                        <span className="header-divider" aria-hidden="true" />
-                        <div className="account">
-                            <span className="account-identity">
-                                <UserAvatar name={userName} avatar={userAvatar} />
-                                <span className="account-name">{userName}</span>
-                            </span>
-                            <button
-                                type="button"
-                                className="account-signout"
-                                data-busy={signingOut ? "true" : undefined}
-                                disabled={signingOut}
-                                onClick={onSignOut}
-                            >
-                                {signingOut && (
-                                    <svg
-                                        className="btn-spinner"
-                                        viewBox="0 0 16 16"
-                                        width="12"
-                                        height="12"
-                                        fill="none"
-                                        aria-hidden="true"
-                                    >
-                                        <circle
-                                            cx="8"
-                                            cy="8"
-                                            r="6"
-                                            stroke="currentColor"
-                                            strokeOpacity="0.25"
-                                            strokeWidth="2"
-                                        />
-                                        <path
-                                            d="M14 8a6 6 0 0 0-6-6"
-                                            stroke="currentColor"
-                                            strokeWidth="2"
-                                            strokeLinecap="round"
-                                        />
-                                    </svg>
-                                )}
-                                {signingOut ? "Signing out…" : "Sign out"}
-                            </button>
-                        </div>
-                    </>
-                ) : checkingSession ? (
-                    <>
-                        <span className="header-divider" aria-hidden="true" />
-                        <div className="account account-loading" aria-hidden="true">
-                            <span className="account-identity">
-                                <span className="account-monogram" />
-                                <span className="skeleton-bar" style={{ width: 72 }} />
-                            </span>
-                            <span className="skeleton-bar" style={{ width: 54, height: 28, borderRadius: 7 }} />
-                        </div>
-                    </>
-                ) : null}
-            </div>
-        </header>
-    )
-}
-const CONNECTION_LABELS: Record<Exclude<ConnectionStatus, "live">, string> = {
-    connecting: "Connecting…",
-    reconnecting: "Reconnecting…",
-    offline: "Offline",
-    readonly: "Read only",
-}
-function ServerConnectionLine({ state }: { state: ConnectionStatus }) {
-    return (
-        <span
-            className="server-sync-slot"
-            data-state={state}
-            aria-hidden={state === "live" || undefined}
-            style={{ display: "inline-flex", alignItems: "center", minHeight: "24px" }}
-        >
-            {state !== "live" && (
-                <span className={`server-sync is-${state}`}>
-                    <svg className="server-sync-wave" viewBox="0 0 20 11" width="20" height="11" aria-hidden="true">
-                        {state === "offline" ? (
-                            <>
-                                <path d="M2 5.5h4.5M13.5 5.5h4.5" />
-                                <path d="M8.4 2.9l3.2 5.2M11.6 2.9l-3.2 5.2" />
-                            </>
-                        ) : state === "readonly" ? (
-                            <>
-                                <path d="M2 3.7h16" />
-                                <path d="M2 7.3h16" />
-                            </>
-                        ) : (
-                            <path d="M2.5 5.5h2.5M8.75 5.5h2.5M15 5.5h2.5" />
-                        )}
-                    </svg>
-                    <span className="server-sync-label">{CONNECTION_LABELS[state]}</span>
-                </span>
-            )}
-        </span>
     )
 }
 const memberFeatureNames: Record<DashboardMemberFeature, string> = {
@@ -840,13 +402,6 @@ const memberFeatureNames: Record<DashboardMemberFeature, string> = {
     profile: "Your profile",
     voice: "Your voice room",
     private: "Private cases",
-}
-const memberFeatureSkeletons: Record<DashboardMemberFeature, SectionSkeletonVariant> = {
-    rolepicker: "cards",
-    showcase: "cards",
-    private: "table",
-    profile: "form",
-    voice: "form",
 }
 function MemberFeatureView({
     feature,
@@ -879,18 +434,14 @@ function MemberFeatureView({
         )
     if (failed)
         return (
-            <section className="panel">
-                <p className="notice error" role="alert">
-                    <span>This member view could not be loaded. Check your connection</span>
-                    <button type="button" className="secondary" onClick={retry}>
-                        Try again
-                    </button>
-                </p>
-            </section>
+            <p className="notice error" role="alert">
+                <span>This page could not be loaded. Check your connection</span>
+                <button type="button" className="secondary" onClick={retry}>
+                    Try again
+                </button>
+            </p>
         )
-    return (
-        <SectionSkeleton variant={memberFeatureSkeletons[feature]} label={`Loading ${memberFeatureNames[feature]}…`} />
-    )
+    return <SectionSkeleton label={`Loading ${memberFeatureNames[feature]}…`} />
 }
 export function ManagedDashboard({
     session,
@@ -899,7 +450,6 @@ export function ManagedDashboard({
     clientManaged = false,
     clientFactory,
     catalogClock,
-    tiltHandled,
     ...props
 }: {
     session: WebSession
@@ -910,7 +460,6 @@ export function ManagedDashboard({
     clientManaged?: boolean | undefined
     clientFactory?: ((url: string) => ConvexReactClient) | undefined
     catalogClock?: CatalogClock | undefined
-    tiltHandled?: boolean | undefined
 } & Navigation) {
     const ownedClient = useLiveClient(clientManaged ? undefined : session.convexUrl, clientFactory)
     const client = clientManaged ? providedClient : ownedClient
@@ -939,7 +488,6 @@ export function ManagedDashboard({
             accessAvailable={accessAvailable}
             client={client}
             catalogClock={catalogClock}
-            tiltHandled={tiltHandled}
             {...props}
         />
     )
@@ -947,156 +495,49 @@ export function ManagedDashboard({
 // Sections that render no channel or role pickers skip fetching the catalog until a section needs it
 const CATALOG_UNUSED_SECTIONS = new Set<SectionId>(["overview", "general", "private", "export", "presets"])
 
-function revealForm(form: HTMLElement) {
-    for (
-        let ancestor = form.closest("details");
-        ancestor;
-        ancestor = ancestor.parentElement?.closest("details") ?? null
-    )
-        ancestor.open = true
-    form.focus({ preventScroll: true })
-    form.scrollIntoView?.({ block: "start" })
-}
-
-// Forms may arrive after both the section bundle and the initial subscription.
-// Observe their arrival without subscribing to any other section or copying field values.
-function SectionOutline({
-    section,
-    target,
-    draft,
-    openSection,
-}: {
-    section: SectionId
-    target?: string | undefined
-    draft?: string | undefined
-    openSection: SectionProps["openSection"]
-}) {
-    const ref = useRef<HTMLDivElement>(null)
-    const [links, setLinks] = useState<Array<{ id: string; title: string }>>([])
+// A link or a stored draft can lead to one form. It may arrive after both the section's code and its first data
+function useRevealForm(root: RefObject<HTMLElement | null>, target: string | undefined, draft: string | undefined) {
     useEffect(() => {
-        const root = ref.current?.closest(".section-content")
-        if (!root) return
-        let pending = Boolean(target || draft)
-        const update = () => {
-            const forms = Array.from(root.querySelectorAll<HTMLElement>("section[data-draft-key]"))
-            const next = forms
-                .filter((form) => form.id)
-                .map((form) => ({ id: form.id, title: form.getAttribute("aria-label")! }))
-            setLinks((current) =>
-                current.length === next.length &&
-                current.every((link, index) => link.id === next[index]?.id && link.title === next[index]?.title)
-                    ? current
-                    : next,
+        const element = root.current
+        if (!element || !(target || draft)) return
+        const find = () => {
+            const match = Array.from(element.querySelectorAll<HTMLElement>("section[data-draft-key]")).find((form) =>
+                draft ? form.dataset.draftKey === draft : form.id === target,
             )
-            if (!pending) return
-            const match = forms.find((form) => (draft ? form.dataset.draftKey === draft : form.id === target))
-            if (match) {
-                pending = false
-                revealForm(match)
-            }
+            if (match) reveal(match)
+            return Boolean(match)
         }
-        update()
-        const observer = new window.MutationObserver((records) => {
-            if (
-                records.some((record) =>
-                    [...record.addedNodes, ...record.removedNodes].some(
-                        (node) =>
-                            node instanceof HTMLElement &&
-                            (node.hasAttribute("data-draft-key") || node.querySelector("[data-draft-key]")),
-                    ),
-                )
-            )
-                update()
+        if (find()) return
+        const observer = new window.MutationObserver(() => {
+            if (find()) observer.disconnect()
         })
-        observer.observe(root, { childList: true, subtree: true })
+        observer.observe(element, { childList: true, subtree: true })
         return () => observer.disconnect()
-    }, [target, draft])
-    return (
-        <div ref={ref} className="section-outline">
-            {links.length >= 3 && (
-                <details>
-                    <summary>Jump to a form ({links.length})</summary>
-                    <nav aria-label="Section outline">
-                        {links.map(({ id, title }) => (
-                            <a
-                                key={id}
-                                href={"#" + id}
-                                onClick={(event) => {
-                                    if (
-                                        event.button !== 0 ||
-                                        event.metaKey ||
-                                        event.ctrlKey ||
-                                        event.shiftKey ||
-                                        event.altKey
-                                    )
-                                        return
-                                    event.preventDefault()
-                                    event.currentTarget.closest("details")!.open = false
-                                    const form = document.getElementById(id)
-                                    if (target === id && form) revealForm(form)
-                                    else openSection(section, id)
-                                }}
-                            >
-                                {title}
-                            </a>
-                        ))}
-                    </nav>
-                </details>
-            )}
-        </div>
-    )
+    }, [root, target, draft])
 }
 
-interface ActiveSectionViewProps {
-    section: SectionId
-    Section: ComponentType<SectionProps> | undefined
-    sectionFailed: boolean
-    retrySection: () => void
-    sectionProps: SectionProps | undefined
-    userId: string
-    serverId: string
-    connected: boolean
-    draftResetKey: number
-    draftTarget?: string | undefined
-}
-
-const ActiveSectionView = memo(function ActiveSectionView({
+const SectionView = memo(function SectionView({
     section,
     Section,
-    sectionFailed,
-    retrySection,
+    failed,
+    retry,
     sectionProps,
-    userId,
-    serverId,
     connected,
-    draftResetKey,
     draftTarget,
-}: ActiveSectionViewProps) {
+}: {
+    section: SectionId
+    Section: ComponentType<SectionProps> | undefined
+    failed: boolean
+    retry: () => void
+    sectionProps: SectionProps | undefined
+    connected: boolean
+    draftTarget: string | undefined
+}) {
     const scope = useDraftScope()
-    const stage =
-        section !== "overview" ? (
-            <header className="section-stage" data-group={sectionGroups[section].toLowerCase()}>
-                <div className="section-stage-copy">
-                    <span className="stage-eyebrow">{sectionGroups[section]}</span>
-                    <p className="section-stage-title">{sectionNames[section]}</p>
-                    <p className="section-stage-desc">{sectionDescriptions[section]}</p>
-                </div>
-                <div className="section-stage-art" aria-hidden="true">
-                    {section === "logs" || section === "audit" ? (
-                        <LiveObject name="logs-scroll" size={72} />
-                    ) : section === "backup" || section === "export" ? (
-                        <LiveObject name="data-database" size={72} />
-                    ) : section === "structure" || section === "cleanup" ? (
-                        <LiveObject name="toolbox" size={72} />
-                    ) : (
-                        <ArtEmblem src={SECTION_ART[section].src} motion={SECTION_ART[section].motion} size={72} />
-                    )}
-                </div>
-            </header>
-        ) : null
-
+    const root = useRef<HTMLDivElement>(null)
+    useRevealForm(root, scope?.target, draftTarget)
     let body: ReactNode
-    if (Section && sectionProps) {
+    if (Section && sectionProps)
         body = (
             <EditingPresenceProvider
                 client={sectionProps.client}
@@ -1109,39 +550,31 @@ const ActiveSectionView = memo(function ActiveSectionView({
                 <Section {...sectionProps} />
             </EditingPresenceProvider>
         )
-    } else if (sectionFailed) {
+    else if (failed)
         body = (
-            <section className="panel">
-                <p className="notice error" role="alert">
-                    <span>This section could not be loaded. Check your connection</span>
-                    <button type="button" className="secondary" onClick={retrySection}>
-                        Try again
-                    </button>
-                </p>
-            </section>
+            <p className="notice error" role="alert">
+                <span>This section could not be loaded. Check your connection</span>
+                <button type="button" className="secondary" onClick={retry}>
+                    Try again
+                </button>
+            </p>
         )
-    } else if (section === "overview") {
-        body = <OverviewLoadingShell />
-    } else {
-        body = <SectionSkeleton variant={sectionSkeletonVariant(section)} label={`Loading ${sectionNames[section]}…`} />
-    }
-
+    else body = <SectionSkeleton label={`Loading ${sectionNames[section]}…`} />
     return (
-        <div className="section-content" key={`${userId}:${serverId}:${section}:${draftResetKey}`}>
-            {stage}
-            {section !== "overview" && section !== "presets" && sectionProps && (
-                <SectionOutline
-                    section={section}
-                    target={scope?.target}
-                    draft={draftTarget}
-                    openSection={sectionProps.openSection}
-                />
-            )}
+        <div className="section-content" ref={root}>
             {body}
         </div>
     )
 })
 
+type ServerDashboardProps = {
+    session: WebSession
+    accessAvailable: boolean
+    client?: ConvexReactClient | undefined
+    refreshSession?: (() => void) | undefined
+    refreshingSession?: boolean | undefined
+    catalogClock?: CatalogClock | undefined
+} & Navigation
 export function ServerDashboard({
     session,
     accessAvailable,
@@ -1149,48 +582,23 @@ export function ServerDashboard({
     refreshSession,
     refreshingSession = false,
     catalogClock,
-    tiltHandled = false,
     location,
     navigate,
-}: {
-    session: WebSession
-    accessAvailable: boolean
-    client?: ConvexReactClient | undefined
-    refreshSession?: (() => void) | undefined
-    refreshingSession?: boolean | undefined
-    catalogClock?: CatalogClock | undefined
-    tiltHandled?: boolean | undefined
-} & Navigation) {
+}: ServerDashboardProps) {
     // Without a router, such as in tests, the location lives in component state
     const [localLocation, setLocalLocation] = useState<DashboardLocation>({})
     const here = navigate ? (location ?? {}) : localLocation,
         go = navigate ?? setLocalLocation
     const multi = session.mode === "multi",
         memberServers = session.memberServers ?? []
-    const [menuOpen, setMenuOpen] = useState(false),
-        [sidebarCollapsed, setSidebarCollapsed] = useState(false),
-        [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(
-            () => new Set([groupOfSection(here.section ?? "overview") ?? "Basics"]),
-        ),
-        [paletteOpen, setPaletteOpen] = useState(false),
+    const [paletteOpen, setPaletteOpen] = useState(false),
         shortcutLabel = useShortcutLabel(),
-        [reviewOpen, setReviewOpen] = useState(false),
         [draftTarget, setDraftTarget] = useState<{ section: string; serverId: string; form: string }>(),
-        [confirmDiscardAll, setConfirmDiscardAll] = useState(false),
         [draftResetKey, setDraftResetKey] = useState(0),
-        [sectionQuery, setSectionQuery] = useState(""),
-        searchId = useId(),
-        draftsNoteId = useId()
-    const railTipRef = useRef<RailTooltipHandle>(null)
-    const sidebarCollapsedRef = useRef(sidebarCollapsed)
-    sidebarCollapsedRef.current = sidebarCollapsed
-    const showRailTip = useCallback((tip: RailTooltipState) => railTipRef.current?.show(tip), [])
-    const hideRailTip = useCallback(() => railTipRef.current?.hide(), [])
-    const clearRailTipNow = useCallback(() => railTipRef.current?.clearNow(), [])
+        [powerSlot, setPowerSlot] = useState<HTMLElement | null>(null)
     const connectionStatus = useConnectionStatus(client, accessAvailable)
     const writable = connectionStatus === "live"
-    const isOffline = connectionStatus === "offline"
-    const offlineBannerPresence = useAnimatedMount(isOffline, 220)
+    const offline = useAnimatedMount(connectionStatus === "offline", 220)
     const requested = here.server ?? ""
     const serverId = session.servers.some((server) => server.id === requested)
         ? requested
@@ -1206,6 +614,7 @@ export function ServerDashboard({
             ? ""
             : (memberServers[0]?.id ?? "")
     const section: SectionId = here.section ?? "overview"
+    const area: AreaId | undefined = here.section ? undefined : here.area
     const memberServer = memberServerId ? memberServers.find((value) => value.id === memberServerId) : undefined
     const shownMemberFeature = memberServer
         ? section === "overview"
@@ -1226,17 +635,17 @@ export function ServerDashboard({
             return undefined
         }
         if (!multi && serverId) {
-            if (here.server === serverId || (!here.server && here.section === "overview")) {
-                return { section: normalizedSection }
-            }
+            if (here.server === serverId || (!here.server && here.section === "overview"))
+                return { section: normalizedSection, area: here.area }
             return undefined
         }
         return undefined
-    }, [navigate, here.server, here.section, memberServer, multi, memberServerId, serverId])
+    }, [navigate, here.server, here.section, here.area, memberServer, multi, memberServerId, serverId])
     const canonicalNavigateRef = useRef(navigate)
     canonicalNavigateRef.current = navigate
     const canonicalServer = canonical?.server
     const canonicalSection = canonical?.section
+    const canonicalArea = canonical?.area
     const hasCanonical = canonical !== undefined
     useEffect(() => {
         if (!hasCanonical || !canonicalNavigateRef.current) return
@@ -1244,12 +653,13 @@ export function ServerDashboard({
             {
                 ...(canonicalServer ? { server: canonicalServer } : {}),
                 ...(canonicalSection ? { section: canonicalSection } : {}),
+                ...(canonicalArea ? { area: canonicalArea } : {}),
                 ...(here.target ? { target: here.target } : {}),
             },
             { replace: true },
         )
-    }, [hasCanonical, canonicalServer, canonicalSection, here.server, here.section, here.target])
-    const catalogEnabled = accessAvailable && !CATALOG_UNUSED_SECTIONS.has(section)
+    }, [hasCanonical, canonicalServer, canonicalSection, canonicalArea, here.server, here.section, here.target])
+    const catalogEnabled = accessAvailable && !area && !CATALOG_UNUSED_SECTIONS.has(section)
     const {
         catalog,
         loading: catalogLoading,
@@ -1268,17 +678,16 @@ export function ServerDashboard({
         refreshSession?.()
         refreshCatalog()
     })
+    const names = useMemo(
+        () =>
+            new Map([
+                ...(catalog?.channels ?? []).map(({ id, name }) => [id, "#" + name] as const),
+                ...(catalog?.roles ?? []).map(({ id, name }) => [id, "@" + name] as const),
+            ]),
+        [catalog],
+    )
     const forms = useDraftForms(session.user.id, serverId)
     const drafts = useMemo(() => new Set(forms.map((form) => form.section)), [forms])
-    const draftBarPresence = useAnimatedMount(Boolean(serverId) && forms.length > 0, 220)
-    const owner = session.user.id + ":" + serverId
-    const previousDrafts = useRef<{ owner: string; forms: DraftForm[] }>({ owner, forms })
-    if (forms.length || previousDrafts.current.owner !== owner) previousDrafts.current = { owner, forms }
-    const shownForms = previousDrafts.current.forms
-    useEffect(() => {
-        setConfirmDiscardAll(false)
-        setReviewOpen(false)
-    }, [owner, section, forms.length === 0])
     useEffect(() => {
         setDraftTarget((current) =>
             current?.serverId === serverId && current.section === section ? current : undefined,
@@ -1304,251 +713,27 @@ export function ServerDashboard({
     const retrySectionRef = useRef(retrySection)
     retrySectionRef.current = retrySection
     const stableRetrySection = useCallback(() => retrySectionRef.current(), [])
-    // A section chosen from the menu moves focus to the content, because the menu closes on small screens
-    const layoutRef = useRef<HTMLDivElement>(null),
-        content = useRef<HTMLDivElement>(null),
-        draftBarRef = useRef<HTMLElement>(null),
-        focusContent = useRef(false),
-        skipMenuReturnFocusRef = useRef(false),
-        menuTriggerRef = useRef<HTMLButtonElement>(null),
-        drawerCloseRef = useRef<HTMLButtonElement>(null),
-        drawerNavRef = useRef<HTMLElement>(null),
-        wasMenuOpenRef = useRef(false),
-        pendingFocusGroupRef = useRef<string | null>(null),
-        prevSidebarCollapsedRef = useRef(sidebarCollapsed),
-        sidebarAnimsRef = useRef<Animation[]>([])
-    // The draft bar appears after an edit. Keep a focused control visible when it first appears.
-    const hasDrafts = forms.length > 0
-    useIsomorphicLayoutEffect(() => {
-        const active = document.activeElement
-        const bar = draftBarRef.current
-        if (
-            hasDrafts &&
-            bar &&
-            active instanceof HTMLElement &&
-            content.current?.contains(active) &&
-            active !== content.current &&
-            active.getBoundingClientRect().bottom > bar.getBoundingClientRect().top
-        )
-            active.scrollIntoView?.({ block: "center" })
-    }, [hasDrafts])
-    const localTiltActive = Boolean(serverId) && !tiltHandled
-    const documentMotionEnabled = useDocumentMotionEnabled(localTiltActive)
-    useCardTilt(content, localTiltActive && documentMotionEnabled)
-    const tour = useDashboardTour(session.user.id)
-    const tourPresence = useAnimatedMount(tour.open, 240)
-    const [tourSessionKey, setTourSessionKey] = useState(0)
-    const [prevTourOpen, setPrevTourOpen] = useState(tour.open)
-    if (tour.open !== prevTourOpen) {
-        setPrevTourOpen(tour.open)
-        if (tour.open) setTourSessionKey((value) => value + 1)
-    }
-    const initialSectionRef = useRef<SectionId>(here.section ?? "overview")
-    // Restore persisted sidebar preferences before paint so SSR and client hydration stay identical without flash
-    useIsomorphicLayoutEffect(() => {
-        const collapsed = readSidebarCollapsed()
-        if (typeof document !== "undefined") {
-            document.documentElement.toggleAttribute("data-sidebar-collapsed", collapsed)
-        }
-        if (collapsed) {
-            prevSidebarCollapsedRef.current = true
-            sidebarCollapsedRef.current = true
-            setSidebarCollapsed(true)
-        }
-        const storedGroups = readSidebarGroups(initialSectionRef.current)
-        setOpenGroups((current) =>
-            current.size === storedGroups.size && [...storedGroups].every((group) => current.has(group))
-                ? current
-                : storedGroups,
-        )
-    }, [])
-    const activeGroup = groupOfSection(section)
-    const prevActiveGroupRef = useRef(activeGroup)
+    // Opening another page starts at its top and moves focus there, unless a link or a draft leads to one form
+    const content = useRef<HTMLElement>(null),
+        focusContent = useRef(false)
     useEffect(() => {
-        if (activeGroup === prevActiveGroupRef.current) return
-        prevActiveGroupRef.current = activeGroup
-        if (!activeGroup) return
-        setOpenGroups((current) => {
-            if (current.has(activeGroup)) return current
-            const next = new Set(current)
-            next.add(activeGroup)
-            writeSidebarGroups(next)
-            return next
-        })
-    }, [activeGroup])
-    useEffect(() => {
-        hideRailTip()
-        if (focusContent.current) {
-            focusContent.current = false
-            content.current?.focus()
-        }
-    }, [section, hideRailTip])
-    useEffect(() => {
-        if (typeof document === "undefined") return
-        if (menuOpen) {
-            wasMenuOpenRef.current = true
-            skipMenuReturnFocusRef.current = false
-            const previousOverflow = document.body.style.overflow
-            document.body.style.overflow = "hidden"
-            drawerCloseRef.current?.focus({ preventScroll: true })
-            const mobileQuery =
-                typeof window !== "undefined" && typeof window.matchMedia === "function"
-                    ? window.matchMedia("(max-width: 900px)")
-                    : null
-            const onMediaChange = (event: MediaQueryListEvent) => {
-                const matches = typeof event.matches === "boolean" ? event.matches : Boolean(mobileQuery?.matches)
-                if (!matches) setMenuOpen(false)
-            }
-            mobileQuery?.addEventListener("change", onMediaChange)
-            return () => {
-                document.body.style.overflow = previousOverflow
-                mobileQuery?.removeEventListener("change", onMediaChange)
-            }
-        }
-        if (wasMenuOpenRef.current) {
-            wasMenuOpenRef.current = false
-            if (skipMenuReturnFocusRef.current) {
-                skipMenuReturnFocusRef.current = false
-                if (focusContent.current) {
-                    focusContent.current = false
-                    content.current?.focus()
-                }
-            } else {
-                menuTriggerRef.current?.focus({ preventScroll: true })
-            }
-        }
-    }, [menuOpen])
-    useEffect(() => {
-        if (!menuOpen || paletteOpen || typeof window === "undefined") return
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== "Tab" || event.defaultPrevented) return
-            const nav = drawerNavRef.current
-            if (!nav) return
-            const focusable = Array.from(nav.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE_SELECTOR)).filter(
-                (element) => isVisibleInContainer(element, nav),
-            )
-            if (!focusable.length) return
-            const first = focusable[0]!
-            const last = focusable.at(-1)!
-            const active = document.activeElement
-            if (event.shiftKey) {
-                if (active === first || !active || !nav.contains(active)) {
-                    event.preventDefault()
-                    last.focus()
-                }
-            } else if (active === last || !active || !nav.contains(active)) {
-                event.preventDefault()
-                first.focus()
-            }
-        }
-        window.addEventListener("keydown", onKeyDown)
-        return () => window.removeEventListener("keydown", onKeyDown)
-    }, [menuOpen, paletteOpen])
-    useEffect(() => {
-        if (!sidebarCollapsed) hideRailTip()
-    }, [sidebarCollapsed, hideRailTip])
-    useIsomorphicLayoutEffect(() => {
-        if (prevSidebarCollapsedRef.current === sidebarCollapsed) return
-        prevSidebarCollapsedRef.current = sidebarCollapsed
-        const layout = layoutRef.current
-        if (!layout) return
-        if (
-            typeof window !== "undefined" &&
-            typeof window.matchMedia === "function" &&
-            window.matchMedia("(max-width: 900px)").matches
-        ) {
-            return
-        }
-
-        // Suppress simultaneous group accordion transitions during rail collapse/expand snap
-        layout.dataset.railSnap = "1"
-        let raf1 = 0
-        let raf2 = 0
-        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-            raf1 = window.requestAnimationFrame(() => {
-                raf1 = 0
-                raf2 = window.requestAnimationFrame(() => {
-                    raf2 = 0
-                    delete layout.dataset.railSnap
-                })
-            })
-        } else {
-            delete layout.dataset.railSnap
-        }
-
-        for (const anim of sidebarAnimsRef.current) anim.cancel()
-        sidebarAnimsRef.current = []
-
-        if (canAnimateUi()) {
-            const sign = sidebarCollapsed ? 1 : -1
-            const easing = "cubic-bezier(0.22, 1, 0.36, 1)"
-            const navEl = drawerNavRef.current
-            const contentEl = content.current
-            const draftBarEl = draftBarRef.current
-            const nextAnims: Animation[] = []
-            if (navEl && typeof navEl.animate === "function") {
-                nextAnims.push(
-                    navEl.animate(
-                        [
-                            { transform: `translate3d(${sign * 10}px, 0, 0)`, opacity: 0.72 },
-                            { transform: "translate3d(0, 0, 0)", opacity: 1 },
-                        ],
-                        { duration: 220, easing },
-                    ),
-                )
-            }
-            if (contentEl && typeof contentEl.animate === "function") {
-                nextAnims.push(
-                    contentEl.animate(
-                        [{ transform: `translate3d(${sign * 16}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" }],
-                        { duration: 220, easing },
-                    ),
-                )
-            }
-            if (draftBarEl && typeof draftBarEl.animate === "function") {
-                nextAnims.push(
-                    draftBarEl.animate(
-                        [{ transform: `translate3d(${sign * 16}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" }],
-                        { duration: 220, easing, composite: "add" },
-                    ),
-                )
-            }
-            sidebarAnimsRef.current = nextAnims
-        }
-
-        return () => {
-            if (raf1) window.cancelAnimationFrame(raf1)
-            if (raf2) window.cancelAnimationFrame(raf2)
-            delete layout.dataset.railSnap
-            for (const anim of sidebarAnimsRef.current) anim.cancel()
-            sidebarAnimsRef.current = []
-        }
-    }, [sidebarCollapsed])
-    useEffect(() => {
-        if (sidebarCollapsed || !pendingFocusGroupRef.current) return
-        const group = pendingFocusGroupRef.current
-        pendingFocusGroupRef.current = null
-        const groupKey = group.toLowerCase()
-        const button = drawerNavRef.current?.querySelector<HTMLElement>(`button[aria-controls="nav-group-${groupKey}"]`)
-        button?.focus({ preventScroll: true })
-        if (typeof button?.scrollIntoView === "function") {
-            button.scrollIntoView({ block: "nearest" })
-        }
-    }, [sidebarCollapsed, openGroups])
-    const lastScrolledSectionRef = useRef<SectionId | null>(null)
-    useEffect(() => {
-        if (lastScrolledSectionRef.current === section) return
-        if (activeGroup && !openGroups.has(activeGroup)) return
-        lastScrolledSectionRef.current = section
-        const activeLink = drawerNavRef.current?.querySelector<HTMLElement>('a[aria-current="page"]')
-        if (typeof activeLink?.scrollIntoView === "function") {
-            activeLink.scrollIntoView({ block: "nearest" })
-        }
-    }, [section, activeGroup, openGroups])
-    // Global Cmd+K / Ctrl+K and / shortcuts open the command palette whenever a server or switcher is available
+        if (!focusContent.current) return
+        focusContent.current = false
+        window.scrollTo?.(0, 0)
+        content.current?.focus({ preventScroll: true })
+    }, [section, area, serverId])
+    const move = useCallback(
+        (next: DashboardLocation) => {
+            setDraftTarget(undefined)
+            focusContent.current = !next.target
+            go(next)
+        },
+        [go],
+    )
+    // Cmd+K, Ctrl+K and / open search whenever there is a section or a server to jump to
     const paletteAvailable = Boolean(serverId || (multi && (session.servers.length > 0 || memberServers.length > 0)))
     useEffect(() => {
-        if (!paletteAvailable || typeof window === "undefined") return
+        if (!paletteAvailable) return
         const onKeyDown = (event: KeyboardEvent) => {
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
                 event.preventDefault()
@@ -1564,100 +749,24 @@ export function ServerDashboard({
             ) {
                 event.preventDefault()
                 setPaletteOpen(true)
-            } else if (event.key === "Escape" && menuOpen && !paletteOpen && !event.defaultPrevented) {
-                setMenuOpen(false)
             }
         }
         window.addEventListener("keydown", onKeyDown)
         return () => window.removeEventListener("keydown", onKeyDown)
-    }, [paletteAvailable, menuOpen, paletteOpen])
-
-    const toggleSidebar = useCallback(() => {
-        const next = !sidebarCollapsedRef.current
-        sidebarCollapsedRef.current = next
-        setSidebarCollapsed(next)
-        if (typeof document !== "undefined") {
-            document.documentElement.toggleAttribute("data-sidebar-collapsed", next)
-        }
-        if (next) {
-            pendingFocusGroupRef.current = null
-            setSectionQuery("")
-        }
-        try {
-            window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0")
-        } catch {}
-    }, [])
-
-    const toggleSidebarGroup = useCallback((group: string) => {
-        setOpenGroups((current) => {
-            const next = new Set(current)
-            if (next.has(group)) next.delete(group)
-            else next.add(group)
-            writeSidebarGroups(next)
-            return next
-        })
-    }, [])
-
+    }, [paletteAvailable, paletteOpen])
+    const server = multi ? serverId || undefined : undefined
     const place = useCallback(
-        (id: SectionId) => ({
-            server: multi ? serverId : undefined,
+        (id: SectionId, target?: string): DashboardLocation => ({
+            server,
             section: id === "overview" ? undefined : id,
+            ...(target ? { target } : {}),
         }),
-        [multi, serverId],
+        [server],
     )
     const sectionHref = useCallback((id: SectionId) => dashboardHref(place(id)), [place])
-    const expandSidebarToGroup = useCallback(
-        (group: string) => {
-            clearRailTipNow()
-            pendingFocusGroupRef.current = group
-            sidebarCollapsedRef.current = false
-            setSidebarCollapsed(false)
-            if (typeof document !== "undefined") {
-                document.documentElement.toggleAttribute("data-sidebar-collapsed", false)
-            }
-            try {
-                window.localStorage.setItem(SIDEBAR_STORAGE_KEY, "0")
-            } catch {}
-            setOpenGroups((current) => {
-                if (current.has(group)) return current
-                const next = new Set(current)
-                next.add(group)
-                writeSidebarGroups(next)
-                return next
-            })
-        },
-        [clearRailTipNow],
-    )
-    const sectionRef = useRef(section)
-    sectionRef.current = section
-    const openSection = useCallback(
-        (id: SectionId, target?: string) => {
-            setDraftTarget(undefined)
-            clearRailTipNow()
-            const targetGroup = groupOfSection(id)
-            if (targetGroup) {
-                prevActiveGroupRef.current = targetGroup
-                setOpenGroups((current) => {
-                    if (current.has(targetGroup)) return current
-                    const next = new Set(current)
-                    next.add(targetGroup)
-                    writeSidebarGroups(next)
-                    return next
-                })
-            }
-            if (id !== sectionRef.current || target) {
-                if (wasMenuOpenRef.current) skipMenuReturnFocusRef.current = true
-                focusContent.current = !target
-            }
-            setMenuOpen(false)
-            go(target ? { ...place(id), target } : place(id))
-        },
-        [clearRailTipNow, go, place],
-    )
+    const openSection = useCallback((id: SectionId, target?: string) => move(place(id, target)), [move, place])
     const selectServer = useCallback(
         (id: string) => {
-            setMenuOpen(false)
-            setSectionQuery("")
             const destination =
                 pendingSection ?? ((serverId || memberServerId) && section !== "overview" ? section : undefined)
             go(
@@ -1668,6 +777,8 @@ export function ServerDashboard({
         },
         [go, serverId, memberServerId, section, here.target, pendingSection],
     )
+    const openArea = useCallback((id: AreaId) => placeLink({ server, area: id }, move), [server, move])
+    const openSearch = useCallback(() => setPaletteOpen(true), [])
     const closePalette = useCallback(() => setPaletteOpen(false), [])
     const sectionProps = useMemo<SectionProps | undefined>(
         () =>
@@ -1688,6 +799,9 @@ export function ServerDashboard({
                       multi,
                       sectionHref,
                       openSection,
+                      openArea,
+                      openSearch,
+                      searchKey: shortcutLabel,
                   }
                 : undefined,
         [
@@ -1706,6 +820,9 @@ export function ServerDashboard({
             multi,
             sectionHref,
             openSection,
+            openArea,
+            openSearch,
+            shortcutLabel,
         ],
     )
     const invite = multi ? session.inviteUrl : undefined
@@ -1723,124 +840,93 @@ export function ServerDashboard({
             onSelectServer={selectServer}
         />
     )
+    const search = paletteAvailable ? { onSearch: openSearch, searchKey: shortcutLabel } : undefined
+    const offlineNotice = (text: string) =>
+        offline.mounted && (
+            <div
+                className="notice-collapse"
+                data-state={offline.state}
+                aria-hidden={offline.isClosing || undefined}
+                inert={offline.isClosing ? true : undefined}
+                onTransitionEnd={offline.onTransitionEnd}
+            >
+                <div className="notice-collapse-inner">
+                    <p className="notice" role="status">
+                        {text}
+                    </p>
+                </div>
+            </div>
+        )
     if (!session.servers.length && !memberServers.length)
         return (
-            <section className="panel status-card no-access-card">
-                <div className="status-card-emblem">
-                    <BrandMark size="lg" />
-                </div>
-                <p className="eyebrow">Server access</p>
-                <h2>No manageable servers</h2>
-                {invite ? (
-                    <>
-                        <p className="status-card-copy">
-                            Add NeonFlux to a server you manage to configure it here. It will appear automatically when
-                            you return
-                        </p>
-                        <div className="status-card-actions">
-                            <a
-                                className="button button-primary"
-                                href={invite}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={markInvite}
-                            >
-                                Add NeonFlux to a server
-                            </a>
-                        </div>
-                    </>
-                ) : (
-                    <p className="status-card-copy">
-                        You need Manage community permission in a server with NeonFlux to edit its settings
-                    </p>
-                )}
-            </section>
+            <div className="shell shell-lobby">
+                <TopBar />
+                <main className="lobby">
+                    <section className="lobby-card">
+                        <BrandMark size="lg" />
+                        <h1>No servers to manage yet</h1>
+                        {invite ? (
+                            <>
+                                <a
+                                    className="button button-primary"
+                                    href={invite}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={markInvite}
+                                >
+                                    Add NeonFlux to a server
+                                </a>
+                            </>
+                        ) : (
+                            <p>
+                                You need the Manage community permission in a server with NeonFlux to change its
+                                settings
+                            </p>
+                        )}
+                    </section>
+                </main>
+            </div>
         )
     if (memberServer) {
-        const server = memberServer
-        // The member view offers only the server's member features: the role picker, showcases, profiles, the voice room page and private cases, which the backend opens after a live check.
+        // The member view offers only the server's member features: The role picker, showcases, profiles, the voice room page and private cases, which the backend opens after a live check.
         // Keep explicit member links stable when feature availability changes
         const shown = shownMemberFeature
-        const memberPlace = (id: SectionId) => ({
-            server: multi ? memberServerId : undefined,
-            section: id,
-        })
+        const memberPlace = (id: SectionId) => ({ server: multi ? memberServerId : undefined, section: id })
         const memberHref = (id: SectionId) => dashboardHref(memberPlace(id)),
             openMember = (id: SectionId) => go(memberPlace(id))
         return (
-            <>
-                <div className="content">
-                    <div className="server-header">
-                        <div className="server-identity">
-                            <ServerIcon server={server} />
-                            <div className="server-title">
-                                <p className="eyebrow">{shown ? memberFeatureNames[shown] : "Member features"}</p>
-                                <h2>{server.name}</h2>
-                                <ServerConnectionLine state={connectionStatus} />
-                            </div>
-                        </div>
-                        {multi && (
-                            <div className="server-toolbar-actions">
-                                <button
-                                    type="button"
-                                    className="search-trigger"
-                                    aria-label="Open command palette"
-                                    onClick={() => setPaletteOpen(true)}
-                                >
-                                    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                        <circle cx="11" cy="11" r="7" />
-                                        <path d="M20 20l-3.5-3.5" />
-                                    </svg>
-                                    <span className="search-trigger-label">Search</span>
-                                    <kbd className="search-trigger-key">{shortcutLabel}</kbd>
-                                </button>
-                                <div className="server-switch">
-                                    <button
-                                        type="button"
-                                        className="ghost-action"
-                                        onClick={() => go(section === "overview" ? {} : { section })}
+            <div className="shell shell-member">
+                <TopBar
+                    server={memberServer}
+                    connection={connectionStatus}
+                    onSwitchServer={multi ? () => go(section === "overview" ? {} : { section }) : undefined}
+                    {...(multi ? search : undefined)}
+                />
+                <main className="page">
+                    <header className="feature-head">
+                        <h1>{shown ? memberFeatureNames[shown] : "Member features"}</h1>
+                        {(memberServer.features.length > 1 || (!shown && memberServer.features.length > 0)) && (
+                            <nav className="feature-tabs" aria-label="Member features">
+                                {memberServer.features.map((id) => (
+                                    <a
+                                        key={id}
+                                        {...sectionLink(id, memberHref, openMember)}
+                                        aria-current={id === shown ? "page" : undefined}
                                     >
-                                        Switch server
-                                    </button>
-                                </div>
-                            </div>
+                                        {memberFeatureNames[id]}
+                                    </a>
+                                ))}
+                            </nav>
                         )}
-                    </div>
-                    {offlineBannerPresence.mounted && (
-                        <div
-                            className="notice-collapse"
-                            data-state={offlineBannerPresence.state}
-                            aria-hidden={offlineBannerPresence.isClosing || undefined}
-                            inert={offlineBannerPresence.isClosing ? true : undefined}
-                            onTransitionEnd={offlineBannerPresence.onTransitionEnd}
-                        >
-                            <div className="notice-collapse-inner">
-                                <p className="notice" role="status">
-                                    Offline. Reconnecting to NeonFlux…
-                                </p>
-                            </div>
-                        </div>
-                    )}
+                    </header>
+                    {offlineNotice("Offline. Reconnecting to NeonFlux…")}
                     {!shown && (
                         <p className="notice" role="status">
-                            {sectionNames[section]} is unavailable on this server with the current access.{" "}
-                            {server.features.length
-                                ? "Choose an available member feature below"
+                            You cannot open {sectionNames[section]} on this server.{" "}
+                            {memberServer.features.length
+                                ? "Choose one of the pages above"
                                 : "No member features are available"}
                         </p>
-                    )}
-                    {(server.features.length > 1 || (!shown && server.features.length > 0)) && (
-                        <nav className="inline-field member-nav" aria-label="Member features">
-                            {server.features.map((id) => (
-                                <a
-                                    key={id}
-                                    {...sectionLink(id, memberHref, openMember)}
-                                    aria-current={id === shown ? "page" : undefined}
-                                >
-                                    {memberFeatureNames[id]}
-                                </a>
-                            ))}
-                        </nav>
                     )}
                     {shown && (
                         <MemberFeatureView
@@ -1854,485 +940,160 @@ export function ServerDashboard({
                             userId={session.user.id}
                         />
                     )}
-                </div>
+                </main>
                 {commandPalette}
-            </>
+            </div>
         )
     }
     if (!serverId)
         return (
-            <>
-                {requested && (
-                    <p className="notice" role="status">
-                        The server in this link is not available to you. You need Manage community permission in it, and
-                        NeonFlux must be in it
-                    </p>
-                )}
-                <ServerPicker
-                    servers={session.servers}
-                    memberServers={memberServers}
-                    section={pendingSection}
-                    target={here.target}
-                    inviteUrl={invite}
-                    onInvite={markInvite}
-                    onCheckServers={refreshSession}
-                    checking={refreshingSession}
-                    onSelect={selectServer}
-                />
+            <div className="shell shell-lobby">
+                <TopBar {...search} onHome={() => go({})} />
+                <main className="lobby lobby-wide">
+                    {requested && (
+                        <p className="notice" role="status">
+                            The server in this link is not available to you. You need Manage community permission in it,
+                            and NeonFlux must be in it
+                        </p>
+                    )}
+                    <ServerPicker
+                        servers={session.servers}
+                        memberServers={memberServers}
+                        section={pendingSection}
+                        target={here.target}
+                        inviteUrl={invite}
+                        onInvite={markInvite}
+                        onCheckServers={refreshSession}
+                        checking={refreshingSession}
+                        onSelect={selectServer}
+                    />
+                </main>
                 {commandPalette}
-            </>
+            </div>
         )
-    const server = session.servers.find((value) => value.id === serverId)!
-    const link = (id: SectionId, name: string, group?: string, target?: string) => (
-        <SidebarNavLink
-            key={id}
-            id={id}
-            name={name}
-            groupKey={group?.toLowerCase()}
-            href={sectionHref(id) + (target ? "#" + target : "")}
-            isCurrent={section === id}
-            hasDraft={drafts.has(id)}
-            collapsedRef={sidebarCollapsedRef}
-            onOpen={target ? () => openSection(id, target) : openSection}
-            onShowTip={showRailTip}
-            onHideTip={hideRailTip}
-            onClearTip={clearRailTipNow}
-        />
-    )
-    // While the search field has text, matching sections replace the groups. The matches are the same links
-    const activeSearch = !(sidebarCollapsed && !menuOpen) && Boolean(sectionQuery.trim())
-    const found = activeSearch ? searchSections(sectionQuery) : undefined
-    const temporary = shownForms.some((form) => form.temporary)
-    const draftCount = shownForms.length
-    const reviewDraft = (entry: DraftForm) => {
-        if (!isSectionId(entry.section)) return
-        setReviewOpen(false)
-        setConfirmDiscardAll(false)
+    const openServer = session.servers.find((value) => value.id === serverId)!
+    const openedArea = area ? areas.find(({ id }) => id === area)! : undefined
+    const spot = area ? undefined : placeOf(section)
+    const openDraft = (draft: DraftForm) => {
+        if (!isSectionId(draft.section)) return
         const match = Array.from(content.current?.querySelectorAll<HTMLElement>("[data-draft-key]") ?? []).find(
-            (form) => form.dataset.draftKey === entry.form,
+            (form) => form.dataset.draftKey === draft.form,
         )
-        if (entry.section === section && match) {
-            revealForm(match)
-            return
-        }
-        openSection(entry.section)
-        if (entry.section !== "messages" && entry.section !== "structure") focusContent.current = false
-        setDraftTarget({ serverId, section: entry.section, form: entry.form })
+        if (draft.section === section && match) return reveal(match)
+        openSection(draft.section)
+        if (draft.section !== "messages" && draft.section !== "structure") focusContent.current = false
+        setDraftTarget({ serverId, section: draft.section, form: draft.form })
     }
+    const pageKey = `${session.user.id}:${serverId}:${area ?? section}:${draftResetKey}`
 
     return (
         <CatalogRefreshProvider value={catalogRefresh}>
-            <div ref={layoutRef} className={`layout${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-                <div
-                    className={menuOpen ? "drawer-backdrop is-open" : "drawer-backdrop"}
-                    aria-hidden="true"
-                    onClick={() => setMenuOpen(false)}
-                />
-                <aside className={`sidebar${menuOpen ? " drawer-open" : ""}`} onScroll={hideRailTip}>
-                    <div className="sidebar-controls">
-                        <button
-                            ref={menuTriggerRef}
-                            type="button"
-                            className="section-menu secondary"
-                            aria-expanded={menuOpen}
-                            aria-controls="configuration-navigation"
-                            onClick={() => setMenuOpen((value) => !value)}
-                        >
-                            <span>{sectionNames[section]}</span>
-                            <span className="section-menu-hint">Sections</span>
-                        </button>
-                        <span className="sidebar-rail-title">Sections</span>
-                        <button
-                            type="button"
-                            className="sidebar-collapse"
-                            aria-expanded={!sidebarCollapsed}
-                            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                            onClick={toggleSidebar}
-                        >
-                            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                <rect x="3" y="4" width="18" height="16" rx="2.5" />
-                                <path d="M9 4v16" />
-                                <path className="sidebar-collapse-chevron" d="M15.5 9.5L13 12l2.5 2.5" />
-                            </svg>
-                        </button>
-                    </div>
-                    <nav
-                        ref={drawerNavRef}
-                        id="configuration-navigation"
-                        className={menuOpen ? "menu-open" : ""}
-                        aria-label="Configuration sections"
-                    >
-                        <div className="drawer-header">
-                            <span className="drawer-title">Sections</span>
-                            <button
-                                ref={drawerCloseRef}
-                                type="button"
-                                className="secondary drawer-close"
-                                aria-label="Close sections menu"
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                Close
-                            </button>
-                        </div>
-                        <div className="section-search">
-                            <label className="visually-hidden" htmlFor={`${searchId}-search`}>
-                                Find a section
-                            </label>
-                            <input
-                                id={`${searchId}-search`}
-                                type="search"
-                                autoComplete="off"
-                                value={sectionQuery}
-                                placeholder="Filter sections…"
-                                onChange={(event) => setSectionQuery(event.target.value)}
-                                onKeyDown={(event) => {
-                                    if (event.key === "Escape") {
-                                        if (sectionQuery) {
-                                            event.preventDefault()
-                                            event.stopPropagation()
-                                            event.nativeEvent.stopPropagation()
-                                            setSectionQuery("")
-                                        }
-                                    } else if (event.key === "Enter" && found?.[0])
-                                        openSection(found[0], taskTarget(found[0], sectionQuery))
-                                }}
-                            />
-                            <p className="visually-hidden" role="status">
-                                {found
-                                    ? `${found.length} ${found.length === 1 ? "section matches" : "sections match"}`
-                                    : ""}
-                            </p>
-                        </div>
-                        <div className="nav-mode-stage" key={found ? "search" : "groups"}>
-                            {found ? (
-                                <div className="nav-group">
-                                    {found.map((id) =>
-                                        link(id, sectionNames[id], groupOfSection(id), taskTarget(id, sectionQuery)),
-                                    )}
-                                    {!found.length && <p className="muted nav-empty">No section matches</p>}
-                                </div>
-                            ) : (
-                                <>
-                                    <div className="nav-group nav-group-overview">{link("overview", "Overview")}</div>
-                                    {navigation.map(([group, items]) => {
-                                        const isOpen = openGroups.has(group)
-                                        const showItems = isOpen || (sidebarCollapsed && !menuOpen)
-                                        const groupHasDraft = items.some(([id]) => drafts.has(id))
-                                        const groupContainsCurrent = items.some(([id]) => id === section)
-                                        const groupKey = group.toLowerCase()
-                                        const itemsId = `nav-group-${groupKey}`
-                                        return (
-                                            <div
-                                                className={`nav-group${groupContainsCurrent ? " has-active" : ""}`}
-                                                data-group={groupKey}
-                                                key={group}
-                                            >
-                                                {sidebarCollapsed && !menuOpen && (
-                                                    <button
-                                                        type="button"
-                                                        className="nav-rail-cat"
-                                                        aria-label={`Expand ${group} section`}
-                                                        onClick={() => expandSidebarToGroup(group)}
-                                                    >
-                                                        {RAIL_GROUP_LABELS[group] ?? group}
-                                                    </button>
-                                                )}
-                                                <button
-                                                    type="button"
-                                                    className={`nav-group-toggle${groupContainsCurrent ? " is-active-group" : ""}`}
-                                                    aria-expanded={isOpen}
-                                                    aria-controls={itemsId}
-                                                    onClick={() => toggleSidebarGroup(group)}
-                                                >
-                                                    <span className="nav-ring" aria-hidden="true" />
-                                                    <span className="nav-heading">{group}</span>
-                                                    {!isOpen && groupHasDraft && (
-                                                        <>
-                                                            <span className="nav-group-draft" aria-hidden="true" />
-                                                            <span className="visually-hidden">, unsaved drafts</span>
-                                                        </>
-                                                    )}
-                                                    <span className="nav-group-chevron" aria-hidden="true">
-                                                        <svg className="icon" viewBox="0 0 24 24">
-                                                            <path d="M9 6l6 6-6 6" />
-                                                        </svg>
-                                                    </span>
-                                                </button>
-                                                <div
-                                                    id={itemsId}
-                                                    className={
-                                                        showItems ? "nav-group-collapse is-open" : "nav-group-collapse"
-                                                    }
-                                                    aria-hidden={!showItems}
-                                                    inert={!showItems ? true : undefined}
-                                                >
-                                                    <div className="nav-group-items">
-                                                        {groupContainsCurrent && (
-                                                            <span className="nav-rail-signal" aria-hidden="true" />
-                                                        )}
-                                                        {items.map(([id, name]) => link(id, name, group))}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        )
-                                    })}
-                                </>
+            <SaveBarProvider>
+                <div className="shell" data-area={area ?? spot?.area.id ?? "home"}>
+                    <AreaNav current={area ?? spot?.area.id ?? "home"} server={server} drafts={drafts} go={move} />
+                    <TopBar
+                        server={openServer}
+                        connection={connectionStatus}
+                        onSwitchServer={
+                            multi
+                                ? () =>
+                                      go(
+                                          section === "overview"
+                                              ? {}
+                                              : { section, ...(here.target ? { target: here.target } : {}) },
+                                      )
+                                : undefined
+                        }
+                        {...search}
+                    />
+                    <div className={spot ? "workspace has-features" : "workspace"}>
+                        {spot && (
+                            <FeatureNav area={spot.area} section={section} server={server} drafts={drafts} go={move} />
+                        )}
+                        <main className="page" ref={content} tabIndex={-1}>
+                            {spot && section !== "overview" && (
+                                <FeatureHead
+                                    section={section}
+                                    server={server}
+                                    drafts={drafts}
+                                    go={move}
+                                    powerRef={setPowerSlot}
+                                />
                             )}
-                        </div>
-                    </nav>
-                </aside>
-                <div
-                    className={`content${drafts.size > 0 ? " has-draft-bar" : ""}`}
-                    ref={content}
-                    tabIndex={-1}
-                    inert={menuOpen ? true : undefined}
-                >
-                    <div className="server-header">
-                        <div className="server-identity">
-                            <ServerIcon server={server} />
-                            <div className="server-title">
-                                <h2>{server.name}</h2>
-                                <ServerConnectionLine state={connectionStatus} />
-                            </div>
-                        </div>
-                        <div className="server-toolbar-actions">
-                            <button
-                                type="button"
-                                className="search-trigger"
-                                aria-label="Open command palette"
-                                onClick={() => setPaletteOpen(true)}
-                            >
-                                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle cx="11" cy="11" r="7" />
-                                    <path d="M20 20l-3.5-3.5" />
-                                </svg>
-                                <span className="search-trigger-label">Search</span>
-                                <kbd className="search-trigger-key">{shortcutLabel}</kbd>
-                            </button>
-                            <button type="button" className="ghost-action" onClick={tour.start}>
-                                Dashboard tour
-                            </button>
-                            {multi && (
-                                <div className="server-switch">
+                            {catalogError && (
+                                <p className="notice error" role="alert">
+                                    <span>
+                                        {catalog
+                                            ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
+                                            : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
+                                    </span>
                                     <button
                                         type="button"
-                                        className="ghost-action"
-                                        aria-describedby={drafts.size > 0 ? draftsNoteId : undefined}
-                                        onClick={() => {
-                                            setMenuOpen(false)
-                                            go(
-                                                section === "overview"
-                                                    ? {}
-                                                    : { section, ...(here.target ? { target: here.target } : {}) },
-                                            )
-                                        }}
+                                        className="secondary"
+                                        disabled={catalogBusy}
+                                        onClick={refreshCatalog}
                                     >
-                                        Switch server
+                                        {catalogRefreshing ? "Retrying…" : "Retry choices"}
                                     </button>
-                                    {drafts.size > 0 && (
-                                        <span id={draftsNoteId} className="visually-hidden">
-                                            {forms.length} unsaved {forms.length === 1 ? "change" : "changes"}.{" "}
-                                            {temporary
-                                                ? "Some edits cannot be stored"
-                                                : "Stored in this tab until sign-out, subject to storage limits"}
-                                        </span>
-                                    )}
-                                </div>
+                                </p>
                             )}
-                        </div>
+                            <p className="visually-hidden" role="status">
+                                {catalogRefreshed ? "Channel and role lists refreshed" : ""}
+                            </p>
+                            {offlineNotice(
+                                drafts.size > 0
+                                    ? "Offline. Your changes are kept. Saving returns with the connection"
+                                    : "Offline. Saving is paused until the connection returns",
+                            )}
+                            <DraftScopeProvider value={draftScope}>
+                                <PowerSlotContext.Provider value={powerSlot}>
+                                    <NamesContext.Provider value={names}>
+                                        {openedArea ? (
+                                            client && (
+                                                <AreaPage
+                                                    key={pageKey}
+                                                    area={openedArea}
+                                                    client={client}
+                                                    sessionToken={session.sessionToken}
+                                                    serverId={serverId}
+                                                    server={server}
+                                                    go={move}
+                                                />
+                                            )
+                                        ) : (
+                                            <SectionView
+                                                key={pageKey}
+                                                section={section}
+                                                Section={Section}
+                                                failed={sectionFailed}
+                                                retry={stableRetrySection}
+                                                sectionProps={sectionProps}
+                                                connected={writable}
+                                                draftTarget={
+                                                    draftTarget?.serverId === serverId &&
+                                                    draftTarget.section === section
+                                                        ? draftTarget.form
+                                                        : undefined
+                                                }
+                                            />
+                                        )}
+                                    </NamesContext.Provider>
+                                </PowerSlotContext.Provider>
+                            </DraftScopeProvider>
+                        </main>
                     </div>
-                    {catalogError && (
-                        <p className="notice error" role="alert">
-                            <span>
-                                {catalog
-                                    ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
-                                    : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
-                            </span>
-                            <button type="button" className="secondary" disabled={catalogBusy} onClick={refreshCatalog}>
-                                {catalogRefreshing ? "Retrying…" : "Retry choices"}
-                            </button>
-                        </p>
-                    )}
-                    <p className="visually-hidden" role="status">
-                        {catalogRefreshed ? "Channel and role lists refreshed" : ""}
-                    </p>
-                    {offlineBannerPresence.mounted && (
-                        <div
-                            className="notice-collapse"
-                            data-state={offlineBannerPresence.state}
-                            aria-hidden={offlineBannerPresence.isClosing || undefined}
-                            inert={offlineBannerPresence.isClosing ? true : undefined}
-                            onTransitionEnd={offlineBannerPresence.onTransitionEnd}
-                        >
-                            <div className="notice-collapse-inner">
-                                <p className="notice" role="status">
-                                    {drafts.size > 0
-                                        ? "Offline. Review unsaved changes before leaving. Saving will return when the live connection returns"
-                                        : "Offline. Reconnecting to NeonFlux… Saving is paused until the live connection returns"}
-                                </p>
-                            </div>
-                        </div>
-                    )}
-                    {tourPresence.mounted && (
-                        <div
-                            className="tour-collapse"
-                            data-state={tourPresence.state}
-                            aria-hidden={tourPresence.isClosing || undefined}
-                            inert={tourPresence.isClosing ? true : undefined}
-                            onTransitionEnd={tourPresence.onTransitionEnd}
-                        >
-                            <div className="tour-collapse-inner">
-                                <DashboardTour
-                                    key={tourSessionKey}
-                                    onClose={() => {
-                                        tour.close()
-                                        content.current?.focus({ preventScroll: true })
-                                    }}
-                                />
-                            </div>
-                        </div>
-                    )}
-                    <DraftScopeProvider value={draftScope}>
-                        <ActiveSectionView
-                            section={section}
-                            Section={Section}
-                            sectionFailed={sectionFailed}
-                            retrySection={stableRetrySection}
-                            sectionProps={sectionProps}
-                            userId={session.user.id}
-                            serverId={serverId}
-                            connected={writable}
-                            draftResetKey={draftResetKey}
-                            draftTarget={
-                                draftTarget?.serverId === serverId && draftTarget.section === section
-                                    ? draftTarget.form
-                                    : undefined
-                            }
-                        />
-                    </DraftScopeProvider>
-                </div>
-            </div>
-            <SidebarRailTooltip ref={railTipRef} active={Boolean(serverId && sidebarCollapsed)} />
-            {draftBarPresence.mounted && draftCount > 0 && (
-                <aside
-                    ref={draftBarRef}
-                    className="floating-draft-bar"
-                    aria-label="Unsaved drafts"
-                    onKeyDown={(event) => {
-                        if (event.key === "Escape" && reviewOpen) {
-                            event.preventDefault()
-                            setReviewOpen(false)
-                            setConfirmDiscardAll(false)
-                            event.currentTarget.querySelector("button")?.focus()
-                        }
-                    }}
-                    data-state={draftBarPresence.state}
-                    aria-hidden={draftBarPresence.isClosing || undefined}
-                    inert={draftBarPresence.isClosing || menuOpen || paletteOpen ? true : undefined}
-                    onTransitionEnd={draftBarPresence.onTransitionEnd}
-                >
-                    <button
-                        className="secondary draft-review-toggle"
-                        type="button"
-                        aria-expanded={reviewOpen}
-                        onClick={() => {
-                            setReviewOpen(!reviewOpen)
-                            setConfirmDiscardAll(false)
+                    <SaveBar
+                        section={section}
+                        drafts={forms}
+                        blocked={paletteOpen}
+                        openDraft={openDraft}
+                        discardAll={() => {
+                            clearServerDrafts(session.user.id, serverId)
+                            setDraftResetKey((value) => value + 1)
                         }}
-                    >
-                        <span className="floating-draft-mark" aria-hidden="true" />
-                        {reviewOpen
-                            ? "Close review"
-                            : draftCount === 1
-                              ? "Review 1 change"
-                              : "Review " + draftCount + " changes"}
-                    </button>
-                    <span className="draft-storage" role="status">
-                        {temporary
-                            ? "Some edits will be lost on leaving"
-                            : shownForms.some((entry) => entry.status === "Save failed")
-                              ? "Save failed · Review changes"
-                              : "Stored in this tab"}
-                    </span>
-                    {reviewOpen && (
-                        <>
-                            <div className="draft-review">
-                                <strong>{server.name}</strong>
-                                <p className="muted">
-                                    Save each form separately. This tab keeps up to 50 drafts until sign-out
-                                </p>
-                                {Array.from(new Set(shownForms.map((entry) => entry.section))).map(
-                                    (id) =>
-                                        isSectionId(id) && (
-                                            <div key={id}>
-                                                <h3>{sectionNames[id]}</h3>
-                                                {shownForms
-                                                    .filter((entry) => entry.section === id)
-                                                    .map((entry, index) => (
-                                                        <button
-                                                            type="button"
-                                                            key={entry.form}
-                                                            className="secondary"
-                                                            onClick={() => reviewDraft(entry)}
-                                                        >
-                                                            <span>{entry.title || "Form " + (index + 1)}</span>
-                                                            {entry.toggles?.map((change) => (
-                                                                <small key={change}>{change}</small>
-                                                            ))}
-                                                            {entry.status && <strong>{entry.status}</strong>}
-                                                            {entry.temporary && (
-                                                                <strong>
-                                                                    Only available while this form stays open
-                                                                </strong>
-                                                            )}
-                                                        </button>
-                                                    ))}
-                                            </div>
-                                        ),
-                                )}
-                            </div>
-                            <div className="floating-draft-actions">
-                                <div
-                                    key={confirmDiscardAll ? "confirm" : "idle"}
-                                    className="floating-draft-action-group"
-                                >
-                                    {confirmDiscardAll ? (
-                                        <>
-                                            <button
-                                                type="button"
-                                                className="danger-button"
-                                                onClick={() => {
-                                                    clearServerDrafts(session.user.id, serverId)
-                                                    setConfirmDiscardAll(false)
-                                                    setDraftResetKey((value) => value + 1)
-                                                }}
-                                            >
-                                                Confirm discard all
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="secondary"
-                                                onClick={() => setConfirmDiscardAll(false)}
-                                            >
-                                                Cancel
-                                            </button>
-                                        </>
-                                    ) : (
-                                        <button
-                                            type="button"
-                                            className="secondary"
-                                            onClick={() => setConfirmDiscardAll(true)}
-                                        >
-                                            Discard all drafts
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                        </>
-                    )}
-                </aside>
-            )}
+                    />
+                </div>
+            </SaveBarProvider>
             {commandPalette}
         </CatalogRefreshProvider>
     )

@@ -8,7 +8,7 @@ import type { DashboardConfigurationSnapshot } from "@neonflux/backend/dashboard
 import { PAGE_WINDOW, useConfigurationState } from "../src/configuration-live.ts"
 import { GeneralSection } from "../src/general-settings.tsx"
 import { ResponseSettings } from "../src/response-settings.tsx"
-import { TemplatePicker, CalendarFields } from "../src/configuration-fields.tsx"
+import { TemplatePicker } from "../src/configuration-fields.tsx"
 import { ConfigurationSection, prefetchForm, preloadForms, useTemplateOptions } from "../src/configuration-section.tsx"
 import { DraftScopeProvider, hasRowDraft } from "../src/drafts.ts"
 import { clearLiveQueryCache } from "../src/live-query.ts"
@@ -102,8 +102,9 @@ test("Loading more live definitions keeps drafts and shows drift only once loade
             : createElement("p", null, "Loading")
     }
     const ui = render(createElement(Harness)),
-        form = within(ui.getByRole("region", { name: "Create custom command" }))
-    fireEvent.change(form.getByRole("textbox", { name: "Response name" }), { target: { value: "keep_draft" } })
+        form = region(ui, "Create custom command")
+    openItems(ui)
+    fireEvent.change(form.getByRole("textbox", { name: "Command" }), { target: { value: "keep_draft" } })
     fireEvent.change(form.getByRole("textbox", { name: "Message text" }), { target: { value: "Keep this draft" } })
     const existing = within(ui.getByRole("region", { name: "Response: first", hidden: true }))
     fireEvent.change(existing.getByRole("textbox", { name: "Message text", hidden: true }), {
@@ -112,8 +113,8 @@ test("Loading more live definitions keeps drafts and shows drift only once loade
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Load more definitions" }))
     })
-    assert.equal((form.getByRole("textbox", { name: "Response name" }) as HTMLInputElement).value, "keep_draft")
-    assert.equal(form.getByRole("button", { name: "Create response" }).hasAttribute("disabled"), true)
+    assert.equal((form.getByRole("textbox", { name: "Command" }) as HTMLInputElement).value, "keep_draft")
+    assert.equal(form.getByRole("button", { name: "Create command" }).hasAttribute("disabled"), true)
     await act(async () => {
         first.value = page("first", 2, "next", "Reply changed elsewhere")
         listeners.get("")!()
@@ -123,7 +124,7 @@ test("Loading more live definitions keeps drafts and shows drift only once loade
         second.value = page("second", 2)
         listeners.get("next")!()
     })
-    assert.ok(ui.getByText("second: Enabled"))
+    assert.ok(ui.getByText("!second", { selector: ".item-text" }))
     assert.ok(existing.getByText("Changed elsewhere"))
     assert.equal(
         (existing.getByRole("textbox", { name: "Message text", hidden: true }) as HTMLTextAreaElement).value,
@@ -131,7 +132,7 @@ test("Loading more live definitions keeps drafts and shows drift only once loade
     )
     assert.ok(!form.queryByText("Changed elsewhere"), "the create form edits no stored definition")
     assert.equal((form.getByRole("textbox", { name: "Message text" }) as HTMLTextAreaElement).value, "Keep this draft")
-    assert.equal(form.getByRole("button", { name: "Create response" }).hasAttribute("disabled"), false)
+    assert.equal(form.getByRole("button", { name: "Create command" }).hasAttribute("disabled"), false)
 })
 
 test("Template choices keep loading page by page past five hundred, and unused pages unsubscribe", async () => {
@@ -205,14 +206,39 @@ test("Template picker keeps an older frozen binding until the user explicitly ch
         })
     }
     const ui = render(createElement(Harness))
-    assert.ok(ui.getByText("welcome (template, saved version 2)"))
+    assert.equal((ui.getByRole("combobox") as HTMLInputElement).value, "welcome (as it was before)")
     assert.equal(JSON.parse(latest).revision, 2)
     fireEvent.change(ui.getByRole("combobox", { name: "Welcome template" }), { target: { value: "welcome" } })
-    fireEvent.click(ui.getByRole("option", { name: /welcome \(template, version 5\)/ }))
+    fireEvent.click(ui.getByRole("option", { name: "welcome" }))
     assert.equal(JSON.parse(latest).revision, 5)
 })
 
-test("A template picker that follows its template says edits apply right away and offers no newer version to choose", () => {
+test("One press moves a frozen saved message to its newest version", () => {
+    const template = {
+        kind: "template" as const,
+        name: "welcome",
+        revision: 5,
+        content: { content: "New version" },
+        canonicalContent: { content: "New version" },
+        createdAt: 1,
+        updatedAt: 2,
+    }
+    let latest = ""
+    const ui = render(
+        createElement(TemplatePicker, {
+            label: "Welcome template",
+            value: '{"kind":"template","name":"welcome","revision":2}',
+            onChange: (value: string) => {
+                latest = value
+            },
+            templates: [template],
+        }),
+    )
+    fireEvent.click(ui.getByRole("button", { name: "Use the new one" }))
+    assert.equal(JSON.parse(latest).revision, 5)
+})
+
+test("A picker that follows its saved message shows it once and offers no newer version to choose", () => {
     const template = {
         kind: "template" as const,
         name: "welcome",
@@ -231,28 +257,11 @@ test("A template picker that follows its template says edits apply right away an
             follows: true,
         }),
     )
-    assert.ok(ui.getByText("Follows this template. Edits apply to the next post right away"))
-    assert.ok(ui.queryByText(/A newer template version is available/) === null)
-    assert.ok(ui.queryByText(/Later template edits do not change it/) === null)
-})
-
-test("Calendar controls preserve a civil gap input and empty numeric draft without resolving instants in the browser", () => {
-    let latest = ""
-    function Harness() {
-        const [value, setValue] = useState(
-            '{"localMinute":"2027-03-28T01:30","zone":"Europe/Berlin","fold":"reject","durationMinutes":60,"recurrence":{"type":"none"}}',
-        )
-        latest = value
-        return createElement(CalendarFields, { value, onChange: setValue, event: true })
-    }
-    const ui = render(createElement(Harness))
-    fireEvent.change(ui.getByLabelText("Local date and time"), { target: { value: "2027-03-28T02:30" } })
-    fireEvent.change(ui.getByLabelText("Duration (minutes)"), { target: { value: "" } })
-    const draft = JSON.parse(latest)
-    assert.equal(draft.localMinute, "2027-03-28T02:30")
-    assert.equal(draft.zone, "Europe/Berlin")
-    assert.equal(draft.durationMinutes, "")
-    assert.equal(draft.dates, undefined)
+    const box = ui.getByRole("combobox") as HTMLInputElement
+    assert.equal(box.value, "welcome")
+    assert.ok(ui.queryByText(/was changed since you chose it/) === null)
+    fireEvent.click(box)
+    assert.equal(ui.getAllByRole("option").length, 1)
 })
 
 test("A live deletion retains the existing edited definition while blocking its mutations until explicit dismissal", async () => {
@@ -276,7 +285,7 @@ test("A live deletion retains the existing edited definition while blocking its 
             createElement(ConfigurationSection, { client, ...sectionProps }),
         ),
     )
-    fireEvent.click(ui.getByText("first: Enabled"))
+    openItems(ui)
     const form = within(ui.getByRole("region", { name: "Response: first", hidden: true }))
     fireEvent.change(form.getByRole("textbox", { name: "Message text", hidden: true }), {
         target: { value: "Retain this unsaved reply" },
@@ -294,17 +303,17 @@ test("A live deletion retains the existing edited definition while blocking its 
     )
     assert.equal(form.getByRole("button", { name: "Save changes", hidden: true }).hasAttribute("disabled"), true)
     assert.ok(ui.getByText("Some items are not on this page anymore. Your drafts stay below to copy"))
-    const create = within(ui.getByRole("region", { name: "Create custom command" }))
-    fireEvent.change(create.getByRole("textbox", { name: "Response name" }), { target: { value: "new_definition" } })
+    const create = region(ui, "Create custom command")
+    fireEvent.change(create.getByRole("textbox", { name: "Command" }), { target: { value: "new_definition" } })
     fireEvent.change(create.getByRole("textbox", { name: "Message text" }), {
         target: { value: "An independent current draft" },
     })
-    assert.equal(create.getByRole("button", { name: "Create response" }).hasAttribute("disabled"), false)
+    assert.equal(create.getByRole("button", { name: "Create command" }).hasAttribute("disabled"), false)
     assert.equal(hasRowDraft(scope, "custom:first"), true)
     fireEvent.click(ui.getByRole("button", { name: "Dismiss" }))
     assert.ok(ui.queryByRole("region", { name: "Response: first", hidden: true }) === null)
     assert.equal(hasRowDraft(scope, "custom:first"), false, "the dismissed definition's draft is gone")
-    assert.equal((create.getByRole("textbox", { name: "Response name" }) as HTMLInputElement).value, "new_definition")
+    assert.equal((create.getByRole("textbox", { name: "Command" }) as HTMLInputElement).value, "new_definition")
 })
 
 test("Loaded later pages stay within a bounded live window that moves on without reporting dropped pages as removed", async () => {
@@ -342,9 +351,9 @@ test("Loaded later pages stay within a bounded live window that moves on without
             fireEvent.click(ui.getByRole("button", { name: "Load more definitions" }))
         })
     assert.equal(listeners.size, 1 + PAGE_WINDOW)
-    assert.ok(ui.queryByText("p1: Enabled") === null)
-    assert.ok(ui.getByText("p0: Enabled"))
-    assert.ok(ui.getByText(`p${PAGE_WINDOW + 1}: Enabled`))
+    assert.ok(ui.queryByText("!p1", { selector: ".item-text" }) === null)
+    assert.ok(ui.getByText("!p0", { selector: ".item-text" }))
+    assert.ok(ui.getByText(`!p${PAGE_WINDOW + 1}`, { selector: ".item-text" }))
     assert.ok(ui.queryByText(/Some items are not on this page anymore/) === null)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Show definitions from the start" }))
@@ -391,7 +400,7 @@ test("Sorted insertion rebases loaded page cursors and retains a pushed-out draf
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Load more definitions" }))
     })
-    fireEvent.click(ui.getByText("delta: Enabled"))
+    openItems(ui)
     const delta = within(ui.getByRole("region", { name: "Response: delta", hidden: true }))
     fireEvent.change(delta.getByRole("textbox", { name: "Message text", hidden: true }), {
         target: { value: "Keep the draft beyond the shifted boundary" },
@@ -409,8 +418,8 @@ test("Sorted insertion rebases loaded page cursors and retains a pushed-out draf
         slots.set("after_alpha", many(["bravo", "charlie"], 2, "after_charlie"))
         listeners.get("after_alpha")!()
     })
-    assert.ok(ui.getByText("bravo: Enabled"))
-    assert.ok(ui.getByText("charlie: Enabled"))
+    assert.ok(ui.getByText("!bravo", { selector: ".item-text" }))
+    assert.ok(ui.getByText("!charlie", { selector: ".item-text" }))
     assert.equal(delta.getByRole("button", { name: "Save changes", hidden: true }).hasAttribute("disabled"), true)
     assert.ok(ui.getByText(/Some items are not on this page anymore/))
     slots.set("after_charlie", many(["delta"], 2))
@@ -446,7 +455,7 @@ test("A definition deleted elsewhere leaves the section at once unless one of it
             createElement(ConfigurationSection, { client, ...sectionProps }),
         ),
     )
-    fireEvent.click(ui.getByText("first: Enabled"))
+    openItems(ui)
     const remove = within(ui.getByRole("region", { name: "Delete response: first", hidden: true }))
     assert.equal(remove.queryAllByRole("checkbox", { hidden: true }).length, 0, "the removal asks for no tick")
     assert.equal(dom.window.sessionStorage.length, 0, "the removal stores no draft")
@@ -457,7 +466,7 @@ test("A definition deleted elsewhere leaves the section at once unless one of it
         }
         listener!()
     })
-    assert.ok(!ui.queryByText("first: Enabled"), "the deleted definition is not listed")
+    assert.ok(!ui.queryByText("!first", { selector: ".item-text" }), "the deleted definition is not listed")
     assert.ok(!ui.queryByRole("alert"), "no warning about unavailable definitions")
 })
 
@@ -480,7 +489,7 @@ test("A definition deleted elsewhere leaves the section when its last unsaved ed
             createElement(ConfigurationSection, { client, ...sectionProps }),
         ),
     )
-    fireEvent.click(ui.getByText("first: Enabled"))
+    openItems(ui)
     const reply = () =>
         within(ui.getByRole("region", { name: "Response: first", hidden: true })).getByRole("textbox", {
             name: "Message text",
@@ -494,10 +503,10 @@ test("A definition deleted elsewhere leaves the section when its last unsaved ed
         }
         listener!()
     })
-    assert.ok(ui.queryByText("first: Enabled"), "the edited definition stays")
+    assert.ok(ui.queryByText("!first", { selector: ".item-text" }), "the edited definition stays")
     fireEvent.change(reply(), { target: { value: "Synthetic reply" } })
     assert.equal(dom.window.sessionStorage.length, 0)
-    assert.ok(!ui.queryByText("first: Enabled"), "the definition leaves with its last edit")
+    assert.ok(!ui.queryByText("!first", { selector: ".item-text" }), "the definition leaves with its last edit")
     assert.ok(!ui.queryByRole("alert"), "no warning is left")
 })
 
@@ -530,22 +539,22 @@ test("Lists that are not paged keep an item removed elsewhere while one of its f
                 })),
             },
         }) as DashboardConfigurationSnapshot
-    for (const { section, first, emptied, form, field, count } of [
+    for (const { section, first, emptied, item, form, field } of [
         {
             section: "rolepicker" as const,
             first: menus(["games", "colors"]),
             emptied: menus([]),
+            item: "Games",
             form: "Menu games",
-            field: "Menu games description",
-            count: "A server can have 100 menus. 0 are in use",
+            field: /^Description/,
         },
         {
             section: "sticky" as const,
             first: stickies(["50", "51"]),
             emptied: stickies([]),
+            item: "Channel 50",
             form: "Sticky in Channel 50",
             field: "Sticky text",
-            count: "Sticky messages 0/",
         },
     ]) {
         let current = first,
@@ -566,6 +575,7 @@ test("Lists that are not paged keep an item removed elsewhere while one of its f
                 createElement(ConfigurationSection, { client, ...sectionProps, section }),
             ),
         )
+        openItem(ui, item)
         const region = () => ui.queryByRole("region", { name: form, hidden: true })
         fireEvent.change(within(region()!).getByLabelText(field), { target: { value: "An unsaved edit" } })
         await act(async () => {
@@ -583,8 +593,6 @@ test("Lists that are not paged keep an item removed elsewhere while one of its f
             `${section}: saves are off`,
         )
         assert.ok(ui.getByRole("alert").textContent?.includes("Items were removed."))
-        // A kept item no longer counts toward the list's limit
-        assert.ok(ui.container.textContent?.includes(count), `${section}: ${count}`)
         fireEvent.click(ui.getByRole("button", { name: "Dismiss" }))
         assert.ok(region() === null, `${section}: dismissing removes the item`)
         cleanup()
@@ -646,6 +654,25 @@ async function keepRemoved(
     return { ui, queued }
 }
 const region = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+/** Items mount their forms once they open */
+function openItems(ui: ReturnType<typeof render>) {
+    for (let round = 0; round < 2; round++)
+        for (const details of ui.container.querySelectorAll<HTMLDetailsElement>("details:not([open])"))
+            act(() => {
+                details.open = true
+                fireEvent(details, new window.Event("toggle"))
+            })
+}
+/** Opens one item of a list by its name, which mounts its forms */
+function openItem(ui: ReturnType<typeof render>, name: string) {
+    const item = [...ui.container.querySelectorAll<HTMLDetailsElement>("details.item")].find((details) =>
+        details.querySelector("summary")?.textContent?.includes(name),
+    )!
+    act(() => {
+        item.open = true
+        fireEvent(item, new window.Event("toggle"))
+    })
+}
 async function submitForm(form: ReturnType<typeof within>) {
     await act(async () => {
         fireEvent.submit(
@@ -682,14 +709,16 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
                 },
                 access: { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] },
             }),
-            (ui) =>
-                fireEvent.change(region(ui, "Menu games").getByLabelText("Menu games description"), {
+            (ui) => {
+                openItem(ui, "Games")
+                fireEvent.change(region(ui, "Menu games").getByLabelText(/^Description/), {
                     target: { value: "An unsaved edit" },
-                }),
+                })
+            },
         )
+        // 99 are left, so the hundredth still fits
         const add = region(ui, "Add menu")
-        assert.ok(ui.container.textContent?.includes("A server can have 100 menus. 99 are in use"))
-        fireEvent.change(add.getByLabelText("Menu name"), { target: { value: "games" } })
+        fireEvent.change(add.getByLabelText("Name"), { target: { value: "games" } })
         await submitForm(add)
         assert.deepEqual(queued, [{ type: "menu-set", name: "games", mode: "multi", roleIds: [] }])
         assert.ok(savesOff(region(ui, "Menu games")), "rolepicker: the kept draft stays unsaved")
@@ -710,12 +739,15 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
                     updatedAt: 1,
                 })),
             }),
-            (ui) =>
+            (ui) => {
+                openItems(ui)
                 fireEvent.change(region(ui, "Sticky in room-50").getByLabelText("Sticky text"), {
                     target: { value: "An unsaved edit" },
-                }),
+                })
+            },
         )
-        assert.ok(ui.container.textContent?.includes("Sticky messages 4/5"))
+        // Four are left, so the fifth still fits
+        openItems(ui)
         const add = region(ui, "Add sticky message")
         pick(add, "Channel", "room-50")
         fireEvent.change(add.getByLabelText("Sticky text"), { target: { value: "Post links in #links" } })
@@ -748,14 +780,16 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
                     updatedAt: 1,
                 })),
             }),
-            (ui) =>
+            (ui) => {
+                openItems(ui)
                 fireEvent.change(region(ui, "Answer logs").getByLabelText("Title"), {
                     target: { value: "An unsaved edit" },
-                }),
+                })
+            },
         )
-        assert.ok(ui.container.textContent?.includes("Saved answers 49/50"))
+        openItems(ui)
         const add = region(ui, "Add saved answer")
-        fireEvent.change(add.getByLabelText("Name"), { target: { value: "logs" } })
+        fireEvent.change(add.getByRole("textbox", { name: "Command", hidden: true }), { target: { value: "logs" } })
         fireEvent.change(add.getByLabelText("Title"), { target: { value: "Crash" } })
         fireEvent.change(add.getByLabelText("Answer text"), { target: { value: "Reinstall" } })
         await submitForm(add)
@@ -765,21 +799,29 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
         dom.window.sessionStorage.clear()
     }
     {
-        const { ui } = await keepRemoved(
+        const ids = ["41", ...Array.from({ length: 999 }, (_, i) => String(1000 + i))]
+        const { ui, queued } = await keepRemoved(
             "temproles",
             (removed) => ({
-                settings: {
-                    roles: at(removed, ["41", "42"]).map((roleId) => ({ roleId, defaultSeconds: 3600 })),
-                },
+                settings: { roles: at(removed, ids).map((roleId) => ({ roleId, defaultSeconds: 3600 })) },
                 grants: [],
                 more: false,
             }),
-            (ui) =>
-                fireEvent.change(region(ui, "Defaults for Event winner").getByLabelText("Default duration"), {
+            (ui) => {
+                assert.equal(ui.queryByRole("region", { name: "Usual length of a role", hidden: true }), null)
+                openItem(ui, "Event winner")
+                fireEvent.change(region(ui, "Lengths of Event winner").getByLabelText("Usually lasts"), {
                     target: { value: "2h" },
-                }),
+                })
+            },
         )
-        assert.ok(ui.container.textContent?.includes("1 of 1000 roles have defaults"))
+        // 999 are left, so the thousandth still fits
+        const add = region(ui, "Usual length of a role")
+        fireEvent.change(add.getByRole("combobox", { name: "Role", hidden: true }), { target: { value: "41" } })
+        fireEvent.change(add.getByLabelText("Usually lasts"), { target: { value: "3h" } })
+        await submitForm(add)
+        assert.deepEqual(queued, [{ type: "role", roleId: "41", defaultSeconds: 10800, maxSeconds: null }])
+        assert.ok(savesOff(region(ui, "Lengths of Event winner")), "temproles: the kept draft stays unsaved")
         cleanup()
         dom.window.sessionStorage.clear()
     }
@@ -800,13 +842,19 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
                 })),
                 rooms: 0,
             }),
-            (ui) =>
-                fireEvent.change(region(ui, "Generator 60").getByLabelText("Generator name"), {
+            (ui) => {
+                const item = ui.container.querySelector("details.item") as HTMLDetailsElement
+                act(() => {
+                    item.open = true
+                    fireEvent(item, new window.Event("toggle"))
+                })
+                fireEvent.change(region(ui, "Rooms of 60").getByLabelText("Channel people join"), {
                     target: { value: "An unsaved edit" },
-                }),
+                })
+            },
         )
-        assert.ok(ui.container.textContent?.includes("Generators 9/10"))
-        await submitForm(region(ui, "Add generator"))
+        // Nine are left, so the tenth still fits
+        await submitForm(region(ui, "Add voice rooms"))
         assert.deepEqual(queued, [
             {
                 type: "generator-add",
@@ -835,19 +883,22 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
                     status: {},
                 })),
             }),
-            (ui) => pick(region(ui, `Alert channel for ${ids[0]}`), "Alert channel", "room-52"),
+            (ui) => {
+                openItems(ui)
+                pick(region(ui, `Alert channel for ${ids[0]}`), "Post in", "room-52")
+            },
         )
-        assert.ok(ui.container.textContent?.includes("YouTube channels 9/10"))
+        openItems(ui)
         const add = region(ui, "Follow a YouTube channel")
         fireEvent.change(add.getByLabelText("YouTube channel ID"), { target: { value: ids[0] } })
-        pick(add, "Alert channel", "room-51")
+        pick(add, "Post in", "room-51")
         await submitForm(add)
         assert.deepEqual(queued, [{ type: "add", youtubeChannelId: ids[0], channelId: "51" }])
         assert.ok(savesOff(region(ui, `Alert channel for ${ids[0]}`)), "youtube: the kept draft stays unsaved")
     }
 })
 
-test("The drafts and templates section ends with the saved message sender, which reads the live saved versions", async () => {
+test("A saved message is sent from its own entry, in the version that is live, and never while it has unsaved edits", async () => {
     let drafts = [
         {
             kind: "draft" as const,
@@ -859,7 +910,8 @@ test("The drafts and templates section ends with the saved message sender, which
             updatedAt: 1,
         },
     ]
-    const listeners = new Set<() => void>()
+    const listeners = new Set<() => void>(),
+        sent: unknown[] = []
     const client = {
         watchQuery: (ref: unknown) => ({
             localQueryResult: () =>
@@ -877,26 +929,45 @@ test("The drafts and templates section ends with the saved message sender, which
                 return () => listeners.delete(listener)
             },
         }),
+        action: async (_: unknown, args: { content: unknown }) => {
+            sent.push(args.content)
+            return { jobId: "job1" }
+        },
     } as unknown as ConvexReactClient
     const ui = render(
         createElement(
             DraftScopeProvider,
             { value: { ...scope, section: "publishing" } },
-            createElement(ConfigurationSection, { client, ...sectionProps, section: "publishing" }),
+            createElement(ConfigurationSection, {
+                client,
+                ...sectionProps,
+                section: "publishing",
+                catalog: { serverId: "2", roles: [], channels: [{ id: "123", name: "news-room", type: 0 }] },
+            }),
         ),
     )
     await act(async () => {})
-    const sender = within(ui.getByRole("region", { name: "Send a saved message" }))
-    fireEvent.change(sender.getByRole("combobox", { name: "Saved message" }), { target: { value: "draft:news" } })
-    assert.ok(sender.getByText("First"))
+    openItems(ui)
+    const editor = region(ui, "Draft: news")
+    const preview = () => within(editor.getByRole("region", { name: "Message preview", hidden: true }))
+    assert.ok(preview().getByText("First"))
     await act(async () => {
         drafts = [
             { ...drafts[0]!, revision: 2, content: { content: "Second" }, canonicalContent: { content: "Second" } },
         ]
         listeners.forEach((listener) => listener())
     })
-    assert.ok(sender.getByText("Second"))
-    assert.ok(sender.queryByText("First") === null)
+    assert.ok(preview().getByText("Second"))
+    assert.ok(preview().queryByText("First") === null)
+    const sender = region(ui, "Send news")
+    pick(sender, "Send to channel", "news-room")
+    fireEvent.change(editor.getByLabelText("Message text"), { target: { value: "Not saved yet" } })
+    assert.ok(sender.getByText("Save your changes first, then send"))
+    await submitForm(sender)
+    assert.deepEqual(sent, [])
+    fireEvent.change(editor.getByLabelText("Message text"), { target: { value: "Second" } })
+    await submitForm(sender)
+    assert.deepEqual(sent, [{ content: "Second" }])
 })
 
 test("useConfigurationState caches page-0 snapshots per client and session identity, survives token rotation, and clears with live cache", async () => {
@@ -1023,19 +1094,24 @@ test("Revisiting a cached ConfigurationSection and NicknameSection locks forms w
 
     // Warm the cache for ConfigurationSection ("custom")
     const first = render(createElement(ConfigurationSection, { client, ...sectionProps, sessionToken: token }))
-    const firstCreate = within(first.getByRole("region", { name: "Create custom command" }))
-    assert.equal(firstCreate.getByRole("textbox", { name: "Response name" }).hasAttribute("disabled"), false)
+    const firstCreate = region(first, "Create custom command")
+    assert.equal(firstCreate.getByRole("textbox", { name: "Command", hidden: true }).hasAttribute("disabled"), false)
     first.unmount()
 
     // Revisit while live query has not yet emitted: renders cached form as syncing/read-only
     serveLive = false
     const revisit = render(createElement(ConfigurationSection, { client, ...sectionProps, sessionToken: token }))
-    const createRegion = within(revisit.getByRole("region", { name: "Create custom command" }))
-    const createForm = revisit.getByRole("region", { name: "Create custom command" }).querySelector("form")!
+    const createRegion = region(revisit, "Create custom command")
+    const createForm = revisit
+        .getByRole("region", { name: "Create custom command", hidden: true })
+        .querySelector("form")!
     assert.equal(createForm.getAttribute("data-syncing"), "true")
     assert.ok(createRegion.getByText("Syncing latest settings…"))
-    assert.equal(createRegion.getByRole("textbox", { name: "Response name" }).hasAttribute("disabled"), true)
-    assert.equal(createRegion.getByRole("button", { name: "Create response" }).hasAttribute("disabled"), true)
+    assert.equal(createRegion.getByRole("textbox", { name: "Command", hidden: true }).hasAttribute("disabled"), true)
+    assert.equal(
+        createRegion.getByRole("button", { name: "Create command", hidden: true }).hasAttribute("disabled"),
+        true,
+    )
 
     // Once live update arrives, form unlocks cleanly
     await act(async () => {
@@ -1045,7 +1121,7 @@ test("Revisiting a cached ConfigurationSection and NicknameSection locks forms w
     })
     assert.equal(createForm.getAttribute("data-syncing"), null)
     assert.equal(createRegion.queryByText("Syncing latest settings…"), null)
-    assert.equal(createRegion.getByRole("textbox", { name: "Response name" }).hasAttribute("disabled"), false)
+    assert.equal(createRegion.getByRole("textbox", { name: "Command", hidden: true }).hasAttribute("disabled"), false)
     revisit.unmount()
 
     // Warm and revisit NicknameSection inside GeneralSection
@@ -1089,7 +1165,7 @@ test("Revisiting a cached ConfigurationSection and NicknameSection locks forms w
     assert.ok(nickRegion.getByText("Syncing latest settings…"))
     assert.equal(nickRegion.getByRole("textbox", { name: "Nickname" }).hasAttribute("disabled"), true)
     assert.equal(nickRegion.getByRole("button", { name: "Apply nickname" }).hasAttribute("disabled"), true)
-    assert.equal(generalRevisit.getByRole("button", { name: "Reset to username" }).hasAttribute("disabled"), true)
+    assert.equal(generalRevisit.getByRole("button", { name: "Use the bot's username" }).hasAttribute("disabled"), true)
 
     await act(async () => {
         serveLive = true
@@ -1104,10 +1180,10 @@ test("Revisiting a cached ConfigurationSection and NicknameSection locks forms w
     })
     assert.equal(nickForm.getAttribute("data-syncing"), null)
     assert.equal(nickRegion.getByRole("textbox", { name: "Nickname" }).hasAttribute("disabled"), false)
-    assert.equal(generalRevisit.getByRole("button", { name: "Reset to username" }).hasAttribute("disabled"), false)
+    assert.equal(generalRevisit.getByRole("button", { name: "Use the bot's username" }).hasAttribute("disabled"), false)
 })
 
-test("A channel welcome returns from Publishing with its channel, timing and confirmed template, then saves before activation", async () => {
+test("A channel welcome returns from Publishing with its channel, timing and saved message, and one save sets it up before turning it on", async () => {
     const route = { enabled: false, timing: "join", revision: 1 }
     const template = {
         kind: "template",
@@ -1123,7 +1199,7 @@ test("A channel welcome returns from Publishing with its channel, timing and con
         return {
             family,
             serverId: "2",
-            configRevision: created ? 2 : 1,
+            configRevision: configured ? 3 : created ? 2 : 1,
             jobs:
                 created && family === "publishing"
                     ? [{ id: "job1", state: "applied", operation: { type: "draft-create" } }]
@@ -1193,12 +1269,10 @@ test("A channel welcome returns from Publishing with its channel, timing and con
     }
     const ui = render(createElement(Journey))
     const form = (name: string) => within(ui.getByRole("region", { name }))
-    const welcome = form("Channel welcome route")
-    const channel = welcome.getByRole("combobox", { name: "Channel welcome channel" })
-    fireEvent.change(channel, { target: { value: "entrance" } })
-    fireEvent.keyDown(channel, { key: "Enter" })
-    fireEvent.change(welcome.getByLabelText("Channel welcome timing"), { target: { value: "verified" } })
-    fireEvent.click(welcome.getByRole("button", { name: "Create template" }))
+    const welcome = form("Welcome in a channel")
+    fireEvent.click(welcome.getByLabelText("Welcome in a channel"))
+    fireEvent.click(welcome.getByRole("radio", { name: "After verification" }))
+    fireEvent.click(welcome.getByRole("button", { name: "Write one", hidden: true }))
     const create = form("Create draft or template")
     assert.equal((create.getByLabelText("Type") as HTMLSelectElement).value, "template")
     fireEvent.change(create.getByLabelText("Name"), { target: { value: "hello" } })
@@ -1216,29 +1290,26 @@ test("A channel welcome returns from Publishing with its channel, timing and con
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: /Use hello/ }))
     })
-    const returned = form("Channel welcome route")
-    assert.ok(returned.getByText("Welcome Alex in 123"))
-    const toggle = () => form("Channel welcome enabled").getByRole("checkbox") as HTMLInputElement
-    assert.equal(toggle().disabled, true)
+    const returned = form("Welcome in a channel")
+    assert.match(returned.getByRole("region", { name: "Message preview" }).textContent!, /Welcome Alex in 123/)
+    assert.equal((returned.getByLabelText("Welcome in a channel") as HTMLInputElement).checked, true)
     await act(async () => {
         fireEvent.click(returned.getByRole("button", { name: "Save changes" }))
     })
-    assert.deepEqual(calls[1], {
-        type: "configure",
-        route: "welcome",
-        timing: "verified",
-        channelId: "123",
-        templateName: "hello",
-        expectedTemplateRevision: 1,
-    })
+    assert.deepEqual(calls.slice(1), [
+        {
+            type: "configure",
+            route: "welcome",
+            timing: "verified",
+            channelId: "123",
+            templateName: "hello",
+            expectedTemplateRevision: 1,
+        },
+    ])
+    // The switch follows once the message and channel are in place
     await act(async () => {
         configured = true
         listeners.forEach((listener) => listener())
-    })
-    assert.equal(toggle().disabled, false)
-    fireEvent.click(toggle())
-    await act(async () => {
-        fireEvent.click(form("Channel welcome enabled").getByRole("button", { name: "Save changes" }))
     })
     assert.deepEqual(calls[2], { type: "module", route: "welcome", enabled: true })
 })
@@ -1300,15 +1371,16 @@ test("Checklist previews omit unpublished steps and link to the selected welcome
         }),
     )
     await act(async () => {})
-    const form = within(ui.getByRole("region", { name: "Steps" }))
-    const preview = form.getAllByRole("listitem").map((item) => item.textContent)
-    assert.equal(preview.length, 3)
-    assert.match(preview[0]!, /rules/)
-    assert.match(preview[1]!, /color/)
-    assert.match(preview[2]!, /Say hello/)
-    assert.ok(form.getByText(/Step 2 needs/))
-    assert.ok(ui.getByText(/Set up the channel welcome/))
-    fireEvent.change(ui.getByLabelText("Send the checklist with"), { target: { value: "dm" } })
-    fireEvent.click(ui.getByRole("button", { name: "Open DM welcome" }))
-    assert.deepEqual(navigation, [{ section: "greetings", target: "form-direct-message-welcome-route" }])
+    const form = within(ui.getByRole("region", { name: "Checklist" }))
+    const preview = form.getByRole("region", { name: "Message preview" }).textContent!
+    assert.match(preview, /1\. Accept the server rules.*2\. Choose your color roles.*3\..*Say hello/s)
+    assert.match(preview, /Send \?onboarding/)
+    // The step whose message is not posted is left out, and says so where it is edited
+    assert.doesNotMatch(preview, /music/)
+    assert.ok(form.getByText(/Left out until its message is posted/))
+    assert.ok(form.getByText(/welcome in a channel is off/))
+    fireEvent.click(form.getByRole("radio", { name: "The direct message" }))
+    assert.ok(form.getByText(/direct message to newcomers is off/))
+    fireEvent.click(form.getByRole("button", { name: "Open Greetings" }))
+    assert.deepEqual(navigation, [{ section: "greetings", target: "form-welcome-by-direct-message" }])
 })

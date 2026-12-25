@@ -1,0 +1,850 @@
+/* Welcome: greetings, verification, roles and the newcomer checklist, and the pages a member opens */
+
+/* A sheet that starts with its own name, a line on what it does and its switch */
+.own-heads > .panel.panel.panel {
+    display: block;
+}
+.own-heads > .panel > .panel-head {
+    display: none;
+}
+.own-heads > .panel.panel.panel > .panel-body {
+    margin-top: 0;
+}
+.switch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+}
+.switch-head > label {
+    flex: none;
+    color: var(--muted);
+    font-weight: 700;
+}
+.switch-head > label:has(:checked) {
+    color: var(--bright);
+}
+
+/* Small buttons that fill something in */
+.chip-button {
+    min-height: 40px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--sheet-2);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+}
+.chip-button:hover:not(:disabled) {
+    background: var(--sheet-3);
+    color: var(--bright);
+}
+.chip-button[aria-pressed="true"] {
+    background: rgb(var(--area-rgb) / 22%);
+    color: var(--bright);
+}
+.chip-button:disabled {
+    color: var(--faint);
+}
+@media (pointer: coarse) {
+    .chip-button {
+        min-height: 44px;
+    }
+}
+.length-field > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.length-field {
+    display: grid;
+    gap: 8px;
+}
+.length-field input {
+    width: 172px;
+}
+
+/* Lists inside a fold sit in the fold's own sheet */
+[data-area="welcome"] .fold :is(.item.item, .new-item.new-item[open]) {
+    background: var(--well);
+}
+
+[data-area="welcome"] .field-help:empty {
+    display: none;
+}
+/* Clearing or removing something is one button in a row */
+.clear-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+/* What each reaction gives */
+.reactions-field,
+.panel-message {
+    display: grid;
+    gap: 16px;
+}
+.reactions-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+}
+.reactions-field > button {
+    justify-self: start;
+}
+.panel-message > button {
+    justify-self: start;
+}
+.reactions-field {
+    container: reactions / inline-size;
+}
+.reactions-field > ul {
+    display: grid;
+    align-items: start;
+    gap: 10px;
+}
+@container reactions (min-width: 820px) {
+    .reactions-field > ul:has(> li + li) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.reactions-field > ul > li {
+    padding: 10px 14px;
+    border-radius: 18px;
+    background: var(--well);
+}
+.reaction-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    max-width: 620px;
+}
+.reaction-row > .icon {
+    color: var(--faint);
+}
+.emoji-field {
+    position: relative;
+}
+.emoji-field > input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]) {
+    width: auto;
+    min-width: 62px;
+    max-width: 150px;
+    min-height: 48px;
+    padding: 6px 12px;
+    border: 1.5px solid rgb(110 125 255 / 70%);
+    border-radius: 14px;
+    background: rgb(88 101 242 / 20%);
+    font-size: 21px;
+    text-align: center;
+    field-sizing: content;
+}
+.emoji-choices {
+    position: absolute;
+    z-index: 6;
+    top: calc(100% + 8px);
+    left: 0;
+    display: grid;
+    grid-template-columns: repeat(6, 44px);
+    gap: 2px;
+    padding: 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 18px;
+    background: var(--sheet-2);
+    box-shadow: 0 24px 48px rgb(4 5 14 / 70%);
+}
+.emoji-choices button {
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    font-size: 23px;
+}
+.emoji-choices button:is(:hover, [aria-pressed="true"]) {
+    background: var(--sheet-3);
+}
+.row-remove.row-remove {
+    width: 44px;
+    padding: 0;
+    font-size: 24px;
+}
+.reactions-field details.details,
+.reactions-field li > details {
+    border: 0;
+}
+.reactions-field li > details > summary {
+    width: fit-content;
+    min-height: 40px;
+    padding: 8px 4px 2px;
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 550;
+}
+.reactions-field li > details > :not(summary) {
+    max-width: none;
+    padding: 12px 4px 10px;
+}
+select[data-empty] {
+    color: var(--muted);
+}
+
+/* What still keeps newcomers out */
+.entry-problems {
+    display: grid;
+    gap: 6px;
+    color: #ffe2a8;
+    font-size: 17px;
+}
+.entry-problems li {
+    display: flex;
+    gap: 12px;
+}
+.entry-problems li::before {
+    content: "";
+    width: 9px;
+    height: 9px;
+    flex: none;
+    margin-top: 8px;
+    border-radius: 50%;
+    background: var(--amber);
+}
+.entry-choice {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 12px;
+}
+.entry-choice > legend {
+    padding: 0 0 14px;
+    color: var(--bright);
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 700;
+}
+.entry-choice.entry-choice > label {
+    align-items: flex-start;
+    padding: 18px 20px;
+    border: 2px solid transparent;
+    border-radius: 20px;
+    background: var(--well);
+}
+.entry-choice > label:has(:checked) {
+    border-color: var(--area);
+}
+/* Belongs to the web check above it, not beside the two ways in */
+.entry-choice.entry-choice > .entry-extra {
+    grid-column: 1 / -1;
+    padding: 4px 4px 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+.entry-choice > label:has(:disabled) {
+    cursor: not-allowed;
+}
+.entry-choice label > span {
+    color: var(--bright);
+    font-size: 17px;
+    font-weight: 650;
+}
+.entry-choice small {
+    display: block;
+    margin-top: 3px;
+    font-weight: 450;
+    color: var(--muted);
+    font-size: 15px;
+}
+
+/* People with roles of their own */
+.reservations {
+    display: grid;
+    gap: 18px;
+    justify-items: start;
+}
+.reservations > .reservation {
+    display: grid;
+    gap: 14px;
+    width: 100%;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--line);
+}
+.reservation > button {
+    justify-self: start;
+    margin-left: -20px;
+}
+@container panel (min-width: 640px) {
+    .reservations > .reservation {
+        grid-template-columns: 200px minmax(0, 1fr) auto;
+        align-items: start;
+    }
+    /* As tall as the label with a refresh button beside it, so both boxes start on one line */
+    .reservation > label {
+        line-height: 30px;
+    }
+    .reservation > label > input {
+        line-height: 1.5;
+    }
+    .reservation > button {
+        margin: 38px 0 0;
+    }
+}
+
+/* A role as Fluxer shows it on a member */
+.role-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.role-tag::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--role, var(--faint));
+}
+.grant-name,
+.panel-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 16px;
+}
+.grant-name > span + span {
+    color: var(--muted);
+    font-weight: 500;
+}
+.grant-problem {
+    display: block;
+    margin-top: 4px;
+    color: var(--amber);
+    font-weight: 550;
+}
+
+/* A role picker menu as members see it */
+.menu-preview {
+    padding: 22px;
+    border-radius: 20px;
+    background: var(--well);
+}
+.with-preview > .menu-preview {
+    gap: 0;
+}
+.menu-preview p {
+    margin-top: 4px;
+    color: var(--muted);
+}
+.menu-preview ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-top: 18px;
+}
+.menu-preview li {
+    padding: 9px 16px;
+    border: 2px solid var(--line-strong);
+    border-radius: 14px;
+    color: var(--bright);
+    font-weight: 600;
+}
+.menu-preview li[data-held] {
+    border-color: var(--area);
+    background: rgb(var(--area-rgb) / 16%);
+}
+
+/* The role picker page of a member */
+.pick {
+    display: grid;
+    gap: 16px;
+}
+.pick-menu.pick-menu.pick-menu {
+    display: grid;
+    gap: 8px;
+}
+.pick-menu h3 {
+    font-size: 24px;
+}
+.pick-menu > p:not(.notice) {
+    color: var(--muted);
+}
+.pick-menu > ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+}
+.pick-menu li {
+    max-width: 100%;
+}
+.pick-menu li > button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 54px;
+    max-width: 100%;
+    padding: 10px 20px;
+    border: 2px solid var(--line-strong);
+    border-radius: 17px;
+    background: none;
+    color: var(--bright);
+    font-size: 17px;
+    font-weight: 650;
+    text-align: left;
+    transition:
+        background-color 160ms var(--ease),
+        border-color 160ms var(--ease);
+}
+.pick-menu li > button:hover:not(:disabled) {
+    border-color: var(--area);
+}
+.pick-menu li > button[data-held] {
+    border-color: var(--area);
+    background: rgb(var(--area-rgb) / 18%);
+}
+.pick-menu li > button[data-held] .icon {
+    color: var(--area);
+    stroke-width: 3;
+}
+.pick-menu li > button:disabled {
+    color: var(--muted);
+}
+.pick-reason {
+    display: block;
+}
+.pick-checked .quiet {
+    margin-left: -20px;
+}
+.pick-checked {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    color: var(--muted);
+}
+
+/* A list to put in order by dragging or with arrows */
+.order-list {
+    display: grid;
+    gap: 7px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.order-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 8px 6px 16px;
+    border-radius: 15px;
+    background: var(--well);
+    cursor: grab;
+    transition: background-color 200ms var(--ease);
+}
+.order-row:active {
+    cursor: grabbing;
+}
+.order-row[data-disabled] {
+    cursor: default;
+}
+.order-row:hover:not([data-disabled]),
+.order-row[data-moved] {
+    background: var(--sheet-2);
+}
+.order-row[data-dragging] {
+    opacity: 0.55;
+}
+.order-row[data-drop-edge]::after {
+    content: "";
+    position: absolute;
+    right: 10px;
+    left: 10px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--area);
+}
+.order-row[data-drop-edge="before"]::after {
+    top: -5px;
+}
+.order-row[data-drop-edge="after"]::after {
+    bottom: -5px;
+}
+.order-grip {
+    flex: none;
+    color: var(--faint);
+}
+.order-name {
+    flex: 1;
+    min-width: 0;
+    color: var(--fx-role-color, var(--bright));
+    font-size: 17px;
+    overflow-wrap: anywhere;
+}
+.order-moves {
+    display: flex;
+    flex: none;
+}
+.order-moves .quiet {
+    width: 44px;
+    min-height: 44px;
+    padding: 0;
+}
+.order-moves .quiet:disabled {
+    background: none;
+    opacity: 0.35;
+}
+@media (pointer: coarse) {
+    .order-grip {
+        display: none;
+    }
+}
+
+@container panel (min-width: 760px) {
+    .with-preview.order-fields {
+        grid-template-columns: minmax(0, 1fr) 280px;
+    }
+}
+.with-preview.order-fields > .fx-memberlist {
+    gap: 0;
+}
+
+/* The steps of the newcomer checklist */
+.checklist-steps {
+    display: grid;
+    gap: 16px;
+}
+.checklist-steps > button {
+    justify-self: start;
+}
+.checklist-steps > ol {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+}
+.checklist-steps > ol > li {
+    display: grid;
+    gap: 14px;
+    padding: 12px 12px 12px 18px;
+    border-radius: 18px;
+    background: var(--well);
+    counter-increment: step;
+}
+.step-main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.step-main::before {
+    content: counter(step);
+    flex: none;
+    min-width: 14px;
+    color: var(--area);
+    font-family: var(--font-display);
+    font-size: 21px;
+    font-weight: 750;
+}
+.step-main > label {
+    flex: 1;
+    min-width: 0;
+}
+.checklist-steps li > :is(label, .field-pair, .step-problem) {
+    margin: 0 6px 6px 28px;
+}
+.step-problem {
+    color: var(--amber);
+    font-size: 15px;
+}
+@container panel (max-width: 460px) {
+    .step-main {
+        flex-wrap: wrap;
+        justify-content: space-between;
+    }
+    .step-main > label {
+        order: 3;
+        flex: 1 0 100%;
+    }
+    .checklist-steps li > :is(label, .field-pair, .step-problem) {
+        margin: 0 0 6px;
+    }
+    .checklist-steps > ol > li {
+        padding: 12px 14px;
+    }
+}
+
+/* The page that lets a newcomer in. Words on one side and the check on the other, one below the other on a phone */
+.gate-page {
+    container: gate / inline-size;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 20px;
+    min-height: calc(100dvh - var(--bar-h));
+    padding: 12px clamp(16px, 4vw, 44px) 72px;
+}
+.gate {
+    display: grid;
+    gap: 26px;
+    width: min(100%, 460px);
+}
+.gate-words {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: 14px;
+    min-width: 0;
+}
+.gate-words h1 {
+    font-size: clamp(34px, 9cqi, 54px);
+    font-weight: 750;
+    letter-spacing: -0.028em;
+    line-height: 1.06;
+}
+.gate-words p {
+    max-width: 44ch;
+    font-size: 18px;
+}
+.gate-check {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    justify-items: center;
+    gap: 18px;
+    min-width: 0;
+    padding: clamp(18px, 5cqi, 30px);
+    border-radius: 28px;
+    background: var(--sheet);
+}
+.gate-check > .button {
+    width: 100%;
+    min-height: 58px;
+    font-size: 19px;
+}
+.gate-check > .notice {
+    width: 100%;
+}
+.turnstile-slot {
+    display: grid;
+    gap: 12px;
+    width: 100%;
+    min-height: 65px;
+}
+.gate-note {
+    color: var(--muted);
+    font-size: 16px;
+    text-align: center;
+}
+/* Its place is kept while it is empty, so the field never jumps */
+.gate-note[role="status"] {
+    min-height: 1.5em;
+}
+.gate-privacy {
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 14px;
+}
+.gate-words .gate-who {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    color: var(--muted);
+    font-size: 16px;
+}
+.gate-who .quiet {
+    min-height: 44px;
+    padding: 6px 14px;
+    color: var(--link);
+}
+.gate-help {
+    width: 100%;
+}
+.gate-help > summary {
+    width: fit-content;
+    min-height: 44px;
+    color: var(--link);
+    font-weight: 600;
+}
+.gate-help[open] {
+    display: grid;
+    gap: 12px;
+}
+.gate-help::details-content {
+    display: grid;
+    gap: 14px;
+    justify-items: start;
+}
+.gate-help p {
+    font-size: 16px;
+}
+.copy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+.gate-clock {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    width: min(100%, 320px);
+    padding-top: 14px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.gate-clock::before,
+.gate-clock-bar {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 6px;
+    border-radius: 6px;
+    background: var(--sheet-3);
+}
+.gate-clock-bar {
+    background: var(--area);
+    transform-origin: left;
+    transition: scale 1s linear;
+}
+.gate-clock strong {
+    color: var(--bright);
+}
+.gate-clock[data-low] .gate-clock-bar {
+    background: var(--amber);
+}
+.gate-clock[data-low] strong {
+    color: var(--amber);
+}
+.gate:not(:has(> .gate-check)) .gate-words,
+.gate-result {
+    display: grid;
+    justify-items: center;
+    gap: 14px;
+    text-align: center;
+}
+.gate:not(:has(> .gate-check)) .gate-help {
+    text-align: left;
+}
+@container gate (min-width: 700px) {
+    .gate:has(> .gate-check) {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 390px);
+        align-items: center;
+        gap: clamp(36px, 7cqi, 90px);
+        width: min(100%, 1000px);
+    }
+}
+/* Open on a hinge: The words on the left screen, the check on the right one */
+@media (horizontal-viewport-segments: 2) {
+    .gate-page {
+        --side: env(viewport-segment-width 0 0);
+        justify-items: start;
+        padding-inline: 0;
+    }
+    .gate-page > :is(.lobby-card, .notice) {
+        width: var(--side);
+        max-width: none;
+        padding-inline: 24px;
+    }
+    .gate.gate {
+        grid-template-columns: var(--side) env(viewport-segment-width 1 0);
+        align-items: center;
+        column-gap: calc(env(viewport-segment-left 1 0) - var(--side));
+        width: 100%;
+    }
+    .gate > * {
+        margin-inline: 24px;
+    }
+}
+/* Standing like a laptop: The words above the fold, the check below it */
+@media (vertical-viewport-segments: 2) {
+    .gate-page {
+        align-content: start;
+        min-height: 0;
+        padding-block: 0;
+    }
+    .gate.gate:has(> .gate-check) {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows:
+            calc(env(viewport-segment-height 0 0) - var(--bar-h))
+            env(viewport-segment-height 0 1);
+        gap: calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0));
+        width: min(100%, 620px);
+    }
+    .gate-check {
+        gap: 8px;
+        padding: 6px 20px;
+        border-radius: 0;
+        background: none;
+    }
+}
+
+/* The moving dots of the check. The field is never larger than its flicker was checked for, and always fits the screen as a whole */
+.spark-field {
+    position: relative;
+    width: min(320px, 100dvh - var(--bar-h) - 16px);
+    max-width: 100%;
+    scroll-margin: calc(var(--bar-h) + 8px) 0 8px;
+    aspect-ratio: 1;
+    border-radius: 16px;
+    box-shadow: 0 0 0 2px rgb(157 188 255 / 30%);
+}
+/* On a very low screen, such as a zoomed one, the bar scrolls away and leaves the height to the field */
+@media (max-height: 420px) {
+    .shell:has(.spark-field) > .topbar {
+        position: static;
+    }
+    .spark-field {
+        width: min(320px, 100dvh - 16px);
+        scroll-margin: 8px 0;
+    }
+}
+.spark-field:has(.motion-canvas:focus-visible) {
+    box-shadow: 0 0 0 3px var(--bright);
+}
+.motion-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 16px;
+    background: var(--well);
+    outline: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    cursor: grab;
+}
+/* The spark is the cursor while it is held */
+.spark-field[data-riding] .motion-canvas {
+    cursor: none;
+}
+/* On a narrow phone the field takes the width the sheet's sides would */
+@container gate (max-width: 420px) {
+    .gate-check:has(> .spark-field) {
+        padding-inline: 8px;
+    }
+}
+
+/* Copy buttons, here and on other pages */
+button.copy-button {
+    min-height: 40px;
+    padding: 6px 14px;
+    font-size: 15px;
+}
+button.secondary.copy-button.is-copied {
+    background: rgb(127 227 166 / 16%);
+    color: var(--mint);
+}
+button.secondary.copy-button.is-failed {
+    background: rgb(245 194 94 / 16%);
+    color: var(--amber);
+}

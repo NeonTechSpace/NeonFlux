@@ -116,90 +116,106 @@ test(
                 await page.goto("https://fixture.invalid/")
                 // Seek to the last frame so the assertion is independent of CPU speed.
                 await page.emulateMedia({ reducedMotion: "no-preference" })
-                const steps = await page.locator(".mcp-capabilities-details").evaluate((box) => {
-                    const root = document.documentElement
-                    root.removeAttribute("data-still")
-                    const height = () => box.getBoundingClientRect().height
-                    const closed = height()
-                    box.open = true
-                    const finish = () => box.getAnimations({ subtree: true }).forEach((a) => a.finish())
-                    finish()
-                    const expanded = height()
-                    box.open = false
-                    const transitions = box.getAnimations({ subtree: true })
-                    for (const animation of transitions) {
-                        animation.pause()
-                        animation.currentTime = Number(animation.effect.getComputedTiming().endTime) - 0.1
-                    }
-                    const last = height()
-                    finish()
-                    const collapsed = height()
-                    root.setAttribute("data-still", "")
-                    return { closed, expanded, last, collapsed, animated: transitions.length }
-                })
+                const steps = await page
+                    .locator("details")
+                    .filter({ hasText: "What no key ever gets" })
+                    .evaluate((box) => {
+                        const root = document.documentElement
+                        root.removeAttribute("data-still")
+                        const height = () => box.getBoundingClientRect().height
+                        const closed = height()
+                        box.open = true
+                        const finish = () => box.getAnimations({ subtree: true }).forEach((a) => a.finish())
+                        finish()
+                        const expanded = height()
+                        box.open = false
+                        const transitions = box.getAnimations({ subtree: true })
+                        for (const animation of transitions) {
+                            animation.pause()
+                            animation.currentTime = Number(animation.effect.getComputedTiming().endTime) - 0.1
+                        }
+                        const last = height()
+                        finish()
+                        const collapsed = height()
+                        root.setAttribute("data-still", "")
+                        return { closed, expanded, last, collapsed, animated: transitions.length }
+                    })
                 assert.ok(steps.animated > 0 && steps.expanded > steps.closed)
                 assert.ok(Math.abs(steps.last - steps.collapsed) < 1, JSON.stringify(steps))
                 assert.equal(steps.collapsed, steps.closed)
                 await page.emulateMedia({ reducedMotion: "reduce" })
-                await page.getByLabel(/^Label/).fill("a".repeat(64))
-                await page.getByRole("button", { name: "Create read-only token" }).click()
-                const secretField = page.getByLabel("New MCP bearer token")
+                const form = page.getByRole("form", { name: "Create a key" })
+                await form.getByLabel("Name", { exact: true }).fill("a".repeat(64))
+                await form.getByRole("button", { name: "Create key" }).click()
+                const secretField = page.getByLabel("The new key")
                 await secretField.waitFor()
                 const bearerToken = await secretField.inputValue()
                 const rename = page.getByRole("button", { name: "Rename", exact: true })
                 await rename.click()
-                const input = page.getByLabel("Token label")
+                const input = page.getByLabel("Name of the key")
                 await input.fill("Cancelled")
                 await input.press("Escape")
                 await rename.click()
                 assert.equal(await input.inputValue(), "a".repeat(64))
                 await input.fill("Desktop")
                 await input.press("Enter")
-                await page.locator(".mcp-tokens").getByText("Desktop", { exact: true }).waitFor()
+                await page
+                    .getByRole("region", { name: "Keys for this server" })
+                    .getByText("Desktop", { exact: true })
+                    .waitFor()
                 assert.equal((await backend.query(api.dashboardMcp.readOverview, { bearerToken })).tokenName, "Desktop")
                 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-                await page.getByRole("button", { name: "Open command palette" }).click()
-                await page.locator(".palette-search input").fill("welcome")
+                await page.keyboard.press("Control+k")
+                await page.getByRole("searchbox").fill("welcome")
                 await page
                     .getByRole("option", { name: /Greetings/ })
                     .first()
                     .click()
-                const routeForm = page.getByRole("region", { name: "Channel welcome route" })
-                await routeForm.getByRole("combobox", { name: "Channel welcome channel" }).fill("announce")
-                await page.getByRole("option", { name: /announcements/ }).click()
-                await routeForm.getByRole("button", { name: "Create template" }).click()
+                const greeting = page.getByRole("region", { name: "Welcome in a channel" })
+                await greeting.getByRole("checkbox", { name: "Welcome in a channel" }).click()
+                await greeting.getByRole("combobox", { name: "Channel", exact: true }).fill("announce")
+                await page.getByRole("option", { name: "announcements" }).click()
+                await greeting.getByText("Use a saved message").click()
+                await greeting.getByRole("button", { name: "Write one" }).click()
                 const create = page.getByRole("region", { name: "Create draft or template" })
                 await create.getByLabel("Name", { exact: true }).fill("intro")
-                assert.equal(await create.getByRole("combobox", { name: "Type" }).inputValue(), "template")
                 await create.getByLabel("Message text", { exact: true }).fill("Welcome {user.name}!")
                 await create.getByRole("button", { name: "Create", exact: true }).click()
                 await page.getByRole("button", { name: /Use intro/ }).click()
-                await page.locator(".fx-greeting-preview").getByText("Welcome Alex!", { exact: true }).waitFor()
+                await page.getByText("Welcome Alex!", { exact: true }).waitFor()
                 await page.evaluate(() => window.openView("messages"))
-                await page.getByRole("combobox", { name: "Destination channel" }).fill("announce")
-                await page.getByRole("option", { name: /announcements/ }).click()
+                await page.getByRole("combobox", { name: "Channel", exact: true }).fill("announce")
+                await page.getByRole("option", { name: "announcements" }).click()
                 await page.getByLabel("Message text", { exact: true }).fill("Synthetic announcement")
                 await page.getByRole("button", { name: /^Send message/ }).click()
                 await page.getByText("Waiting for the bot", { exact: true }).waitFor()
                 assert.equal(await run(backend), 1)
                 await page.evaluate(() => window.refreshView())
                 await page.getByText(uncertain ? "Outcome unknown" : "Sent", { exact: true }).waitFor()
-                const job = await page.locator(".request-list details code").first().textContent()
-                assert.ok(job)
                 const scope = { serverId, sessionToken }
+                const job = (await backend.query(api.dashboardViews.messages, scope)).jobs[0]?.id
+                assert.ok(job)
+                if (uncertain) {
+                    // Only a message someone has to look up says under which name it is kept
+                    await page.locator(".item summary").first().click()
+                    await page.locator(".item code").getByText(job).waitFor()
+                }
                 const history = uncertain
                     ? (await backend.query(api.recovery.inbox, scope)).entries
                     : (await backend.query(api.auditLog.page, { ...scope, cursor: null })).entries
                 assert.ok(history.some((item) => item.summary?.includes(job)))
                 await page.evaluate(() => window.openView("alerts"))
+                const switches = page.getByRole("checkbox")
                 await page.getByText("Active defense", { exact: true }).waitFor()
-                const existing = await page.evaluate(
-                    () => Object.keys(sessionStorage).filter((key) => key.startsWith("neonflux.draft.v1:")).length,
-                )
+                const on = await switches.evaluateAll((all) => all.filter((box) => box.checked).length)
                 await page.getByText("Active defense", { exact: true }).click()
-                await page.locator(".draft-review-toggle").click()
-                await page.locator(".draft-review").waitFor()
-                assert.equal(await page.locator(".draft-review button").count(), existing + 8)
+                // A ready-made set flips every switch, and the saves follow one after the other
+                await page.waitForFunction(
+                    (before) =>
+                        [...document.querySelectorAll('input[type="checkbox"]')].filter((box) => box.checked).length >
+                        before,
+                    on,
+                )
                 assert.deepEqual(errors, [])
                 await page.close()
             }, uncertain)

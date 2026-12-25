@@ -18,7 +18,7 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
-const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
+const { render, fireEvent, cleanup, act } = await import("@testing-library/react")
 afterEach(cleanup)
 
 test("Every request state reads in plain words with what to do next", () => {
@@ -76,18 +76,14 @@ test("Message requests say whether anything was sent, and an uncertain send asks
             jobs: [job("a", "queued"), job("b", "uncertain"), job("c", "failed", "Missing Send messages permission")],
         }),
     )
-    const items = within(ui.getByRole("heading", { name: "Recent messages" }).parentElement!)
-        .getAllByRole("listitem")
-        .map((item) => item.textContent)
-    assert.deepEqual(
-        [...ui.container.querySelectorAll("details code")].map((node) => node.textContent),
-        ["a", "b", "c"],
+    const items = [...ui.container.querySelectorAll("details.item")].map(
+        (item) => item.querySelector("summary")!.textContent,
     )
-    assert.match(items[0]!, /^general: Waiting for the bot.*nothing is sent/)
-    assert.match(items[1]!, /^general: Outcome unknown.*never resends/)
+    assert.match(items[0]!, /in #general.*Waiting for the bot$/)
+    assert.match(items[1]!, /in #general.*Check the channel.*never resends.*Outcome unknown$/)
     assert.match(
         items[2]!,
-        /^general: FailedMissing Send messages permissionIt was not sent\. Fix the cause shown, then send it again/,
+        /in #general.*Missing Send messages permission\. It was not sent\. Fix the cause shown, then send it again.*Failed$/,
     )
 })
 

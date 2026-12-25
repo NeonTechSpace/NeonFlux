@@ -1,33 +1,41 @@
-import { isId, isName } from "@neonflux/contracts/common"
+import { isId } from "@neonflux/contracts/common"
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
-import {
-    ROLES_AUTOROLES,
-    ROLES_MAPPING_SCOPE,
-    ROLES_RESERVATIONS,
-    type RolesMapping,
-    type RolesPanel,
-    type RolesSettings,
-} from "@neonflux/contracts/roles"
+import { ROLES_AUTOROLES, ROLES_RESERVATIONS, type RolesPanel, type RolesSettings } from "@neonflux/contracts/roles"
 import type {
     DashboardCatalog,
+    DashboardOverviewState,
     DashboardRolesView,
     DashboardRoleOperation,
 } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
-import { clearDraft, readDraft, useDraftScope, useDraftVersion } from "./drafts"
+import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { JobStatus } from "./job-status"
+import { Item, Items } from "./page-parts"
+import { Adder, Fold, plainName } from "./form-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
-import { MessageBuilder } from "./message-builder"
-import { validateMessage } from "./message-content"
-import { DisclosureCollapse } from "./neonflux-art"
 import { SectionSkeleton } from "./section-skeleton"
-import { publicationChannels, selectableRoles } from "./catalog-options"
+import { selectableRoles } from "./catalog-options"
+import {
+    PanelFields,
+    panelPatch,
+    panelPublication,
+    panelValues,
+    parseIds,
+    parseMappings,
+    postedInPlace,
+    useRowKeys,
+    type PanelKind,
+} from "./role-panel"
+import { nameFrom } from "./welcome-parts"
+
+const PANELS = 50
 
 type RoleSection = "reaction" | "autorole" | "verification"
 interface Props {
@@ -68,159 +76,72 @@ export function RolesSection(props: SectionProps & { section: RoleSection }) {
                     catalogError={props.catalogError}
                 />
             ) : (
-                !error && <SectionSkeleton variant="form" label="Loading role settings…" />
+                !error && <SectionSkeleton label="Loading role settings…" />
             )}
         </>
     )
-}
-function parseIds(text: string, max = 20): string[] {
-    const ids = JSON.parse(text) as unknown
-    if (!Array.isArray(ids) || ids.length > max || ids.some((id) => !isId(id)) || new Set(ids).size !== ids.length)
-        throw new FormInputError(`Choose up to ${max} distinct roles`)
-    return ids as string[]
-}
-function parseMappings(text: string, section: RoleSection): RolesMapping[] {
-    const rows = JSON.parse(text) as RolesMapping[]
-    if (rows.length < 1 || rows.length > (section === "verification" ? 1 : 20))
-        throw new FormInputError(
-            section === "verification"
-                ? "Verification needs exactly one access role mapping"
-                : "Choose one to twenty role mappings",
-        )
-    for (const row of rows) {
-        if (!row.emoji.trim() || !isId(row.roleId)) throw new FormInputError("Each mapping needs an emoji and a role")
-        parseIds(JSON.stringify(row.prerequisiteRoleIds), ROLES_MAPPING_SCOPE)
-        parseIds(JSON.stringify(row.exclusionRoleIds), ROLES_MAPPING_SCOPE)
-    }
-    if (new Set(rows.map((row) => row.emoji)).size !== rows.length)
-        throw new FormInputError("Each emoji can appear once on a panel")
-    if (new Set(rows.map((row) => row.roleId)).size !== rows.length)
-        throw new FormInputError("Each role can come from one emoji on a panel")
-    return rows
 }
 type RoleReservation = NonNullable<RolesSettings["reservations"]>[number]
 function parseReservations(text: string): RoleReservation[] {
     const rows = JSON.parse(text) as RoleReservation[]
     if (rows.length > ROLES_RESERVATIONS)
-        throw new FormInputError(`Reserve roles for up to ${ROLES_RESERVATIONS} users`)
+        throw new FormInputError(`Up to ${ROLES_RESERVATIONS} people can have roles of their own`)
     const users = new Set<string>()
     return rows.map((row) => {
         const userId = row.userId.trim()
-        if (!isId(userId)) throw new FormInputError("Each reservation needs a valid user ID")
-        if (users.has(userId)) throw new FormInputError("Each user can have only one role reservation")
+        if (!isId(userId)) throw new FormInputError("Each person needs a valid member ID")
+        if (users.has(userId)) throw new FormInputError("Each person can be listed once")
         users.add(userId)
         const roleIds = parseIds(JSON.stringify(row.roleIds))
-        if (!roleIds.length) throw new FormInputError("Choose at least one role for each reserved user")
+        if (!roleIds.length) throw new FormInputError("Choose at least one role for each person")
         return { userId, roleIds }
     })
 }
-function parseSectionSettings(values: FormValues, section: RoleSection) {
-    return section === "reaction"
-        ? { panelsEnabled: Boolean(values.enabled) }
-        : section === "autorole"
-          ? {
-                autoroleEnabled: Boolean(values.enabled),
-                humansOnly: Boolean(values.humansOnly),
-                autoroleIds: parseIds(String(values.roleIds), ROLES_AUTOROLES),
-                reservations: parseReservations(String(values.reservations)),
-            }
-          : { verificationEnabled: Boolean(values.enabled), advancedVerificationEnabled: Boolean(values.advanced) }
-}
-const roleFieldMap: Record<RoleSection, Record<string, string>> = {
-    reaction: { enabled: "panelsEnabled" },
+/** How each form value maps to the setting the backend stores, and how it is read back from the form */
+const roleFields: Record<
+    RoleSection,
+    Record<string, { setting: string; read: (value: FormValues[string]) => unknown }>
+> = {
+    reaction: { enabled: { setting: "panelsEnabled", read: Boolean } },
     autorole: {
-        enabled: "autoroleEnabled",
-        humansOnly: "humansOnly",
-        roleIds: "autoroleIds",
-        reservations: "reservations",
+        enabled: { setting: "autoroleEnabled", read: Boolean },
+        humansOnly: { setting: "humansOnly", read: Boolean },
+        roleIds: { setting: "autoroleIds", read: (value) => parseIds(String(value), ROLES_AUTOROLES) },
+        reservations: { setting: "reservations", read: (value) => parseReservations(String(value)) },
     },
-    verification: { enabled: "verificationEnabled", advanced: "advancedVerificationEnabled" },
+    verification: {
+        enabled: { setting: "verificationEnabled", read: Boolean },
+        advanced: { setting: "advancedVerificationEnabled", read: Boolean },
+        turnstile: { setting: "turnstileEnabled", read: Boolean },
+    },
 }
-function settingsPatch(
-    draft: FormValues,
-    section: RoleSection,
-    meta: FormSaveMeta,
-): {
-    patch: Extract<DashboardRoleOperation, { type: "settings" }>["patch"]
-    expectedBase: Record<string, unknown>
-} {
-    const proposed = parseSectionSettings(draft, section)
-    const base = parseSectionSettings(meta.baseValues, section)
-    const allowed = new Set(
-        [...meta.dirtyKeys].map((key) => roleFieldMap[section][key]).filter((key): key is string => Boolean(key)),
-    )
+/** The settings a form changed, with the value each had when the form was opened */
+function settingsPatch(draft: FormValues, section: RoleSection, meta: FormSaveMeta) {
+    const patch: Record<string, unknown> = {},
+        expectedBase: Record<string, unknown> = {},
+        all = Object.fromEntries(
+            Object.entries(draft).map(([key, value]) => [key, roleFields[section][key]!.read(value)]),
+        )
     if (
-        "autoroleIds" in proposed &&
+        section === "autorole" &&
         new Set([
-            ...(proposed.autoroleIds ?? []),
-            ...(proposed.reservations ?? []).flatMap((reservation) => reservation.roleIds),
+            ...((all.roleIds as string[] | undefined) ?? []),
+            ...((all.reservations as RoleReservation[] | undefined) ?? []).flatMap((row) => row.roleIds),
         ]).size > 1000
     )
-        throw new FormInputError("Choose up to one thousand distinct roles across defaults and reservations")
-    const entries = Object.entries(proposed).filter(
-        ([key, value]) =>
-            allowed.has(key) && JSON.stringify(value) !== JSON.stringify((base as Record<string, unknown>)[key]),
-    )
-    if (!entries.length) throw new FormInputError("These values match the current settings")
-    const patch = Object.fromEntries(entries) as Extract<DashboardRoleOperation, { type: "settings" }>["patch"]
-    const expectedBase = Object.fromEntries(entries.map(([key]) => [key, (base as Record<string, unknown>)[key]]))
-    return { patch, expectedBase }
-}
-const newMapping = (): RolesMapping => ({ emoji: "✅", roleId: "", prerequisiteRoleIds: [], exclusionRoleIds: [] })
-/** A reaction panel posted at its current revision changes under its posted message */
-const postedInPlace = (panel: RolesPanel) => panel.kind === "reaction" && panel.published?.revision === panel.revision
-function panelValues(panel?: RolesPanel): FormValues {
-    return {
-        name: panel?.name ?? "",
-        mappings: JSON.stringify(panel?.mappings ?? [newMapping()]),
-        enabled: panel?.enabled ?? true,
-        exclusive: panel?.exclusive ?? false,
-        publish: false,
-        message: "keep",
-        channelId: "",
-        content: JSON.stringify(panel?.published?.content ?? { content: "" }),
+        throw new FormInputError("Choose up to one thousand distinct roles for newcomers and reserved people together")
+    for (const key of meta.dirtyKeys) {
+        const { setting, read } = roleFields[section][key]!,
+            base = read(meta.baseValues[key]!)
+        if (JSON.stringify(all[key]) === JSON.stringify(base)) continue
+        patch[setting] = all[key]
+        expectedBase[setting] = base
     }
-}
-function panelPatch(draft: FormValues, panel: RolesPanel, section: RoleSection, meta: FormSaveMeta) {
-    const mappings = parseMappings(String(draft.mappings), section)
-    const baseMappings = JSON.parse(String(meta.baseValues.mappings)) as RolesMapping[]
-    const patch: { enabled?: boolean; exclusive?: boolean; mappings?: RolesMapping[] } = {}
-    const expectedBase: Record<string, unknown> = {}
-    if (meta.dirtyKeys.has("enabled") && Boolean(draft.enabled) !== Boolean(meta.baseValues.enabled)) {
-        patch.enabled = Boolean(draft.enabled)
-        expectedBase.enabled = Boolean(meta.baseValues.enabled)
-    }
-    if (meta.dirtyKeys.has("exclusive") && Boolean(draft.exclusive) !== Boolean(meta.baseValues.exclusive)) {
-        patch.exclusive = Boolean(draft.exclusive)
-        expectedBase.exclusive = Boolean(meta.baseValues.exclusive)
-    }
-    if (meta.dirtyKeys.has("mappings") && JSON.stringify(mappings) !== JSON.stringify(baseMappings)) {
-        patch.mappings = mappings
-        expectedBase.mappings = baseMappings
-    }
-    if (!Object.keys(patch).length) {
-        patch.enabled = panel.enabled
-        expectedBase.enabled = Boolean(meta.baseValues.enabled)
-    }
-    return { patch, expectedBase }
+    if (!Object.keys(patch).length) throw new FormInputError("These values match the current settings")
+    return { patch: patch as Extract<DashboardRoleOperation, { type: "settings" }>["patch"], expectedBase }
 }
 
 const WITHDRAWAL_SAFETY_MS = 10_000
-
-function useRowKeys(length: number) {
-    const nextIdRef = useRef(0)
-    const keysRef = useRef<string[]>([])
-    const mint = () => `row-${++nextIdRef.current}`
-    while (keysRef.current.length < length) keysRef.current.push(mint())
-    if (keysRef.current.length > length) keysRef.current = keysRef.current.slice(0, length)
-    const addKey = () => {
-        keysRef.current = [...keysRef.current, mint()]
-    }
-    const removeKey = (index: number) => {
-        keysRef.current = keysRef.current.filter((_, i) => i !== index)
-    }
-    return { keys: keysRef.current, addKey, removeKey }
-}
 
 export function RoleSettings(props: Props) {
     const { section, remote, sessionToken, client, connected, fresh = true } = props
@@ -228,20 +149,18 @@ export function RoleSettings(props: Props) {
         drafts = useDraftVersion()
     const requestRefs = useRef(new Map<string, { key: string; id: string }>())
     const { settings, panels: livePanels, revision, jobs } = remote.roles
-    const missingTurnstile = [
-        !props.turnstileSiteConfigured && "the dashboard site key",
-        !remote.roles.turnstileBackendReady && "the Convex secret and dashboard hostname",
-    ]
-        .filter(Boolean)
-        .join(" and ")
+    // Cloudflare is a choice only where the host set it up. Without a secret the web check runs alone and nothing is missing
+    const turnstile =
+        (remote.roles.turnstile ?? "off") === "off"
+            ? "off"
+            : remote.roles.turnstile === "ready" && props.turnstileSiteConfigured
+              ? "ready"
+              : "broken"
     const [remembered, setRemembered] = useState({ source: livePanels, drafts, panels: livePanels })
     const currentNames = new Set(livePanels.map((panel) => panel.name))
     // A panel removed elsewhere stays while its form holds an unsaved draft, and goes when the draft ends
     const missing = remembered.panels.filter(
-        (panel) =>
-            !currentNames.has(panel.name) &&
-            scope !== undefined &&
-            readDraft(scope, `Panel: ${panel.name}`) !== undefined,
+        (panel) => !currentNames.has(panel.name) && hasRowDraft(scope, panelRow(panel)),
     )
     const panels = [...livePanels, ...missing]
     if (remembered.source !== livePanels || remembered.drafts !== drafts)
@@ -249,7 +168,6 @@ export function RoleSettings(props: Props) {
     const missingNames = new Set(missing.map((panel) => panel.name))
     const [postNew, setPostNew] = useState(false)
     const verification = livePanels.find((panel) => panel.kind === "verification")
-    const names = { reaction: "Reaction roles", autorole: "Autorole", verification: "Verification" }
     async function queue(
         formKey: string,
         operation: DashboardRoleOperation,
@@ -283,23 +201,6 @@ export function RoleSettings(props: Props) {
             }
         if (!result.queued || !result.jobId) throw new Error("Change not queued")
         return { queued: true, jobId: result.jobId, revision: result.revision }
-    }
-    const pickerProps = {
-        options: selectableRoles(props.catalog),
-        loading: props.catalogLoading,
-        allowManual: props.catalogError,
-    }
-    const values: FormValues = {
-        ...(section === "reaction"
-            ? { enabled: settings.panelsEnabled }
-            : section === "autorole"
-              ? {
-                    enabled: settings.autoroleEnabled,
-                    humansOnly: settings.humansOnly,
-                    roleIds: JSON.stringify(settings.autoroleIds),
-                    reservations: JSON.stringify(settings.reservations ?? []),
-                }
-              : { enabled: settings.verificationEnabled, advanced: settings.advancedVerificationEnabled ?? false }),
     }
     const [resumeError, setResumeError] = useState(""),
         [resumingId, setResumingId] = useState(""),
@@ -361,19 +262,222 @@ export function RoleSettings(props: Props) {
             if (mountedRef.current) setResumingId("")
         }
     }
+    const common = { connected, fresh, jobs, resetAfterApplied: true }
+    /** A form of the section's own settings. Each form saves only what was changed in it */
+    const settingsForm = (
+        title: string,
+        values: FormValues,
+        rest: Partial<Parameters<typeof SettingsForm>[0]> & Pick<Parameters<typeof SettingsForm>[0], "fields">,
+    ) => (
+        <SettingsForm
+            description=""
+            {...common}
+            {...rest}
+            title={title}
+            snapshot={{ revision, values, ...(remote.roles.fieldMeta ? { fieldMeta: remote.roles.fieldMeta } : {}) }}
+            save={(draft, expectedRevision, meta) => {
+                const { patch, expectedBase } = settingsPatch(draft, section, meta)
+                if (patch.turnstileEnabled && turnstile !== "ready")
+                    throw new FormInputError("Cloudflare is not set up completely by the bot's host")
+                const picked: Record<string, number> = {}
+                for (const [key, { setting }] of Object.entries(roleFields[section])) {
+                    const rev = meta.baseFieldRevs[key] ?? meta.baseFieldRevs[setting]
+                    if (setting in expectedBase && rev !== undefined && remote.roles.fieldMeta?.[setting] !== undefined)
+                        picked[setting] = rev
+                }
+                return queue(
+                    `settings:${title}`,
+                    { type: "settings", patch },
+                    expectedRevision,
+                    undefined,
+                    expectedBase,
+                    Object.keys(picked).length ? picked : undefined,
+                )
+            }}
+        />
+    )
+    const power = (title: string, enabled: boolean) =>
+        settingsForm(title, { enabled }, { power: true, fields: () => null })
+    const dangerForm = (
+        title: string,
+        submitLabel: string,
+        confirmText: string,
+        operation: DashboardRoleOperation,
+        rest: { row?: string; context?: unknown; connected?: boolean } = {},
+    ) => (
+        <SettingsForm
+            {...common}
+            {...(rest.row ? { row: rest.row } : {})}
+            connected={rest.connected ?? connected}
+            title={title}
+            description=""
+            submitLabel={submitLabel}
+            snapshot={{
+                revision,
+                values: { confirm: false },
+                ...(rest.context !== undefined ? { context: rest.context } : {}),
+            }}
+            save={(draft, expectedRevision) => {
+                if (!draft.confirm) throw new FormInputError(`Confirm first: ${confirmText}`)
+                return queue(title, operation, expectedRevision)
+            }}
+            fields={(draft, edit, disabled) => (
+                <label className="confirm-check">
+                    <input
+                        type="checkbox"
+                        checked={Boolean(draft.confirm)}
+                        disabled={disabled}
+                        onChange={(event) => edit("confirm", event.target.checked)}
+                    />
+                    {confirmText}
+                </label>
+            )}
+        />
+    )
+    const catalogProps = {
+        catalog: props.catalog,
+        catalogLoading: props.catalogLoading,
+        catalogError: props.catalogError,
+    }
+    const panelForm = (kind: PanelKind, panel: RolesPanel) => (
+        <SettingsForm
+            {...common}
+            row={panelRow(panel)}
+            title={kind === "verification" ? "The message people react to" : panel.name}
+            description=""
+            draftKey="panel"
+            fieldLabels={{
+                mappings: "Reactions",
+                enabled: "Reactions give roles",
+                exclusive: "Only one role",
+                publish: "New message",
+                message: "New message",
+                channelId: "Channel",
+                content: "Message",
+            }}
+            snapshot={{
+                revision,
+                values: panelValues(kind, panel),
+                context: {
+                    panelRevision: panel.revision,
+                    withdrawing: panel.withdrawing,
+                    published: panel.published
+                        ? {
+                              revision: panel.published.revision,
+                              channelId: panel.published.channelId,
+                              messageId: panel.published.messageId,
+                          }
+                        : null,
+                },
+            }}
+            connected={connected && !panel.withdrawing && !missingNames.has(panel.name)}
+            save={(draft, expectedRevision, meta) => {
+                const { patch, expectedBase } = panelPatch(draft, panel, kind, meta),
+                    inPlace = postedInPlace(panel) && draft.message !== "new"
+                if (inPlace && patch.exclusive === true && !panel.exclusive)
+                    throw new FormInputError("Allowing only one role needs a new message")
+                return queue(
+                    `panel:${panel.name}`,
+                    {
+                        type: "panel-update",
+                        name: panel.name,
+                        expectedRevision: panel.revision,
+                        patch,
+                        ...(inPlace ? { inPlace: true as const } : {}),
+                    },
+                    expectedRevision,
+                    panelPublication(draft, meta.baseValues, panel),
+                    expectedBase,
+                )
+            }}
+            fields={(draft, edit, disabled) => (
+                <PanelFields
+                    values={draft}
+                    edit={edit}
+                    disabled={disabled || panel.withdrawing}
+                    kind={kind}
+                    panel={panel}
+                    {...catalogProps}
+                />
+            )}
+        />
+    )
+    const endPanel = (kind: PanelKind, panel: RolesPanel) =>
+        !missingNames.has(panel.name) && (
+            <details>
+                <summary>{kind === "verification" ? "Start over" : "Take the roles back or delete"}</summary>
+                <div className="role-section own-heads">
+                    {dangerForm(
+                        `Take back roles: ${panel.name}`,
+                        "Take back the roles",
+                        "Take these roles from everyone and stop the message",
+                        { type: "panel-retire", name: panel.name },
+                        { row: panelRow(panel), context: panel.revision },
+                    )}
+                    {dangerForm(
+                        `Delete: ${panel.name}`,
+                        "Delete",
+                        "Take these roles from everyone and delete it",
+                        { type: "panel-delete", name: panel.name },
+                        { row: panelRow(panel), context: panel.revision },
+                    )}
+                </div>
+            </details>
+        )
+    const createPanel = (kind: PanelKind, title: string) => (
+        <SettingsForm
+            {...common}
+            title={title}
+            description=""
+            snapshot={{ revision, values: panelValues(kind, undefined, props.catalog, freeName(kind, livePanels)) }}
+            submitLabel={postNew ? "Create and post" : "Create without posting"}
+            save={(draft, expectedRevision, meta) => {
+                const name = nameFrom(draft.name)
+                if (!name) throw new FormInputError("Give it a short name with letters or numbers")
+                if (livePanels.some((panel) => panel.name === name))
+                    throw new FormInputError(`There is already one named ${name}. Choose another name`)
+                return queue(
+                    "panel-create",
+                    {
+                        type: "panel-create",
+                        name,
+                        kind,
+                        mappings: parseMappings(String(draft.mappings), kind),
+                        exclusive: Boolean(draft.exclusive),
+                    },
+                    expectedRevision,
+                    panelPublication(draft, meta.baseValues),
+                )
+            }}
+            fields={(draft, edit, disabled) => (
+                <PanelFields
+                    onPostChange={setPostNew}
+                    values={draft}
+                    edit={edit}
+                    disabled={disabled}
+                    kind={kind}
+                    {...catalogProps}
+                />
+            )}
+        />
+    )
+    const removed = missing.filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification")),
+        ownPanels = panels.filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification"))
+    const waiting = jobs.filter((job) => job.section === section && job.state !== "applied").slice(0, 3)
     return (
-        <div className="role-section">
+        <div className={section === "reaction" ? "role-section" : "role-section own-heads"}>
             {sectionWithdrawals.length > 0 && (
-                <section className="panel notice" role="status" aria-label="Open role withdrawals">
-                    <h2>Role removal in progress</h2>
+                <section className="notice" role="status" aria-label="Roles being taken back">
                     <ul className="request-list">
                         {sectionWithdrawals.map((row) => (
                             <li key={row.withdrawalId} className="list-action-row">
                                 <span>
                                     {row.scope === "autorole"
-                                        ? `Autorole revision ${row.revision}`
-                                        : `Panel ${row.panelName ?? "unknown"} revision ${row.revision}${row.deletePanel ? " (deleting panel)" : ""}`}
-                                    : {row.status === "blocked" ? "Blocked, needs retry" : "Pending"}
+                                        ? "Roles given on joining"
+                                        : `Roles from ${row.panelName ?? "a deleted message"}`}
+                                    {row.status === "blocked"
+                                        ? " were not all taken back, because it stopped"
+                                        : " are being taken back"}
                                 </span>
                                 <button
                                     type="button"
@@ -381,7 +485,7 @@ export function RoleSettings(props: Props) {
                                     disabled={!connected || pending || Boolean(resumingId)}
                                     onClick={() => void resumeWithdrawal(row)}
                                 >
-                                    Continue removal
+                                    Continue
                                 </button>
                             </li>
                         ))}
@@ -393,450 +497,335 @@ export function RoleSettings(props: Props) {
                     )}
                 </section>
             )}
-            {section === "verification" && (
-                <VerificationRoute
-                    missingTurnstile={missingTurnstile}
-                    panel={verification}
-                    settings={settings}
-                    catalog={props.catalog}
-                    prefix={remote.general.prefix}
-                />
-            )}
-            <SettingsForm
-                title={names[section]}
-                description={
-                    section === "reaction"
-                        ? "Let members choose safe roles by reacting to published panels"
-                        : section === "autorole"
-                          ? "Assign default and reserved roles when members join or rejoin. Reservations stay configured until removed"
-                          : "Use a reaction panel to grant an access role. Advanced mode adds a Turnstile check and a timed visual challenge"
-                }
-                snapshot={{
-                    revision,
-                    values,
-                    ...(remote.roles.fieldMeta ? { fieldMeta: remote.roles.fieldMeta } : {}),
-                }}
-                connected={connected}
-                fresh={fresh}
-                jobs={jobs}
-                resetAfterApplied
-                submitLabel="Save changes"
-                save={(draft, expectedRevision, meta) => {
-                    const { patch, expectedBase } = settingsPatch(draft, section, meta)
-                    if (patch.advancedVerificationEnabled && missingTurnstile)
-                        throw new FormInputError("Check Turnstile configuration before enabling the challenge")
-                    let expectedFieldRevs: Record<string, number> | undefined
-                    if (remote.roles.fieldMeta) {
-                        const picked: Record<string, number> = {}
-                        for (const patchKey of Object.keys(expectedBase)) {
-                            const formKey =
-                                patchKey === "panelsEnabled" ||
-                                patchKey === "autoroleEnabled" ||
-                                patchKey === "verificationEnabled"
-                                    ? "enabled"
-                                    : patchKey === "autoroleIds"
-                                      ? "roleIds"
-                                      : patchKey === "advancedVerificationEnabled"
-                                        ? "advanced"
-                                        : patchKey
-                            const rev = meta.baseFieldRevs[formKey] ?? meta.baseFieldRevs[patchKey]
-                            if (rev !== undefined && remote.roles.fieldMeta[patchKey] !== undefined)
-                                picked[patchKey] = rev
-                        }
-                        if (Object.keys(picked).length) expectedFieldRevs = picked
-                    }
-                    return queue(
-                        "settings",
-                        { type: "settings", patch },
-                        expectedRevision,
-                        undefined,
-                        expectedBase,
-                        expectedFieldRevs,
-                    )
-                }}
-                fields={(draft, edit, disabled) => (
-                    <>
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(draft.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
-                            />
-                            Enabled
-                        </label>
-                        {section === "autorole" && (
-                            <>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(draft.humansOnly)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("humansOnly", event.target.checked)}
-                                    />
-                                    Human accounts only
-                                </label>
-                                <SearchPicker
-                                    catalog
-                                    label="Roles for new members"
-                                    {...pickerProps}
-                                    multiple
-                                    value={JSON.parse(String(draft.roleIds)) as string[]}
-                                    disabled={disabled}
-                                    onChange={(ids) => edit("roleIds", JSON.stringify(ids))}
-                                />
-                                <p className="field-help">
-                                    Up to {ROLES_AUTOROLES} default roles. The bot checks Fluxer permissions and role
-                                    order before applying
-                                </p>
-                                <JoinPreview
-                                    draft={draft}
-                                    catalog={props.catalog}
-                                    verification={verification}
-                                    verificationEnabled={settings.verificationEnabled}
-                                />
-                                <ReservationFields
-                                    values={draft}
-                                    edit={edit}
-                                    disabled={disabled}
-                                    catalog={props.catalog}
-                                    catalogLoading={props.catalogLoading}
-                                    catalogError={props.catalogError}
-                                />
-                            </>
-                        )}
-                        {section === "autorole" && (
-                            <p className="field-help">
-                                Existing member roles stay as they are after a settings change. The{" "}
-                                <code>{remote.general.prefix}autorole history</code> and{" "}
-                                <code>{remote.general.prefix}autorole retire</code> commands stay available
-                            </p>
-                        )}
-                        {section === "verification" && (
-                            <>
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(draft.advanced)}
-                                        disabled={disabled || (!!missingTurnstile && !draft.advanced)}
-                                        onChange={(event) => edit("advanced", event.target.checked)}
-                                    />
-                                    Advanced visual challenge
-                                </label>
-                                <p className="field-help">
-                                    {draft.advanced
-                                        ? "After a reaction, NeonFlux sends a direct message with a link to the web challenge. Members sign in with the same account"
-                                        : "A reaction on the published panel requests the access role without a web challenge"}
-                                </p>
-                            </>
-                        )}
-                    </>
-                )}
-            />
-            {section === "autorole" && (
-                <details>
-                    <summary>Retire autorole · Remove previously granted roles</summary>
-                    <SettingsForm
-                        title="Retire autorole"
-                        description="Remove roles that NeonFlux previously granted through autorole. Clear default and reserved roles above first. Needs Owner or Administrator"
-                        snapshot={{ revision, values: { confirm: false } }}
-                        connected={
-                            connected && settings.autoroleIds.length === 0 && (settings.reservations?.length ?? 0) === 0
-                        }
-                        fresh={fresh}
-                        jobs={jobs}
-                        resetAfterApplied
-                        submitLabel="Retire autorole"
-                        save={(draft, expectedRevision) => {
-                            if (!draft.confirm) throw new FormInputError("Confirm retiring autorole")
-                            return queue("autorole-retire", { type: "autorole-retire" }, expectedRevision)
+            {removed.length > 0 && (
+                <div className="notice" role="alert">
+                    <p>This was deleted elsewhere. Your unsaved changes stay below to copy, but cannot be saved</p>
+                    <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                            if (scope) for (const panel of removed) clearRowDrafts(scope, panelRow(panel))
+                            setRemembered({ source: livePanels, drafts, panels: livePanels })
                         }}
-                        fields={(draft, edit, disabled) => (
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    className="confirm-check"
-                                    checked={Boolean(draft.confirm)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("confirm", event.target.checked)}
-                                />
-                                Confirm removing all roles granted by autorole
-                            </label>
-                        )}
-                    />
-                </details>
+                    >
+                        Dismiss
+                    </button>
+                </div>
             )}
-            {section !== "autorole" && (
+            {section === "reaction" && (
                 <>
-                    {missing.some((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification")) && (
-                        <div className="notice" role="alert">
-                            <p>
-                                A panel was removed elsewhere. Its form and draft are kept below for copying, with saves
-                                disabled
-                            </p>
-                            <button
-                                type="button"
-                                className="secondary"
-                                onClick={() => {
-                                    if (scope) for (const panel of missing) clearDraft(scope, `Panel: ${panel.name}`)
-                                    setRemembered({ source: livePanels, drafts, panels: livePanels })
-                                }}
-                            >
-                                Dismiss removed panels and their drafts
-                            </button>
-                        </div>
-                    )}
-                    {panels
-                        .filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification"))
-                        .map((panel) => (
-                            <div className="role-section" key={panel.name}>
-                                <SettingsForm
-                                    title={`Panel: ${panel.name}`}
-                                    description={
-                                        panel.withdrawing
-                                            ? "This panel is being withdrawn. Further changes wait for the withdrawal to finish"
-                                            : panel.published
-                                              ? `Published in ${props.catalog?.channels.find((channel) => channel.id === panel.published!.channelId)?.name ?? `channel ${panel.published.channelId}`}. ${postedInPlace(panel) ? "Changes apply to this message, and reactions whose role is unchanged stay" : "A change waits for a new panel message"}${panel.published.pendingClear?.length ? `. Reactions to update: ${panel.published.pendingClear.join(" ")}` : ""}`
-                                              : "Configured but not yet published. Choose a channel and request publication to make this panel available"
+                    {power("Reaction roles", settings.panelsEnabled)}
+                    {ownPanels.length > 0 ? (
+                        <Items label="Messages with reaction roles">
+                            {ownPanels.map((panel) => (
+                                <Item
+                                    key={panel.name}
+                                    row={panelRow(panel)}
+                                    name={
+                                        <span className="panel-name">
+                                            {plainName(panel.name)}
+                                            <span>{panel.mappings.map((mapping) => mapping.emoji).join(" ")}</span>
+                                        </span>
                                     }
-                                    snapshot={{
-                                        revision,
-                                        values: panelValues(panel),
-                                        context: {
-                                            panelRevision: panel.revision,
-                                            withdrawing: panel.withdrawing,
-                                            published: panel.published
-                                                ? {
-                                                      revision: panel.published.revision,
-                                                      channelId: panel.published.channelId,
-                                                      messageId: panel.published.messageId,
-                                                  }
-                                                : null,
-                                        },
-                                    }}
-                                    connected={connected && !panel.withdrawing && !missingNames.has(panel.name)}
-                                    fresh={fresh}
-                                    jobs={jobs}
-                                    resetAfterApplied
-                                    submitLabel="Save panel"
-                                    save={(draft, expectedRevision, meta) => {
-                                        const { patch, expectedBase } = panelPatch(draft, panel, section, meta),
-                                            posted = postedInPlace(panel),
-                                            choice = posted ? String(draft.message) : "new"
-                                        if (posted && choice !== "new" && patch.exclusive === true && !panel.exclusive)
-                                            throw new FormInputError(
-                                                "Switching to one choice needs a new panel message",
-                                            )
-                                        return queue(
-                                            `panel:${panel.name}`,
-                                            {
-                                                type: "panel-update",
-                                                name: panel.name,
-                                                expectedRevision: panel.revision,
-                                                patch,
-                                                ...(posted && choice !== "new" ? { inPlace: true as const } : {}),
-                                            },
-                                            expectedRevision,
-                                            choice === "edit"
-                                                ? {
-                                                      channelId: panel.published!.channelId,
-                                                      content: validateMessage(JSON.parse(String(draft.content))),
-                                                      edit: true,
-                                                  }
-                                                : publication(
-                                                      posted && choice === "new" ? { ...draft, publish: true } : draft,
-                                                  ),
-                                            expectedBase,
-                                        )
-                                    }}
-                                    fields={(draft, edit, disabled) => (
-                                        <PanelFields
-                                            values={draft}
-                                            edit={edit}
-                                            disabled={disabled || panel.withdrawing}
-                                            existing
-                                            featureEnabled={
-                                                section === "reaction"
-                                                    ? settings.panelsEnabled
-                                                    : settings.verificationEnabled
-                                            }
-                                            publishedChannel={panel.published?.channelId}
-                                            {...(postedInPlace(panel)
-                                                ? { posted: { exclusive: panel.exclusive } }
-                                                : {})}
-                                            section={section}
-                                            catalog={props.catalog}
-                                            catalogLoading={props.catalogLoading}
-                                            catalogError={props.catalogError}
-                                        />
+                                    state={panelState(panel, settings.panelsEnabled)}
+                                >
+                                    {() => (
+                                        <>
+                                            {panel.withdrawing && (
+                                                <p className="notice" role="status">
+                                                    Its roles are being taken back. Changes wait until that is done
+                                                </p>
+                                            )}
+                                            <div className="own-heads">{panelForm("reaction", panel)}</div>
+                                            {endPanel("reaction", panel)}
+                                        </>
                                     )}
-                                />
-                                {!missingNames.has(panel.name) && (
-                                    <details>
-                                        <summary>Retire or delete panel {panel.name}</summary>
-                                        <div className="role-section">
-                                            <SettingsForm
-                                                title={`Retire roles: ${panel.name}`}
-                                                description="Remove roles granted by this panel and unpublish it without deleting the panel configuration. Needs Owner or Administrator"
-                                                snapshot={{
-                                                    revision,
-                                                    values: { confirm: false },
-                                                    context: panel.revision,
-                                                }}
-                                                connected={connected}
-                                                fresh={fresh}
-                                                jobs={jobs}
-                                                resetAfterApplied
-                                                submitLabel="Retire roles"
-                                                save={(draft, expectedRevision) => {
-                                                    if (!draft.confirm)
-                                                        throw new FormInputError(`Confirm retiring panel ${panel.name}`)
-                                                    return queue(
-                                                        `panel-retire:${panel.name}`,
-                                                        { type: "panel-retire", name: panel.name },
-                                                        expectedRevision,
-                                                    )
-                                                }}
-                                                fields={(draft, edit, disabled) => (
-                                                    <label>
-                                                        <input
-                                                            type="checkbox"
-                                                            className="confirm-check"
-                                                            checked={Boolean(draft.confirm)}
-                                                            disabled={disabled}
-                                                            onChange={(event) => edit("confirm", event.target.checked)}
-                                                        />
-                                                        Confirm retiring roles from {panel.name}
-                                                    </label>
-                                                )}
-                                            />
-                                            <SettingsForm
-                                                title={`Delete panel: ${panel.name}`}
-                                                description="Remove all roles granted by this panel across every revision and delete the panel. Needs Owner or Administrator"
-                                                snapshot={{
-                                                    revision,
-                                                    values: { confirm: false },
-                                                    context: panel.revision,
-                                                }}
-                                                connected={connected}
-                                                fresh={fresh}
-                                                jobs={jobs}
-                                                resetAfterApplied
-                                                submitLabel="Delete panel"
-                                                save={(draft, expectedRevision) => {
-                                                    if (!draft.confirm)
-                                                        throw new FormInputError(`Confirm deleting panel ${panel.name}`)
-                                                    return queue(
-                                                        `panel-delete:${panel.name}`,
-                                                        { type: "panel-delete", name: panel.name },
-                                                        expectedRevision,
-                                                    )
-                                                }}
-                                                fields={(draft, edit, disabled) => (
-                                                    <label>
-                                                        <input
-                                                            type="checkbox"
-                                                            className="confirm-check"
-                                                            checked={Boolean(draft.confirm)}
-                                                            disabled={disabled}
-                                                            onChange={(event) => edit("confirm", event.target.checked)}
-                                                        />
-                                                        Confirm deleting panel {panel.name}
-                                                    </label>
-                                                )}
-                                            />
-                                        </div>
-                                    </details>
-                                )}
-                            </div>
-                        ))}
-                    {(section === "reaction"
-                        ? livePanels.filter((panel) => panel.kind === "reaction").length < 50
-                        : !livePanels.some((panel) => panel.kind === "verification")) && (
-                        <SettingsForm
-                            title={section === "reaction" ? "Create a reaction panel" : "Create a verification panel"}
-                            description="Set up the role mapping and optionally post the panel to a channel. Posting runs live Fluxer permission checks"
-                            snapshot={{ revision, values: panelValues() }}
-                            connected={connected}
-                            fresh={fresh}
-                            jobs={jobs}
-                            resetAfterApplied
-                            submitLabel={postNew ? "Create and post" : "Create draft panel"}
-                            save={(draft, expectedRevision) => {
-                                const name = String(draft.name).trim().toLowerCase()
-                                if (!isName(name))
-                                    throw new FormInputError(
-                                        "Use a panel name with up to thirty-two lowercase letters, digits, underscores or hyphens",
-                                    )
-                                return queue(
-                                    "panel-create",
-                                    {
-                                        type: "panel-create",
-                                        name,
-                                        kind: section === "reaction" ? "reaction" : "verification",
-                                        mappings: parseMappings(String(draft.mappings), section),
-                                        exclusive: Boolean(draft.exclusive),
-                                    },
-                                    expectedRevision,
-                                    publication(draft),
-                                )
-                            }}
-                            fields={(draft, edit, disabled) => (
-                                <PanelFields
-                                    onPostChange={setPostNew}
-                                    featureEnabled={
-                                        section === "reaction" ? settings.panelsEnabled : settings.verificationEnabled
-                                    }
-                                    values={draft}
-                                    edit={edit}
-                                    disabled={disabled}
-                                    section={section}
-                                    catalog={props.catalog}
-                                    catalogLoading={props.catalogLoading}
-                                    catalogError={props.catalogError}
-                                />
-                            )}
-                        />
+                                </Item>
+                            ))}
+                        </Items>
+                    ) : null}
+                    {livePanels.filter((panel) => panel.kind === "reaction").length < PANELS ? (
+                        <Adder
+                            label="New message with roles"
+                            made={ownPanels.length}
+                            open={!ownPanels.length}
+                            draftKey="Create a reaction panel"
+                        >
+                            {createPanel("reaction", "Create a reaction panel")}
+                        </Adder>
+                    ) : (
+                        <p className="field-help">{`${PANELS} messages is the most a server can have. Delete one to make another`}</p>
                     )}
                 </>
             )}
-            <section className="panel recent-changes-panel">
-                <h2>Recent requests</h2>
-                {pending && (
-                    <p role="status">
-                        A role configuration request is pending. Further role changes wait until it finishes
-                    </p>
-                )}
-                {jobs.filter((job) => job.section === section).length === 0 ? (
-                    <p className="muted">No recent requests for this section</p>
-                ) : (
-                    <ul className="request-list">
-                        {jobs
-                            .filter((job) => job.section === section)
-                            .map((job) => (
-                                <li key={job.id}>
-                                    <strong>
-                                        {job.operation.type === "settings"
-                                            ? "Settings"
-                                            : job.operation.type === "autorole-retire"
-                                              ? "Retire autorole"
-                                              : job.operation.type === "panel-retire"
-                                                ? `Retire ${job.operation.name}`
-                                                : job.operation.type === "panel-delete"
-                                                  ? `Delete ${job.operation.name}`
-                                                  : job.operation.name}
-                                    </strong>
-                                    : <JobStatus state={job.state} error={job.error} />
-                                </li>
-                            ))}
-                    </ul>
-                )}
-                <p className="field-help">
-                    The bot must be online. Changes expire after 2 minutes. Fluxer permissions or role hierarchy can
-                    block a change
-                </p>
-            </section>
+            {section === "autorole" && (
+                <>
+                    {power("Roles on joining", settings.autoroleEnabled)}
+                    <JoinForm {...{ settings, verification, catalogProps, settingsForm }} />
+                    <details>
+                        <summary>Take these roles back from everyone</summary>
+                        {settings.autoroleIds.length || settings.reservations?.length ? (
+                            <p className="field-help">Take every role off the lists above first</p>
+                        ) : (
+                            <div className="own-heads">
+                                {dangerForm(
+                                    "Take back joining roles",
+                                    "Take back the roles",
+                                    "Take these roles from everyone",
+                                    { type: "autorole-retire" },
+                                )}
+                            </div>
+                        )}
+                    </details>
+                </>
+            )}
+            {section === "verification" && (
+                <>
+                    {power("Verification", settings.verificationEnabled)}
+                    {ownPanels.map((panel) => (
+                        <StillToDo
+                            key={panel.name}
+                            panel={panel}
+                            settings={settings}
+                            catalog={props.catalog}
+                            turnstile={turnstile}
+                        />
+                    ))}
+                    {settingsForm(
+                        "How people get in",
+                        {
+                            advanced: settings.advancedVerificationEnabled ?? false,
+                            ...(turnstile === "off" ? {} : { turnstile: settings.turnstileEnabled ?? true }),
+                        },
+                        {
+                            fieldLabels: { advanced: "Web check", turnstile: "Ask Cloudflare too" },
+                            fields: (draft, edit, disabled) => (
+                                <EntryChoice
+                                    advanced={Boolean(draft.advanced)}
+                                    onChange={(value) => edit("advanced", value)}
+                                    disabled={disabled}
+                                    {...(turnstile === "off"
+                                        ? {}
+                                        : {
+                                              cloudflare: Boolean(draft.turnstile),
+                                              onCloudflare: (value: boolean) => edit("turnstile", value),
+                                              // One that cannot work can still be turned off
+                                              cloudflareLocked: turnstile === "broken" && !draft.turnstile,
+                                          })}
+                                />
+                            ),
+                        },
+                    )}
+                    {ownPanels.map((panel) => (
+                        <div className="role-section own-heads" key={panel.name}>
+                            {panel.withdrawing && (
+                                <p className="notice" role="status">
+                                    The access role is being taken back. Changes wait until that is done
+                                </p>
+                            )}
+                            {panelForm("verification", panel)}
+                            {endPanel("verification", panel)}
+                        </div>
+                    ))}
+                    {!livePanels.some((panel) => panel.kind === "verification") &&
+                        createPanel("verification", "Create a verification panel")}
+                </>
+            )}
+            {waiting.length > 0 && (
+                <section className="notice" aria-label="Changes on their way">
+                    {waiting.map((job) => (
+                        <p key={job.id}>
+                            <JobStatus state={job.state} error={job.error} />
+                        </p>
+                    ))}
+                </section>
+            )}
         </div>
+    )
+}
+/** The draft row of a panel's forms, which also keeps a deleted panel in view while one of them holds unsaved changes */
+const panelRow = (panel: RolesPanel) => `panel:${panel.name}`
+const panelState = (panel: RolesPanel, featureOn: boolean): DashboardOverviewState =>
+    !panel.enabled || !featureOn
+        ? "off"
+        : panel.withdrawing || panel.published?.revision !== panel.revision
+          ? "setup"
+          : "on"
+/** The first free name for a new panel. Names are shared by both kinds */
+function freeName(kind: PanelKind, panels: readonly RolesPanel[]) {
+    const base = kind === "verification" ? "rules" : "roles",
+        taken = new Set(panels.map((panel) => panel.name))
+    let name = base
+    for (let at = 2; taken.has(name); at++) name = `${base}-${at}`
+    return name
+}
+
+/** What still keeps newcomers from getting in */
+function StillToDo({
+    turnstile,
+    panel,
+    settings,
+    catalog,
+}: {
+    turnstile: "off" | "ready" | "broken"
+    panel: RolesPanel
+    settings: RolesSettings
+    catalog: DashboardCatalog | undefined
+}) {
+    const mapping = panel.mappings[0],
+        published = panel.published
+    const channel = catalog?.channels.find((item) => item.id === published?.channelId),
+        role = catalog?.roles.find((item) => item.id === mapping?.roleId)
+    const problems = [
+        !settings.verificationEnabled && "Verification is off, so newcomers get no roles",
+        settings.advancedVerificationEnabled &&
+            settings.turnstileEnabled !== false &&
+            turnstile === "broken" &&
+            "Cloudflare is not set up completely by the bot's host. Turn it off or ask them",
+        !mapping && "Choose an emoji and a role",
+        panel.withdrawing ? "The access role is still being taken back" : !panel.enabled && "The message is turned off",
+        !published ? "Post the message" : published.revision !== panel.revision && "Post the changed message again",
+        catalog && published && !channel && "The channel of the message is gone. Post it somewhere else",
+        catalog && mapping && !role && "The access role is gone. Choose another one",
+    ].filter(Boolean)
+    if (!problems.length) return null
+    return (
+        <ul className="entry-problems" aria-label="Still to do">
+            {problems.map((problem) => (
+                <li key={String(problem)}>{problem}</li>
+            ))}
+        </ul>
+    )
+}
+function EntryChoice({
+    advanced,
+    onChange,
+    disabled,
+    cloudflare = false,
+    onCloudflare,
+    cloudflareLocked = false,
+}: {
+    advanced: boolean
+    onChange: (advanced: boolean) => void
+    disabled: boolean
+    cloudflare?: boolean
+    /** Missing where the host has no Turnstile keys, which leaves the choice out */
+    onCloudflare?: (cloudflare: boolean) => void
+    cloudflareLocked?: boolean
+}) {
+    return (
+        <fieldset className="entry-choice">
+            <legend>How people get in</legend>
+            <label>
+                <input
+                    type="radio"
+                    name="entry"
+                    aria-label="A reaction"
+                    checked={!advanced}
+                    disabled={disabled}
+                    onChange={() => onChange(false)}
+                />
+                <span>A reaction</span>
+            </label>
+            <label>
+                <input
+                    type="radio"
+                    name="entry"
+                    aria-label="A reaction and a web check"
+                    checked={advanced}
+                    disabled={disabled}
+                    onChange={() => onChange(true)}
+                />
+                <span>
+                    A reaction and a web check
+                    {!advanced && <small>People who are already in do it once too</small>}
+                </span>
+            </label>
+            {advanced && onCloudflare && (
+                <label className="entry-extra">
+                    <input
+                        type="checkbox"
+                        checked={cloudflare}
+                        disabled={disabled || cloudflareLocked}
+                        onChange={(event) => onCloudflare(event.target.checked)}
+                    />
+                    <span>Ask Cloudflare too</span>
+                </label>
+            )}
+        </fieldset>
+    )
+}
+
+/** The roles newcomers get, and people who get roles of their own */
+function JoinForm({
+    settings,
+    verification,
+    catalogProps,
+    settingsForm,
+}: {
+    settings: RolesSettings
+    verification: RolesPanel | undefined
+    catalogProps: {
+        catalog: DashboardCatalog | undefined
+        catalogLoading: boolean | undefined
+        catalogError: boolean | undefined
+    }
+    settingsForm: (
+        title: string,
+        values: FormValues,
+        rest: Partial<Parameters<typeof SettingsForm>[0]> & Pick<Parameters<typeof SettingsForm>[0], "fields">,
+    ) => ReactNode
+}) {
+    const { catalog, catalogLoading, catalogError } = catalogProps
+    const gated = Boolean(verification && (verification.published || verification.mappings.length > 0)),
+        broken =
+            gated &&
+            (!settings.verificationEnabled ||
+                !verification!.enabled ||
+                verification!.withdrawing ||
+                verification!.published?.revision !== verification!.revision)
+    return settingsForm(
+        "Newcomers get",
+        {
+            humansOnly: settings.humansOnly,
+            roleIds: JSON.stringify(settings.autoroleIds),
+            reservations: JSON.stringify(settings.reservations ?? []),
+        },
+        {
+            fieldLabels: { humansOnly: "Skip bots", roleIds: "Roles", reservations: "Reserved people" },
+            fields: (draft, edit, disabled) => (
+                <>
+                    <SearchPicker
+                        catalog
+                        label={gated ? "Roles once verified" : "Roles for new members"}
+                        options={selectableRoles(catalog)}
+                        loading={catalogLoading}
+                        allowManual={catalogError}
+                        multiple
+                        value={JSON.parse(String(draft.roleIds)) as string[]}
+                        disabled={disabled}
+                        onChange={(ids) => edit("roleIds", JSON.stringify(ids))}
+                    />
+                    {broken && (
+                        <p className="notice" role="status">
+                            Nobody can get through verification right now, so newcomers get no roles
+                        </p>
+                    )}
+                    <label>
+                        <input
+                            type="checkbox"
+                            checked={Boolean(draft.humansOnly)}
+                            disabled={disabled}
+                            onChange={(event) => edit("humansOnly", event.target.checked)}
+                        />
+                        Skip bots
+                    </label>
+                    <Fold summary="Extra roles when certain people join" open={Boolean(settings.reservations?.length)}>
+                        <ReservationFields values={draft} edit={edit} disabled={disabled} {...catalogProps} />
+                    </Fold>
+                </>
+            ),
+        },
     )
 }
 function ReservationFields({
@@ -860,23 +849,12 @@ function ReservationFields({
     const patch = (index: number, row: Partial<RoleReservation>) =>
         change(reservations.map((reservation, i) => (i === index ? { ...reservation, ...row } : reservation)))
     return (
-        <>
-            <h3>Reserved user roles</h3>
-            <p className="muted">
-                Enter an exact user ID, even if the user has not joined yet. On their next join or rejoin, they receive
-                these roles in addition to the default roles. Autorole must be enabled, and the human accounts setting
-                applies to reservations too
-            </p>
-            <p className="field-help">
-                Saving a reservation does not assign roles immediately. Removing one affects future joins and does not
-                remove roles already assigned
-            </p>
-            {reservations.length === 0 && <p className="muted">No reserved users configured</p>}
+        <div className="reservations">
             {reservations.map((reservation, index) => (
-                <fieldset className="mapping-row" key={keys[index]}>
-                    <legend>Reservation {index + 1}</legend>
+                <fieldset className="reservation" key={keys[index]}>
+                    <legend className="visually-hidden">Person {index + 1}</legend>
                     <label>
-                        Reserved user ID {index + 1}
+                        Member ID
                         <input
                             required
                             inputMode="numeric"
@@ -889,7 +867,7 @@ function ReservationFields({
                     </label>
                     <SearchPicker
                         catalog
-                        label={`Roles for reserved user ${index + 1}`}
+                        label={`Roles for person ${index + 1}`}
                         options={selectableRoles(catalog)}
                         loading={catalogLoading}
                         allowManual={catalogError}
@@ -900,14 +878,15 @@ function ReservationFields({
                     />
                     <button
                         type="button"
-                        className="secondary"
+                        className="quiet"
                         disabled={disabled}
+                        aria-label={`Remove person ${index + 1}`}
                         onClick={() => {
                             removeKey(index)
                             change(reservations.filter((_, i) => i !== index))
                         }}
                     >
-                        Remove reservation {index + 1}
+                        Remove
                     </button>
                 </fieldset>
             ))}
@@ -920,394 +899,10 @@ function ReservationFields({
                     change([...reservations, { userId: "", roleIds: [] }])
                 }}
             >
-                Add reserved user
+                Add a person
             </button>
-            <p className="field-help">
-                {`Up to ${ROLES_RESERVATIONS} users, with one to twenty roles per user and one thousand distinct roles across defaults and reservations. Request a change below to save additions, edits or removals`}
-            </p>
-        </>
-    )
-}
-function publication(values: FormValues): { channelId: string; content: PublishingContent } | undefined {
-    if (!values.publish) return
-    const channelId = String(values.channelId).trim()
-    if (!isId(channelId)) throw new FormInputError("Choose a publication channel")
-    return { channelId, content: validateMessage(JSON.parse(String(values.content))) }
-}
-function PanelFields({
-    values,
-    edit,
-    disabled,
-    existing,
-    onPostChange,
-    featureEnabled,
-    publishedChannel,
-    posted,
-    section,
-    catalog,
-    catalogLoading,
-    catalogError,
-}: {
-    values: FormValues
-    edit: (key: string, value: string | boolean) => void
-    disabled: boolean
-    existing?: boolean
-    onPostChange?: (publish: boolean) => void
-    featureEnabled: boolean
-    publishedChannel?: string | undefined
-    /** A reaction panel posted at its current revision, which may keep, edit or replace its posted message */
-    posted?: { exclusive: boolean }
-    section: RoleSection
-    catalog?: DashboardCatalog | undefined
-    catalogLoading?: boolean | undefined
-    catalogError?: boolean | undefined
-}) {
-    const mappings = JSON.parse(String(values.mappings)) as RolesMapping[]
-    const publishing = Boolean(posted ? values.message === "new" : values.publish)
-    useEffect(() => onPostChange?.(publishing), [onPostChange, publishing])
-    const channel = publishing ? String(values.channelId) : posted ? publishedChannel : undefined
-    const role = (id: string) =>
-        catalog?.roles.find((item) => item.id === id)?.name ?? (id ? `Role ${id}` : "Choose a role")
-    const { keys, addKey, removeKey } = useRowKeys(mappings.length)
-    const changeMappings = (rows: RolesMapping[]) => edit("mappings", JSON.stringify(rows))
-    const patch = (index: number, row: Partial<RolesMapping>) =>
-        changeMappings(mappings.map((mapping, i) => (i === index ? { ...mapping, ...row } : mapping)))
-    return (
-        <>
-            {!existing && (
-                <label>
-                    Panel name
-                    <input
-                        required
-                        maxLength={32}
-                        value={String(values.name)}
-                        disabled={disabled}
-                        onChange={(event) => edit("name", event.target.value)}
-                    />
-                </label>
-            )}
-            {existing && (
-                <label>
-                    <input
-                        type="checkbox"
-                        checked={Boolean(values.enabled)}
-                        disabled={disabled}
-                        onChange={(event) => edit("enabled", event.target.checked)}
-                    />
-                    Panel enabled
-                </label>
-            )}
-            <h3>{section === "verification" ? "Access role mapping" : "Role mappings"}</h3>
-            {mappings.map((mapping, index) => (
-                <fieldset className="mapping-row" key={keys[index]}>
-                    <legend>Mapping {index + 1}</legend>
-                    <label>
-                        Emoji for mapping {index + 1}
-                        <input
-                            required
-                            maxLength={128}
-                            disabled={disabled}
-                            value={mapping.emoji}
-                            onChange={(event) => patch(index, { emoji: event.target.value })}
-                        />
-                    </label>
-                    <SearchPicker
-                        catalog
-                        label={`Role for mapping ${index + 1}`}
-                        options={selectableRoles(catalog)}
-                        loading={catalogLoading}
-                        allowManual={catalogError}
-                        disabled={disabled}
-                        value={mapping.roleId ? [mapping.roleId] : []}
-                        onChange={(ids) => patch(index, { roleId: ids[0] ?? "" })}
-                    />
-                    <details>
-                        <summary>Prerequisites and exclusions</summary>
-                        <SearchPicker
-                            catalog
-                            label={`Required roles for mapping ${index + 1}`}
-                            options={selectableRoles(catalog)}
-                            loading={catalogLoading}
-                            allowManual={catalogError}
-                            disabled={disabled}
-                            multiple
-                            value={mapping.prerequisiteRoleIds}
-                            onChange={(ids) => patch(index, { prerequisiteRoleIds: ids })}
-                        />
-                        <SearchPicker
-                            catalog
-                            label={`Excluded roles for mapping ${index + 1}`}
-                            options={selectableRoles(catalog)}
-                            loading={catalogLoading}
-                            allowManual={catalogError}
-                            disabled={disabled}
-                            multiple
-                            value={mapping.exclusionRoleIds}
-                            onChange={(ids) => patch(index, { exclusionRoleIds: ids })}
-                        />
-                    </details>
-                    {section !== "verification" && (
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={disabled || mappings.length <= 1}
-                            onClick={() => {
-                                removeKey(index)
-                                changeMappings(mappings.filter((_, i) => i !== index))
-                            }}
-                        >
-                            Remove mapping {index + 1}
-                        </button>
-                    )}
-                </fieldset>
-            ))}
-            {section === "reaction" && (
-                <>
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={disabled || mappings.length >= 20}
-                        onClick={() => {
-                            addKey()
-                            changeMappings([...mappings, newMapping()])
-                        }}
-                    >
-                        Add role mapping
-                    </button>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(values.exclusive)}
-                            disabled={disabled}
-                            onChange={(event) => edit("exclusive", event.target.checked)}
-                        />
-                        Allow only one role from this panel
-                    </label>
-                </>
-            )}
-            {posted ? (
-                <>
-                    <label>
-                        Posted message
-                        <select
-                            value={String(values.message)}
-                            disabled={disabled}
-                            onChange={(event) => edit("message", event.target.value)}
-                        >
-                            <option value="keep">Keep the posted message</option>
-                            <option value="edit">Edit the posted message</option>
-                            <option value="new">Post a new panel message</option>
-                        </select>
-                    </label>
-                    {Boolean(values.exclusive) && !posted.exclusive && (
-                        <p className="field-help">Switching to one choice needs a new panel message</p>
-                    )}
-                    <DisclosureCollapse open={values.message === "edit"}>
-                        <MessageBuilder
-                            value={String(values.content)}
-                            disabled={disabled}
-                            onChange={(content) => edit("content", content)}
-                        />
-                    </DisclosureCollapse>
-                </>
-            ) : (
-                <label>
-                    <input
-                        type="checkbox"
-                        checked={Boolean(values.publish)}
-                        disabled={disabled}
-                        onChange={(event) => edit("publish", event.target.checked)}
-                    />
-                    {existing ? "Publish a new panel message" : "Publish this panel"}
-                </label>
-            )}
-            <DisclosureCollapse open={publishing}>
-                <SearchPicker
-                    catalog
-                    label="Publication channel"
-                    options={publicationChannels(catalog)}
-                    loading={catalogLoading}
-                    allowManual={catalogError}
-                    disabled={disabled}
-                    value={values.channelId ? [String(values.channelId)] : []}
-                    onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                />
-                <MessageBuilder
-                    value={String(values.content)}
-                    disabled={disabled}
-                    onChange={(content) => edit("content", content)}
-                />
-                <p className="muted">
-                    Choose a channel where the bot can send messages and manage panel reactions
-                    {existing ? ". The earlier message stays and no longer gives roles" : ""}
-                </p>
-            </DisclosureCollapse>
-            <div className="mapping-row">
-                <h3>Member preview</h3>
-                <p>
-                    {channel
-                        ? `In ${catalog?.channels.find((item) => item.id === channel)?.name ?? "channel " + channel}`
-                        : publishing
-                          ? "Choose a publication channel"
-                          : existing && publishedChannel
-                            ? "Publish a new message to use changed mappings"
-                            : "Draft only · No message will be posted"}
-                </p>
-                {section === "reaction" && (
-                    <span className="field-help">
-                        {values.exclusive ? "Choose one role" : "Choose any eligible roles"}
-                    </span>
-                )}
-                <ul className="panel-list">
-                    {mappings.map((mapping, index) => (
-                        <li key={keys[index]}>
-                            <strong>
-                                {mapping.emoji || "Choose an emoji"} · {role(mapping.roleId)}
-                            </strong>
-                            {mapping.prerequisiteRoleIds.length > 0 && (
-                                <div>Requires all · {mapping.prerequisiteRoleIds.map(role).join(", ")}</div>
-                            )}
-                            {mapping.exclusionRoleIds.length > 0 && (
-                                <div>Blocked by any · {mapping.exclusionRoleIds.map(role).join(", ")}</div>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-                {!featureEnabled && (
-                    <p className="field-help">
-                        {section === "verification" ? "Verification is off" : "Reaction roles are off"}. Enable
-                        separately to accept reactions
-                    </p>
-                )}
-                {section === "verification" && !existing && (
-                    <p className="field-help">
-                        Saving the access role makes rules acceptance a requirement for new autorole grants, even before
-                        publication
-                    </p>
-                )}
-                {!values.enabled && <p className="field-help">Panel disabled</p>}
-            </div>
-        </>
-    )
-}
-
-function VerificationRoute({
-    missingTurnstile,
-    panel,
-    settings,
-    catalog,
-    prefix,
-}: {
-    missingTurnstile: string
-    panel: RolesPanel | undefined
-    settings: RolesSettings
-    catalog: DashboardCatalog | undefined
-    prefix: string
-}) {
-    const mapping = panel?.mappings[0]
-    const published = panel?.published
-    const channel = catalog?.channels.find((item) => item.id === published?.channelId)
-    const role = catalog?.roles.find((item) => item.id === mapping?.roleId)
-    const blockers = [
-        !settings.verificationEnabled && "Enable verification",
-        settings.advancedVerificationEnabled && missingTurnstile && "Finish Turnstile setup",
-        !mapping && "Choose an access role and emoji",
-        panel?.withdrawing ? "Finish panel withdrawal" : panel && !panel.enabled && "Enable the panel",
-        (!published || published.revision !== panel?.revision) && "Publish the current panel",
-        catalog && published && !channel && "Check the missing publication channel",
-        catalog && mapping && !role && "Check the missing access role",
-    ].filter(Boolean)
-    return (
-        <section className="panel" aria-label="Saved verification route">
-            <h2>
-                {blockers.length
-                    ? "Check verification setup"
-                    : settings.advancedVerificationEnabled
-                      ? "Rules and visual challenge configured"
-                      : "Rules only · CAPTCHA off"}
-            </h2>
-            {missingTurnstile && (
-                <p className="notice" role="status">
-                    For the visual challenge, check {missingTurnstile}. Enable it before enrolling testers. Earlier
-                    rules acceptance will need to be repeated
-                </p>
-            )}
-            {blockers.length > 0 && <p>{blockers.join(" · ")}</p>}
-            {!blockers.length && mapping && published && (
-                <p>
-                    React with {mapping.emoji} in {channel?.name ?? `channel ${published.channelId}`} →{" "}
-                    {settings.advancedVerificationEnabled
-                        ? "Open the challenge link in DMs → Complete the web check → "
-                        : ""}
-                    Request {role?.name ?? `role ${mapping.roleId}`}
-                </p>
-            )}
-            {settings.advancedVerificationEnabled && (
-                <p className="field-help">
-                    The owner or an Administrator can review a member’s reference with{" "}
-                    <code>{prefix}verify review &lt;reference&gt;</code>
-                </p>
-            )}
-            <p className="field-help">
-                Saved settings only. The bot checks the live panel, permissions and member eligibility. Role grants
-                require DEFCON 3
-            </p>
-        </section>
-    )
-}
-
-function JoinPreview({
-    draft,
-    catalog,
-    verification,
-    verificationEnabled,
-}: {
-    draft: FormValues
-    catalog: DashboardCatalog | undefined
-    verification: RolesPanel | undefined
-    verificationEnabled: boolean
-}) {
-    const defaults = JSON.parse(String(draft.roleIds)) as string[]
-    const reservations = JSON.parse(String(draft.reservations)) as RoleReservation[]
-    const [selected, setSelected] = useState("")
-    const extra = reservations.find((row) => row.userId && row.userId === selected)
-    const roles = [...new Set([...defaults, ...(extra?.roleIds ?? [])])]
-    const gated = verification && (verification.published || verification.mappings.length > 0)
-    return (
-        <div className="mapping-row">
-            <h3>Join or rejoin preview</h3>
-            {reservations.length > 0 && (
-                <label>
-                    Example member
-                    <select value={extra?.userId ?? ""} onChange={(event) => setSelected(event.target.value)}>
-                        <option value="">No reservation</option>
-                        {reservations.map(
-                            (row, index) =>
-                                row.userId && (
-                                    <option key={index} value={row.userId}>
-                                        Reserved user {row.userId}
-                                    </option>
-                                ),
-                        )}
-                    </select>
-                </label>
-            )}
-            <p>
-                {!draft.enabled
-                    ? "Autorole off · No new grants"
-                    : roles.length
-                      ? `${draft.humansOnly ? "Human accounts" : "Joining accounts"} · ${roles.map((id) => catalog?.roles.find((role) => role.id === id)?.name ?? "Role " + id).join(", ")}`
-                      : "No roles selected for this member"}
-            </p>
-            {gated && (
-                <p className="field-help">
-                    Default and reserved roles wait for rules acceptance, even when verification is off.
-                    {(!verificationEnabled ||
-                        !verification.enabled ||
-                        verification.withdrawing ||
-                        verification.published?.revision !== verification.revision) &&
-                        " Check verification setup before new members join"}
-                </p>
+            {reservations.length >= ROLES_RESERVATIONS && (
+                <p className="field-help">{`${ROLES_RESERVATIONS} people is the most a server can have here`}</p>
             )}
         </div>
     )

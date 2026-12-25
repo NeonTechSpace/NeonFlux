@@ -1,5 +1,5 @@
 import { createFileRoute, notFound, redirect, rootRouteId } from "@tanstack/react-router"
-import { isSectionId, parseAuthError, type AuthError } from "../dashboard"
+import { isAreaId, isSectionId, parseAuthError, type AuthError } from "../dashboard"
 
 export const Route = createFileRoute("/_dashboard/servers/$serverId/$section")({
     validateSearch: (search: Record<string, unknown>): { authError?: AuthError | undefined } => ({
@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_dashboard/servers/$serverId/$section")({
                 search: { authError: search.authError },
                 replace: true,
             })
-        if (!isSectionId(params.section)) throw notFound({ routeId: rootRouteId })
+        if (!isSectionId(params.section) && !isAreaId(params.section)) throw notFound({ routeId: rootRouteId })
     },
     component: () => null,
 })

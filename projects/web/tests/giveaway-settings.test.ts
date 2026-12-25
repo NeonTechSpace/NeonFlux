@@ -6,6 +6,7 @@ import type { Giveaway, GiveawayView } from "@neonflux/contracts/giveaways"
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
 import { GiveawaySettingsSection } from "../src/giveaway-settings.tsx"
+import { shortTime } from "../src/form-parts.tsx"
 import { ReminderSettingsSection } from "../src/reminder-settings.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -42,17 +43,24 @@ const giveaway = (fields: Partial<Giveaway> = {}): Giveaway => ({
     ...fields,
 })
 function setup(data: GiveawayView) {
-    const calls: Array<DashboardConfigurationOperationMap["giveaways"]> = []
+    const calls: Array<DashboardConfigurationOperationMap["giveaways"]> = [],
+        bases: unknown[] = []
     const props = {
         remote: { family: "giveaways", serverId: "2", configRevision: 4, jobs: [], data },
         connected: true,
         catalog,
-        queue: async (operation: DashboardConfigurationOperationMap["giveaways"], revision: number) => {
+        queue: async (
+            operation: DashboardConfigurationOperationMap["giveaways"],
+            revision: number,
+            _id: string,
+            base?: unknown,
+        ) => {
             calls.push(operation)
+            bases.push(base)
             return { queued: true, conflict: false, revision, jobId: "job1" }
         },
     } as unknown as ConfigSectionProps<"giveaways">
-    return { ui: render(createElement(GiveawaySettingsSection, props)), calls }
+    return { ui: render(createElement(GiveawaySettingsSection, props)), calls, bases }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
 const submit = (form: ReturnType<typeof within>, name: string) =>
@@ -60,28 +68,55 @@ const submit = (form: ReturnType<typeof within>, name: string) =>
         fireEvent.click(form.getByRole("button", { name, hidden: true }))
     })
 const settings = { enabled: true, requiredRoleId: null }
+const choose = (form: ReturnType<typeof within>, group: string, name: string) =>
+    fireEvent.click(
+        within(form.getByRole("group", { name: group, hidden: true })).getByRole("radio", { name, hidden: true }),
+    )
+/** Any length that is not one of the named ones */
+const setLength = (form: ReturnType<typeof within>, value: string) => {
+    choose(form, "How long", "Other")
+    fireEvent.change(form.getByLabelText(/^Length/), { target: { value } })
+}
+/** An item mounts what it holds once it is opened */
+const openAll = async (ui: ReturnType<typeof render>) => {
+    for (const details of ui.container.querySelectorAll("details.item"))
+        await act(async () => {
+            ;(details as HTMLDetailsElement).open = true
+            fireEvent(details, new window.Event("toggle"))
+        })
+}
 
-test("The draw uses the saved role and the local end time for the entered duration", (context) => {
+test("The preview is the post members get, with the saved role, the prize, the winners and the end", (context) => {
     context.mock.method(Date, "now", () => at)
     const { ui, calls } = setup({ settings: { ...settings, requiredRoleId: "77" }, giveaways: [] })
     const form = section(ui, "Start a giveaway")
-    fireEvent.change(form.getByLabelText(/Duration/), { target: { value: "1d12h" } })
-    const preview = form.getByLabelText("Draw preview")
-    assert.ok(
-        preview.textContent?.includes(
-            new Date(at + 36 * 3600000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
-        ),
-    )
-    assert.ok(preview.textContent?.includes("Winners"))
+    fireEvent.change(form.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
+    setLength(form, "1d12h")
+    choose(form, "Winners", "3")
+    const preview = within(form.getByRole("region", { name: "Message preview" }))
+    assert.ok(preview.getByText(/Sticker pack/))
+    const text = preview.getByText(/Ends/).textContent ?? ""
+    assert.ok(text.includes(shortTime(at + 36 * 3600000)))
+    assert.match(text, /Winners: 3/)
+    assert.match(text, /Needs the role @Winners to win/)
     assert.deepEqual(calls, [])
 })
 
-test("The switch and the required role queue a settings change", async () => {
-    const { ui, calls } = setup({ settings, giveaways: [] })
-    const form = section(ui, "Giveaways")
-    fireEvent.click(form.getByRole("checkbox", { name: /Giveaways are on/, hidden: true }))
-    await submit(form, "Save giveaways")
-    assert.deepEqual(calls, [{ type: "settings", patch: { enabled: false, requiredRoleId: null } }])
+test("The switch and the role needed to win are saved apart, each with what it was before", async () => {
+    const { ui, calls, bases } = setup({ settings, giveaways: [] })
+    const power = section(ui, "Giveaways")
+    fireEvent.click(power.getByRole("checkbox", { name: "Giveaways", hidden: true }))
+    await submit(power, "Save changes")
+    const role = section(ui, "Who can win"),
+        picker = role.getByRole("combobox", { name: "Role needed to win", hidden: true })
+    fireEvent.change(picker, { target: { value: "Winners" } })
+    fireEvent.keyDown(picker, { key: "Enter" })
+    await submit(role, "Save changes")
+    assert.deepEqual(calls, [
+        { type: "settings", patch: { enabled: false } },
+        { type: "settings", patch: { requiredRoleId: "77" } },
+    ])
+    assert.deepEqual(bases, [{ enabled: true }, { requiredRoleId: null }])
 })
 
 test("Starting needs a channel and a prize, and queues the same start as the command", async () => {
@@ -113,9 +148,8 @@ test("Giveaway duration accepts seconds through 60 days and rejects out-of-range
     fireEvent.change(picker, { target: { value: "general" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.change(form.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
-    const duration = form.getByLabelText(/Duration/)
     for (const bad of ["59s", "61d", "forever", ""]) {
-        fireEvent.change(duration, { target: { value: bad } })
+        setLength(form, bad)
         await submit(form, "Start giveaway")
         assert.match(form.getByRole("alert").textContent ?? "", /from 60s to 60d/)
     }
@@ -134,7 +168,7 @@ test("Giveaway duration accepts seconds through 60 days and rejects out-of-range
         fireEvent.change(freshPicker, { target: { value: "general" } })
         fireEvent.keyDown(freshPicker, { key: "Enter" })
         fireEvent.change(freshForm.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
-        fireEvent.change(freshForm.getByLabelText(/Duration/), { target: { value: text } })
+        setLength(freshForm, text)
         await submit(freshForm, "Start giveaway")
         const last = fresh.calls.at(-1)
         assert(last?.type === "start")
@@ -163,21 +197,24 @@ test("A running giveaway can be ended or cancelled, an ended one rerolled, and e
             }),
         ],
     })
-    await submit(section(ui, "End now"), "End giveaway")
+    await openAll(ui)
+    await submit(section(ui, "End now"), "Draw winners now")
     await submit(section(ui, "Cancel"), "Cancel giveaway")
-    await submit(section(ui, "Draw again"), "Reroll")
+    await submit(section(ui, "Draw again"), "Draw new winners")
     assert.deepEqual(calls, [
         { type: "end", giveawayNo: 3 },
         { type: "cancel", giveawayNo: 3 },
         { type: "reroll", giveawayNo: 2, count: 2 },
     ])
     const status = section(ui, "Status of giveaway 2")
-    assert.ok(status.getByText(/Not told by DM: Member 71/))
+    const missed = status.getByText("Not reached by DM").parentElement?.textContent ?? ""
+    assert.match(missed, /Member 71/)
+    assert.doesNotMatch(missed, /Member 72/)
     assert.ok(status.getByText(/Only the first 5,000 entries/))
     assert.ok(status.getByText(/never updates it twice/))
 })
 
-test("A finished draw without a winner shows the empty result", () => {
+test("A finished draw without a winner shows the empty result", async () => {
     const { ui } = setup({
         settings,
         giveaways: [
@@ -186,6 +223,7 @@ test("A finished draw without a winner shows the empty result", () => {
             giveaway({ giveawayNo: 1, state: "cancelled", phase: "done" }),
         ],
     })
+    await openAll(ui)
     assert.ok(section(ui, "Status of giveaway 3").getByText(/2 to draw/))
     assert.ok(section(ui, "Status of giveaway 2").getByText(/None, no valid entries/))
     assert.equal(section(ui, "Status of giveaway 1").queryByText(/to draw/) === null, true)
@@ -251,16 +289,22 @@ test("The reminder section shows only the switch and the limit", async () => {
         },
     } as unknown as ConfigSectionProps<"reminders">
     const ui = render(createElement(ReminderSettingsSection, props))
-    const form = section(ui, "Personal reminders")
-    fireEvent.change(form.getByLabelText(/Reminders each member keeps/), { target: { value: "5" } })
-    await submit(form, "Save reminders")
-    assert.deepEqual(calls, [{ type: "settings", patch: { enabled: true, memberLimit: 5 } }])
+    const form = section(ui, "Reminders")
+    choose(form, "Reminders each member keeps", "5")
+    await submit(form, "Save changes")
+    const power = section(ui, "Personal reminders")
+    fireEvent.click(power.getByRole("checkbox", { name: "Personal reminders", hidden: true }))
+    await submit(power, "Save changes")
+    assert.deepEqual(calls, [
+        { type: "settings", patch: { memberLimit: 5 } },
+        { type: "settings", patch: { enabled: false } },
+    ])
 })
 
 test("Starting a giveaway is disabled with a clear note while giveaways are turned off", () => {
     const { ui } = setup({ settings: { enabled: false, requiredRoleId: null }, giveaways: [] })
     const form = section(ui, "Start a giveaway")
-    assert.ok(form.getByText("Turn on giveaways above before starting one"))
+    assert.ok(form.getByText("Giveaways are off"))
     fireEvent.change(form.getByLabelText("Prize"), { target: { value: "Sticker pack" } })
     assert.equal(
         (form.getByRole("button", { name: "Start giveaway", hidden: true }) as HTMLButtonElement).disabled,

@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { RecoveryEntry } from "@neonflux/backend/dashboard-contracts"
+import { capital } from "./change-table"
+import { CopyInstruction } from "./copy-instruction"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps, SectionId } from "./dashboard-sections"
 import { sectionLink, sectionNames } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { mentionText } from "./mentions"
 import { problemText } from "./overview"
+import { Empty } from "./page-parts"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
-
-const when = (at: number | undefined) => (at === undefined ? "Now" : localTime(at))
 
 function recoverySection(entry: RecoveryEntry): SectionId {
     if (entry.kind === "feature") return entry.feature
@@ -61,26 +62,6 @@ function checkCommand(next: string) {
         .find((value) => value && /^(?:$|[,.](?: |$)| (?:shows|reads|names) )/.test(next.slice(value.length)))
 }
 
-function CopyCheck({ command }: { command: string }) {
-    const [status, setStatus] = useState("")
-    const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(command)
-            setStatus("Copied")
-        } catch {
-            setStatus("Select the command to copy it manually")
-        }
-    }
-    return (
-        <>
-            <button type="button" className="secondary" aria-label={`Copy ${command}`} onClick={copy}>
-                Copy command
-            </button>
-            <span role="status">{status}</span>
-        </>
-    )
-}
-
 function baseEntryKey(entry: RecoveryEntry): string {
     if (entry.kind === "feature") return `feature:${entry.feature}`
     if (entry.kind === "setup") return `setup:${entry.at}:${entry.problem.kind}:${problemText(entry.problem)}`
@@ -129,14 +110,14 @@ function RemovalPage({
             </p>
         )
     }
-    if (!data) return <SectionSkeleton inline variant="compact" label="Loading…" />
+    if (!data) return <SectionSkeleton inline label="Loading…" />
     const entries = data.entries.filter((entry) => until === undefined || (entry.kind === "work" && entry.at! >= until))
     const next = data.nextRemovalsBefore
     return (
         <>
-            {entries.length > 0 && <ul className="request-list">{mapWithUniqueKeys(entries, row)}</ul>}
+            {entries.length > 0 && <ul className="problems">{mapWithUniqueKeys(entries, row)}</ul>}
             {more && next !== undefined && (
-                <button type="button" onClick={() => more(next)}>
+                <button type="button" className="secondary" onClick={() => more(next)}>
                     Show more stopped role removals
                 </button>
             )}
@@ -163,48 +144,45 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
     }, [scopeKey])
     const appendPage = (next: number) => setPages((prev) => (prev.includes(next) ? prev : [...prev, next]))
     const first = pages[0]
-    const renderRow = (entry: RecoveryEntry, index: number, key: string, staggered = false) => {
-        const itemProps = staggered
-            ? { className: "recovery-row", style: { "--i": index } as CSSProperties }
-            : undefined
-        const section = recoverySection(entry)
-        const link = <a {...sectionLink(section, sectionHref, openSection)}>Open {sectionNames[section]}</a>
-        if (entry.kind === "feature")
-            return (
-                <li key={key} {...itemProps}>
-                    <strong>Now</strong>: {sectionNames[entry.feature]} is on but needs setup, such as a channel or a
-                    first entry. {link}
-                </li>
-            )
-        if (entry.kind === "setup")
-            return (
-                <li key={key} {...itemProps}>
-                    <strong>{when(entry.at)}</strong>, permission check: {usage(problemText(entry.problem))} {link}
-                </li>
-            )
+    const renderRow = (entry: RecoveryEntry, _index: number, key: string) => {
+        const section = recoverySection(entry),
+            name = sectionNames[section]
+        const row = (what: ReactNode, at: number | undefined, more?: ReactNode) => (
+            <li key={key} className="problem">
+                <div className="problem-text">
+                    <strong>{what}</strong>
+                    {at !== undefined && <small className="muted">{localTime(at)}</small>}
+                    {more}
+                </div>
+                <a className="button secondary" {...sectionLink(section, sectionHref, openSection)}>
+                    Open {name}
+                </a>
+            </li>
+        )
+        if (entry.kind === "feature") return row(`${name} is on but not set up yet`, undefined)
+        if (entry.kind === "setup") return row(usage(problemText(entry.problem)), entry.at)
         // A command names a member by mention, which chat shows by name. The dashboard has no member names, so it shows the ID the command also takes
         const next = entry.next.replace(/<@!?(\d+)>/g, "$1")
         const check = checkCommand(next)
-        return (
-            <li key={key} {...itemProps}>
-                <strong>{when(entry.at)}</strong>: {mentionText(entry.summary, catalog)}
-                <br />
-                <span className="muted">
-                    Next:{" "}
-                    {check ? (
-                        <>
-                            <code>{usage(check)}</code>
-                            {mentionText(usage(next.slice(check.length)), catalog)}
-                        </>
+        return row(
+            mentionText(entry.summary, catalog),
+            entry.at,
+            check ? (
+                <>
+                    {prefix ? (
+                        <CopyInstruction key={prefix} text={usage(check)} label={`Copy ${usage(check)}`} />
                     ) : (
-                        mentionText(usage(next), catalog)
+                        <p>
+                            <code>{usage(check)}</code>
+                        </p>
                     )}
-                </span>
-                <div className="actions">
-                    {link}
-                    {check && prefix && <CopyCheck key={prefix} command={usage(check)} />}
-                </div>
-            </li>
+                    {next.length > check.length && (
+                        <p>{capital(mentionText(usage(next.slice(check.length)), catalog).replace(/^[,.\s]+/, ""))}</p>
+                    )}
+                </>
+            ) : (
+                <p>{mentionText(usage(next), catalog)}</p>
+            ),
         )
     }
     const visibleEntries = data
@@ -218,47 +196,53 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
         data && data.entries.length > 0 && (hasRemovals || data.truncated) && pages.length > 0,
     )
     return (
-        <section className="panel" aria-labelledby="recovery-title">
-            <h2 id="recovery-title">Recovery inbox</h2>
-            <p className="muted">
-                Failed or stalled actions, features that need setup, and recent permission problems. Run{" "}
-                <code>{usage("!recovery")}</code> in chat for the same list. Check unconfirmed actions in Fluxer to
-                avoid duplicates
-            </p>
+        <>
             {error && (
                 <p className="notice error" role="alert">
-                    The recovery inbox is unavailable. Refresh your sign-in or check your server permission
+                    The problems could not be loaded. Refresh your sign-in or check your server permission
                 </p>
             )}
             {!data ? (
-                !error && <SectionSkeleton inline variant="table" label="Loading…" />
-            ) : visibleEntries.length > 0 ? (
-                <ul className="request-list">
-                    {mapWithUniqueKeys(visibleEntries, (entry, index, key) => renderRow(entry, index, key))}
-                </ul>
-            ) : !showRemovalPages ? (
-                <p role="status">Nothing needs attention</p>
-            ) : null}
-            {data?.truncated && <p className="muted">More entries exist than the 100 shown. Resolve these first</p>}
-            {data?.nextRemovalsBefore !== undefined && !pages.length && (
-                <button type="button" onClick={() => appendPage(data.nextRemovalsBefore!)}>
-                    Show more stopped role removals
-                </button>
+                !error && <SectionSkeleton inline label="Loading…" />
+            ) : !visibleEntries.length && !showRemovalPages ? (
+                <div role="status">
+                    <Empty title="Everything works" />
+                </div>
+            ) : (
+                <section className="panel sheet-stack" aria-labelledby="problems-title">
+                    <h2 id="problems-title">
+                        {data.truncated
+                            ? "More than 100 things need a look"
+                            : `${visibleEntries.length} ${visibleEntries.length === 1 ? "thing needs" : "things need"} a look`}
+                    </h2>
+                    {visibleEntries.length > 0 && (
+                        <ul className="problems">{mapWithUniqueKeys(visibleEntries, renderRow)}</ul>
+                    )}
+                    {data.nextRemovalsBefore !== undefined && !pages.length && (
+                        <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => appendPage(data.nextRemovalsBefore!)}
+                        >
+                            Show more stopped role removals
+                        </button>
+                    )}
+                    {showRemovalPages && <h3>More stopped role removals</h3>}
+                    {showRemovalPages &&
+                        pages.map((before, index) => (
+                            <RemovalPage
+                                key={before}
+                                client={client}
+                                sessionToken={sessionToken}
+                                serverId={serverId}
+                                before={before}
+                                until={pages[index + 1]}
+                                row={renderRow}
+                                more={index === pages.length - 1 ? appendPage : undefined}
+                            />
+                        ))}
+                </section>
             )}
-            {showRemovalPages && <h3>More stopped role removals</h3>}
-            {showRemovalPages &&
-                pages.map((before, index) => (
-                    <RemovalPage
-                        key={before}
-                        client={client}
-                        sessionToken={sessionToken}
-                        serverId={serverId}
-                        before={before}
-                        until={pages[index + 1]}
-                        row={(entry, itemIndex, key) => renderRow(entry, itemIndex, key, true)}
-                        more={index === pages.length - 1 ? appendPage : undefined}
-                    />
-                ))}
-        </section>
+        </>
     )
 }

@@ -38,7 +38,7 @@ const settings = {
     serverGroups: 20,
 }
 function setup() {
-    const calls: Array<{ operation: DashboardConfigurationOperationMap["lfg"]; revision: number }> = []
+    const calls: Array<{ operation: DashboardConfigurationOperationMap["lfg"]; revision: number; base: unknown }> = []
     const props = {
         remote: {
             family: "lfg",
@@ -49,8 +49,13 @@ function setup() {
         },
         connected: true,
         catalog,
-        queue: async (operation: DashboardConfigurationOperationMap["lfg"], revision: number) => {
-            calls.push({ operation, revision })
+        queue: async (
+            operation: DashboardConfigurationOperationMap["lfg"],
+            revision: number,
+            _id: string,
+            base?: unknown,
+        ) => {
+            calls.push({ operation, revision, base })
             return { queued: true, conflict: false, revision, jobId: "job1" }
         },
     } as unknown as ConfigSectionProps<"lfg">
@@ -60,6 +65,17 @@ const choose = (form: ReturnType<typeof within>, label: string, text: string) =>
     const picker = form.getByRole("combobox", { name: label, hidden: true })
     fireEvent.change(picker, { target: { value: text } })
     fireEvent.keyDown(picker, { key: "Enter" })
+}
+/** A number that is not one of the named ones */
+const setSize = (form: ReturnType<typeof within>, value: string) => {
+    if (!form.queryByLabelText("Number of people"))
+        fireEvent.click(
+            within(form.getByRole("group", { name: "Most people in a group", hidden: true })).getByRole("radio", {
+                name: "Other",
+                hidden: true,
+            }),
+        )
+    fireEvent.change(form.getByLabelText("Number of people"), { target: { value } })
 }
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
@@ -91,8 +107,8 @@ test("Voice setup returns the selected generator to the unsaved group form witho
             }),
         )
     const ui = render(groups([]))
-    fireEvent.change(ui.getByLabelText("Largest group size"), { target: { value: "6" } })
-    fireEvent.click(ui.getByRole("button", { name: "Set up temporary voice" }))
+    setSize(within(ui.getByRole("region", { name: "Groups" })), "6")
+    fireEvent.click(ui.getByRole("button", { name: "Set up voice rooms" }))
     ui.rerender(
         createElement(VoiceSettings, {
             ...common,
@@ -122,43 +138,45 @@ test("Voice setup returns the selected generator to the unsaved group form witho
     assert.deepEqual(opened, ["voice", "lfg"])
     ui.rerender(groups(["500", "501"]))
     assert.equal(saved.length, 0)
-    await submit(within(ui.getByRole("region", { name: "Group settings" })))
+    await submit(within(ui.getByRole("region", { name: "Groups" })))
     assert.equal(saved[0]?.patch.maxSize, 6)
     assert.equal(saved[0]?.patch.generatorChannelId, "501")
 })
 
-test("Saving queues every group setting, offers only voice generators and checks the bounds first", async () => {
+test("Saving sends the changed group settings, offers only channels that open rooms and checks the bounds first", async () => {
     const { ui, calls } = setup()
-    const form = within(ui.getByRole("region", { name: "Group settings", hidden: true }))
-    assert.ok(ui.getByText(/Open groups now: 2/))
-    fireEvent.click(form.getByLabelText("Looking for group is on"))
-    choose(form, "Group channel", "groups")
+    const form = within(ui.getByRole("region", { name: "Groups", hidden: true }))
+    assert.ok(ui.getByText(/2 groups open right now/))
+    choose(form, "Channel", "groups")
     // Only generators are offered, not the ordinary voice channel
-    const generator = form.getByRole("combobox", { name: "Voice generator", hidden: true })
+    const generator = form.getByRole("combobox", { name: "Full groups get a room from", hidden: true })
     fireEvent.change(generator, { target: { value: "Lounge" } })
     assert.ok(within(document.body).queryByRole("option", { name: /Lounge/, hidden: true }) === null)
-    choose(form, "Voice generator", "Join to create")
-    fireEvent.change(form.getByLabelText("Largest group size"), { target: { value: "30" } })
+    choose(form, "Full groups get a room from", "Join to create")
+    setSize(form, "30")
     await submit(form)
     assert.equal(calls.length, 0)
     assert.ok(form.getByRole("alert").textContent?.includes("between 2 and 25"))
-    fireEvent.change(form.getByLabelText("Largest group size"), { target: { value: "5" } })
+    setSize(form, "5")
     await submit(form)
     assert.deepEqual(calls, [
         {
             operation: {
                 type: "settings",
-                patch: {
-                    enabled: true,
-                    channelId: "124",
-                    generatorChannelId: "500",
-                    expiryMinutes: 60,
-                    maxSize: 5,
-                    memberGroups: 1,
-                    serverGroups: 20,
-                },
+                patch: { channelId: "124", generatorChannelId: "500", maxSize: 5 },
             },
             revision: 3,
+            base: { channelId: null, generatorChannelId: null, maxSize: 10 },
         },
+    ])
+})
+
+test("The switch leaves the group settings alone", async () => {
+    const { ui, calls } = setup()
+    const form = within(ui.getByRole("region", { name: "Looking for group", hidden: true }))
+    fireEvent.click(form.getByRole("checkbox", { name: "Looking for group", hidden: true }))
+    await submit(form)
+    assert.deepEqual(calls, [
+        { operation: { type: "settings", patch: { enabled: true } }, revision: 3, base: { enabled: false } },
     ])
 })

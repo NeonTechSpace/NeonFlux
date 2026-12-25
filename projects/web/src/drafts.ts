@@ -167,6 +167,9 @@ export function clearServerDrafts(userId: string, serverId: string) {
     if (store) for (const entry of entries(store)) if (entry.key.startsWith(prefix)) store.removeItem(entry.key)
     changed()
 }
+/** Whether one form of the open section holds a stored draft */
+export const hasDraft = (scope: DraftScope | undefined, form: string) =>
+    Boolean(scope) && readDraft(scope!, form) !== undefined
 /** The stored name of a form that belongs to one row of a list, so the row can tell whether any of its forms holds a draft */
 export const rowForm = (row: string, form: string) => `${row}\n${form}`
 const rowDrafts = (store: Storage, scope: DraftScope, row: string) =>

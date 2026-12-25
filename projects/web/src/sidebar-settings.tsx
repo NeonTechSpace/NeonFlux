@@ -19,23 +19,11 @@ function linkName(value: string | boolean | undefined) {
     return parsed
 }
 
-function SidebarLinkPreview({
-    caption,
-    name,
-    categoryName,
-}: {
-    caption: string
-    name: string
-    categoryName?: string | undefined
-}) {
+/** The link as it sits in the server's channel list */
+function SidebarLinkPreview({ name, categoryName }: { name: string; categoryName?: string | undefined }) {
     const trimmed = name.trim()
-    const hasName = trimmed.length > 0
     return (
-        <div className="fx-sidebar-snippet">
-            <div className="fx-sidebar-snippet-head">
-                <span className="fx-sidebar-snippet-caption">{caption}</span>
-                <span className="fx-sidebar-chip">{categoryName ? "In category" : "Top-level"}</span>
-            </div>
+        <div className="fx-sidebar-snippet" role="img" aria-label={`Channel list with the link ${trimmed}`}>
             <div className="fx-sidebar-frame">
                 {categoryName && (
                     <div className="fx-sidebar-category">
@@ -46,12 +34,17 @@ function SidebarLinkPreview({
                 <div
                     className={`fx-sidebar-channel fx-sidebar-channel--active${categoryName ? " fx-sidebar-channel--nested" : ""}`}
                 >
-                    <FluxerChannelGlyph kind="link" size={16} className="fx-sidebar-glyph" />
-                    <span className={`fx-sidebar-channel-name${hasName ? "" : " fx-sidebar-channel--placeholder"}`}>
-                        {hasName ? trimmed : "Enter a link name"}
+                    <FluxerChannelGlyph kind="link" size={18} className="fx-sidebar-glyph" />
+                    <span className={`fx-sidebar-channel-name${trimmed ? "" : " fx-sidebar-channel--placeholder"}`}>
+                        {trimmed || "Enter a name"}
                     </span>
-                    <span className="fx-sidebar-badge">Link</span>
                 </div>
+                {["rules", "general"].map((channel) => (
+                    <div key={channel} className="fx-sidebar-channel fx-sidebar-other" aria-hidden="true">
+                        <FluxerChannelGlyph kind="text" size={18} className="fx-sidebar-glyph" />
+                        <span className="fx-sidebar-channel-name">{channel}</span>
+                    </div>
+                ))}
             </div>
         </div>
     )
@@ -159,10 +152,11 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
         disabled: boolean,
     ) => (
         <label>
-            Link name
+            Name
             <input
                 required
                 maxLength={100}
+                placeholder={link ? `Channel ${link.channelId}` : undefined}
                 value={String(value)}
                 disabled={disabled}
                 onChange={(event) => edit("name", event.target.value)}
@@ -171,76 +165,56 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
     )
     return (
         <div className="role-section">
-            <section className="panel">
-                <h2>Dashboard link</h2>
-                <p className="muted">
-                    A link channel in the server sidebar that opens this server's NeonFlux dashboard page. The bot
-                    creates the channel and needs Manage channels, and the bot's website address must be set. The chat
-                    command <code>{props.prefix ?? "!"}sidebar</code> changes the same settings
-                </p>
-                {link && (
-                    <>
-                        <p>
-                            Current link:{" "}
-                            {name ??
-                                (props.catalogLoading
-                                    ? "Loading channel name"
-                                    : `Channel ${link.channelId}. Refresh the channel list to show its name`)}
-                        </p>
-                        <SidebarLinkPreview
-                            caption="Current Fluxer sidebar link"
-                            name={name ?? `Channel ${link.channelId}`}
-                            categoryName={existingCategoryName}
-                        />
-                    </>
-                )}
-            </section>
             {link ? (
                 <>
                     <ConfigForm<"sidebar">
                         {...common}
-                        title="Rename dashboard link"
-                        description="Renaming also points the link at the bot's current website address"
+                        title="Dashboard link"
+                        draftKey="Rename dashboard link"
+                        description=""
                         submitLabel="Rename link"
+                        fieldLabels={{ name: "Name" }}
                         snapshot={{ revision, values: { name: name ?? "" }, context: link.revision }}
                         operation={(values) => ({ type: "set", name: linkName(values.name) })}
                         fields={(values, edit, disabled) => (
-                            <>
-                                {nameField(values.name, edit, disabled)}
+                            <div className="with-preview">
+                                <div>{nameField(values.name, edit, disabled)}</div>
                                 <SidebarLinkPreview
-                                    caption="Fluxer sidebar preview"
                                     name={String(values.name ?? "")}
                                     categoryName={existingCategoryName}
                                 />
-                            </>
+                            </div>
                         )}
                     />
-                    <ConfigForm<"sidebar">
-                        {...common}
-                        title="Remove dashboard link"
-                        description={`NeonFlux deletes its link channel ${name ?? ""} (ID ${link.channelId}) on server ${server}`}
-                        submitLabel="Remove link"
-                        snapshot={{ revision, values: { confirm: false }, context: link.revision }}
-                        operation={() => ({ type: "remove" })}
-                        fields={(values, edit, disabled) => (
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    className="confirm-check"
-                                    checked={Boolean(values.confirm)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("confirm", event.target.checked)}
-                                />
-                                Confirm removing the dashboard link
-                            </label>
-                        )}
-                    />
+                    <details>
+                        <summary>Remove the link</summary>
+                        <ConfigForm<"sidebar">
+                            {...common}
+                            title="Remove dashboard link"
+                            description=""
+                            submitLabel="Remove link"
+                            snapshot={{ revision, values: { confirm: false }, context: link.revision }}
+                            operation={() => ({ type: "remove" })}
+                            fields={(values, edit, disabled) => (
+                                <label className="confirm-check">
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(values.confirm)}
+                                        disabled={disabled}
+                                        onChange={(event) => edit("confirm", event.target.checked)}
+                                    />
+                                    Delete the channel {name ?? link.channelId} on {server}
+                                </label>
+                            )}
+                        />
+                    </details>
                 </>
             ) : (
                 <ConfigForm<"sidebar">
                     {...common}
-                    title="Add dashboard link"
-                    description={`NeonFlux creates one link channel to the dashboard of server ${server}`}
+                    title="Dashboard link"
+                    draftKey="Add dashboard link"
+                    description=""
                     submitLabel="Add link"
                     submitUnchanged
                     snapshot={{ revision, values: { name: "NeonFlux dashboard", categoryId: "" } }}
@@ -253,28 +227,28 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
                                 : null,
                     })}
                     fields={(values, edit, disabled) => (
-                        <>
-                            {nameField(values.name, edit, disabled)}
-                            <SearchPicker
-                                catalog
-                                label="Category"
-                                options={categories(props.catalog)}
-                                loading={props.catalogLoading}
-                                allowManual={props.catalogError}
-                                value={values.categoryId ? [String(values.categoryId)] : []}
-                                disabled={disabled}
-                                onChange={(ids) => edit("categoryId", ids[0] ?? "")}
-                            />
-                            <p className="field-help">Leave the category empty for a top-level link</p>
+                        <div className="with-preview">
+                            <div>
+                                {nameField(values.name, edit, disabled)}
+                                <SearchPicker
+                                    catalog
+                                    label="Category"
+                                    options={categories(props.catalog)}
+                                    loading={props.catalogLoading}
+                                    allowManual={props.catalogError}
+                                    value={values.categoryId ? [String(values.categoryId)] : []}
+                                    disabled={disabled}
+                                    onChange={(ids) => edit("categoryId", ids[0] ?? "")}
+                                />
+                            </div>
                             <SidebarLinkPreview
-                                caption="Fluxer sidebar preview"
                                 name={String(values.name ?? "")}
                                 categoryName={
                                     categoryNameOf(values.categoryId) ??
                                     (values.categoryId ? "Category " + String(values.categoryId) : undefined)
                                 }
                             />
-                        </>
+                        </div>
                     )}
                 />
             )}

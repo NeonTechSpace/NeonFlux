@@ -103,14 +103,14 @@ export function Turnstile({
                     "error-callback": () => {
                         if (!disposed) {
                             callback.current("")
-                            setError("Browser check failed. Try again or request staff assistance")
+                            setError("The browser check failed. Try again, or get help from staff")
                         }
                     },
                 })
                 widget.current = { api, id }
             })
             .catch(() => {
-                if (!disposed) setError("Browser check could not load. Check your connection and try again")
+                if (!disposed) setError("The browser check could not load. Check your connection and try again")
             })
         return () => {
             disposed = true
@@ -138,7 +138,7 @@ export function Turnstile({
                 <p className="notice error" role="alert">
                     <span>{error}</span>
                     <button className="secondary" type="button" onClick={() => setRetry((value) => value + 1)}>
-                        Retry browser check
+                        Try again
                     </button>
                 </p>
             )}

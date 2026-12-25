@@ -9,6 +9,7 @@ import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
+import { Mine, Posted, Split } from "./form-parts"
 
 const REQUEST_SAFETY_MS = 10_000
 const hex = (color: number | null) => (color === null ? "" : colors.toHex(color))
@@ -47,46 +48,61 @@ function ProfileForm({
                 })
             }}
         >
-            <label>
-                Bio
-                <textarea
-                    maxLength={300}
-                    rows={4}
-                    value={bio}
-                    disabled={disabled}
-                    onChange={(event) => setBio(event.target.value)}
-                />
-            </label>
-            <label>
-                Links, one per line
-                <textarea
-                    rows={3}
-                    value={links}
-                    disabled={disabled}
-                    onChange={(event) => setLinks(event.target.value)}
-                />
-            </label>
-            <p className="field-help">Up to three web addresses</p>
-            <label>
-                <input
-                    type="checkbox"
-                    checked={accent}
-                    disabled={disabled}
-                    onChange={(event) => setAccent(event.target.checked)}
-                />
-                Use an accent color
-            </label>
-            {accent && (
+            <Split
+                preview={
+                    <Posted
+                        message={{
+                            content: "",
+                            embed: {
+                                title: "You",
+                                description: [bio.trim(), ...parsedLinks].filter(Boolean).join("\n\n") || "No bio yet",
+                                ...(nextColor !== null ? { color: nextColor } : {}),
+                            },
+                        }}
+                    />
+                }
+            >
                 <label>
-                    Accent color
-                    <input
-                        type="color"
-                        value={color}
+                    Bio
+                    <textarea
+                        maxLength={300}
+                        rows={4}
+                        value={bio}
                         disabled={disabled}
-                        onChange={(event) => setColor(event.target.value)}
+                        onChange={(event) => setBio(event.target.value)}
                     />
                 </label>
-            )}
+                <label>
+                    Links, one per line
+                    <textarea
+                        rows={3}
+                        value={links}
+                        disabled={disabled}
+                        onChange={(event) => setLinks(event.target.value)}
+                    />
+                    {parsedLinks.length > 3 && <span className="field-help error-text">Three links fit</span>}
+                </label>
+                <label>
+                    <input
+                        type="checkbox"
+                        checked={accent}
+                        disabled={disabled}
+                        onChange={(event) => setAccent(event.target.checked)}
+                    />
+                    Use an accent color
+                </label>
+                {accent && (
+                    <label>
+                        Accent color
+                        <input
+                            type="color"
+                            value={color}
+                            disabled={disabled}
+                            onChange={(event) => setColor(event.target.value)}
+                        />
+                    </label>
+                )}
+            </Split>
             <div className="actions">
                 <button type="submit" disabled={disabled || unchanged || parsedLinks.length > 3}>
                     Save profile
@@ -100,51 +116,44 @@ function ProfileForm({
 // The choice belongs to the birthday sign-up, so the box shows only while one exists and always shows its saved state
 function BirthdayChoice({
     birthday,
+    saved,
     disabled,
     onChange,
 }: {
     birthday: DashboardProfileMember["birthday"]
+    /** A birthday shows only on a profile that exists */
+    saved: boolean
     disabled: boolean
     onChange: (show: boolean) => void
 }) {
     if (!birthday)
         return (
-            <p className="field-help">
-                You have no birthday saved in this server. Save one with !milestone in a DM with NeonFlux to choose
-                whether your profile shows it
-            </p>
+            <p className="field-help">To show your birthday, save it with !milestone in a direct message to NeonFlux</p>
         )
     return (
-        <>
-            <label>
-                <input
-                    type="checkbox"
-                    checked={birthday.show}
-                    disabled={disabled}
-                    onChange={(event) => onChange(event.target.checked)}
-                />
-                Show my birthday (month and day) on my profile
-            </label>
-            <p className="field-help">
-                Anyone who can see your profile sees the month and day, once you have saved a profile. It turns off when
-                you change or remove your birthday or leave the server
-            </p>
-        </>
+        <label>
+            <input
+                type="checkbox"
+                checked={birthday.show}
+                disabled={disabled}
+                onChange={(event) => onChange(event.target.checked)}
+            />
+            Show my birthday (month and day) on my profile{saved ? "" : " once it is saved"}
+        </label>
     )
 }
 
 // The member view. The bot reads the member and checks the server's access lists and automod rules before a save is stored
-export function ProfileMember({
-    client,
-    sessionToken,
-    serverId,
-    connected,
-}: {
+type ProfileProps = {
     client: ConvexReactClient
     sessionToken: string
     serverId: string
     connected: boolean
-}) {
+}
+export function ProfileMember(props: ProfileProps) {
+    return <Mine summary="My own profile">{() => <ProfilePage {...props} />}</Mine>
+}
+function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps) {
     const view = useLiveQuery(client, dashboardApi.profileMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),
@@ -209,19 +218,16 @@ export function ProfileMember({
                 </p>
             </section>
         )
-    if (!remote) return <SectionSkeleton variant="form" label="Loading your profile…" />
+    if (!remote) return <SectionSkeleton label="Loading your profile…" />
     const disabled = !connected || sending || pending
     const displayedBirthday = remote.birthday
         ? { ...remote.birthday, show: optimisticBirthday ?? remote.birthday.show }
         : null
     return (
         <>
-            <section className="panel" aria-label="Your profile">
-                <h2>Your profile</h2>
-                <p className="muted">
-                    Members see your profile when someone sends !profile with your name in the server. The server's
-                    automod rules check it, and mentions never notify anyone
-                </p>
+            <section className="panel play-stack" aria-label="Your profile">
+                <h2 className="visually-hidden">Your profile</h2>
+
                 <ProfileForm
                     key={remote.profile?.updatedAt ?? 0}
                     profile={remote.profile}
@@ -246,6 +252,7 @@ export function ProfileMember({
                     }}
                 />
                 <BirthdayChoice
+                    saved={remote.profile !== null}
                     birthday={displayedBirthday}
                     disabled={disabled}
                     onChange={(show) => {
@@ -262,7 +269,7 @@ export function ProfileMember({
                     <div className="actions">
                         <button
                             type="button"
-                            className="secondary"
+                            className="danger-secondary"
                             disabled={disabled}
                             onClick={() => {
                                 if (disabled) return

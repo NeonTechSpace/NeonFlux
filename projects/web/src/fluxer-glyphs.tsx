@@ -209,35 +209,3 @@ export function FluxerDragGrip({
         </svg>
     )
 }
-
-/** Fluxer-native verified bot badge pill */
-export function FluxerBotBadge({
-    label = "BOT",
-    className,
-}: {
-    label?: string | undefined
-    className?: string | undefined
-}): JSX.Element {
-    return (
-        <span className={`fx-bot-badge${className ? ` ${className}` : ""}`}>
-            <svg
-                className="fx-bot-badge-check"
-                viewBox="0 0 12 12"
-                width="10"
-                height="10"
-                fill="none"
-                aria-hidden="true"
-                focusable="false"
-            >
-                <path
-                    d="M2.4 6.3 4.8 8.7 9.6 3.5"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-            </svg>
-            <span>{label}</span>
-        </span>
-    )
-}

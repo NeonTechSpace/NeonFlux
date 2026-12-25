@@ -3,51 +3,54 @@ import {
     EVENTS_DESCRIPTION_LIMIT,
     EVENTS_REMINDERS,
     EVENTS_REMINDER_RANGE_MINUTES,
+    eventsRepeats,
     eventsReminderProblem,
 } from "@neonflux/contracts/events"
 import type { EventsDefinition } from "@neonflux/contracts/events"
-import { SCHEDULES_BATCH } from "@neonflux/contracts/schedules"
-import type { SchedulesDefinition, SchedulesDeliveryState } from "@neonflux/contracts/schedules"
+import { civilEvery, civilRepeatText } from "@neonflux/contracts/civil"
+import type { CivilRecurrence } from "@neonflux/contracts/civil"
+import type { DashboardConfigurationDataMap } from "@neonflux/backend/dashboard-contracts"
+import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, ConfigurationFreshContext, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import { NumberField, TemplatePicker } from "./configuration-fields"
 import {
-    CalendarFields,
-    ChoiceField,
-    EditorDetails,
-    NumberField,
-    StringList,
-    TemplatePicker,
-} from "./configuration-fields"
-import { calendarValue, idValue, nameValue, numberValue, stringsValue, templateValue } from "./configuration-values"
-import { FormInputError } from "./settings-form"
-import type { FormValues } from "./settings-form"
+    calendarValue,
+    confirmValue,
+    durationValue,
+    idValue,
+    nameValue,
+    numberValue,
+    stringsValue,
+    templateValue,
+} from "./configuration-values"
+import { hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
+import { Item, Items } from "./page-parts"
+import {
+    Adder,
+    Amount,
+    channelName,
+    Choices,
+    Fold,
+    lengthText,
+    Mark,
+    NumberAmount,
+    Plain,
+    PowerForm,
+    Posted,
+    shortTime,
+    snapshotOf,
+    Split,
+    useSteps,
+    viewerZone,
+    zoneName,
+    zonedMoment,
+} from "./form-parts"
+import { FormInputError, SettingsForm } from "./settings-form"
+import type { FormSaveMeta, FormValues } from "./settings-form"
 import { PAGE_WINDOW } from "./configuration-live"
 import { SearchPicker } from "./search-picker"
-import { postChannels, publicationChannels } from "./catalog-options"
-import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
-import { DisclosureCollapse } from "./neonflux-art"
-import { SchedulePreview, ScheduleDraftPreview } from "./schedule-preview"
-
-interface EventPresetValues extends Record<string, boolean> {
-    enabled: boolean
-    threads: boolean
-}
-
-const EVENT_PRESETS: readonly FeaturePreset<EventPresetValues>[] = [
-    {
-        id: "community",
-        label: "Community events",
-        summary: "Enabled · automatic discussion threads",
-        values: { enabled: true, threads: true },
-    },
-    {
-        id: "quiet",
-        label: "Quiet schedule",
-        summary: "Enabled · no automatic threads",
-        values: { enabled: true, threads: false },
-    },
-]
+import { postChannels } from "./catalog-options"
 
 // A reminder lead has at most as many digits as the longest one a calendar allows
 const REMINDER_DIGITS = String(EVENTS_REMINDER_RANGE_MINUTES).length
@@ -55,10 +58,7 @@ const REMINDER_DIGITS = String(EVENTS_REMINDER_RANGE_MINUTES).length
 const initialCalendar = { localMinute: "", zone: "UTC", fold: "reject", recurrence: { type: "none" } }
 // Once a repeat's first date has started, the form starts at its next date and counts the dates left from there, so a change
 // continues the repeat instead of asking for a start in the past. A count with no date left leaves the end to choose
-function civilCalendar(
-    calendar: EventsDefinition["calendar"] | SchedulesDefinition["calendar"],
-    resume?: EventsDefinition["resume"],
-) {
+function civilCalendar(calendar: EventsDefinition["calendar"], resume?: EventsDefinition["resume"]) {
     if (!calendar) return JSON.stringify({ ...initialCalendar, durationMinutes: 60 })
     const { dates: _dates, ...civil } = calendar
     if (!resume || civil.recurrence.type === "none") return JSON.stringify(civil)
@@ -70,78 +70,145 @@ function civilCalendar(
     })
 }
 /** What a calendar form says once every date of a counted repeat has started, as chat does */
-const NEW_END = "Every date of this repeat has started. Choose how it ends from its next date before you save"
+export const NEW_END = "Every date of this repeat has started. Choose how it ends from its next date before you save"
 type Edit = (key: string, value: string | boolean) => void
-function OwnerField({
-    value,
-    edit,
-    disabled,
-    placeholder,
-    required = true,
-}: {
-    value: string
-    edit: Edit
-    disabled: boolean
-    placeholder?: string | undefined
-    required?: boolean
-}) {
-    return (
-        <label>
-            Responsible admin ID
-            <input
-                required={required}
-                inputMode="numeric"
-                maxLength={19}
-                placeholder={placeholder}
-                value={value}
-                disabled={disabled}
-                onChange={(event) => edit("ownerId", event.target.value)}
-            />
-            <span className="field-help">
-                Server owner or admin with access to the selected channel. Leave blank for the server owner
-            </span>
-        </label>
+
+type EventRow = DashboardConfigurationDataMap["events"]["events"][number]
+const calendarKeys = ["at", "minutes", "zone", "fold", "repeat", "interval", "ends", "count", "until"] as const
+const zones = ["UTC", ...Intl.supportedValuesOf("timeZone")].map((zone) => ({ id: zone, name: zone }))
+
+/** Everything an event's form edits, as its fields hold it */
+function eventValues(event: EventRow | undefined): FormValues {
+    const calendar = event?.calendar
+            ? (JSON.parse(civilCalendar(event.calendar, event.resume)) as {
+                  localMinute: string
+                  zone: string
+                  fold: string
+                  durationMinutes: number
+                  recurrence: CivilRecurrence
+              })
+            : undefined,
+        repeat = calendar && calendar.recurrence.type !== "none" ? calendar.recurrence : undefined
+    return {
+        title: event?.title ?? "",
+        description: event?.description ?? "",
+        channelId: event?.channelId ?? "",
+        at: calendar?.localMinute ?? "",
+        minutes: String(calendar?.durationMinutes ?? 60),
+        zone: calendar?.zone ?? viewerZone(),
+        fold: calendar?.fold ?? "reject",
+        repeat: repeat?.type ?? "none",
+        interval: String(repeat?.interval ?? 1),
+        ends: repeat?.count !== undefined ? "count" : repeat?.until !== undefined ? "until" : "never",
+        count: String(repeat?.count ?? 4),
+        until: repeat?.until ?? "",
+        unlimited: (event?.capacity ?? null) === null,
+        capacity: String(event?.capacity ?? 20),
+        reminders: JSON.stringify([...(event?.reminderOffsets ?? [1440, 60])].sort((a, b) => b - a).map(String)),
+        source: event?.template
+            ? JSON.stringify({ kind: "template", name: event.template.name, revision: event.template.revision })
+            : "",
+    }
+}
+function eventCalendar(values: FormValues) {
+    return calendarValue(
+        JSON.stringify({
+            localMinute: values.at,
+            zone: values.zone,
+            fold: values.fold,
+            durationMinutes: values.minutes,
+            recurrence:
+                values.repeat === "none"
+                    ? { type: "none" }
+                    : {
+                          type: values.repeat,
+                          interval: values.interval,
+                          ...(values.ends === "count" ? { count: values.count } : {}),
+                          ...(values.ends === "until" ? { until: values.until } : {}),
+                      },
+        }),
+        true,
     )
 }
-function EventContent({
-    values,
-    edit,
-    disabled,
-    create = false,
-}: {
-    values: FormValues
-    edit: Edit
-    disabled: boolean
-    create?: boolean
-}) {
+const reminderOffsets = (values: FormValues) =>
+    stringsValue(values.reminders, EVENTS_REMINDERS, REMINDER_DIGITS, "reminders")
+        .map((value) => numberValue(value, 1, EVENTS_REMINDER_RANGE_MINUTES, "reminder minutes"))
+        .sort((a, b) => b - a)
+/** A short name for commands, made from the title */
+function shortName(title: string, taken: readonly string[]) {
+    const base =
+        title
+            .normalize("NFKD")
+            .replace(/\p{M}/gu, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 28)
+            .replace(/-+$/, "") || "event"
+    let name = base
+    for (let no = 2; taken.includes(name); no++) name = `${base}-${no}`
+    return name
+}
+
+/** The card members see. The bot writes the same one from the event's saved text, dates and seats */
+function eventCard(values: FormValues, name: string, event: EventRow | undefined): PublishingContent {
+    const start = zonedMoment(String(values.at), String(values.zone), String(values.fold)),
+        base =
+            event?.template && values.source && templateValue(values.source).revision === event.template.revision
+                ? event.template.content
+                : undefined
+    let repeat = "Once"
+    try {
+        if (values.repeat !== "none") repeat = civilRepeatText(eventCalendar(values).recurrence)
+    } catch {
+        // The form names what is missing once it is sent
+    }
+    return {
+        content: base?.content ?? "",
+        embed: {
+            ...base?.embed,
+            title: String(values.title).trim() || "Your event",
+            description: String(values.description),
+            fields: [
+                ...(base?.embed?.fields ?? []),
+                {
+                    name: "First date",
+                    value: start
+                        ? `${shortTime(start)} to ${shortTime(start + (Number(values.minutes) || 0) * 60000)}\nPlanned in ${String(values.zone)} time`
+                        : "Choose a day and time",
+                },
+                { name: "Dates", value: repeat },
+                {
+                    name: "Capacity",
+                    value: values.unlimited
+                        ? "No limit"
+                        : `${values.capacity} seat${values.capacity === "1" ? "" : "s"}`,
+                },
+                { name: "RSVP", value: `React ✅, ❔ or ❌, or send \`!event rsvp ${name} going\` or \`maybe\` here` },
+            ],
+        },
+    }
+}
+
+function WhatFields({ values, edit, disabled }: { values: FormValues; edit: Edit; disabled: boolean }) {
     return (
         <>
-            {create && (
-                <label>
-                    Event name
-                    <input
-                        required
-                        maxLength={32}
-                        value={String(values.name)}
-                        disabled={disabled}
-                        onChange={(event) => edit("name", event.target.value)}
-                    />
-                </label>
-            )}
             <label>
-                Event title
+                What
                 <input
                     required
                     maxLength={256}
+                    placeholder="Game night"
                     value={String(values.title)}
                     disabled={disabled}
                     onChange={(event) => edit("title", event.target.value)}
                 />
             </label>
             <label>
-                Event description
+                Details
                 <textarea
                     maxLength={EVENTS_DESCRIPTION_LIMIT}
+                    rows={3}
                     value={String(values.description)}
                     disabled={disabled}
                     onChange={(event) => edit("description", event.target.value)}
@@ -150,224 +217,275 @@ function EventContent({
         </>
     )
 }
-function confirm(value: string | boolean | undefined, action: string) {
-    if (!value) throw new FormInputError(`Confirm ${action}`)
-}
-const SETTLED_DELIVERY_STATES = new Set<SchedulesDeliveryState>([
-    "sent",
-    "failed",
-    "skipped",
-    "cancelled",
-    "superseded",
-])
-function occurrenceNosValue(value: string | boolean | undefined, selected: readonly number[]): number[] | undefined {
-    const raw = typeof value === "string" ? value.trim() : ""
-    const typed: number[] = []
-    if (raw) {
-        for (const token of raw.split(/[\s,]+/).filter(Boolean)) {
-            if (!/^[1-9]\d*$/.test(token))
-                throw new FormInputError(
-                    `Enter up to ${SCHEDULES_BATCH} positive occurrence numbers, split by commas or spaces`,
-                )
-            const parsed = Number(token)
-            if (!Number.isSafeInteger(parsed) || parsed < 1)
-                throw new FormInputError(
-                    `Enter up to ${SCHEDULES_BATCH} positive occurrence numbers, split by commas or spaces`,
-                )
-            typed.push(parsed)
-        }
-    }
-    const merged = [...new Set([...selected, ...typed])]
-    if (merged.length > SCHEDULES_BATCH)
-        throw new FormInputError(`Choose at most ${SCHEDULES_BATCH} occurrences per forget request`)
-    return merged.length ? merged : undefined
-}
-function parseSelectedOccurrences(value: string | boolean | undefined): number[] {
-    if (typeof value !== "string" || !value) return []
-    try {
-        const parsed = JSON.parse(value) as unknown
-        return Array.isArray(parsed)
-            ? parsed.filter(
-                  (item): item is number => typeof item === "number" && Number.isSafeInteger(item) && item >= 1,
-              )
-            : []
-    } catch {
-        return []
-    }
-}
-function ForgetReadySync({ ready, onChange }: { ready: boolean; onChange: (value: boolean) => void }) {
-    useEffect(() => {
-        onChange(ready)
-    }, [ready, onChange])
-    return null
-}
-function ScheduleForgetForm({
-    card,
-    revision,
-    schedule,
-    binding,
+const lengths = [30, 60, 120, 180].map((minutes) => ({ value: String(minutes), label: lengthText(minutes) }))
+const rhythms = [
+    { value: "none", label: "Once" },
+    { value: "daily/1", label: "Every day" },
+    { value: "weekly/1", label: "Every week" },
+    { value: "weekly/2", label: "Every 2 weeks" },
+]
+function WhenFields({
+    values,
+    edit,
+    disabled,
+    required = false,
 }: {
-    card: {
-        queue: ConfigSectionProps<"schedules">["queue"]
-        connected: boolean
-        jobs: ConfigSectionProps<"schedules">["remote"]["jobs"]
-        row: string
-    }
-    revision: number
-    schedule: ConfigSectionProps<"schedules">["remote"]["data"]["schedules"][number]
-    binding: { scheduleNo: number; expectedRevision: number }
+    values: FormValues
+    edit: Edit
+    disabled: boolean
+    required?: boolean
 }) {
-    const deliveries = schedule.deliveries ?? []
-    const forgettable = deliveries.filter((delivery) => SETTLED_DELIVERY_STATES.has(delivery.state))
-    const forgettableIds = forgettable.map((delivery) => delivery.occurrenceNo)
-    const forgettableSet = new Set(forgettableIds)
-    const [ready, setReady] = useState(false)
     return (
-        <ConfigForm<"schedules">
-            {...card}
-            connected={card.connected && ready}
-            title={`Forget schedule ${schedule.name}`}
-            description="Delete this ended schedule and its history, or select specific past runs to clear"
-            snapshot={{
-                revision,
-                values: {
-                    confirm: false,
-                    scope: "occurrences",
-                    selectedOccurrences: "[]",
-                    occurrenceNos: "",
-                },
-                context: { revision: schedule.revision, forgettable: forgettableIds },
-            }}
-            submitLabel="Forget schedule"
-            operation={(values) => {
-                confirm(values.confirm, "forget schedule")
-                const scope = values.scope === "schedule" ? "schedule" : "occurrences"
-                if (scope === "schedule") {
-                    return {
-                        type: "forget",
-                        ...binding,
-                        confirm: "forget",
-                    }
-                }
-                const selected = parseSelectedOccurrences(values.selectedOccurrences)
-                const occurrenceNos = occurrenceNosValue(values.occurrenceNos, selected)
-                if (!occurrenceNos?.length)
-                    throw new FormInputError("Select or enter at least one occurrence to forget")
-                return {
-                    type: "forget",
-                    ...binding,
-                    confirm: "forget",
-                    occurrenceNos,
-                }
-            }}
-            fields={(values, edit, disabled) => {
-                const scope = values.scope === "schedule" ? "schedule" : "occurrences"
-                const selected = parseSelectedOccurrences(values.selectedOccurrences)
-                const selectedSet = new Set(selected)
-                const agedOut = selected.filter((num) => !forgettableSet.has(num))
-                const nextReady =
-                    scope === "schedule" || selected.length > 0 || String(values.occurrenceNos ?? "").trim().length > 0
-                return (
-                    <>
-                        <ForgetReadySync ready={nextReady} onChange={setReady} />
-                        <ChoiceField
-                            label="What to forget"
-                            value={scope}
+        <>
+            <label>
+                When, {zoneName(values.zone)}
+                <input
+                    required={required}
+                    type="datetime-local"
+                    step={60}
+                    value={String(values.at)}
+                    disabled={disabled}
+                    onChange={(event) => edit("at", event.target.value)}
+                />
+            </label>
+            <NumberAmount
+                label="How long"
+                field="Minutes"
+                value={String(values.minutes)}
+                options={lengths}
+                min={1}
+                max={Number.MAX_SAFE_INTEGER}
+                disabled={disabled}
+                onChange={(value) => edit("minutes", value)}
+            />
+            <Amount
+                label="How often"
+                value={values.repeat === "none" ? "none" : `${values.repeat}/${values.interval}`}
+                options={rhythms}
+                disabled={disabled}
+                onOther={() => {
+                    if (values.repeat === "none") edit("repeat", "weekly")
+                }}
+                onChange={(value) => {
+                    const [repeat, interval] = value.split("/")
+                    edit("repeat", repeat!)
+                    if (interval) edit("interval", interval)
+                }}
+            >
+                <div className="play-inline-fields">
+                    <NumberField
+                        label="Every"
+                        value={String(values.interval)}
+                        min={1}
+                        max={Number.MAX_SAFE_INTEGER}
+                        disabled={disabled}
+                        onChange={(value) => edit("interval", value)}
+                    />
+                    <label>
+                        Unit
+                        <select
+                            value={values.repeat === "daily" ? "daily" : "weekly"}
                             disabled={disabled}
-                            onChange={(value) => edit("scope", value)}
-                            options={[
-                                { value: "occurrences", label: "Specific past occurrences" },
-                                { value: "schedule", label: "Entire schedule and history" },
-                            ]}
+                            onChange={(event) => edit("repeat", event.target.value)}
+                        >
+                            <option value="daily">Days</option>
+                            <option value="weekly">Weeks</option>
+                        </select>
+                    </label>
+                </div>
+            </Amount>
+            {values.repeat !== "none" && (
+                <>
+                    <Choices
+                        label="Until when"
+                        value={String(values.ends)}
+                        options={[
+                            { value: "never", label: "No end" },
+                            { value: "count", label: "After some dates" },
+                            { value: "until", label: "A last day" },
+                        ]}
+                        disabled={disabled}
+                        onChange={(ends) => {
+                            edit("ends", ends)
+                            if (ends === "until" && !values.until) edit("until", String(values.at).slice(0, 10))
+                        }}
+                    />
+                    {values.ends === "count" && (
+                        <NumberField
+                            label="Number of dates"
+                            value={String(values.count)}
+                            min={1}
+                            max={Number.MAX_SAFE_INTEGER}
+                            disabled={disabled}
+                            onChange={(value) => edit("count", value)}
                         />
-                        <DisclosureCollapse open={scope === "occurrences"}>
-                            {deliveries.length > 0 && (
-                                <fieldset>
-                                    <legend>Recent occurrences</legend>
-                                    {deliveries.map((delivery) => {
-                                        const selectable = SETTLED_DELIVERY_STATES.has(delivery.state)
-                                        const checked = selectedSet.has(delivery.occurrenceNo)
-                                        return (
-                                            <label key={delivery.occurrenceNo}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={checked}
-                                                    disabled={disabled || !selectable}
-                                                    onChange={(input) => {
-                                                        const next = input.target.checked
-                                                            ? [...new Set([...selected, delivery.occurrenceNo])].sort(
-                                                                  (a, b) => a - b,
-                                                              )
-                                                            : selected.filter((num) => num !== delivery.occurrenceNo)
-                                                        edit("selectedOccurrences", JSON.stringify(next))
-                                                    }}
-                                                />
-                                                {`#${delivery.occurrenceNo} (${delivery.localMinute.replace("T", " ")}, ${delivery.state})`}
-                                            </label>
-                                        )
-                                    })}
-                                </fieldset>
-                            )}
-                            {agedOut.length > 0 && (
-                                <p className="field-help" role="status">
-                                    Selected occurrences no longer in the recent list:{" "}
-                                    {agedOut.map((num) => `#${num}`).join(", ")}
-                                </p>
-                            )}
-                            <label>
-                                Occurrence numbers to forget
-                                <input
-                                    type="text"
-                                    placeholder="e.g. 1, 2, 5"
-                                    value={String(values.occurrenceNos ?? "")}
-                                    disabled={disabled}
-                                    onChange={(input) => edit("occurrenceNos", input.target.value)}
-                                />
-                                <span className="field-help">
-                                    Select past runs or enter up to {SCHEDULES_BATCH} occurrence numbers, separated by
-                                    commas or spaces
-                                </span>
-                            </label>
-                            {!nextReady && (
-                                <p className="field-help">
-                                    Choose at least one occurrence above, or switch What to forget to the entire
-                                    schedule
-                                </p>
-                            )}
-                        </DisclosureCollapse>
-                        <DisclosureCollapse open={scope === "schedule"}>
-                            <p className="field-help">Removes this ended schedule and its entire run history</p>
-                        </DisclosureCollapse>
+                    )}
+                    {values.ends === "until" && (
                         <label>
+                            Last day
                             <input
-                                type="checkbox"
-                                className="confirm-check"
-                                checked={Boolean(values.confirm)}
+                                required
+                                type="date"
+                                value={String(values.until)}
                                 disabled={disabled}
-                                onChange={(input) => edit("confirm", input.target.checked)}
+                                onChange={(event) => edit("until", event.target.value)}
                             />
-                            Confirm forget schedule
                         </label>
-                    </>
-                )
-            }}
-        />
+                    )}
+                </>
+            )}
+        </>
     )
 }
-export function EventSettings(props: ConfigSectionProps<"events">) {
-    const { data, configRevision: revision, jobs } = props.remote,
-        common = { queue: props.queue, connected: props.connected, jobs },
-        templates = {
-            templates: props.templates,
-            loading: props.templatesLoading,
-            error: props.templatesError,
-            loadMore: props.loadTemplatesPage,
-            hasMore: props.templatesHasMore,
+function ZoneFields({ values, edit, disabled }: { values: FormValues; edit: Edit; disabled: boolean }) {
+    return (
+        <>
+            <SearchPicker
+                label="Time zone"
+                options={zones}
+                value={values.zone ? [String(values.zone)] : []}
+                disabled={disabled}
+                onChange={(ids) => edit("zone", ids[0] ?? "")}
+            />
+            <Choices
+                label="If the clocks change and the time comes twice"
+                value={String(values.fold)}
+                options={[
+                    { value: "reject", label: "Ask for another time" },
+                    { value: "earlier", label: "The first one" },
+                    { value: "later", label: "The second one" },
+                ]}
+                disabled={disabled}
+                onChange={(fold) => edit("fold", fold)}
+            />
+        </>
+    )
+}
+const usualReminders = [10, 60, 1440, 10080]
+/** How long before the start members hear of it again. Any number of them at once */
+function ReminderFields({
+    value,
+    onChange,
+    disabled,
+}: {
+    value: string
+    onChange: (value: string) => void
+    disabled: boolean
+}) {
+    const chosen = JSON.parse(value) as string[],
+        [own, setOwn] = useState(""),
+        [problem, setProblem] = useState("")
+    const offered = [...new Set([...usualReminders.map(String), ...chosen])].sort((a, b) => Number(a) - Number(b))
+    const set = (next: string[]) => onChange(JSON.stringify(next.sort((a, b) => Number(b) - Number(a))))
+    const add = () => {
+        try {
+            const seconds = durationValue(own, 60, EVENTS_REMINDER_RANGE_MINUTES * 60, "time before the start", {
+                rangeText: "at least 1m",
+            })
+            const minutes = String(Math.round(seconds / 60))
+            if (!chosen.includes(minutes)) set([...chosen, minutes])
+            setOwn("")
+            setProblem("")
+        } catch (error) {
+            setProblem(error instanceof Error ? error.message : "Enter a time such as 3h")
         }
+    }
+    return (
+        <fieldset className="play-choices" disabled={disabled}>
+            <legend>Remind members before it starts</legend>
+            <div>
+                {offered.map((minutes) => (
+                    <label key={minutes} className="play-choice">
+                        <input
+                            type="checkbox"
+                            checked={chosen.includes(minutes)}
+                            onChange={(event) =>
+                                set(
+                                    event.target.checked
+                                        ? [...chosen, minutes]
+                                        : chosen.filter((other) => other !== minutes),
+                                )
+                            }
+                        />
+                        <span>{lengthText(Number(minutes))}</span>
+                    </label>
+                ))}
+            </div>
+            {chosen.length < EVENTS_REMINDERS ? (
+                <Fold summary="Another time before">
+                    <div className="play-inline-fields">
+                        <label>
+                            Time before the start
+                            <input
+                                maxLength={16}
+                                placeholder="3h"
+                                value={own}
+                                onChange={(event) => setOwn(event.target.value)}
+                                onKeyDown={(event) => {
+                                    if (event.key !== "Enter") return
+                                    event.preventDefault()
+                                    add()
+                                }}
+                            />
+                        </label>
+                        <button type="button" className="secondary" disabled={!own.trim()} onClick={add}>
+                            Add reminder
+                        </button>
+                    </div>
+                    {problem && (
+                        <p role="alert" className="notice error">
+                            {problem}
+                        </p>
+                    )}
+                </Fold>
+            ) : (
+                <p className="field-help">That is the most reminders an event can have, {EVENTS_REMINDERS} of them</p>
+            )}
+        </fieldset>
+    )
+}
+
+/** The date to show for an event: The next one that has not ended, or else its last known one */
+const nextDate = (event: EventRow) => {
+    const dates = event.occurrences?.length ? event.occurrences : (event.calendar?.dates ?? [])
+    return dates.find((date) => date.endsAt > Date.now()) ?? dates.at(-1)
+}
+function eventMark(event: EventRow) {
+    switch (event.state) {
+        case "draft":
+            return <Mark tone="setup">Not posted yet</Mark>
+        case "open":
+            return <Mark tone="on">Open</Mark>
+        case "started":
+            return <Mark tone="on">Started</Mark>
+        case "completed":
+            return <Mark tone="off">Over</Mark>
+        case "cancelled":
+            return <Mark tone="off">Cancelled</Mark>
+    }
+}
+function DateTile({ at }: { at: number | undefined }) {
+    const date = at === undefined ? undefined : new Date(at)
+    return (
+        <span className="play-date-tile" aria-hidden="true" data-empty={date ? undefined : "true"}>
+            <span>{date ? date.toLocaleString(undefined, { month: "short" }) : "Date"}</span>
+            <b>{date ? date.getDate() : "?"}</b>
+        </span>
+    )
+}
+
+export function EventSettings(props: ConfigSectionProps<"events">) {
+    const { data, jobs } = props.remote,
+        snapshot = snapshotOf(props.remote),
+        common = { queue: props.queue, connected: props.connected, jobs },
+        run = useSteps(props)
+    const scope = useDraftScope(),
+        fresh = useContext(ConfigurationFreshContext)
+    useDraftVersion()
     const channelField = (values: FormValues, edit: Edit, disabled: boolean) => (
         <SearchPicker
             catalog
-            label="Event channel"
+            label="Where"
             options={postChannels(props.catalog)}
             loading={props.catalogLoading}
             allowManual={props.catalogError}
@@ -376,14 +494,13 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
             onChange={(ids) => edit("channelId", ids[0] ?? "")}
         />
     )
-    const fresh = useContext(ConfigurationFreshContext)
-    const awaiting = Boolean(jobs?.some((job) => job.state === "queued" || (job.state as string) === "configured"))
-    const [created, setCreated] = useState<{ name: string; jobId: string | undefined }>()
+    // A new event is created first and gets its date right after. Its item opens as soon as it is in the list
+    const [created, setCreated] = useState<{ name: string; calendar: ReturnType<typeof eventCalendar> }>()
+    const [dating, setDating] = useState<{ eventNo: number; error?: string }>()
     const requestedPages = useRef(new Set<string>())
-    const createdSummary = useRef<HTMLSpanElement>(null)
-    const createState = created?.jobId ? jobs.find((job) => job.id === created.jobId)?.state : "applied"
+    const createdTitle = useRef<HTMLSpanElement>(null)
     const createdDraft =
-        fresh && created && createState === "applied"
+        fresh && created
             ? data.events.find((event) => event.name === created.name && event.state === "draft")
             : undefined
     // New drafts sort last. Look through at most one page window before offering manual pagination.
@@ -393,7 +510,6 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
             !created ||
             !fresh ||
             !props.connected ||
-            createState !== "applied" ||
             createdDraft ||
             !nextEvents ||
             !props.loadPage ||
@@ -404,85 +520,247 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
         if (seen.has(nextEvents) || seen.size >= PAGE_WINDOW) return
         seen.add(nextEvents)
         props.loadPage("events", nextEvents)
-    }, [created, fresh, props.connected, createState, createdDraft, nextEvents, props.loadPage, props.loadingPage])
+    }, [created, fresh, props.connected, createdDraft, nextEvents, props.loadPage, props.loadingPage])
     useEffect(() => {
-        if (createState === "failed" || createState === "conflict") setCreated(undefined)
-        if (!createdDraft) return
-        const summary = createdSummary.current?.closest("summary")
-        const details = summary?.closest("details")
-        if (!summary || !details) return
-        if (!details.open) details.open = true
-        summary.focus()
-        summary.scrollIntoView?.({ block: "start" })
+        if (!created || !createdDraft) return
+        const { calendar } = created,
+            { eventNo } = createdDraft
+        const summary = createdTitle.current?.closest("summary"),
+            details = summary?.closest("details")
+        if (details && !details.open) details.open = true
+        summary?.focus({ preventScroll: true })
+        summary?.scrollIntoView?.({ block: "nearest" })
         setCreated(undefined)
-    }, [createdDraft, createState])
-    const presetGroup = useFeaturePresetGroup<EventPresetValues>({
-        enabled: data.settings.enabled,
-        threads: data.settings.threads,
-    })
-    return (
-        <div className="role-section">
-            <div className="panel feature-presets-panel">
-                <FeaturePresetsBar
-                    presets={EVENT_PRESETS}
-                    values={presetGroup.values}
-                    apply={presetGroup.apply}
-                    disabled={!props.connected || !fresh || awaiting}
-                    hint="Fill starter values into the Events and Discussion threads forms below, then save when ready"
-                />
-            </div>
-            <ConfigForm<"events">
-                {...common}
-                title="Events"
-                description="Enable RSVP events and their future reminders"
-                snapshot={{ revision, values: { enabled: data.settings.enabled } }}
-                operation={(values) => ({
-                    type: "settings",
-                    expectedRevision: data.settings.revision,
-                    enabled: Boolean(values.enabled),
-                })}
-                fields={(values, edit, disabled) => (
+        if (createdDraft.calendar) return
+        setDating({ eventNo })
+        run([
+            (current) => {
+                const event = current.events.find((row) => row.eventNo === eventNo)
+                return event && !event.calendar
+                    ? { type: "calendar", eventNo, expectedRevision: event.revision, calendar }
+                    : undefined
+            },
+        ]).then(
+            (result) => {
+                if ("saved" in result && result.saved) setDating(undefined)
+                else setDating({ eventNo, error: "The settings changed elsewhere in the meantime" })
+            },
+            (error: unknown) =>
+                setDating({
+                    eventNo,
+                    error: error instanceof FormInputError ? error.message : "The bot did not answer",
+                }),
+        )
+    }, [created, createdDraft, run])
+
+    const active = data.events
+            .filter((event) => event.state !== "completed" && event.state !== "cancelled")
+            .sort((a, b) => (nextDate(a)?.startsAt ?? Infinity) - (nextDate(b)?.startsAt ?? Infinity)),
+        past = data.events.filter((event) => event.state === "completed" || event.state === "cancelled")
+    const item = (event: EventRow) => {
+        const row = String(event.eventNo),
+            { missing, card } = rowCard(common, props.removedDefinitions, row),
+            next = nextDate(event),
+            answers = event.occurrences?.find((date) => date.startsAt === next?.startsAt),
+            over = event.state === "completed" || event.state === "cancelled"
+        return (
+            <Item
+                key={event.eventNo}
+                row={row}
+                name={
                     <>
-                        <FeaturePresetSync
-                            signal={presetGroup.signal}
-                            values={values}
-                            edit={edit}
-                            disabled={disabled}
-                            fields={{ enabled: "enabled" }}
-                            sync={presetGroup.sync}
-                        />
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(values.enabled)}
-                                disabled={disabled}
-                                onChange={(event) => edit("enabled", event.target.checked)}
+                        <DateTile at={next?.startsAt} />
+                        <span ref={createdDraft === event ? createdTitle : undefined}>{event.title}</span>
+                    </>
+                }
+                mark={eventMark(event)}
+                about={[
+                    next ? shortTime(next.startsAt) : "No date yet",
+                    event.calendar && eventsRepeats(event.calendar.recurrence)
+                        ? civilEvery(event.calendar.recurrence as Exclude<CivilRecurrence, { type: "none" }>)
+                        : "",
+                    `#${channelName(props.catalog, event.channelId)}`,
+                    event.state !== "draft" && !over && answers
+                        ? `${answers.going} going${answers.waitlisted ? `, ${answers.waitlisted} waiting` : ""}`
+                        : "",
+                ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            >
+                {() => (
+                    <>
+                        {missing && (
+                            <p className="notice" role="status">
+                                Not in loaded pages. This draft is kept for copying. Load remaining pages to check
+                                whether it moved
+                            </p>
+                        )}
+                        {(!over || missing || hasRowDraft(scope, row)) && (
+                            <EventForm
+                                event={event}
+                                section={props}
+                                run={run}
+                                card={card}
+                                missing={Boolean(missing)}
+                                locked={over}
+                                channelField={channelField}
+                                dating={dating?.eventNo === event.eventNo ? dating : undefined}
                             />
-                            Events enabled
-                        </label>
+                        )}
+                        <EndForms event={event} card={card} snapshot={snapshot} />
                     </>
                 )}
+            </Item>
+        )
+    }
+    return (
+        <div className="role-section">
+            <PowerForm<"events">
+                section={props}
+                title="Events"
+                on={data.settings.enabled}
+                operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
             />
-            <ConfigForm<"events">
-                {...common}
-                title="Discussion threads"
-                description="Events published while this is on get a discussion thread on their card. In a forum channel the card is its own post. The thread or post is archived and locked when the event ends or is cancelled"
-                snapshot={{ revision, values: { threads: data.settings.threads } }}
-                operation={(values) => ({
-                    type: "threads",
-                    expectedRevision: data.settings.revision,
-                    enabled: Boolean(values.threads),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <FeaturePresetSync
-                            signal={presetGroup.signal}
-                            values={values}
-                            edit={edit}
-                            disabled={disabled}
-                            fields={{ threads: "threads" }}
-                            sync={presetGroup.sync}
-                        />
+            {active.length > 0 && <Items label="Events">{active.map(item)}</Items>}
+            {created && !createdDraft && nextEvents && (
+                <div className="notice" role="status">
+                    Looking for the new event on later pages
+                </div>
+            )}
+            <Adder
+                label="New event"
+                open={!data.events.length}
+                draftKey="Create event"
+                made={Math.max(0, ...data.events.map((event) => event.eventNo))}
+            >
+                <SettingsForm
+                    {...common}
+                    embedded
+                    title="Create event"
+                    description=""
+                    submitLabel="Create event"
+                    fieldLabels={fieldLabels}
+                    snapshot={{ ...snapshot, values: { ...eventValues(undefined), name: "", ownerId: "" } }}
+                    save={async (values, expectedRevision) => {
+                        const calendar = eventCalendar(values),
+                            title = String(values.title).trim(),
+                            name = nameValue(
+                                String(values.name).trim() ||
+                                    shortName(
+                                        title,
+                                        data.events.map((event) => event.name),
+                                    ),
+                                "short name",
+                            ),
+                            channelId = idValue(values.channelId, "channel for the event"),
+                            ownerId = idValue(
+                                String(values.ownerId).trim() || props.defaultOwnerId,
+                                "ID of the responsible admin",
+                            ),
+                            start = zonedMoment(calendar.localMinute, calendar.zone, calendar.fold)
+                        if (start === undefined)
+                            throw new FormInputError(
+                                "The clocks change at this time, so it does not exist or comes twice. Choose another time, or say which one under More options",
+                            )
+                        if (start <= Date.now()) throw new FormInputError("Choose a day and time that is still ahead")
+                        const result = await run(
+                            [
+                                () => ({
+                                    type: "create",
+                                    name,
+                                    title,
+                                    description: String(values.description),
+                                    channelId,
+                                    ownerId,
+                                }),
+                            ],
+                            expectedRevision,
+                        )
+                        if ("saved" in result && result.saved) {
+                            requestedPages.current.clear()
+                            setCreated({ name, calendar })
+                        }
+                        return result
+                    }}
+                    fields={(values, edit, disabled) => {
+                        const name =
+                            String(values.name).trim() ||
+                            shortName(
+                                String(values.title),
+                                data.events.map((event) => event.name),
+                            )
+                        return (
+                            <Split
+                                preview={
+                                    <Posted
+                                        channel={
+                                            values.channelId
+                                                ? channelName(props.catalog, String(values.channelId))
+                                                : undefined
+                                        }
+                                        message={eventCard(values, name, undefined)}
+                                        reactions={["✅", "❔", "❌"]}
+                                    />
+                                }
+                            >
+                                <WhatFields values={values} edit={edit} disabled={disabled} />
+                                <WhenFields values={values} edit={edit} disabled={disabled} required />
+                                {channelField(values, edit, disabled)}
+                                <Fold summary="More options" open={!props.defaultOwnerId}>
+                                    <ZoneFields values={values} edit={edit} disabled={disabled} />
+                                    <label>
+                                        Short name for commands
+                                        <input
+                                            maxLength={32}
+                                            placeholder={name}
+                                            value={String(values.name)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("name", event.target.value)}
+                                        />
+                                    </label>
+                                    <label>
+                                        Responsible admin's ID
+                                        <input
+                                            required={!props.defaultOwnerId}
+                                            inputMode="numeric"
+                                            maxLength={19}
+                                            placeholder={props.defaultOwnerId}
+                                            value={String(values.ownerId)}
+                                            disabled={disabled}
+                                            onChange={(event) => edit("ownerId", event.target.value)}
+                                        />
+                                    </label>
+                                </Fold>
+                            </Split>
+                        )
+                    }}
+                />
+            </Adder>
+            {past.length > 0 && (
+                <>
+                    <h2 className="play-group-title">Past events</h2>
+                    <Items label="Past events">{past.map(item)}</Items>
+                </>
+            )}
+            <ConfigurationPages
+                nextCursors={props.remote.nextCursors}
+                loadPage={props.loadPage}
+                loading={props.loadingPage}
+            />
+            <Plain>
+                <ConfigForm<"events">
+                    {...common}
+                    embedded
+                    title="Discussion threads"
+                    description=""
+                    fieldLabels={{ threads: "Discussion threads" }}
+                    snapshot={{ ...snapshot, values: { threads: data.settings.threads } }}
+                    operation={(values) => ({
+                        type: "threads",
+                        expectedRevision: data.settings.revision,
+                        enabled: Boolean(values.threads),
+                    })}
+                    fields={(values, edit, disabled) => (
                         <label>
                             <input
                                 type="checkbox"
@@ -490,660 +768,369 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                 disabled={disabled}
                                 onChange={(event) => edit("threads", event.target.checked)}
                             />
-                            Discussion threads
+                            Open a thread for every new event
                         </label>
-                    </>
-                )}
-            />
-            <ConfigForm<"events">
-                {...common}
-                queue={async (operation, ...rest) => {
-                    const result = await props.queue(operation, ...rest)
-                    if (
-                        operation.type === "create" &&
-                        !result.conflict &&
-                        (result.applied || (result.queued && result.jobId))
-                    ) {
-                        requestedPages.current.clear()
-                        setCreated({ name: operation.name, jobId: result.applied ? undefined : result.jobId })
-                    }
-                    return result
-                }}
-                title="Create event"
-                description="Create a draft, then configure its calendar, capacity, reminders and optional template before publishing"
-                resetAfterApplied
-                snapshot={{
-                    revision,
-                    values: {
-                        name: "",
-                        title: "",
-                        description: "",
-                        channelId: "",
-                        ownerId: "",
-                    },
-                }}
-                operation={(values) => {
-                    const rawOwner = String(values.ownerId ?? "").trim()
-                    return {
-                        type: "create",
-                        name: nameValue(values.name, "event name"),
-                        title: String(values.title).trim(),
-                        description: String(values.description),
-                        channelId: idValue(values.channelId, "event channel"),
-                        ownerId: idValue(rawOwner || props.defaultOwnerId, "event action owner ID"),
-                    }
-                }}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <EventContent values={values} edit={edit} disabled={disabled} create />
-                        {channelField(values, edit, disabled)}
-                        <OwnerField
-                            value={String(values.ownerId)}
-                            edit={edit}
-                            disabled={disabled}
-                            placeholder={props.defaultOwnerId || "Server owner (automatic)"}
-                            required={!props.defaultOwnerId}
-                        />
-                    </>
-                )}
-            />
-            {created && createState === "applied" && !createdDraft && props.remote.nextCursors?.events && (
-                <div className="notice">
-                    Looking for draft {created.name} on later pages
-                    <ConfigurationPages
-                        nextCursors={{ events: props.remote.nextCursors.events }}
-                        loadPage={props.loadPage}
-                        loading={props.loadingPage}
-                    />
-                </div>
-            )}
-            {data.events.map((event) => {
-                const binding = { eventNo: event.eventNo, expectedRevision: event.revision },
-                    calendarLocked = event.state === "cancelled" || event.state === "completed"
-                const { missing, card } = rowCard(common, props.removedDefinitions, String(event.eventNo))
-                return (
-                    <EditorDetails
-                        key={event.eventNo}
-                        summary={
-                            <span
-                                ref={createdDraft === event ? createdSummary : undefined}
-                            >{`${event.name}: ${event.state}, version ${event.revision}`}</span>
-                        }
-                        row={card.row}
-                    >
-                        {() => (
-                            <div className="role-section">
-                                {missing && (
-                                    <p className="notice" role="status">
-                                        Not in loaded pages. This draft is kept for copying. Load remaining pages to
-                                        check whether it moved
-                                    </p>
-                                )}
-                                {event.state === "draft" && !missing && (
-                                    <div className="message-preview">
-                                        <strong>
-                                            {!event.calendar
-                                                ? "Next · Save a future date and time"
-                                                : event.calendar.dates.some((date) => date.startsAt <= Date.now())
-                                                  ? "Move the calendar to a future date"
-                                                  : !data.settings.enabled
-                                                    ? "Enable Events above before publishing"
-                                                    : "Next · Review the destination and publish"}
-                                        </strong>
-                                        <p>
-                                            Capacity, reminders and a custom template are optional. Publishing opens
-                                            RSVPs in{" "}
-                                            {props.catalog?.channels.find((channel) => channel.id === event.channelId)
-                                                ?.name ?? "channel " + event.channelId}
-                                        </p>
-                                        {data.settings.threads && (
-                                            <p>
-                                                Discussion opens with the card. The thread or forum post locks and
-                                                archives when the event ends or is cancelled
-                                            </p>
-                                        )}
-                                    </div>
-                                )}
-                                <ConfigForm<"events">
-                                    {...card}
-                                    connected={card.connected && !calendarLocked}
-                                    title={`Event calendar ${event.name}`}
-                                    description={
-                                        calendarLocked
-                                            ? "A cancelled or completed event keeps its dates"
-                                            : event.state === "draft"
-                                              ? "Choose the date, time, and timezone"
-                                              : event.resume?.count === 0
-                                                ? NEW_END
-                                                : "Dates that have started stay as they were, and the start shows the next date that has not. Upcoming dates keep their numbers and replies, and members who replied Going or Maybe are told by DM"
-                                    }
-                                    snapshot={{
-                                        revision,
-                                        values: { calendar: civilCalendar(event.calendar, event.resume) },
-                                    }}
-                                    operation={(values) => {
-                                        const calendar = calendarValue(values.calendar, true)
-                                        // A repeat's reminders reach only as far ahead as its stored dates
-                                        const problem = eventsReminderProblem(calendar, event.reminderOffsets)
-                                        if (problem) throw new FormInputError(problem)
-                                        return { type: "calendar", ...binding, calendar }
-                                    }}
-                                    fields={(values, edit, disabled) => (
-                                        <CalendarFields
-                                            event
-                                            value={String(values.calendar)}
-                                            onChange={(value) => edit("calendar", value)}
-                                            disabled={disabled}
-                                        />
-                                    )}
-                                />
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Event content ${event.name}`}
-                                    description="Edit the title and description of this event"
-                                    snapshot={{
-                                        revision,
-                                        values: { title: event.title, description: event.description },
-                                    }}
-                                    operation={(values) => ({
-                                        type: "content",
-                                        ...binding,
-                                        title: String(values.title).trim(),
-                                        description: String(values.description),
-                                    })}
-                                    fields={(values, edit, disabled) => (
-                                        <EventContent values={values} edit={edit} disabled={disabled} />
-                                    )}
-                                />
-                                {!calendarLocked && (event.occurrences?.length ?? 0) > 0 && (
-                                    <section className="panel" aria-label={`Upcoming dates for ${event.name}`}>
-                                        <h3>Move a single date</h3>
-                                        <p className="muted">
-                                            Move one upcoming occurrence without changing the rest of the repeat. Going
-                                            and Maybe RSVPs are notified by DM
-                                        </p>
-                                        <div className="role-section">
-                                            {(event.occurrences ?? []).map((occurrence) => (
-                                                <ConfigForm<"events">
-                                                    key={occurrence.occurrenceNo}
-                                                    {...card}
-                                                    draftKey={`event-move:${event.eventNo}:${occurrence.occurrenceNo}`}
-                                                    title={`Move date #${occurrence.occurrenceNo} (${occurrence.localMinute})`}
-                                                    description={`Current attendance: ${occurrence.going} going, ${occurrence.waitlisted} waitlisted. Enter the new local date and time in ${event.calendar?.zone ?? "UTC"}`}
-                                                    submitLabel={`Move date #${occurrence.occurrenceNo}`}
-                                                    resetAfterApplied
-                                                    snapshot={{
-                                                        revision,
-                                                        values: {
-                                                            localMinute: occurrence.localMinute,
-                                                            fold: event.calendar?.fold ?? "reject",
-                                                        },
-                                                        context: `${event.revision}:${occurrence.startsAt}`,
-                                                    }}
-                                                    operation={(values) => {
-                                                        const localMinute = String(values.localMinute ?? "")
-                                                            .trim()
-                                                            .replace(" ", "T")
-                                                        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localMinute))
-                                                            throw new FormInputError(
-                                                                "Choose a valid local date and time",
-                                                            )
-                                                        return {
-                                                            type: "move",
-                                                            ...binding,
-                                                            occurrenceNo: occurrence.occurrenceNo,
-                                                            localMinute,
-                                                            fold: values.fold as "reject" | "earlier" | "later",
-                                                        }
-                                                    }}
-                                                    fields={(values, edit, disabled) => (
-                                                        <>
-                                                            <label>
-                                                                New date and time for occurrence #
-                                                                {occurrence.occurrenceNo}
-                                                                <input
-                                                                    required
-                                                                    type="datetime-local"
-                                                                    step={60}
-                                                                    value={String(values.localMinute)}
-                                                                    disabled={disabled}
-                                                                    onChange={(input) =>
-                                                                        edit("localMinute", input.target.value)
-                                                                    }
-                                                                />
-                                                            </label>
-                                                            <label>
-                                                                If clocks turn back (DST) for occurrence #
-                                                                {occurrence.occurrenceNo}
-                                                                <select
-                                                                    value={String(values.fold)}
-                                                                    disabled={disabled}
-                                                                    onChange={(input) =>
-                                                                        edit("fold", input.target.value)
-                                                                    }
-                                                                >
-                                                                    <option value="reject">
-                                                                        Ask for a different time
-                                                                    </option>
-                                                                    <option value="earlier">First time</option>
-                                                                    <option value="later">Second time</option>
-                                                                </select>
-                                                            </label>
-                                                        </>
-                                                    )}
-                                                />
-                                            ))}
-                                        </div>
-                                    </section>
-                                )}
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Event capacity ${event.name}`}
-                                    description="An unlimited event has no seat cap. Capacity changes preserve existing RSVP ordering"
-                                    snapshot={{
-                                        revision,
-                                        values: {
-                                            unlimited: event.capacity === null,
-                                            capacity: String(event.capacity ?? 50),
-                                        },
-                                    }}
-                                    operation={(values) => ({
-                                        type: "capacity",
-                                        ...binding,
-                                        capacity: values.unlimited
-                                            ? null
-                                            : numberValue(
-                                                  values.capacity,
-                                                  1,
-                                                  Number.MAX_SAFE_INTEGER,
-                                                  "event capacity",
-                                              ),
-                                    })}
-                                    fields={(values, edit, disabled) => (
-                                        <>
-                                            <label>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={Boolean(values.unlimited)}
-                                                    disabled={disabled}
-                                                    onChange={(input) => edit("unlimited", input.target.checked)}
-                                                />
-                                                Unlimited seats
-                                            </label>
-                                            <DisclosureCollapse open={!values.unlimited}>
-                                                <NumberField
-                                                    label="Event capacity"
-                                                    value={String(values.capacity)}
-                                                    onChange={(value) => edit("capacity", value)}
-                                                    disabled={disabled}
-                                                    min={1}
-                                                    max={Number.MAX_SAFE_INTEGER}
-                                                />
-                                            </DisclosureCollapse>
-                                        </>
-                                    )}
-                                />
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Event reminders ${event.name}`}
-                                    description="Send reminders before the event starts (in minutes, up to 20)"
-                                    snapshot={{
-                                        revision,
-                                        values: { offsets: JSON.stringify(event.reminderOffsets.map(String)) },
-                                    }}
-                                    operation={(values) => {
-                                        const offsets = stringsValue(
-                                            values.offsets,
-                                            EVENTS_REMINDERS,
-                                            REMINDER_DIGITS,
-                                            "reminder offsets",
-                                        ).map((value) =>
-                                            numberValue(value, 1, EVENTS_REMINDER_RANGE_MINUTES, "reminder minutes"),
-                                        )
-                                        if (new Set(offsets).size !== offsets.length)
-                                            throw new FormInputError("Use distinct reminder offsets")
-                                        const problem = event.calendar && eventsReminderProblem(event.calendar, offsets)
-                                        if (problem) throw new FormInputError(problem)
-                                        return { type: "reminders", ...binding, offsets: offsets.sort((a, b) => b - a) }
-                                    }}
-                                    fields={(values, edit, disabled) => (
-                                        <StringList
-                                            label="Reminder minutes"
-                                            value={String(values.offsets)}
-                                            onChange={(value) => edit("offsets", value)}
-                                            disabled={disabled}
-                                            max={EVENTS_REMINDERS}
-                                            maxLength={REMINDER_DIGITS}
-                                        />
-                                    )}
-                                />
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Event template ${event.name}`}
-                                    description="Use a saved template version for event posts, or clear the selection to use the standard event card"
-                                    snapshot={{
-                                        revision,
-                                        values: {
-                                            source: event.template
-                                                ? JSON.stringify({
-                                                      kind: "template",
-                                                      name: event.template.name,
-                                                      revision: event.template.revision,
-                                                  })
-                                                : "",
-                                        },
-                                    }}
-                                    operation={(values) => {
-                                        const source = values.source ? templateValue(values.source) : undefined
-                                        return {
-                                            type: "template",
-                                            ...binding,
-                                            templateName: source?.name ?? null,
-                                            ...(source ? { expectedTemplateRevision: source.revision } : {}),
-                                        }
-                                    }}
-                                    fields={(values, edit, disabled) => (
-                                        <TemplatePicker
-                                            {...templates}
-                                            label="Event template"
-                                            value={String(values.source)}
-                                            onChange={(value) => edit("source", value)}
-                                            disabled={disabled}
-                                        />
-                                    )}
-                                />
-                                <ConfigForm<"events">
-                                    {...card}
-                                    title={`Event destination ${event.name}`}
-                                    description="Change the channel where this event is posted"
-                                    snapshot={{ revision, values: { channelId: event.channelId } }}
-                                    operation={(values) => ({
-                                        type: "destination",
-                                        ...binding,
-                                        channelId: idValue(values.channelId, "event channel"),
-                                    })}
-                                    fields={channelField}
-                                />
-                                {event.state === "draft" && event.calendar && data.settings.enabled && (
-                                    <ConfigForm<"events">
-                                        {...card}
-                                        title={`Publish event ${event.name}`}
-                                        description="Publish this draft so members can RSVP"
-                                        submitLabel="Publish event"
-                                        submitUnchanged
-                                        snapshot={{ revision, values: {}, context: event.revision }}
-                                        operation={() => ({ type: "publish", ...binding })}
-                                        fields={() => null}
-                                    />
-                                )}
-                                {(["cancel", "forget"] as const).map((action) => (
-                                    <ConfigForm<"events">
-                                        {...card}
-                                        key={action}
-                                        title={`${action[0]!.toUpperCase() + action.slice(1)} event ${event.name}`}
-                                        description={
-                                            action === "cancel"
-                                                ? "Cancel future event participation and reminders"
-                                                : "Delete this finished event and its records"
-                                        }
-                                        snapshot={{ revision, values: { confirm: false }, context: event.revision }}
-                                        submitLabel={`${action[0]!.toUpperCase() + action.slice(1)} event`}
-                                        operation={(values) => {
-                                            confirm(values.confirm, `${action} event`)
-                                            return action === "forget"
-                                                ? { type: "forget", ...binding, confirm: "forget" }
-                                                : { type: action, ...binding }
-                                        }}
-                                        fields={(values, edit, disabled) => (
-                                            <label>
-                                                <input
-                                                    type="checkbox"
-                                                    className="confirm-check"
-                                                    checked={Boolean(values.confirm)}
-                                                    disabled={disabled}
-                                                    onChange={(input) => edit("confirm", input.target.checked)}
-                                                />
-                                                Confirm {action} event
-                                            </label>
-                                        )}
-                                    />
-                                ))}
-                            </div>
-                        )}
-                    </EditorDetails>
-                )
-            })}
-            <ConfigurationPages
-                nextCursors={props.remote.nextCursors}
-                loadPage={props.loadPage}
-                loading={props.loadingPage}
-            />
+                    )}
+                />
+            </Plain>
         </div>
     )
 }
 
-export function ScheduleSettings(props: ConfigSectionProps<"schedules">) {
-    const { data, configRevision: revision, jobs } = props.remote,
-        common = { queue: props.queue, connected: props.connected, jobs },
-        templates = {
-            templates: props.templates,
-            loading: props.templatesLoading,
-            error: props.templatesError,
-            loadMore: props.loadTemplatesPage,
-            hasMore: props.templatesHasMore,
-            kinds: ["draft", "template"] as Array<"draft" | "template">,
+const fieldLabels: Record<string, string> = {
+    title: "What",
+    description: "Details",
+    channelId: "Where",
+    at: "When",
+    minutes: "Minutes",
+    zone: "Time zone",
+    fold: "If the time comes twice",
+    repeat: "Repeats",
+    interval: "Every",
+    ends: "Until when",
+    count: "Number of dates",
+    until: "Last day",
+    unlimited: "Room for everyone",
+    capacity: "Seats",
+    reminders: "Reminder minutes",
+    source: "Saved message",
+    name: "Short name",
+    ownerId: "Responsible admin",
+}
+type Card = {
+    queue: ConfigSectionProps<"events">["queue"]
+    connected: boolean
+    jobs: ConfigSectionProps<"events">["remote"]["jobs"]
+    row: string
+}
+
+/** An event with everything about it in one form. A save sends only the parts that changed, one after the other */
+function EventForm({
+    event,
+    section,
+    run,
+    card,
+    missing,
+    locked,
+    channelField,
+    dating,
+}: {
+    event: EventRow
+    section: ConfigSectionProps<"events">
+    run: ReturnType<typeof useSteps<"events">>
+    card: Card
+    missing: boolean
+    locked: boolean
+    channelField: (values: FormValues, edit: Edit, disabled: boolean) => React.ReactNode
+    dating?: { error?: string } | undefined
+}) {
+    const { settings } = section.remote.data,
+        snapshot = snapshotOf(section.remote),
+        { eventNo } = event,
+        draft = event.state === "draft",
+        [dirty, setDirty] = useState(false)
+    const passed = event.calendar?.dates.some((date) => date.startsAt <= Date.now())
+    // Why a draft cannot be posted at this moment
+    const waits =
+        dating && !dating.error
+            ? "Saving its date…"
+            : !event.calendar
+              ? dating?.error
+                  ? `Its date was not saved: ${dating.error}`
+                  : "Needs a day and time"
+              : passed
+                ? "Its date has passed"
+                : !settings.enabled
+                  ? "Events are off"
+                  : dirty
+                    ? "Has unsaved changes"
+                    : ""
+    const save = (values: FormValues, expectedRevision: number, meta: FormSaveMeta) => {
+        const changed = (keys: readonly string[]) => keys.some((key) => values[key] !== meta.baseValues[key])
+        /** The event as it is now, unless someone changed the part this step would write over */
+        const current = (rows: readonly EventRow[], keys: readonly string[]) => {
+            const row = rows.find((value) => value.eventNo === eventNo)
+            const now = row && eventValues(row)
+            if (!row || keys.some((key) => now![key] !== meta.baseValues[key]))
+                throw new FormInputError("Someone changed this event in the meantime. Review it, then save again")
+            return { eventNo, expectedRevision: row.revision }
         }
-    const channelField = (values: FormValues, edit: Edit, disabled: boolean) => (
-        <SearchPicker
-            catalog
-            label="Schedule channel"
-            options={publicationChannels(props.catalog)}
-            loading={props.catalogLoading}
-            allowManual={props.catalogError}
-            value={values.channelId ? [String(values.channelId)] : []}
-            disabled={disabled}
-            onChange={(ids) => edit("channelId", ids[0] ?? "")}
-        />
-    )
+        const steps: Parameters<typeof run>[0][number][] = []
+        if (changed(["title", "description"]))
+            steps.push(({ events }) => ({
+                type: "content",
+                ...current(events, ["title", "description"]),
+                title: String(values.title).trim(),
+                description: String(values.description),
+            }))
+        if (changed(["channelId"])) {
+            const channelId = idValue(values.channelId, "channel for the event")
+            steps.push(({ events }) => ({ type: "destination", ...current(events, ["channelId"]), channelId }))
+        }
+        if (changed(["unlimited", "capacity"])) {
+            const capacity = values.unlimited
+                ? null
+                : numberValue(values.capacity, 1, Number.MAX_SAFE_INTEGER, "the number of seats")
+            steps.push(({ events }) => ({ type: "capacity", ...current(events, ["unlimited", "capacity"]), capacity }))
+        }
+        const calendar = changed(calendarKeys) ? eventCalendar(values) : undefined,
+            offsets = changed(["reminders"]) ? reminderOffsets(values) : undefined
+        // A repeat's reminders reach only as far ahead as its stored dates
+        const planned = calendar ?? event.calendar,
+            problem = planned && eventsReminderProblem(planned, offsets ?? event.reminderOffsets)
+        if ((calendar || offsets) && problem) throw new FormInputError(problem)
+        const both: typeof steps = []
+        if (calendar) both.push(({ events }) => ({ type: "calendar", ...current(events, calendarKeys), calendar }))
+        if (offsets) both.push(({ events }) => ({ type: "reminders", ...current(events, ["reminders"]), offsets }))
+        // Reminders too early for the new dates have to go before the dates change
+        if (calendar && offsets && eventsReminderProblem(calendar, event.reminderOffsets)) both.reverse()
+        steps.push(...both)
+        if (changed(["source"])) {
+            const source = values.source ? templateValue(values.source) : undefined
+            steps.push(({ events }) => ({
+                type: "template",
+                ...current(events, ["source"]),
+                templateName: source?.name ?? null,
+                ...(source ? { expectedTemplateRevision: source.revision } : {}),
+            }))
+        }
+        return run(steps, expectedRevision)
+    }
     return (
-        <div className="role-section">
-            <ConfigForm<"schedules">
-                {...common}
-                title="Schedules"
-                description="Configure scheduled publications"
-                snapshot={{ revision, values: { enabled: data.settings.enabled } }}
-                operation={(values) => ({
-                    type: "settings",
-                    expectedRevision: data.settings.revision,
-                    enabled: Boolean(values.enabled),
-                })}
+        <>
+            {draft && !missing && (
+                <div className="play-callout">
+                    {waits && <p>{waits}</p>}
+                    <ConfigForm<"events">
+                        {...card}
+                        connected={card.connected && !waits}
+                        embedded
+                        draftKey={`event-publish:${eventNo}`}
+                        title={`Post ${event.title}`}
+                        description=""
+                        submitLabel={`Post in #${channelName(section.catalog, event.channelId)}`}
+                        submitUnchanged
+                        snapshot={{ ...snapshot, values: {}, context: event.revision }}
+                        operation={() => ({ type: "publish", eventNo, expectedRevision: event.revision })}
+                        fields={() => null}
+                    />
+                </div>
+            )}
+            {event.resume?.count === 0 && <p className="notice">{NEW_END}</p>}
+            <SettingsForm
+                {...card}
+                connected={card.connected && !locked}
+                embedded
+                draftKey={`event:${eventNo}`}
+                title={event.title}
+                description=""
+                fieldLabels={fieldLabels}
+                snapshot={{ ...snapshot, values: eventValues(event) }}
+                save={async (values, expectedRevision, meta) => save(values, expectedRevision, meta)}
+                onActivityChange={(activity) => setDirty(activity.dirty)}
                 fields={(values, edit, disabled) => (
-                    <label>
+                    <Split
+                        preview={
+                            <Posted
+                                channel={
+                                    values.channelId
+                                        ? channelName(section.catalog, String(values.channelId))
+                                        : undefined
+                                }
+                                message={eventCard(values, event.name, event)}
+                                reactions={["✅", "❔", "❌"]}
+                            />
+                        }
+                    >
+                        <WhatFields values={values} edit={edit} disabled={disabled} />
+                        <WhenFields values={values} edit={edit} disabled={disabled} />
+                        {!draft && calendarKeys.some((key) => values[key] !== eventValues(event)[key]) && (
+                            <p className="notice">Everyone who answered gets a message about the new time</p>
+                        )}
+                        {draft && event.cardPostNo === undefined ? (
+                            channelField(values, edit, disabled)
+                        ) : (
+                            <p className="field-help">
+                                Posted in #{channelName(section.catalog, event.channelId)}, so the channel stays
+                            </p>
+                        )}
+                        <Fold summary="Seats and reminders">
+                            <Choices
+                                label="Room for"
+                                value={values.unlimited ? "all" : "some"}
+                                options={[
+                                    { value: "all", label: "Everyone" },
+                                    { value: "some", label: "A number of people" },
+                                ]}
+                                disabled={disabled}
+                                onChange={(value) => edit("unlimited", value === "all")}
+                            />
+                            {!values.unlimited && (
+                                <NumberField
+                                    label="Seats"
+                                    value={String(values.capacity)}
+                                    onChange={(value) => edit("capacity", value)}
+                                    disabled={disabled}
+                                    min={1}
+                                    max={Number.MAX_SAFE_INTEGER}
+                                />
+                            )}
+                            <ReminderFields
+                                value={String(values.reminders)}
+                                onChange={(value) => edit("reminders", value)}
+                                disabled={disabled}
+                            />
+                        </Fold>
+                        <Fold summary="More options">
+                            <ZoneFields values={values} edit={edit} disabled={disabled} />
+                            <TemplatePicker
+                                templates={section.templates}
+                                loading={section.templatesLoading}
+                                error={section.templatesError}
+                                loadMore={section.loadTemplatesPage}
+                                hasMore={section.templatesHasMore}
+                                label="Saved message to build the post on"
+                                value={String(values.source)}
+                                onChange={(value) => edit("source", value)}
+                                disabled={disabled}
+                            />
+                        </Fold>
+                    </Split>
+                )}
+            />
+            {!locked &&
+                event.calendar &&
+                eventsRepeats(event.calendar.recurrence) &&
+                (event.occurrences?.length ?? 0) > 0 && <MoveDate event={event} card={card} snapshot={snapshot} />}
+        </>
+    )
+}
+
+/** Moves one date of a repeat and leaves the others where they are */
+function MoveDate({ event, card, snapshot }: { event: EventRow; card: Card; snapshot: ReturnType<typeof snapshotOf> }) {
+    const dates = event.occurrences ?? [],
+        fold = event.calendar?.fold ?? "reject"
+    return (
+        <Fold summary="Move one date">
+            <ConfigForm<"events">
+                {...card}
+                embedded
+                draftKey={`event-move:${event.eventNo}`}
+                title={`Move one date of ${event.title}`}
+                description=""
+                resetAfterApplied
+                fieldLabels={{ occurrenceNo: "Date number", localMinute: "New time", fold: "If the time comes twice" }}
+                snapshot={{
+                    ...snapshot,
+                    values: { occurrenceNo: "", localMinute: "", fold },
+                    context: dates.map((date) => `${date.occurrenceNo}:${date.startsAt}`).join(),
+                }}
+                operation={(values) => {
+                    const occurrenceNo = Number(values.occurrenceNo),
+                        localMinute = String(values.localMinute ?? "")
+                    if (!dates.some((date) => date.occurrenceNo === occurrenceNo))
+                        throw new FormInputError("Choose the date to move")
+                    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localMinute))
+                        throw new FormInputError("Choose its new day and time")
+                    return {
+                        type: "move",
+                        eventNo: event.eventNo,
+                        expectedRevision: event.revision,
+                        occurrenceNo,
+                        localMinute,
+                        fold: values.fold as "reject" | "earlier" | "later",
+                    }
+                }}
+                fields={(values, edit, disabled) => (
+                    <div className="play-inline-fields">
+                        <label>
+                            Which date
+                            <select
+                                value={String(values.occurrenceNo)}
+                                disabled={disabled}
+                                onChange={(input) => {
+                                    const date = dates.find((row) => String(row.occurrenceNo) === input.target.value)
+                                    edit("occurrenceNo", input.target.value)
+                                    edit("localMinute", date?.localMinute ?? "")
+                                }}
+                            >
+                                <option value="">Choose a date</option>
+                                {dates.map((date) => (
+                                    <option key={date.occurrenceNo} value={String(date.occurrenceNo)}>
+                                        {shortTime(date.startsAt)}, {date.going} going
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        {values.occurrenceNo !== "" && (
+                            <>
+                                <label>
+                                    New day and time
+                                    <input
+                                        required
+                                        type="datetime-local"
+                                        step={60}
+                                        value={String(values.localMinute)}
+                                        disabled={disabled}
+                                        onChange={(input) => edit("localMinute", input.target.value)}
+                                    />
+                                </label>
+                                <label>
+                                    If the time comes twice
+                                    <select
+                                        value={String(values.fold)}
+                                        disabled={disabled}
+                                        onChange={(input) => edit("fold", input.target.value)}
+                                    >
+                                        <option value="reject">Ask for another time</option>
+                                        <option value="earlier">The first one</option>
+                                        <option value="later">The second one</option>
+                                    </select>
+                                </label>
+                            </>
+                        )}
+                    </div>
+                )}
+            />
+        </Fold>
+    )
+}
+
+/** Cancelling tells members it is off. Deleting is offered once nobody waits for the event any more */
+function EndForms({ event, card, snapshot }: { event: EventRow; card: Card; snapshot: ReturnType<typeof snapshotOf> }) {
+    const cancels = event.state === "open" || event.state === "started",
+        action = cancels ? "cancel" : "forget",
+        words = cancels ? "Cancel this event" : "Delete this event"
+    const binding = { eventNo: event.eventNo, expectedRevision: event.revision }
+    return (
+        <Fold summary={words}>
+            <ConfigForm<"events">
+                {...card}
+                key={action}
+                embedded
+                draftKey={`event-${action}:${event.eventNo}`}
+                title={`${cancels ? "Cancel" : "Delete"} ${event.title}`}
+                description={cancels ? "" : "Everyone's answers go too"}
+                snapshot={{ ...snapshot, values: { confirm: false }, context: event.revision }}
+                submitLabel={cancels ? "Cancel event" : "Delete event"}
+                operation={(values) => {
+                    confirmValue(values.confirm, cancels ? "cancelling the event" : "deleting the event")
+                    return action === "forget"
+                        ? { type: "forget", ...binding, confirm: "forget" }
+                        : { type: "cancel", ...binding }
+                }}
+                fields={(values, edit, disabled) => (
+                    <label className="confirm-check">
                         <input
                             type="checkbox"
-                            checked={Boolean(values.enabled)}
+                            checked={Boolean(values.confirm)}
                             disabled={disabled}
-                            onChange={(event) => edit("enabled", event.target.checked)}
+                            onChange={(input) => edit("confirm", input.target.checked)}
                         />
-                        Schedules enabled
+                        {cancels ? "Yes, cancel it" : "Yes, delete it"}
                     </label>
                 )}
             />
-            <ConfigForm<"schedules">
-                {...common}
-                title="Create schedule"
-                description="Choose a saved draft or template version and a calendar. New schedules start disabled"
-                resetAfterApplied
-                snapshot={{
-                    revision,
-                    values: { name: "", source: "", channelId: "", calendar: JSON.stringify(initialCalendar) },
-                }}
-                operation={(values) => ({
-                    type: "create",
-                    name: nameValue(values.name, "schedule name"),
-                    source: templateValue(values.source),
-                    channelId: idValue(values.channelId, "schedule channel"),
-                    calendar: calendarValue(values.calendar),
-                })}
-                fields={(values, edit, disabled) => (
-                    <>
-                        <label>
-                            Schedule name
-                            <input
-                                required
-                                maxLength={32}
-                                value={String(values.name)}
-                                disabled={disabled}
-                                onChange={(event) => edit("name", event.target.value)}
-                            />
-                        </label>
-                        <TemplatePicker
-                            {...templates}
-                            label="Schedule source"
-                            value={String(values.source)}
-                            onChange={(value) => edit("source", value)}
-                            disabled={disabled}
-                        />
-                        {channelField(values, edit, disabled)}
-                        <CalendarFields
-                            value={String(values.calendar)}
-                            onChange={(value) => edit("calendar", value)}
-                            disabled={disabled}
-                        />
-                        <ScheduleDraftPreview values={values} enabled={data.settings.enabled} />
-                    </>
-                )}
-            />
-            {data.schedules.map((schedule) => {
-                const binding = { scheduleNo: schedule.scheduleNo, expectedRevision: schedule.revision }
-                const { missing, card } = rowCard(common, props.removedDefinitions, String(schedule.scheduleNo))
-                return (
-                    <details key={schedule.scheduleNo}>
-                        <summary>
-                            {schedule.name}:{" "}
-                            {schedule.cancelled ? "Cancelled" : schedule.enabled ? "Enabled" : "Disabled"}, version{" "}
-                            {schedule.revision}
-                        </summary>
-                        <div className="role-section">
-                            {missing && (
-                                <p className="notice" role="status">
-                                    Not in loaded pages. This draft is kept for copying. Load remaining pages to check
-                                    whether it moved
-                                </p>
-                            )}
-                            <SchedulePreview schedule={schedule} />
-                            <ConfigForm<"schedules">
-                                {...card}
-                                title={`Schedule source ${schedule.name}`}
-                                description="Choose the saved version for future posts. Posts already on their way keep the content they had"
-                                snapshot={{ revision, values: { source: JSON.stringify(schedule.source) } }}
-                                operation={(values) => ({
-                                    type: "content",
-                                    ...binding,
-                                    source: templateValue(values.source),
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <TemplatePicker
-                                        {...templates}
-                                        label="Schedule source"
-                                        value={String(values.source)}
-                                        onChange={(value) => edit("source", value)}
-                                        disabled={disabled}
-                                    />
-                                )}
-                            />
-                            <ConfigForm<"schedules">
-                                {...card}
-                                title={`Schedule calendar ${schedule.name}`}
-                                description={
-                                    schedule.resume?.count === 0
-                                        ? NEW_END
-                                        : "Updates upcoming dates. Posts already in progress will not change"
-                                }
-                                snapshot={{
-                                    revision,
-                                    values: { calendar: civilCalendar(schedule.calendar, schedule.resume) },
-                                }}
-                                operation={(values) => ({
-                                    type: "calendar",
-                                    ...binding,
-                                    calendar: calendarValue(values.calendar),
-                                })}
-                                fields={(values, edit, disabled) => (
-                                    <CalendarFields
-                                        value={String(values.calendar)}
-                                        onChange={(value) => edit("calendar", value)}
-                                        disabled={disabled}
-                                    />
-                                )}
-                            />
-                            <ConfigForm<"schedules">
-                                {...card}
-                                title={`Schedule destination ${schedule.name}`}
-                                description="Choose the channel where scheduled messages post"
-                                snapshot={{ revision, values: { channelId: schedule.channelId } }}
-                                operation={(values) => ({
-                                    type: "destination",
-                                    ...binding,
-                                    channelId: idValue(values.channelId, "schedule channel"),
-                                })}
-                                fields={channelField}
-                            />
-                            <ConfigForm<"schedules">
-                                {...card}
-                                title={`Schedule enabled ${schedule.name}`}
-                                description="Turn this schedule on for future dates. Missed dates are skipped"
-                                snapshot={{ revision, values: { enabled: schedule.enabled } }}
-                                operation={(values) => ({ type: values.enabled ? "enable" : "disable", ...binding })}
-                                fields={(values, edit, disabled) => (
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            checked={Boolean(values.enabled)}
-                                            disabled={disabled}
-                                            onChange={(input) => edit("enabled", input.target.checked)}
-                                        />
-                                        Schedule enabled
-                                    </label>
-                                )}
-                            />
-                            <ConfigForm<"schedules">
-                                {...card}
-                                title={`Cancel schedule ${schedule.name}`}
-                                description="Cancel future scheduled posts"
-                                snapshot={{
-                                    revision,
-                                    values: { confirm: false },
-                                    context: schedule.revision,
-                                }}
-                                submitLabel="Cancel schedule"
-                                operation={(values) => {
-                                    confirm(values.confirm, "cancel schedule")
-                                    return { type: "cancel", ...binding }
-                                }}
-                                fields={(values, edit, disabled) => (
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            className="confirm-check"
-                                            checked={Boolean(values.confirm)}
-                                            disabled={disabled}
-                                            onChange={(input) => edit("confirm", input.target.checked)}
-                                        />
-                                        Confirm cancel schedule
-                                    </label>
-                                )}
-                            />
-                            <ScheduleForgetForm card={card} revision={revision} schedule={schedule} binding={binding} />
-                        </div>
-                    </details>
-                )
-            })}
-            <ConfigurationPages
-                nextCursors={props.remote.nextCursors}
-                loadPage={props.loadPage}
-                loading={props.loadingPage}
-            />
-        </div>
+        </Fold>
     )
 }

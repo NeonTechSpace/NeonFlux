@@ -1,12 +1,13 @@
 import { isId } from "@neonflux/contracts/common"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { useCatalogRefresh } from "./catalog"
 import { fuzzyOptions, type PickerOption } from "./fuzzy"
-import { useAnimatedMount, useFlipOrder } from "./neonflux-art"
+import { useAnimatedMount } from "./neonflux-art"
 
 export { fuzzyOptions }
 
-/** catalog marks a picker of the server's channels or roles. Inside a catalog refresh provider it offers to reload those lists */
+/** One field that holds what was chosen and finds the rest. A single choice reads like a filled field until it is opened again.
+ *  catalog marks a picker of the server's channels or roles, whose list can be loaded again from its end */
 export function SearchPicker({
     label,
     options,
@@ -35,10 +36,7 @@ export function SearchPicker({
     const rootRef = useRef<HTMLDivElement | null>(null),
         inputRef = useRef<HTMLInputElement>(null),
         optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
-        keyboardNavRef = useRef(false),
-        chipsRef = useRef<HTMLDivElement | null>(null),
-        lastSelectedRef = useRef<string[]>(value)
-    if (value.length > 0) lastSelectedRef.current = value
+        keyboardNavRef = useRef(false)
     const refresh = useCatalogRefresh()
     useEffect(() => {
         if (disabled || loading) setOpen(false)
@@ -61,10 +59,13 @@ export function SearchPicker({
         }
     }, [open])
     const listPresence = useAnimatedMount(open, 180)
-    const chipsPresence = useAnimatedMount(value.length > 0, 180)
-    const displayedSelected = value.length > 0 ? value : lastSelectedRef.current
-    useFlipOrder(chipsRef, value.join(","))
     const names = new Map(options.map((option) => [option.id, option.name]))
+    const sharedNames = useMemo(() => {
+        const seen = new Set<string>(),
+            shared = new Set<string>()
+        for (const { name } of options) (seen.has(name) ? shared : seen).add(name)
+        return shared
+    }, [options])
     const selectedIds = new Set(value)
     const selection =
         value.length && value.length <= 5 ? ", " + value.map((item) => names.get(item) ?? item).join(", ") : ""
@@ -86,6 +87,22 @@ export function SearchPicker({
         keyboardNavRef.current = false
         optionRefs.current[clampedActive]?.scrollIntoView?.({ block: "nearest" })
     }, [open, clampedActive])
+    const nameOf = (item: string) => names.get(item) ?? `Unavailable (${item})`
+    const chosen = !multiple && value[0] !== undefined ? nameOf(value[0]) : ""
+    const remove = (item: string) => (
+        <button
+            type="button"
+            className="picker-remove"
+            aria-label={`Remove ${names.get(item) ?? item}`}
+            disabled={disabled}
+            onClick={() => {
+                onChange(value.filter((other) => other !== item))
+                inputRef.current?.focus({ preventScroll: true })
+            }}
+        >
+            ×
+        </button>
+    )
     const select = (option: PickerOption) => {
         if (multiple) {
             if (!value.includes(option.id)) onChange([...value, option.id])
@@ -105,159 +122,122 @@ export function SearchPicker({
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
             }}
         >
-            <div className="picker-label">
-                <label htmlFor={`${id}-input`}>{label}</label>
-                {catalog && refresh && (
-                    <button
-                        type="button"
-                        className="picker-refresh secondary"
-                        aria-label={`Refresh channels and roles for ${label}`}
-                        title="Load the server's current channels and roles"
-                        data-refreshing={refresh.refreshing ? "true" : undefined}
-                        disabled={refresh.busy}
-                        onClick={refresh.refresh}
-                    >
-                        <svg
-                            className="picker-refresh-icon"
-                            viewBox="0 0 16 16"
-                            width={13}
-                            height={13}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth={1.7}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                        >
-                            <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.62M13.5 3v2.75H10.75" />
-                        </svg>
-                        {refresh.refreshing ? "Refreshing…" : "Refresh"}
-                    </button>
-                )}
-            </div>
-            {chipsPresence.mounted && (
-                <div
-                    className="selected-options-collapse"
-                    data-state={chipsPresence.state}
-                    aria-hidden={chipsPresence.isClosing || undefined}
-                    inert={chipsPresence.isClosing ? true : undefined}
-                    onTransitionEnd={chipsPresence.onTransitionEnd}
-                >
-                    <div className="selected-options-inner">
-                        <div ref={chipsRef} className="selected-options">
-                            {displayedSelected.map((selected) => (
-                                <span className="selected-option" key={selected} data-flip-id={selected}>
-                                    {names.get(selected) ?? `Unavailable (${selected})`}
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        aria-label={`Remove ${names.get(selected) ?? selected}`}
-                                        disabled={disabled}
-                                        onClick={() => {
-                                            onChange(value.filter((item) => item !== selected))
-                                            inputRef.current?.focus({ preventScroll: true })
-                                        }}
-                                    >
-                                        ×
-                                    </button>
-                                </span>
-                            ))}
-                            {/* A long list empties in one click instead of one × at a time */}
-                            {multiple && (
-                                <button
-                                    type="button"
-                                    className="secondary picker-clear"
-                                    disabled={disabled}
-                                    onClick={() => {
-                                        onChange([])
-                                        inputRef.current?.focus({ preventScroll: true })
-                                    }}
-                                >
-                                    Remove all {label.replace(/^./, (letter) => letter.toLowerCase())}
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+            <label htmlFor={`${id}-input`}>{label}</label>
             <span className="visually-hidden" aria-live="polite" aria-atomic="true">
                 {loading ? "Loading choices" : multiple ? label + ": " + value.length + " selected" + selection : ""}
             </span>
-            <input
-                ref={inputRef}
-                id={`${id}-input`}
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={open}
-                aria-controls={`${id}-list`}
-                aria-activedescendant={open && clampedActive >= 0 ? `${id}-option-${clampedActive}` : undefined}
-                autoComplete="off"
-                value={query}
-                disabled={disabled || loading}
-                placeholder={loading ? "Loading choices…" : "Type to search…"}
-                onFocus={() => setOpen(true)}
-                onClick={() => setOpen(true)}
-                onChange={(event) => {
-                    setQuery(event.target.value)
-                    setActive(0)
+            <div
+                className="picker-field"
+                data-disabled={disabled || loading ? "true" : undefined}
+                onPointerDown={(event) => {
+                    if (event.target !== event.currentTarget || disabled || loading) return
+                    event.preventDefault()
+                    inputRef.current?.focus({ preventScroll: true })
                     setOpen(true)
                 }}
-                onPaste={(event) => {
-                    // Several pasted IDs or mentions, apart or split by commas or lines, are each chosen at once, so a long list
-                    // need not be picked one by one. IDs that match no choice stay in the box to show which were not added
-                    const ids = [...event.clipboardData.getData("text").matchAll(/\d+/g)]
-                        .map((match) => match[0])
-                        .filter(isId)
-                    if (!multiple || ids.length < 2) return
-                    event.preventDefault()
-                    const known = (id: string) => allowManual || options.some((option) => option.id === id)
-                    onChange([...new Set([...value, ...ids.filter(known)])])
-                    setQuery(ids.filter((id) => !known(id)).join(" "))
-                    setActive(0)
-                }}
-                onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return
-                    if (event.key === "Escape") {
-                        if (open) {
-                            event.preventDefault()
-                            event.stopPropagation()
-                        }
-                        setOpen(false)
-                        return
-                    }
-                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                        event.preventDefault()
-                        setOpen(true)
-                        if (results.length) {
-                            keyboardNavRef.current = true
-                            setActive((current) =>
-                                !open
-                                    ? event.key === "ArrowDown"
-                                        ? 0
-                                        : results.length - 1
-                                    : Math.max(
-                                          0,
-                                          Math.min(results.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)),
-                                      ),
-                            )
-                        }
-                    }
-                    if (multiple && !query && event.key === "Backspace" && !event.repeat && value.length) {
-                        event.preventDefault()
-                        onChange(value.slice(0, -1))
+            >
+                {multiple &&
+                    value.map((selected) => (
+                        <span className="selected-option" key={selected}>
+                            {nameOf(selected)}
+                            {remove(selected)}
+                        </span>
+                    ))}
+                <input
+                    ref={inputRef}
+                    id={`${id}-input`}
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={open}
+                    aria-controls={`${id}-list`}
+                    aria-activedescendant={open && clampedActive >= 0 ? `${id}-option-${clampedActive}` : undefined}
+                    autoComplete="off"
+                    value={open ? query : chosen || query}
+                    disabled={disabled || loading}
+                    placeholder={loading ? "Loading choices…" : chosen || (multiple ? "Add…" : "Choose…")}
+                    onFocus={() => setOpen(true)}
+                    onClick={() => setOpen(true)}
+                    onChange={(event) => {
+                        setQuery(event.target.value)
                         setActive(0)
-                    }
-                    if (open && !query && results.length && (event.key === "Home" || event.key === "End")) {
+                        setOpen(true)
+                    }}
+                    onPaste={(event) => {
+                        // Several pasted IDs or mentions, apart or split by commas or lines, are each chosen at once, so a long list
+                        // need not be picked one by one. IDs that match no choice stay in the box to show which were not added
+                        const ids = [...event.clipboardData.getData("text").matchAll(/\d+/g)]
+                            .map((match) => match[0])
+                            .filter(isId)
+                        if (!multiple || ids.length < 2) return
                         event.preventDefault()
-                        keyboardNavRef.current = true
-                        setActive(event.key === "Home" ? 0 : results.length - 1)
-                    }
-                    if (event.key === "Enter" && open) {
-                        event.preventDefault()
-                        if (clampedActive >= 0 && results[clampedActive]) select(results[clampedActive])
-                    }
-                }}
-            />
+                        const known = (id: string) => allowManual || options.some((option) => option.id === id)
+                        onChange([...new Set([...value, ...ids.filter(known)])])
+                        setQuery(ids.filter((id) => !known(id)).join(" "))
+                        setActive(0)
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return
+                        if (event.key === "Escape") {
+                            if (open) {
+                                event.preventDefault()
+                                event.stopPropagation()
+                            }
+                            setOpen(false)
+                            return
+                        }
+                        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                            event.preventDefault()
+                            setOpen(true)
+                            if (results.length) {
+                                keyboardNavRef.current = true
+                                setActive((current) =>
+                                    !open
+                                        ? event.key === "ArrowDown"
+                                            ? 0
+                                            : results.length - 1
+                                        : Math.max(
+                                              0,
+                                              Math.min(
+                                                  results.length - 1,
+                                                  current + (event.key === "ArrowDown" ? 1 : -1),
+                                              ),
+                                          ),
+                                )
+                            }
+                        }
+                        if (multiple && !query && event.key === "Backspace" && !event.repeat && value.length) {
+                            event.preventDefault()
+                            onChange(value.slice(0, -1))
+                            setActive(0)
+                        }
+                        if (open && !query && results.length && (event.key === "Home" || event.key === "End")) {
+                            event.preventDefault()
+                            keyboardNavRef.current = true
+                            setActive(event.key === "Home" ? 0 : results.length - 1)
+                        }
+                        if (event.key === "Enter" && open) {
+                            event.preventDefault()
+                            if (clampedActive >= 0 && results[clampedActive]) select(results[clampedActive])
+                        }
+                    }}
+                />
+                {!multiple && value[0] !== undefined && remove(value[0])}
+                {/* A long list empties in one click instead of one × at a time */}
+                {multiple && value.length > 1 && (
+                    <button
+                        type="button"
+                        className="picker-clear"
+                        aria-label={`Clear ${label}`}
+                        disabled={disabled}
+                        onClick={() => {
+                            onChange([])
+                            inputRef.current?.focus({ preventScroll: true })
+                        }}
+                    >
+                        Clear
+                    </button>
+                )}
+            </div>
             {listPresence.mounted && (
                 <div
                     className="picker-results-collapse"
@@ -270,8 +250,13 @@ export function SearchPicker({
                         <div className="picker-results" id={`${id}-list`} role="listbox" aria-label={label}>
                             {displayedResults.length ? (
                                 displayedResults.map((option, index) => {
-                                    // Only an ID worth reading is shown beside the name, never an internal key or a repeat of the name
-                                    const hint = isId(option.id) && option.name !== option.id ? option.id : undefined
+                                    // An ID helps only to tell two choices of one name apart, or when it was what someone looked for
+                                    const hint =
+                                        isId(option.id) &&
+                                        option.name !== option.id &&
+                                        (sharedNames.has(option.name) || /^\d{3,}$/.test(query.trim()))
+                                            ? option.id
+                                            : undefined
                                     return (
                                         <button
                                             ref={(element) => {
@@ -304,6 +289,19 @@ export function SearchPicker({
                                 </p>
                             )}
                         </div>
+                        {catalog && refresh && (
+                            <button
+                                type="button"
+                                className="picker-refresh"
+                                aria-label={`Refresh channels and roles for ${label}`}
+                                data-refreshing={refresh.refreshing ? "true" : undefined}
+                                disabled={refresh.busy}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={refresh.refresh}
+                            >
+                                {refresh.refreshing ? "Loading again…" : "Load again"}
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

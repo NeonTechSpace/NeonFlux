@@ -1,5 +1,13 @@
 @import "./styles.css";
+@import "./art.css";
 @import "./structure-workbench.css";
 @import "./fluxer-preview.css";
 @import "./fluxer-widgets.css";
-@import "./dashboard-shell.css";
+@import "./shell.css";
+@import "./home.css";
+@import "./protect.css";
+@import "./welcome.css";
+@import "./talk.css";
+@import "./play.css";
+@import "./run.css";
+@import "./folding.css";

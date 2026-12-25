@@ -75,6 +75,15 @@ async function clickOnce(form: ReturnType<typeof within>, name: string) {
         fireEvent.click(button)
     })
 }
+/** Items and folds mount what they hold once they open */
+async function openAll(ui: ReturnType<typeof render>) {
+    for (let round = 0; round < 3; round++)
+        for (const details of ui.container.querySelectorAll<HTMLDetailsElement>("details:not([open])"))
+            await act(async () => {
+                details.open = true
+                fireEvent(details, new window.Event("toggle"))
+            })
+}
 const sticky = {
     channelId: "123",
     content: "Read the rules",
@@ -91,11 +100,12 @@ test("Adding a sticky queues the channel, text and interval, and the limit and b
     fireEvent.change(picker, { target: { value: "news" } })
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.change(form.getByLabelText("Sticky text"), { target: { value: "Post links in #links" } })
-    fireEvent.change(form.getByLabelText("Repost interval in seconds"), { target: { value: "5" } })
+    fireEvent.click(form.getByRole("radio", { name: "Other", hidden: true }))
+    fireEvent.change(form.getByLabelText("Seconds"), { target: { value: "5" } })
     await submit(form)
     assert.equal(calls.length, 0)
     assert.ok(form.getByRole("alert").textContent?.includes("between 10 and 3600"))
-    fireEvent.change(form.getByLabelText("Repost interval in seconds"), { target: { value: "90" } })
+    fireEvent.change(form.getByLabelText("Seconds"), { target: { value: "90" } })
     await submit(form)
     assert.deepEqual(calls, [
         {
@@ -112,11 +122,14 @@ test("Adding a sticky queues the channel, text and interval, and the limit and b
 
 test("Changing and removing a sticky name its channel, and removal needs confirmation", async () => {
     const { ui, calls } = setup(StickySettings, "sticky", { stickies: [sticky] })
+    await openAll(ui)
     const edit = section(ui, "Sticky in general")
     fireEvent.change(edit.getByLabelText("Sticky text"), { target: { value: "Read the new rules" } })
     await submit(edit)
     const remove = section(ui, "Remove the sticky in general")
-    fireEvent.click(remove.getByLabelText("Confirm removing this sticky"))
+    await submit(remove)
+    assert.equal(calls.length, 1)
+    fireEvent.click(remove.getByRole("checkbox", { hidden: true }))
     await submit(remove)
     assert.deepEqual(
         calls.map((call) => call.operation),
@@ -129,15 +142,15 @@ test("Changing and removing a sticky name its channel, and removal needs confirm
 
 test("The dashboard link section adds one link on the first click, then offers rename and removal", async () => {
     const empty = setup(SidebarSettings, "sidebar", { link: null }),
-        add = section(empty.ui, "Add dashboard link")
+        add = section(empty.ui, "Dashboard link")
     await clickOnce(add, "Add link")
     assert.deepEqual(empty.calls[0]?.operation, { type: "add", name: "NeonFlux dashboard", categoryId: null })
     cleanup()
     const { ui, calls } = setup(SidebarSettings, "sidebar", { link: { channelId: "601", revision: 1, updatedAt: 1 } })
-    assert.ok(ui.getByText("Current link: NeonFlux dashboard"))
-    assert.ok(ui.queryByRole("region", { name: "Add dashboard link", hidden: true }) === null)
-    const rename = section(ui, "Rename dashboard link")
-    fireEvent.change(rename.getByLabelText("Link name"), { target: { value: "Server settings" } })
+    assert.ok(ui.queryByRole("button", { name: "Add link", hidden: true }) === null)
+    const rename = section(ui, "Dashboard link")
+    assert.equal((rename.getByLabelText("Name") as HTMLInputElement).value, "NeonFlux dashboard")
+    fireEvent.change(rename.getByLabelText("Name"), { target: { value: "Server settings" } })
     await submit(rename)
     assert.deepEqual(calls[0]?.operation, { type: "set", name: "Server settings" })
 })
@@ -157,7 +170,7 @@ test("The member list shows hoisted roles top first and saves the order moved wi
     const reset = section(ui, "Reset member list order")
     await submit(reset)
     assert.equal(calls.length, 1)
-    fireEvent.click(reset.getByLabelText("Confirm resetting the member list order"))
+    fireEvent.click(reset.getByLabelText(/^Reset every role/))
     await submit(reset)
     assert.deepEqual(calls[1]?.operation, { type: "reset" })
 })

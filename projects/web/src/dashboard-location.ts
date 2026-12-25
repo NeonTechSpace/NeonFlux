@@ -1,104 +1,270 @@
 import { fuzzyOptions } from "./fuzzy.ts"
-export const navigation = [
-    [
-        "Basics",
-        [
-            ["general", "General"],
-            ["presets", "Setup presets"],
-            ["structure", "Server structure"],
-            ["sidebar", "Dashboard link"],
-            ["custom", "Custom commands"],
-            ["auto", "Autoresponders"],
-            ["commandrules", "Command rules"],
+/** The dashboard's map: five areas, each with a few features. A feature with several sections shows them as tabs */
+export const areas = [
+    {
+        id: "protect",
+        name: "Protect",
+        features: [
+            {
+                name: "Moderation",
+                tabs: [
+                    ["moderation", "Rules"],
+                    ["reports", "Reports"],
+                    ["private", "Cases"],
+                    ["rights", "Staff rights"],
+                ],
+            },
+            {
+                name: "Raid protection",
+                tabs: [
+                    ["antinuke", "Anti-nuke"],
+                    ["lockdown", "Lockdown"],
+                    ["alerts", "Alerts"],
+                    ["jail", "Jail"],
+                ],
+            },
+            { name: "Logs", tabs: [["logs", "Logs"]] },
+            { name: "Cleanup", tabs: [["cleanup", "Cleanup"]] },
         ],
-    ],
-    [
-        "Moderation",
-        [
-            ["moderation", "Moderation and safety"],
-            ["verification", "Verification"],
-            ["antinuke", "Anti-nuke"],
-            ["lockdown", "Server-wide lockdown"],
-            ["alerts", "Security alerts"],
-            ["jail", "Jail"],
-            ["private", "Private cases"],
-            ["rights", "Bot-only staff rights"],
-            ["cleanup", "Message cleanup"],
-            ["logs", "Channel logs"],
+    },
+    {
+        id: "welcome",
+        name: "Welcome",
+        features: [
+            {
+                name: "Greetings",
+                tabs: [["greetings", "Greetings"]],
+            },
+            {
+                name: "Verification",
+                tabs: [["verification", "Verification"]],
+            },
+            {
+                name: "Roles",
+                tabs: [
+                    ["autorole", "On joining"],
+                    ["reaction", "By reaction"],
+                    ["rolepicker", "Role picker"],
+                    ["temproles", "Temporary"],
+                    ["memberlist", "Member list order"],
+                ],
+            },
+            {
+                name: "Newcomer checklist",
+                tabs: [["onboarding", "Newcomer checklist"]],
+            },
         ],
-    ],
-    [
-        "Roles",
-        [
-            ["autorole", "Autorole"],
-            ["reaction", "Reaction roles"],
-            ["rolepicker", "Role picker"],
-            ["temproles", "Temporary roles"],
-            ["onboarding", "Newcomer checklist"],
-            ["memberlist", "Member list order"],
+    },
+    {
+        id: "talk",
+        name: "Talk",
+        features: [
+            {
+                name: "Messages",
+                tabs: [
+                    ["messages", "Send"],
+                    ["publishing", "Saved"],
+                    ["schedules", "Scheduled"],
+                    ["sticky", "Sticky"],
+                ],
+            },
+            {
+                name: "Commands",
+                tabs: [
+                    ["custom", "Custom commands"],
+                    ["auto", "Automatic replies"],
+                    ["commandrules", "Who may use what"],
+                ],
+            },
+            {
+                name: "Feeds",
+                tabs: [
+                    ["youtube", "YouTube"],
+                    ["twitch", "Twitch"],
+                    ["freegames", "Free games"],
+                    ["feeds", "Bluesky and X"],
+                    ["links", "Link previews"],
+                ],
+            },
+            {
+                name: "Support",
+                tabs: [
+                    ["tickets", "Tickets"],
+                    ["helpdesk", "Help desk"],
+                    ["suggestions", "Suggestions"],
+                ],
+            },
         ],
-    ],
-    [
-        "Messaging",
-        [
-            ["messages", "Messages"],
-            ["publishing", "Drafts and templates"],
-            ["schedules", "Schedules"],
-            ["sticky", "Sticky messages"],
-            ["greetings", "Greetings"],
-            ["youtube", "YouTube alerts"],
-            ["twitch", "Twitch alerts"],
-            ["freegames", "Free games"],
-            ["feeds", "Bluesky and X feeds"],
+    },
+    {
+        id: "play",
+        name: "Play",
+        features: [
+            { name: "Levels", tabs: [["leveling", "Levels"]] },
+            {
+                name: "Events",
+                tabs: [
+                    ["events", "Events"],
+                    ["giveaways", "Giveaways"],
+                    ["lfg", "Looking for group"],
+                ],
+            },
+            {
+                name: "Profiles",
+                tabs: [
+                    ["profile", "Profiles"],
+                    ["milestones", "Birthdays and anniversaries"],
+                ],
+            },
+            {
+                name: "Highlights",
+                tabs: [
+                    ["boards", "Boards"],
+                    ["showcase", "Showcases"],
+                ],
+            },
+            { name: "Voice rooms", tabs: [["voice", "Voice rooms"]] },
+            {
+                name: "Counters and reminders",
+                tabs: [
+                    ["counters", "Counters"],
+                    ["reminders", "Reminders"],
+                ],
+            },
         ],
-    ],
-    [
-        "Community",
-        [
-            ["leveling", "Leveling"],
-            ["profile", "Profiles"],
-            ["milestones", "Milestones"],
-            ["boards", "Boards"],
-            ["showcase", "Showcases"],
-            ["events", "Events"],
-            ["giveaways", "Giveaways"],
-            ["lfg", "Looking for group"],
-            ["voice", "Temporary voice"],
-            ["tickets", "Tickets"],
-            ["helpdesk", "Help desk"],
-            ["suggestions", "Suggestions"],
-            ["reminders", "Personal reminders"],
-            ["counters", "Counter channels"],
+    },
+    {
+        id: "run",
+        name: "Run",
+        features: [
+            {
+                name: "General",
+                tabs: [
+                    ["general", "General"],
+                    ["sidebar", "Dashboard link"],
+                ],
+            },
+            { name: "Presets", tabs: [["presets", "Presets"]] },
+            {
+                name: "Channels",
+                tabs: [["structure", "Channels"]],
+            },
+            { name: "Statistics", tabs: [["analytics", "Statistics"]] },
+            {
+                name: "History",
+                tabs: [
+                    ["audit", "Changes"],
+                    ["recovery", "Problems"],
+                ],
+            },
+            {
+                name: "Backups",
+                tabs: [
+                    ["backup", "Backups"],
+                    ["templates", "Copy to a server"],
+                    ["export", "Download"],
+                ],
+            },
+            { name: "AI access", tabs: [["mcp", "AI access"]] },
         ],
-    ],
-    [
-        "Insights",
-        [
-            ["analytics", "Analytics"],
-            ["audit", "Audit log"],
-            ["recovery", "Recovery inbox"],
-            ["backup", "Backup restore"],
-            ["templates", "Settings templates"],
-            ["export", "Server export"],
-            ["mcp", "MCP access"],
-        ],
-    ],
-] as const satisfies ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]>
+    },
+] as const satisfies readonly Area[]
 
-/** Every section is the overview or a navigation entry */
-export type SectionId = "overview" | (typeof navigation)[number][1][number][0]
+export interface Feature {
+    name: string
+    tabs: ReadonlyArray<readonly [string, string]>
+}
+export interface Area {
+    id: string
+    name: string
+    features: readonly Feature[]
+}
+export type AreaId = (typeof areas)[number]["id"]
+type FeatureSection = (typeof areas)[number]["features"][number]["tabs"][number][0]
 
-export type NavigationGroup = (typeof navigation)[number][0]
+/** Every section is the overview or a tab of a feature */
+export type SectionId = "overview" | FeatureSection
+export type NavigationGroup = (typeof areas)[number]["name"]
+
+/** The full name of each section, for search, links and messages that name a section outside its area */
+export const sectionNames: Record<SectionId, string> = {
+    overview: "Home",
+    general: "General",
+    presets: "Presets",
+    structure: "Channels",
+    sidebar: "Dashboard link",
+    custom: "Custom commands",
+    auto: "Automatic replies",
+    commandrules: "Who may use commands",
+    moderation: "Moderation",
+    verification: "Verification",
+    antinuke: "Anti-nuke",
+    lockdown: "Lockdown",
+    alerts: "Alerts",
+    jail: "Jail",
+    reports: "Reports",
+    private: "Cases",
+    rights: "Staff rights",
+    cleanup: "Cleanup",
+    logs: "Logs",
+    autorole: "Roles on joining",
+    reaction: "Roles by reaction",
+    rolepicker: "Role picker",
+    temproles: "Temporary roles",
+    onboarding: "Newcomer checklist",
+    memberlist: "Member list order",
+    messages: "Send a message",
+    publishing: "Saved messages",
+    schedules: "Scheduled messages",
+    sticky: "Sticky messages",
+    greetings: "Greetings",
+    youtube: "YouTube",
+    twitch: "Twitch",
+    freegames: "Free games",
+    feeds: "Bluesky and X",
+    links: "Link previews",
+    leveling: "Levels",
+    profile: "Profiles",
+    milestones: "Birthdays and anniversaries",
+    boards: "Boards",
+    showcase: "Showcases",
+    events: "Events",
+    giveaways: "Giveaways",
+    lfg: "Looking for group",
+    voice: "Voice rooms",
+    tickets: "Tickets",
+    helpdesk: "Help desk",
+    suggestions: "Suggestions",
+    reminders: "Reminders",
+    counters: "Counters",
+    analytics: "Statistics",
+    audit: "Changes",
+    recovery: "Problems",
+    backup: "Backups",
+    templates: "Copy to a server",
+    export: "Download your settings",
+    mcp: "AI access",
+}
+
+/** Each area with its sections and their full names, in the order of the areas */
+export const navigation = areas.map(
+    ({ name, features }) =>
+        [name, features.flatMap(({ tabs }) => tabs.map(([id]) => [id, sectionNames[id]] as const))] as const,
+)
 
 const sectionIds: readonly SectionId[] = ["overview", ...navigation.flatMap(([, items]) => items.map(([id]) => id))]
 
 export const isSectionId = (value: unknown): value is SectionId =>
     typeof value === "string" && (sectionIds as readonly string[]).includes(value)
+export const isAreaId = (value: unknown): value is AreaId => areas.some((area) => area.id === value)
 
-export const sectionNames: Record<SectionId, string> = Object.fromEntries([
-    ["overview", "Overview"],
-    ...navigation.flatMap(([, items]): ReadonlyArray<readonly [string, string]> => items),
-]) as Record<SectionId, string>
+const places = new Map(
+    areas.flatMap((area) =>
+        area.features.flatMap((feature) => feature.tabs.map(([id]) => [id as SectionId, { area, feature }] as const)),
+    ),
+)
+/** The area and feature a section belongs to. The overview belongs to none */
+export const placeOf = (id: SectionId) => places.get(id)
 
 export const sectionGroups: Record<Exclude<SectionId, "overview">, NavigationGroup> = Object.fromEntries(
     navigation.flatMap(([group, items]) => items.map(([id]) => [id, group] as const)),
@@ -117,6 +283,8 @@ export const sectionDescriptions: Record<Exclude<SectionId, "overview">, string>
     antinuke: "Stop sudden mass deletions, bans, or channel changes automatically",
     jail: "Move rule-breaking members into a private review channel with staff",
     rights: "Grant rate-limited bot moderation commands without full server permissions",
+    reports: "Let members report a message to staff, who act on it with one reaction",
+    links: "Answer posts with a link that shows its picture or video",
     private: "Review private moderation cases, warnings, notes, and member appeals",
     cleanup: "Bulk-delete messages and schedule recurring channel cleanup rules",
     logs: "Route moderation, message, member, and server events to log channels",
@@ -174,6 +342,8 @@ export const parseAuthError = (value: unknown): AuthError | undefined =>
 export interface DashboardLocation {
     server?: string | undefined
     section?: SectionId | undefined
+    /** An area's own page, while no section is open */
+    area?: AreaId | undefined
     target?: string | undefined
 }
 
@@ -188,10 +358,12 @@ export function dashboardSearch(search: Record<string, unknown>): DashboardLocat
 export function dashboardHref(location: DashboardLocation): string {
     const server = isServerId(location.server) ? location.server : undefined
     const section = isSectionId(location.section) && location.section !== "overview" ? location.section : undefined
+    const area = !section && isAreaId(location.area) ? location.area : undefined
     const anchor = location.target && /^(?:form|preset)-[a-z0-9-]+$/.test(location.target) ? "#" + location.target : ""
     if (server && section) return `/servers/${server}/${section}` + anchor
-    if (server) return `/servers/${server}`
+    if (server) return `/servers/${server}` + (area ? `/${area}` : "")
     if (section) return `/${section}` + anchor
+    if (area) return `/${area}`
     return "/"
 }
 
@@ -202,6 +374,7 @@ export function dashboardLocationFromPath(pathname: string): DashboardLocation |
     if (segments.some((segment) => !segment)) return undefined
     if (segments.length === 1) {
         const [section] = segments
+        if (isAreaId(section)) return { area: section }
         if (!isSectionId(section)) return undefined
         return { section: section === "overview" ? undefined : section }
     }
@@ -211,6 +384,7 @@ export function dashboardLocationFromPath(pathname: string): DashboardLocation |
     }
     if (segments[0] === "servers" && segments.length === 3) {
         const [, server, section] = segments
+        if (isServerId(server) && isAreaId(section)) return { server, area: section }
         if (!isServerId(server) || !isSectionId(section)) return undefined
         return { server, section: section === "overview" ? undefined : section }
     }
@@ -219,55 +393,67 @@ export function dashboardLocationFromPath(pathname: string): DashboardLocation |
 
 // A task can lead to a specific control. Server names are searched separately.
 const tasks: Partial<Record<SectionId, readonly string[]>> = {
-    overview: ["health", "setup", "permissions"],
+    overview: ["overview", "health", "setup", "permissions"],
     general: ["prefix", "reply style"],
-    presets: ["starter kits", "safety baseline", "support desk"],
-    moderation: ["mod"],
-    private: ["appeals", "cases", "warnings", "notes"],
-    rights: ["staff permissions"],
-    alerts: ["invites", "webhooks", "impersonation"],
+    presets: ["setup presets", "starter kits", "safety baseline", "support desk"],
+    moderation: ["moderation and safety", "mod"],
+    reports: ["member reports", "report", "flag a message"],
+    links: ["embeds", "fix links", "previews", "tiktok", "instagram", "reddit"],
+    private: ["private cases", "appeals", "cases", "warnings", "notes"],
+    rights: ["bot-only staff rights", "staff permissions"],
+    alerts: ["security alerts", "invites", "webhooks", "impersonation"],
     antinuke: ["anti nuke", "mass bans"],
     verification: ["verify", "captcha", "rules gate"],
-    cleanup: ["purge", "delete messages"],
-    logs: ["logging", "log channel"],
-    autorole: ["join roles", "starter roles"],
-    reaction: ["emoji roles"],
+    cleanup: ["message cleanup", "purge", "delete messages"],
+    logs: ["channel logs", "logging", "log channel"],
+    autorole: ["autorole", "join roles", "starter roles"],
+    reaction: ["reaction roles", "emoji roles"],
     rolepicker: ["self roles", "choose roles"],
     onboarding: ["checklist"],
     greetings: ["welcome", "welcome message", "join message"],
-    messages: ["send message", "message", "embed", "announce"],
-    publishing: ["publish", "template", "draft", "saved messages"],
-    schedules: ["schedule", "scheduled messages", "recurring posts"],
-    auto: ["autoresponder", "auto reply", "triggers"],
-    milestones: ["birthday", "birthdays", "anniversary"],
-    leveling: ["xp", "rank", "levels", "rewards"],
+    messages: ["messages", "send message", "message", "embed", "announce"],
+    publishing: ["drafts and templates", "publish", "template", "draft", "saved messages"],
+    schedules: ["schedules", "schedule", "scheduled messages", "recurring posts"],
+    auto: ["autoresponders", "autoresponder", "auto reply", "triggers"],
+    milestones: ["milestones", "birthday", "birthdays", "anniversary"],
+    leveling: ["leveling", "xp", "rank", "levels", "rewards"],
     boards: ["starboard"],
     tickets: ["ticket", "support"],
     lfg: ["lfg"],
-    voice: ["voice rooms", "join to create"],
+    voice: ["temporary voice", "voice rooms", "join to create"],
     freegames: ["free games", "steam deals", "epic games", "steam", "freebies", "game deals", "free weekend"],
-    feeds: ["bluesky", "twitter"],
-    audit: ["history", "who changed"],
-    recovery: ["failed jobs", "errors"],
-    templates: ["import settings", "copy settings"],
-    mcp: ["token", "tokens", "api key", "ai assistant"],
+    feeds: ["bluesky and x feeds", "bluesky", "twitter"],
+    audit: ["audit log", "history", "who changed"],
+    recovery: ["recovery inbox", "failed jobs", "errors"],
+    templates: ["settings templates", "import settings", "copy settings"],
+    mcp: ["mcp access", "token", "tokens", "api key", "ai assistant"],
+    structure: ["server structure"],
+    commandrules: ["command rules"],
+    lockdown: ["server-wide lockdown"],
+    youtube: ["youtube alerts"],
+    twitch: ["twitch alerts"],
+    reminders: ["personal reminders"],
+    counters: ["counter channels"],
+    analytics: ["analytics"],
+    backup: ["backup restore"],
+    export: ["server export"],
 }
 
 const taskTargets: Partial<Record<SectionId, Record<string, string>>> = {
-    greetings: { "welcome dm": "direct-message-welcome-route", goodbye: "goodbye-route", farewell: "goodbye-route" },
+    greetings: { "welcome dm": "welcome-by-direct-message", goodbye: "goodbye", farewell: "goodbye" },
     general: { nickname: "bot-nickname" },
     moderation: {
-        automod: "automod-policy",
-        spam: "automod-policy",
-        filters: "automod-policy",
-        "automod rules": "create-automod-rule",
-        security: "security-policy",
-        "raid protection": "security-policy",
-        "alt guard": "alt-account-guard",
-        probation: "new-member-probation",
-        defcon: "defcon",
-        watchlist: "add-watchlist-user",
-        "warning limit": "warning-limit",
+        automod: "spam-and-link-filters",
+        spam: "spam-and-link-filters",
+        filters: "spam-and-link-filters",
+        "automod rules": "new-filter",
+        security: "join-checks",
+        "raid protection": "join-checks",
+        "alt guard": "signs-of-a-fake-account",
+        probation: "the-first-minutes-of-a-new-member",
+        defcon: "emergency-level",
+        watchlist: "watch-someone",
+        "warning limit": "how-many-warnings-are-too-many",
     },
 }
 

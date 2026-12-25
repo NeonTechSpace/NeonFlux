@@ -10,6 +10,7 @@ import {
 import { useCallback, useMemo } from "react"
 import {
     Dashboard,
+    isAreaId,
     isSectionId,
     isServerId,
     parseAuthError,
@@ -24,10 +25,12 @@ export function dashboardRouteTarget(location: DashboardLocation, authError?: Au
     const server = isServerId(location.server) ? location.server : undefined
     const section = isSectionId(location.section) && location.section !== "overview" ? location.section : undefined
     const search = { authError }
-    if (server && section)
-        return { to: "/servers/$serverId/$section" as const, params: { serverId: server, section }, search }
+    // An area's page shares the section's place in the path
+    const page = section ?? (isAreaId(location.area) ? location.area : undefined)
+    if (server && page)
+        return { to: "/servers/$serverId/$section" as const, params: { serverId: server, section: page }, search }
     if (server) return { to: "/servers/$serverId" as const, params: { serverId: server }, search }
-    if (section) return { to: "/$section" as const, params: { section }, search }
+    if (page) return { to: "/$section" as const, params: { section: page }, search }
     return { to: "/" as const, search }
 }
 
@@ -47,8 +50,12 @@ function DashboardLayout() {
     const navigate = useNavigate()
     const server = isServerId(params.serverId) ? params.serverId : undefined
     const section = isSectionId(params.section) && params.section !== "overview" ? params.section : undefined
+    const area = isAreaId(params.section) ? params.section : undefined
     const target = useLocation({ select: (location) => location.hash })
-    const location = useMemo<DashboardLocation>(() => ({ server, section, target }), [server, section, target])
+    const location = useMemo<DashboardLocation>(
+        () => ({ server, section, area, target }),
+        [server, section, area, target],
+    )
     useBlocker({
         shouldBlockFn: ({ current, next }) =>
             current.pathname !== next.pathname &&

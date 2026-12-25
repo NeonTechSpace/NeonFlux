@@ -4,14 +4,17 @@ import type { ConvexReactClient } from "convex/react"
 import type { DashboardCatalog, DashboardMessageJob } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
-import { useDraftScope, useStoredDraft } from "./drafts"
+import { useStoredDraft } from "./drafts"
 import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
-import { JobStatus } from "./job-status"
+import { jobWording } from "./job-status"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
+import { FluxerMessagePreview } from "./fluxer-preview"
 import { MessageBuilder } from "./message-builder"
-import { validateMessage } from "./message-content"
+import { excerpt, validateMessage } from "./message-content"
+import { Item, Items } from "./page-parts"
+import { Mark, Named, whenText } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import { SectionSkeleton } from "./section-skeleton"
 import { publicationChannels } from "./catalog-options"
@@ -42,6 +45,18 @@ export function MessagesSection(props: SectionProps) {
         </>
     )
 }
+/** What to do about a message that did not arrive for sure */
+function trouble(job: DashboardMessageJob) {
+    const { next, tone } = jobWording(job.state, "message")
+    if (tone !== "problem") return undefined
+    return (
+        <>
+            {job.error && <span className="error-text">{job.error}. </span>}
+            {next}
+        </>
+    )
+}
+const tones = { done: "on", pending: "setup", problem: "setup" } as const
 const emptyCompose = { channel: "", content: JSON.stringify({ content: "" }) }
 export function Messages({
     client,
@@ -67,7 +82,6 @@ export function Messages({
     /** The request list failed to load, which the section reports itself */
     jobsUnavailable?: boolean
 }) {
-    const serverName = useDraftScope()?.serverName
     const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
     const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
     const compose = useStoredDraft("compose", emptyCompose),
@@ -89,6 +103,7 @@ export function Messages({
         }
     }, [])
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
+    const composer = useRef<HTMLElement>(null)
     const submittedRef = useRef<{ key: string; jobId: string } | undefined>(undefined)
     const key = JSON.stringify({ channel, content }),
         locked = submitted?.key === key
@@ -124,12 +139,13 @@ export function Messages({
         setError("")
         setQueued("")
     }
+    const nameOf = (id: string) => catalog?.channels.find((row) => row.id === id)?.name,
+        channelName = channel ? (nameOf(channel) ?? channel) : undefined
     return (
         <div className="role-section">
-            <section className="panel">
-                <h2>Send a message</h2>
-                <p className="muted">Write a message or embed and send it to a channel</p>
+            <section className="panel" aria-label="Send a message" ref={composer}>
                 <form
+                    className="talk-compose"
                     data-connecting={isConnecting ? "true" : undefined}
                     onSubmit={async (event) => {
                         event.preventDefault()
@@ -188,9 +204,25 @@ export function Messages({
                         }
                     }}
                 >
+                    {compose.restored && (
+                        <p className="notice draft-note" role="status">
+                            <span>What you wrote earlier is back</span>
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={sending}
+                                onClick={() => {
+                                    compose.clear()
+                                    setError("")
+                                }}
+                            >
+                                Start over
+                            </button>
+                        </p>
+                    )}
                     <SearchPicker
                         catalog
-                        label="Destination channel"
+                        label="Channel"
                         options={publicationChannels(catalog)}
                         loading={catalogLoading}
                         allowManual={catalogError}
@@ -198,20 +230,13 @@ export function Messages({
                         value={channel ? [channel] : []}
                         onChange={(ids) => editChannel(ids[0] ?? "")}
                     />
-                    <p className="field-help">
-                        Choose a search result to set the destination. Typing alone leaves the selection unchanged
-                    </p>
-                    <MessageBuilder value={content} onChange={editContent} disabled={sending} />
-                    <p role="status">
-                        {serverName ? serverName + " (" + serverId + ")" : "Server " + serverId} ·{" "}
-                        {channel ? (
-                            <strong>
-                                #{catalog?.channels.find((row) => row.id === channel)?.name ?? channel} ({channel})
-                            </strong>
-                        ) : (
-                            "No channel selected"
-                        )}
-                    </p>
+                    <MessageBuilder
+                        value={content}
+                        onChange={editContent}
+                        disabled={sending}
+                        channelLabel={channelName}
+                        names={catalog}
+                    />
                     <div className="actions">
                         <button type="submit" disabled={!connected || sending || locked || !channel}>
                             {sending ? "Sending…" : locked ? "Sent to bot" : "Send message"}
@@ -228,29 +253,11 @@ export function Messages({
                                     compose.clear()
                                 }}
                             >
-                                Compose another message
+                                Write another
                             </button>
                         )}
                     </div>
                 </form>
-                {compose.restored && (
-                    <p className="notice draft-note" role="status">
-                        <span>
-                            <strong>Unsaved draft.</strong> Your earlier message draft was restored
-                        </span>
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={sending}
-                            onClick={() => {
-                                compose.clear()
-                                setError("")
-                            }}
-                        >
-                            Discard draft
-                        </button>
-                    </p>
-                )}
                 {error && (
                     <p className="notice error" role="alert">
                         {error}
@@ -262,39 +269,68 @@ export function Messages({
                     </p>
                 )}
             </section>
-            <section className="panel">
-                <h2>Recent messages</h2>
-                {!jobs ? (
-                    !jobsUnavailable && <SectionSkeleton inline variant="compact" label="Loading recent messages…" />
-                ) : jobs.length === 0 ? (
-                    <p className="muted">No recent messages</p>
-                ) : (
-                    <ul className="request-list">
+            {!jobs && !jobsUnavailable && <SectionSkeleton inline label="Loading recent messages…" />}
+            {jobs && jobs.length > 0 && (
+                <section className="talk-more" aria-labelledby="recent-messages">
+                    <h2 id="recent-messages">Sent lately</h2>
+                    <Items label="Sent lately">
                         {jobs.map((job) => (
-                            <li key={job.id}>
-                                <strong>
-                                    {catalog?.channels.find((channel) => channel.id === job.channelId)?.name ??
-                                        `Channel ${job.channelId}`}
-                                </strong>
-                                : <JobStatus state={job.state} error={job.error} kind="message" />
-                                <details>
-                                    <summary>Delivery reference</summary>
-                                    <code>{job.id}</code>
-                                    <p className="field-help">
-                                        {job.state === "uncertain"
-                                            ? "Find this request in the recovery inbox before sending again"
-                                            : job.state === "sent"
-                                              ? "Search the audit log for this request"
-                                              : "Keep this reference to check the delivery outcome"}
-                                    </p>
-                                </details>
-                                {job.messageId && <span className="field-help">Message {job.messageId}</span>}
-                            </li>
+                            <Item
+                                key={job.id}
+                                row={`message:${job.id}`}
+                                name={
+                                    <Named fact={`in #${nameOf(job.channelId) ?? job.channelId}`}>
+                                        {excerpt(job.content)}
+                                    </Named>
+                                }
+                                about={trouble(job)}
+                                mark={
+                                    <Mark tone={tones[jobWording(job.state, "message").tone]}>
+                                        {jobWording(job.state, "message").label}
+                                    </Mark>
+                                }
+                            >
+                                {() => (
+                                    <>
+                                        <FluxerMessagePreview
+                                            message={job.content}
+                                            channelLabel={nameOf(job.channelId)}
+                                            timestampLabel={whenText(job.createdAt)}
+                                            names={catalog}
+                                        />
+                                        <div className="actions">
+                                            <button
+                                                type="button"
+                                                className="secondary"
+                                                disabled={sending}
+                                                onClick={() => {
+                                                    submittedRef.current = undefined
+                                                    setSubmitted(undefined)
+                                                    request.current = undefined
+                                                    setError("")
+                                                    setQueued("")
+                                                    update({
+                                                        channel: job.channelId,
+                                                        content: JSON.stringify(job.content),
+                                                    })
+                                                    composer.current?.scrollIntoView?.({ block: "start" })
+                                                }}
+                                            >
+                                                Write it again
+                                            </button>
+                                        </div>
+                                        {job.state === "uncertain" && (
+                                            <p>
+                                                Listed under Problems as <code>{job.id}</code>
+                                            </p>
+                                        )}
+                                    </>
+                                )}
+                            </Item>
                         ))}
-                    </ul>
-                )}
-                <p className="muted">The bot checks channel permissions before sending</p>
-            </section>
+                    </Items>
+                </section>
+            )}
         </div>
     )
 }

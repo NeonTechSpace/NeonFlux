@@ -1,0 +1,540 @@
+/* Play: levels, events, profiles, highlights, voice rooms, counters and reminders */
+
+/* A few choices side by side. The radio itself stays reachable by keyboard and screen reader */
+.play-choices > legend {
+    padding: 0 0 10px;
+    font-weight: 600;
+}
+.play-choices > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.play-choice.play-choice {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    padding: 8px 18px;
+    border: 2px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--sheet-2);
+    color: var(--text);
+    font-weight: 600;
+    transition: background-color 160ms var(--ease);
+}
+.play-choice:hover {
+    background: var(--sheet-3);
+}
+.play-choice.play-choice.play-choice > input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+}
+.play-choice:has(:focus-visible) {
+    outline: 3px solid var(--bright);
+    outline-offset: 2px;
+}
+.play-choice:has(:checked) {
+    border-color: var(--area);
+    background: rgb(var(--area-rgb) / 14%);
+    color: var(--bright);
+}
+.play-choices:disabled .play-choice {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+.play-amount {
+    display: grid;
+    gap: 14px;
+}
+
+/* Fields on the left and the post they make on the right, once there is room for both */
+.play-split {
+    container: play-split / inline-size;
+    min-width: 0;
+}
+.play-split > div {
+    display: grid;
+    gap: 24px;
+}
+.play-split > div > * {
+    display: grid;
+    align-content: start;
+    gap: 22px;
+    min-width: 0;
+}
+@container play-split (min-width: 720px) {
+    .play-split > div {
+        grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+        gap: 44px;
+    }
+    .play-split > div > :last-child {
+        position: sticky;
+        top: 96px;
+        align-self: start;
+    }
+}
+.play-posted {
+    position: relative;
+    container-type: inline-size;
+}
+.play-posted .message-preview.fx-preview-shell {
+    margin-top: 0;
+}
+.play-posted[data-reactions] .fx-chat-stage {
+    padding-bottom: 60px;
+}
+.play-posted-reactions {
+    position: absolute;
+    bottom: 17px;
+    left: 58px;
+    display: flex;
+    gap: 6px;
+}
+.play-posted-reactions > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 9px;
+    background: rgb(157 188 255 / 12%);
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 650;
+}
+.play-posted-reactions > span::after {
+    content: "1";
+}
+
+.play-group-title {
+    margin-top: 18px;
+    padding-inline: 6px;
+    font-size: 20px;
+}
+.play-facts {
+    display: grid;
+    gap: 16px;
+}
+.play-facts dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 44px;
+    margin: 0;
+}
+.play-facts dt {
+    color: var(--muted);
+    font-size: 15px;
+}
+.play-facts dd {
+    margin: 2px 0 0;
+    color: var(--bright);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+/* What can be done with one thing: A few words and a calm button for each */
+.play-acts {
+    display: grid;
+    gap: 14px;
+}
+.play-acts .panel-embedded {
+    display: flex;
+    flex-flow: row-reverse wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+.play-acts .panel-embedded > .panel-body {
+    margin-top: 0;
+}
+.play-acts button[type="submit"]:not(.danger-button, :disabled) {
+    background: var(--sheet-3);
+    color: var(--bright);
+}
+.play-acts button[type="submit"]:not(.danger-button, :disabled):hover {
+    background: #323768;
+}
+
+/* How far a speed gets someone */
+.play-climb {
+    width: 100%;
+    max-width: 560px;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+.play-climb :is(th, td) {
+    padding: 9px 20px 9px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: bottom;
+}
+.play-climb tr > :last-child {
+    padding-right: 0;
+}
+.play-climb thead th {
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 450;
+}
+.play-climb tbody th {
+    color: var(--area);
+    font-weight: 700;
+}
+.play-climb tbody td {
+    color: var(--bright);
+}
+.play-climb tbody tr:last-child > * {
+    border-bottom: 0;
+}
+
+.play-ladder {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+/* Rewards from the lowest level up */
+.play-ladder {
+    gap: 10px;
+    max-width: 640px;
+}
+.play-ladder > li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 46px;
+    align-items: start;
+    gap: 12px;
+}
+.play-ladder-level {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+}
+.play-ladder-level input[type="number"] {
+    width: 84px;
+    padding-inline: 8px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    text-align: center;
+    appearance: textfield;
+}
+.play-ladder-role {
+    display: grid;
+    gap: 4px;
+}
+@container page (min-width: 540px) {
+    .play-ladder-role {
+        grid-template-columns: minmax(0, 1fr) 128px;
+        align-items: center;
+        gap: 16px;
+        min-height: 48px;
+    }
+}
+.play-ladder-role small {
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 450;
+    white-space: nowrap;
+}
+.play-ladder .quiet {
+    width: 46px;
+    min-height: 48px;
+    padding: 0;
+}
+.play-preview-narrow {
+    max-width: 460px;
+}
+@container page (max-width: 460px) {
+    .play-ladder-level > span {
+        display: none;
+    }
+    .play-ladder-level input[type="number"] {
+        width: 64px;
+    }
+}
+.play-fold {
+    display: grid;
+    gap: 20px;
+}
+
+/* A form whose title is hidden starts right at the top */
+[data-area="play"] .panel-embedded > .panel-head:not(:has(p)) + .panel-body {
+    margin-top: 0;
+}
+
+/* The one thing to do next, above an item's fields, and what it still waits for */
+.play-callout {
+    display: flex;
+    flex-flow: row-reverse wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px 18px;
+}
+.play-callout > p {
+    color: var(--muted);
+}
+.play-inline-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 14px;
+}
+.play-inline-fields > label {
+    flex: 1 1 180px;
+}
+.play-inline-fields > button {
+    min-height: 48px;
+}
+.play-choices .play-fold {
+    display: grid;
+    gap: 14px;
+}
+.play-choices details {
+    margin-top: 12px;
+}
+
+/* An event's day, like a leaf from a calendar */
+.item-text:has(> .play-date-tile) {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 18px;
+}
+.play-date-tile {
+    grid-row: 1 / span 2;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    width: 60px;
+    height: 60px;
+    border-radius: 16px;
+    background: rgb(var(--area-rgb) / 13%);
+    color: var(--area);
+    line-height: 1.15;
+}
+.play-date-tile > span {
+    font-size: 14px;
+    font-weight: 650;
+}
+.play-date-tile > b {
+    color: var(--bright);
+    font-family: var(--font-display);
+    font-size: 23px;
+}
+.play-date-tile[data-empty] {
+    background: rgb(245 194 94 / 12%);
+    color: var(--amber);
+}
+
+/* A small form beside words shrinks to its button */
+.play-callout .panel-embedded {
+    container-type: normal;
+}
+.play-exchange {
+    display: grid;
+    gap: 10px;
+}
+/* The server's channel list, as far as a preview needs it */
+.play-sidebar-preview.play-sidebar-preview {
+    align-content: start;
+    gap: 6px;
+    padding: 18px;
+    border: 0;
+    border-radius: 18px;
+    background: #111320;
+}
+.play-sidebar-preview > p {
+    color: var(--muted);
+    font-size: 15px;
+}
+.play-sidebar-preview > .fx-sidebar-channel {
+    font-size: 16px;
+}
+.play-sidebar-preview > .fx-sidebar-category {
+    font-size: 14px;
+    letter-spacing: 0.02em;
+    text-transform: none;
+}
+.play-sidebar-preview .fx-sidebar-badge {
+    padding: 0;
+    background: none;
+    font-size: 15px;
+}
+.play-sidebar-preview :is(.fx-sidebar-channel--active, .fx-sidebar-category--active) {
+    border-color: transparent;
+    background: rgb(var(--area-rgb) / 14%);
+    box-shadow: none;
+}
+.play-sidebar-preview :is(.fx-sidebar-channel--active, .fx-sidebar-category--active) .fx-sidebar-glyph {
+    color: var(--area);
+}
+.play-sidebar-person {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-left: 36px;
+}
+.play-sidebar-person > span {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--violet);
+    color: #0b0c1d;
+    font-size: 14px;
+    font-weight: 700;
+}
+.play-named-channel {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+}
+.play-named-channel > svg {
+    flex: none;
+    color: var(--muted);
+}
+.play-aside {
+    padding-inline: 6px;
+    color: var(--muted);
+}
+.play-callout > div:not(.panel) {
+    display: grid;
+    gap: 10px;
+}
+.play-acts .danger-button.danger-button[type="submit"]:not(:disabled) {
+    background: rgb(255 143 156 / 12%);
+    color: var(--danger);
+}
+.play-acts .danger-button.danger-button[type="submit"]:not(:disabled):hover {
+    background: rgb(255 143 156 / 20%);
+}
+
+/* A member's own showcases */
+.play-showcase-row > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 24px;
+    margin-bottom: 14px;
+}
+.play-showcase-row .phase-stage {
+    display: grid;
+    gap: 14px;
+}
+.play-showcase-text {
+    display: -webkit-box;
+    max-width: 72ch;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.play-showcase-links {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+}
+.new-item > section {
+    display: grid;
+    gap: 20px;
+}
+
+/* A member's own voice room */
+.play-room {
+    display: grid;
+    gap: 20px;
+    margin-block: 18px;
+}
+.play-room-switches {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: 12px 24px;
+}
+
+@container (min-width: 430px) {
+    .play-posted-reactions {
+        left: 75px;
+    }
+}
+@container play-climb (min-width: 560px) {
+}
+/* The template picker keeps its help below its field */
+.play-split > div > div > div:not([class]),
+.play-fold > div:not([class]) {
+    display: grid;
+    gap: 18px;
+}
+.play-stack {
+    display: grid;
+    gap: 20px;
+}
+.play-mine {
+    display: grid;
+    gap: 16px;
+}
+.play-mine :is(.play-group-title, .panel > h2) {
+    display: none;
+}
+.play-mine .items {
+    gap: 26px;
+}
+
+/* On a phone the state stands below the text, so both keep their room */
+@container page (max-width: 460px) {
+    [data-area="play"] .item > summary {
+        flex-wrap: wrap;
+        row-gap: 6px;
+    }
+    [data-area="play"] .item > summary > .item-text {
+        flex: 1 1 calc(100% - 40px);
+    }
+    [data-area="play"] .item > summary > .state-mark {
+        order: 2;
+        flex: 1 0 100%;
+        margin-left: 0;
+    }
+    [data-area="play"] .item > summary:has(.play-date-tile) > .state-mark {
+        padding-left: 78px;
+    }
+    [data-area="play"] .item > summary::after {
+        order: 1;
+    }
+}
+.play-posted .message-preview.fx-preview-shell.is-embedded {
+    border-radius: 14px;
+    background: #111320;
+}
+/* Someone else than NeonFlux gets their initial instead of its face */
+.play-posted[data-author] .fx-msg-avatar {
+    display: grid;
+    place-items: center;
+    background: var(--violet);
+}
+.play-posted[data-author] .fx-msg-avatar > * {
+    display: none;
+}
+.play-posted[data-author] .fx-msg-avatar::after {
+    content: "R";
+    color: #0b0c1d;
+    font-weight: 700;
+}
+/* Actions without a word beside them stand next to each other */
+.play-acts:not(:has(.panel-head p, label)) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+.play-acts:not(:has(.panel-head p, label)) > .panel-embedded {
+    container-type: normal;
+    padding-top: 0;
+    border-top: 0;
+}

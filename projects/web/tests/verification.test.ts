@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { MOTION_CAPTCHA_VERSION } from "@neonflux/contracts/motion-captcha"
 import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
 import {
     createVerificationHandler,
@@ -17,7 +18,6 @@ test("Verification bridge takes identity only from HttpOnly session and rejects 
         linkExpiresAt: 10000,
         expiresAt: 9000,
         attemptsRemaining: 2,
-        instruction: "Test",
     }
     const handler = createVerificationHandler("http://localhost:3000", {
         inspect: async (args) => {
@@ -28,13 +28,13 @@ test("Verification bridge takes identity only from HttpOnly session and rejects 
             seen.push(args)
             return view
         },
-        answer: async (args) => {
+        ride: async (args) => {
             seen.push(args)
-            return view
+            return { light: 0 }
         },
     })
-    const request = (body: unknown, origin = "http://localhost:3000") =>
-        new Request("http://localhost:3000/api/verification", {
+    const request = (body: unknown, origin = "http://localhost:3000", query = "") =>
+        new Request("http://localhost:3000/api/verification" + query, {
             method: "POST",
             headers: { origin, cookie: "neonflux_session=synthetic-cookie-session" },
             body: JSON.stringify(body),
@@ -44,6 +44,7 @@ test("Verification bridge takes identity only from HttpOnly session and rejects 
             await handler(
                 request({
                     operation: "start",
+                    version: MOTION_CAPTCHA_VERSION,
                     linkToken: "a".repeat(32),
                     turnstileToken: "synthetic-browser-check",
                     sessionToken: "browser-forged",
@@ -58,18 +59,22 @@ test("Verification bridge takes identity only from HttpOnly session and rejects 
             sessionToken: "synthetic-cookie-session",
             linkToken: "a".repeat(32),
             turnstileToken: "synthetic-browser-check",
+            version: MOTION_CAPTCHA_VERSION,
         },
     ])
-    assert.equal((await handler(request({ operation: "answer", challengeId: "test", path: [] }))).status, 400)
+    const ride = { operation: "ride", challengeId: "test", from: 0 }
+    assert.equal((await handler(request({ ...ride, from: "0" }, undefined, "?ride"))).status, 400)
+    assert.equal((await handler(request(ride, "https://outside.invalid", "?ride"))).status, 403)
+    // Each kind of request keeps to its own limit, so one cannot be sent as the other
+    assert.equal((await handler(request(ride))).status, 400)
     assert.equal(
-        (await handler(request({ operation: "answer", challengeId: "test", path: [] }, "https://outside.invalid")))
-            .status,
-        403,
+        (await handler(request({ operation: "inspect", linkToken: "a".repeat(32) }, undefined, "?ride"))).status,
+        400,
     )
     assert.equal(seen.length, 1)
 })
 
-test("Verification start requires a bounded browser token and only exposes the public site key", async () => {
+test("Verification start passes on a bounded browser token and shows the site key only where Cloudflare is asked", async () => {
     const seen: unknown[] = []
     const view = {
         challengeId: "test",
@@ -79,17 +84,21 @@ test("Verification start requires a bounded browser token and only exposes the p
         linkExpiresAt: 10000,
         expiresAt: 10000,
         attemptsRemaining: 2,
-        instruction: "Test",
+        turnstile: true as const,
     }
+    let asked = true
     const handler = createVerificationHandler(
         "http://localhost:3000",
         {
-            inspect: async () => view,
+            inspect: async () => {
+                const { turnstile, ...rest } = view
+                return asked ? { ...rest, turnstile } : rest
+            },
             start: async (args) => {
                 seen.push(args)
                 return view
             },
-            answer: async () => view,
+            ride: async () => ({ light: 0 }),
         },
         "synthetic-public-key",
     )
@@ -99,72 +108,93 @@ test("Verification start requires a bounded browser token and only exposes the p
             headers: { origin: "http://localhost:3000", cookie: "neonflux_session=synthetic-session" },
             body: JSON.stringify(body),
         })
-    for (const turnstileToken of [undefined, "", " ", null, 42, "x".repeat(2049)]) {
-        assert.equal(
-            (await handler(request({ operation: "start", linkToken: "a".repeat(32), turnstileToken }))).status,
-            400,
-        )
-    }
+    const start = { operation: "start", version: MOTION_CAPTCHA_VERSION, linkToken: "a".repeat(32) }
+    for (const turnstileToken of ["", " ", null, 42, "x".repeat(2049)])
+        assert.equal((await handler(request({ ...start, turnstileToken }))).status, 400)
     assert.equal(seen.length, 0)
     const inspected = await (await handler(request({ operation: "inspect", linkToken: "a".repeat(32) }))).json()
     assert.deepEqual(inspected, { ...view, turnstileSiteKey: "synthetic-public-key" })
-    const started = await handler(
-        request({ operation: "start", linkToken: "a".repeat(32), turnstileToken: "x".repeat(2048) }),
+    asked = false
+    const alone = await (await handler(request({ operation: "inspect", linkToken: "a".repeat(32) }))).json()
+    assert.equal((alone as { turnstileSiteKey?: string }).turnstileSiteKey, undefined)
+    assert.equal((await handler(request({ ...start, turnstileToken: "x".repeat(2048) }))).status, 200)
+    // Whether a token was needed is the backend's decision, so one that is missing is passed on as missing
+    assert.equal((await handler(request(start))).status, 200)
+    assert.deepEqual(
+        seen.map((args) => Object.keys(args as object).sort()),
+        [
+            ["linkToken", "sessionToken", "turnstileToken", "version"],
+            ["linkToken", "sessionToken", "version"],
+        ],
     )
-    assert.equal(started.status, 200)
-    assert.equal(seen.length, 1)
 })
 
-test("Verification bridge forwards bounded timed paths and motion frames", async () => {
+test("Verification bridge forwards the beginning and the bounded checks of a ride", async () => {
     const seen: unknown[] = [],
         path = [
-            { x: 24, y: 128, t: 0 },
-            { x: 25, y: 128, t: 100 },
-        ]
-    const view = {
-        challengeId: "test",
-        serverId: "2",
-        panelName: "rules",
-        status: "started" as const,
-        linkExpiresAt: 10000,
-        expiresAt: 9000,
-        attemptsRemaining: 2,
-        instruction: "Guide the spark",
-        motionFrames: "A".repeat(400000),
+            { x: 128, y: 128, t: 50 },
+            { x: 129.25, y: 128, t: 100 },
+        ],
+        answer = { ride: 7, light: 0.25, motion: "A".repeat(80000) }
+    const refuse = async (): Promise<never> => {
+        throw new Error("Only rides are expected")
     }
     const handler = createVerificationHandler("http://localhost:3000", {
-        inspect: async () => view,
-        start: async () => view,
-        answer: async (args) => {
+        inspect: refuse,
+        start: refuse,
+        ride: async (args) => {
             seen.push(args)
-            return view
+            return answer
         },
     })
-    const request = (body: unknown) =>
+    const request = (body: object) =>
         handler(
+            new Request("http://localhost:3000/api/verification?ride", {
+                method: "POST",
+                headers: { origin: "http://localhost:3000", cookie: "neonflux_session=synthetic-session" },
+                body: JSON.stringify({ operation: "ride", challengeId: "test", ...body }),
+            }),
+        )
+    assert.deepEqual(await (await request({ from: 12, sessionToken: "forged" })).json(), answer)
+    assert.equal((await request({ ride: 7, frames: 46, path, light: 1 })).status, 200)
+    const own = { sessionToken: "synthetic-session", challengeId: "test" }
+    assert.deepEqual(seen, [
+        { ...own, from: 12 },
+        { ...own, ride: 7, frames: 46, path },
+    ])
+    for (const invalid of [
+        [],
+        Array.from({ length: 41 }, (_, t) => ({ x: 1, y: 1, t })),
+        [{ x: 256, y: 128, t: 0 }],
+        [{ x: 24, y: 128, t: 0.5 }],
+        [{ x: 24, y: 128, t: 0, extra: 1 }],
+        [path[1], path[0]],
+    ])
+        assert.equal((await request({ ride: 7, frames: 46, path: invalid })).status, 400)
+    assert.equal((await request({ frames: 46, path })).status, 400)
+    assert.equal((await request({ ride: 7, frames: 46, path, padding: "x".repeat(16384) })).status, 400)
+    assert.equal(seen.length, 2)
+})
+
+test("A page from before an update is asked to reload, whatever it was in the middle of", async () => {
+    const refuse = async (): Promise<never> => {
+        throw new Error("Nothing may reach the backend")
+    }
+    const handler = createVerificationHandler("http://localhost:3000", { inspect: refuse, start: refuse, ride: refuse })
+    for (const body of [
+        { operation: "start", linkToken: "a".repeat(32), turnstileToken: "synthetic-old-token" },
+        { operation: "answer", challengeId: "test", path: [{ x: 24, y: 128, t: 0 }] },
+    ]) {
+        const response = await handler(
             new Request("http://localhost:3000/api/verification", {
                 method: "POST",
                 headers: { origin: "http://localhost:3000", cookie: "neonflux_session=synthetic-session" },
                 body: JSON.stringify(body),
             }),
         )
-    assert.deepEqual(await (await request({ operation: "inspect", linkToken: "a".repeat(32) })).json(), view)
-    assert.equal((await request({ operation: "answer", challengeId: "test", path })).status, 200)
-    assert.deepEqual(seen, [{ sessionToken: "synthetic-session", challengeId: "test", path }])
-    for (const invalid of [
-        [],
-        [path[0]],
-        Array.from({ length: 257 }, () => path[0]),
-        [{ x: 256, y: 128, t: 0 }, path[1]],
-        [{ x: 24, y: 128, t: 0.5 }, path[1]],
-        [{ x: 24, y: 128, t: 0, extra: 1 }, path[1]],
-    ])
-        assert.equal((await request({ operation: "answer", challengeId: "test", path: invalid })).status, 400)
-    assert.equal(
-        (await request({ operation: "answer", challengeId: "test", path, padding: "x".repeat(16384) })).status,
-        400,
-    )
-    assert.equal(seen.length, 1)
+        assert.equal(response.status, 409)
+        assert.deepEqual(await response.json(), { error: "This page is out of date. Reload it to go on", final: true })
+    }
 })
 
 test("Verification maps final backend rejections to final messages and keeps transient failures retryable", async () => {
@@ -181,7 +211,7 @@ test("Verification maps final backend rejections to final messages and keeps tra
             start: async () => {
                 throw error
             },
-            answer: async () => {
+            ride: async () => {
                 throw error
             },
         })
@@ -212,7 +242,7 @@ test("Verification tells a member signed in as another account to switch account
         start: async () => {
             throw error
         },
-        answer: async () => {
+        ride: async () => {
             throw error
         },
     })
@@ -236,30 +266,32 @@ test("Verification keeps a rejected Turnstile token retryable", async () => {
         [403, "Turnstile verification failed. Please try again"],
     ] as const) {
         const error = Object.assign(new Error("synthetic backend failure"), { data: { status, error: message } })
-        const handler = createVerificationHandler("http://localhost:3000", {
-            inspect: async () => {
-                throw error
-            },
-            start: async () => {
-                throw error
-            },
-            answer: async () => {
-                throw error
-            },
-        })
+        const refuse = async () => {
+            throw error
+        }
+        const handler = createVerificationHandler(
+            "http://localhost:3000",
+            { inspect: refuse, start: refuse, ride: refuse },
+            "synthetic-public-key",
+        )
         const response = await handler(
             new Request("http://localhost:3000/api/verification", {
                 method: "POST",
                 headers: { origin: "http://localhost:3000", cookie: "neonflux_session=synthetic-session" },
                 body: JSON.stringify({
                     operation: "start",
+                    version: MOTION_CAPTCHA_VERSION,
                     linkToken: "a".repeat(32),
                     turnstileToken: "synthetic-turnstile-token",
                 }),
             }),
         )
         assert.equal(response.status, status)
-        assert.equal(((await response.json()) as { final?: boolean }).final, undefined)
+        // The key lets a page that had not asked Cloudflare do so now
+        assert.deepEqual(await response.json(), {
+            error: "Cloudflare did not accept this browser. Try its check again",
+            turnstileSiteKey: "synthetic-public-key",
+        })
     }
 })
 
@@ -272,15 +304,15 @@ test("Verification enforces __Host- session cookie on HTTPS, Sec-Fetch-Site, rat
         linkExpiresAt: 10000,
         expiresAt: 10000,
         attemptsRemaining: 2,
-        instruction: "Test",
     }
     let now = 1000
     const handler = createVerificationHandler(
         "https://dashboard.example.test",
-        { inspect: async () => view, start: async () => view, answer: async () => view },
+        { inspect: async () => view, start: async () => view, ride: async () => ({ light: 0 }) },
         "",
         {
             rateLimiter: createSlidingWindowRateLimiter({ limit: 2, windowMs: 10_000 }),
+            rideLimiter: createSlidingWindowRateLimiter({ limit: 3, windowMs: 10_000 }),
             now: () => now,
         },
     )
@@ -329,6 +361,22 @@ test("Verification enforces __Host- session cookie on HTTPS, Sec-Fetch-Site, rat
         }),
     )
     assert.equal(spoofedBypass.status, 429)
+    // A ride has a limit of its own, so its many checks and the other requests do not use up one another
+    const rides: number[] = []
+    for (let index = 0; index < 4; index++) {
+        const response = await handler(
+            new Request("https://dashboard.example.test/api/verification?ride", {
+                method: "POST",
+                headers: {
+                    origin: "https://dashboard.example.test",
+                    cookie: "__Host-neonflux_session=synthetic-session",
+                },
+                body: JSON.stringify({ operation: "ride", challengeId: "test", from: 0 }),
+            }),
+        )
+        rides.push(response.status)
+    }
+    assert.deepEqual(rides, [200, 200, 200, 429])
     now += 10_001
     assert.equal(
         (
@@ -361,7 +409,6 @@ test("Verification velocity guard allows 3 distinct sessions per server in 15m, 
         linkExpiresAt: 9_999_999,
         expiresAt: 9_999_999,
         attemptsRemaining: 2,
-        instruction: "Guide the spark",
     })
     let now = 1_000_000
     const clientIp = "198.51.100.42"
@@ -373,7 +420,7 @@ test("Verification velocity guard allows 3 distinct sessions per server in 15m, 
                 startCalls.push({ sessionToken: args.sessionToken, linkToken: args.linkToken })
                 return { ...makeView(args.linkToken), status: "started" }
             },
-            answer: async () => makeView("a".repeat(32)),
+            ride: async () => ({ light: 0 }),
         },
         "",
         { now: () => now, trustProxy: "cloudflare" },
@@ -390,6 +437,7 @@ test("Verification velocity guard allows 3 distinct sessions per server in 15m, 
                 },
                 body: JSON.stringify({
                     operation: "start",
+                    version: MOTION_CAPTCHA_VERSION,
                     linkToken,
                     turnstileToken: "synthetic-turnstile-token",
                 }),

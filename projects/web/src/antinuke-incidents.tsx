@@ -5,9 +5,25 @@ import { useEffect, useRef, useState } from "react"
 import { dashboardApi } from "./dashboard-api"
 import { JobStatus } from "./job-status"
 import { useLiveQuery } from "./live-query"
+import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { localTime } from "./time"
 
+/** What the account was caught doing */
+const caught: Record<AntiNukeIncident["rule"], string> = {
+    bans: "Many bans",
+    kicks: "Many kicks",
+    channels: "Many deleted channels",
+    roles: "Many deleted roles",
+    unbans: "Many lifted bans",
+    prunes: "Members removed in bulk",
+    webhooks: "Many new webhooks",
+    creates: "Many new channels or roles",
+    grants: "Dangerous permissions handed out",
+    mixed: "Destruction of many kinds",
+    slow: "Slow but steady destruction",
+    colluding: "Accounts acting together",
+}
 const outcomeText: Record<AntiNukeIncident["outcome"], string> = {
     alert: "Alert only",
     pending: "Running",
@@ -24,10 +40,20 @@ const lockdownText: Record<AntiNukeIncident["lockdown"], string> = {
     failed: "Lockdown could not start",
 }
 const roles = (ids: readonly string[]) => ids.map((id) => `Role ${id}`).join(", ")
+const acted: Record<AntiNukeIncident["response"], string> = {
+    alert: "Staff were told",
+    strip: "Its dangerous roles were taken away",
+    kick: "Kicked",
+    ban: "Banned",
+}
 /** What one incident did, with what its restore left out */
 function incidentResult(row: AntiNukeIncident) {
     return [
-        row.mode === "dry-run" ? "Dry run" : outcomeText[row.outcome],
+        row.mode === "dry-run"
+            ? "Only watched"
+            : row.outcome === "succeeded"
+              ? acted[row.response]
+              : outcomeText[row.outcome],
         ...(lockdownText[row.lockdown] ? [lockdownText[row.lockdown]] : []),
         ...(row.restoredAt !== undefined
             ? [
@@ -141,10 +167,9 @@ export function AntiNukeIncidents({
                 },
             )
     }
-    if (!incidents.length) return <p className="muted">No incidents</p>
+    if (!incidents.length) return <Empty title="No incidents" />
     return (
         <>
-            <p className="muted">Giving roles back and reading a member need the server owner or an Administrator</p>
             {snapshot.error && (
                 <p className="notice error" role="alert">
                     Anti-nuke settings are unavailable. Refresh your sign-in or check your server permission
@@ -152,7 +177,7 @@ export function AntiNukeIncidents({
             )}
             {newest && (
                 <p role="status">
-                    {newest.operation.type === "restore" ? "Giving roles back" : "Reading the member"} for incident{" "}
+                    {newest.operation.type === "restore" ? "Giving roles back" : "Checking the account"} for incident{" "}
                     {newest.operation.incidentNo}: <JobStatus state={newest.state} error={newest.error} />
                 </p>
             )}
@@ -161,44 +186,47 @@ export function AntiNukeIncidents({
                     {problem}
                 </p>
             )}
-            <ul className="request-list">
+            <ul className="case-appeals" aria-label="Incidents">
                 {incidents.map((row) => (
                     <li key={row.incidentNo}>
-                        <strong>Incident {row.incidentNo}</strong>, {localTime(row.createdAt)}: Account {row.actorId},{" "}
-                        {row.rule}. {incidentResult(row)}
+                        <strong>{caught[row.rule]}</strong>
+                        <p>{incidentResult(row)}</p>
+                        <small>
+                            Incident {row.incidentNo}, {localTime(row.createdAt)}, account {row.actorId}
+                        </small>
                         {row.outcome === "uncertain" && (
-                            <p>
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    disabled={!connected || !snapshotReady || busy}
-                                    onClick={() => queue({ type: "settle", incidentNo: row.incidentNo })}
-                                >
-                                    Read incident {row.incidentNo}
-                                </button>
-                            </p>
+                            <button
+                                type="button"
+                                className="secondary"
+                                aria-label={`Check the account of incident ${row.incidentNo}`}
+                                disabled={!connected || !snapshotReady || busy}
+                                onClick={() => queue({ type: "settle", incidentNo: row.incidentNo })}
+                            >
+                                Check the account
+                            </button>
                         )}
                         {antiNukeRestorable(row) && (
-                            <div className="actions inline-field">
-                                <label>
+                            <div className="case-decision">
+                                <label className="confirm-check">
                                     <input
                                         type="checkbox"
-                                        className="confirm-check"
+                                        aria-label={`The account of incident ${row.incidentNo} may have its dangerous roles back`}
                                         checked={ticked === row.incidentNo}
                                         disabled={!connected || !snapshotReady || busy}
                                         onChange={(event) =>
                                             setTicked(event.target.checked ? row.incidentNo : undefined)
                                         }
                                     />
-                                    Confirm giving back what incident {row.incidentNo} removed
+                                    This account may have its dangerous roles back
                                 </label>
                                 <button
                                     type="button"
                                     className="secondary"
+                                    aria-label={`Give roles back from incident ${row.incidentNo}`}
                                     disabled={!connected || !snapshotReady || busy || ticked !== row.incidentNo}
                                     onClick={() => queue({ type: "restore", incidentNo: row.incidentNo })}
                                 >
-                                    Give roles back from incident {row.incidentNo}
+                                    Give roles back
                                 </button>
                             </div>
                         )}

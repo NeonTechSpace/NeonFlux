@@ -41,7 +41,6 @@ function setup(settings: GeneralNickname, jobs: DashboardConfigurationJob[] = []
 
 test("Setting the bot nickname queues the exact name at the current revision", async () => {
     const { ui, calls } = setup({ nickname: null, revision: 4, result: null })
-    assert.ok(ui.container.textContent?.includes("needs the Change own nickname permission"))
     fireEvent.change(ui.getByLabelText("Nickname"), { target: { value: "Neon Helper" } })
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Apply nickname" }))
@@ -51,7 +50,7 @@ test("Setting the bot nickname queues the exact name at the current revision", a
 test("Reset queues a reset even when the stored nickname is already empty", async () => {
     const { ui, calls } = setup({ nickname: null, revision: 4, result: null })
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Reset to username" }))
+        fireEvent.click(ui.getByRole("button", { name: "Use the bot's username" }))
     })
     assert.deepEqual(calls, [{ operation: { type: "reset" }, revision: 4 }])
 })
@@ -158,7 +157,8 @@ test("Apply nickname stays disabled on the empty field after a failed reset", ()
 })
 test("The last apply result shows applied names and failure reasons", () => {
     const applied = setup({ nickname: "Neon", revision: 4, result: { state: "applied", nickname: "Neon", at: 1 } })
-    assert.match(applied.ui.getByText(/Last result/).textContent!, /Applied: Neon/)
+    assert.equal((applied.ui.getByLabelText("Nickname") as HTMLInputElement).value, "Neon")
+    assert.equal(applied.ui.queryByRole("status"), null)
     cleanup()
     const failed = setup({
         nickname: "Neon",
@@ -170,7 +170,7 @@ test("The last apply result shows applied names and failure reasons", () => {
             error: "Missing Change own nickname permission. Fluxer kept a different nickname",
         },
     })
-    assert.match(failed.ui.getByText(/Last result/).textContent!, /Failed: Missing Change own nickname permission/)
+    assert.match(failed.ui.getByRole("status").textContent!, /Not applied: Missing Change own nickname permission/)
     cleanup()
     const waiting = setup({ nickname: "Neon", revision: 4, result: null }, [
         {
@@ -184,8 +184,11 @@ test("The last apply result shows applied names and failure reasons", () => {
             expiresAt: 2,
         },
     ])
-    assert.match(waiting.ui.getByText(/Last result/).textContent!, /Waiting for the bot/)
-    assert.equal((waiting.ui.getByRole("button", { name: "Reset to username" }) as HTMLButtonElement).disabled, true)
+    assert.match(waiting.ui.getByRole("status").textContent!, /Waiting for the bot/)
+    assert.equal(
+        (waiting.ui.getByRole("button", { name: "Use the bot's username" }) as HTMLButtonElement).disabled,
+        true,
+    )
 })
 
 function general(

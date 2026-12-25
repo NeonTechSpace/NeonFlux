@@ -1,48 +1,28 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { VerificationView } from "@neonflux/backend/verification-contracts"
-import { VERIFICATION_SOLVE_TTL, type SparkSample } from "@neonflux/contracts/motion-captcha"
-import { MotionToggle, useMotionPreference } from "./motion-preference"
+import type { ReactNode } from "react"
+import type { VerificationRide, VerificationView } from "@neonflux/backend/verification-contracts"
+import { MOTION_CAPTCHA_VERSION, VERIFICATION_SOLVE_TTL } from "@neonflux/contracts/motion-captcha"
 import { clearCatalogCache } from "./catalog"
 import { parseAuthError, type AuthError } from "./dashboard-location"
 import { clearAllDrafts } from "./drafts"
 import { SessionProvider, SignIn, useSession, type SessionBootstrap } from "./session"
-import { BrandMark } from "./brand-mark"
-import { MotionCanvas } from "./motion-canvas"
+import { MotionCanvas, type SendRide } from "./motion-canvas"
+import { ArtEmblem } from "./neonflux-art"
+import { AccountContext, TopBar, type Account } from "./shell"
 import { Turnstile } from "./turnstile"
 
 type VerificationPageView = VerificationView & { turnstileSiteKey?: string }
 const solveSeconds = VERIFICATION_SOLVE_TTL / 1000
-const attemptsText = (count: number) => count + (count === 1 ? " attempt" : " attempts")
+const triesText = (count: number) => count + (count === 1 ? " try" : " tries")
+const heading = "One quick check"
 
-function VerificationCardSkeleton({ includeFooter = false }: { includeFooter?: boolean }) {
+/** What the page says on one side, and the check itself on the other. On a folding phone each gets its own screen */
+function Gate({ words, children }: { words: ReactNode; children?: ReactNode }) {
     return (
-        <div className="verification-skeleton" aria-hidden="true">
-            <span className="skeleton-bar verification-skeleton-title" />
-            <div className="skeleton-text-lines">
-                <span className="skeleton-bar" style={{ width: "96%", height: "13px" }} />
-                <span className="skeleton-bar" style={{ width: "80%", height: "13px" }} />
-            </div>
-            <span className="skeleton-bar" style={{ width: "74%", height: "11px" }} />
-            <div className="verification-privacy verification-privacy-skeleton">
-                <span className="skeleton-bar" style={{ width: "92%", height: "11px" }} />
-                <span className="skeleton-bar" style={{ width: "78%", height: "11px" }} />
-            </div>
-            <div className="turnstile-slot">
-                <div className="skeleton-well verification-turnstile-skeleton">
-                    <span className="verification-turnstile-left">
-                        <span className="skeleton-block verification-turnstile-check" />
-                        <span className="skeleton-bar" style={{ width: "124px", height: "12px" }} />
-                    </span>
-                    <span className="skeleton-pill" style={{ width: "56px", height: "18px" }} />
-                </div>
-            </div>
-            <span className="skeleton-bar verification-action-skeleton" />
-            {includeFooter && (
-                <div className="verification-assistance verification-assistance-skeleton">
-                    <span className="skeleton-bar" style={{ width: "168px", height: "12px" }} />
-                </div>
-            )}
+        <div className="gate">
+            <div className="gate-words">{words}</div>
+            {children && <div className="gate-check">{children}</div>}
         </div>
     )
 }
@@ -124,7 +104,6 @@ function VerificationSession({
 }) {
     const session = useSession()
     const queryClient = useQueryClient()
-    const motion = useMotionPreference()
     const [signingOut, setSigningOut] = useState(false)
     const [logoutError, setLogoutError] = useState("")
     const mountedRef = useRef(true)
@@ -182,108 +161,114 @@ function VerificationSession({
             if (mountedRef.current) setSigningOut(false)
         }
     }
+    const account: Account | undefined = session.data
+        ? {
+              name: session.data.user.name,
+              avatar: session.data.user.avatar,
+              signingOut,
+              onSignOut: () => void signOut(),
+          }
+        : undefined
+    const servers = session.data ? [...session.data.servers, ...(session.data.memberServers ?? [])] : []
     return (
-        <main className="verification-main">
-            <header className="verification-brand">
-                <a className="verification-brand-link" href="/">
-                    <BrandMark size="sm" />
-                    <span>
-                        Neon<span className="brand-flux">Flux</span>
-                    </span>
-                </a>
-                <div className="verification-brand-actions">
-                    <span>Server access</span>
-                    <MotionToggle enabled={motion.enabled} onToggle={motion.toggle} />
-                    {session.data && (
-                        <button
-                            type="button"
-                            className="ghost-action"
-                            disabled={signingOut}
-                            onClick={() => void signOut()}
-                        >
-                            {signingOut ? "Signing out…" : "Sign out"}
-                        </button>
-                    )}
-                </div>
-            </header>
-            {logoutError && (
-                <p className="notice error" role="alert">
-                    {logoutError}
-                </p>
-            )}
-            {!token ? (
-                <section className="panel verification-card">
-                    <h1>Server verification</h1>
-                    <p className="notice error" role="alert">
-                        This verification link is invalid. Return to the server and react to the verification panel for
-                        a new link
-                    </p>
-                </section>
-            ) : (
-                <>
-                    {session.isPending && (
-                        <section className="panel verification-card" aria-busy="true">
-                            <div className="verification-heading">
-                                <div>
-                                    <h1>Server verification</h1>
-                                    <p role="status" aria-live="polite" className="muted">
-                                        Checking sign-in…
-                                    </p>
-                                </div>
-                            </div>
-                            <VerificationCardSkeleton includeFooter />
-                        </section>
-                    )}
-                    {session.isError && (
+        <AccountContext.Provider value={account}>
+            <div className="shell shell-lobby" data-area="welcome">
+                <TopBar />
+                <main className="gate-page">
+                    {logoutError && (
                         <p className="notice error" role="alert">
-                            <span>Sign-in is temporarily unavailable</span>
-                            <button
-                                type="button"
-                                className="secondary"
-                                disabled={session.isFetching}
-                                onClick={() => void session.refetch({ cancelRefetch: false })}
-                            >
-                                Try again
-                            </button>
+                            {logoutError}
                         </p>
                     )}
-                    {session.data === null && (
-                        <SignIn
-                            returnTo={"/verify?token=" + token}
-                            authError={onClearAuthError ? (resolvedAuthError ?? null) : resolvedAuthError}
+                    {!token ? (
+                        <Gate
+                            words={
+                                <div className="gate-result" data-tone="problem" role="alert">
+                                    <ArtEmblem src="/art/b-25-errors-beacon.webp" motion="swing" size={132} />
+                                    <h1>This link does not work</h1>
+                                    <p>React to the rules message in the server for a new one</p>
+                                </div>
+                            }
                         />
+                    ) : (
+                        <>
+                            {session.isPending && (
+                                <Gate
+                                    words={
+                                        <>
+                                            <ArtEmblem src="/art/b-36-permission-lock.webp" motion="strike" size={96} />
+                                            <h1>{heading}</h1>
+                                            <p role="status" aria-live="polite" className="muted">
+                                                Checking sign-in…
+                                            </p>
+                                        </>
+                                    }
+                                >
+                                    <button type="button" className="button" disabled>
+                                        Start
+                                    </button>
+                                </Gate>
+                            )}
+                            {session.isError && (
+                                <p className="notice error" role="alert">
+                                    <span>Sign-in is temporarily unavailable</span>
+                                    <button
+                                        type="button"
+                                        className="secondary"
+                                        disabled={session.isFetching}
+                                        onClick={() => void session.refetch({ cancelRefetch: false })}
+                                    >
+                                        Try again
+                                    </button>
+                                </p>
+                            )}
+                            {session.data === null && (
+                                <SignIn
+                                    title="Sign in to get in"
+                                    returnTo={"/verify?token=" + token}
+                                    authError={onClearAuthError ? (resolvedAuthError ?? null) : resolvedAuthError}
+                                />
+                            )}
+                            {session.data && (
+                                <VerificationChallenge
+                                    token={token}
+                                    userName={session.data.user.name}
+                                    serverName={(id) => servers.find((server) => server.id === id)?.name}
+                                    onSignOut={signingOut ? undefined : () => void signOut()}
+                                    onSessionExpired={handleSessionExpired}
+                                />
+                            )}
+                        </>
                     )}
-                    {session.data && (
-                        <VerificationChallenge
-                            token={token}
-                            userName={session.data.user.name}
-                            onSessionExpired={handleSessionExpired}
-                        />
-                    )}
-                </>
-            )}
-        </main>
+                </main>
+            </div>
+        </AccountContext.Provider>
     )
 }
 export function VerificationChallenge({
     token,
     userName,
+    serverName,
+    onSignOut,
     onSessionExpired,
 }: {
     token: string
     userName: string
+    /** The name of a server the signed-in account already sees here, which a newcomer's often is not */
+    serverName?: ((serverId: string) => string | undefined) | undefined
+    onSignOut?: (() => void) | undefined
     onSessionExpired?: (() => Promise<boolean>) | undefined
 }) {
     const [view, setView] = useState<VerificationPageView>(),
-        [path, setPath] = useState<SparkSample[]>([]),
         [busy, setBusy] = useState(false),
         [error, setError] = useState(""),
-        [failedOperation, setFailedOperation] = useState<"inspect" | "start" | "answer" | null>(null),
+        [failedOperation, setFailedOperation] = useState<"inspect" | "start" | "ride" | null>(null),
         [final, setFinal] = useState("")
     const [turnstileToken, setTurnstileToken] = useState(""),
         [turnstileReset, setTurnstileReset] = useState(0)
     const [now, setNow] = useState(Date.now()),
-        [assistanceOpen, setAssistanceOpen] = useState(false)
+        [assistanceOpen, setAssistanceOpen] = useState(false),
+        [lost, setLost] = useState(false)
     const mountedRef = useRef(true)
     const inFlightRef = useRef(false)
     const seqRef = useRef(0)
@@ -300,9 +285,9 @@ export function VerificationChallenge({
             abortRef.current = null
         }
     }, [])
-    async function request(operation: "inspect" | "start" | "answer", trace = path, options?: { force?: boolean }) {
+    async function request(operation: "inspect" | "start", options?: { force?: boolean }) {
         if (!options?.force && (inFlightRef.current || busy)) return
-        if (operation === "start" && !turnstileToken) return
+        if (operation === "start" && view?.turnstile && !turnstileToken) return
         abortRef.current?.abort()
         const controller = new AbortController()
         abortRef.current = controller
@@ -316,15 +301,21 @@ export function VerificationChallenge({
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 signal: controller.signal,
-                body: JSON.stringify(
-                    operation === "answer"
-                        ? { operation, challengeId: view?.challengeId, path: trace }
-                        : { operation, linkToken: token, ...(operation === "start" ? { turnstileToken } : {}) },
-                ),
+                body: JSON.stringify({
+                    operation,
+                    linkToken: token,
+                    ...(operation === "start"
+                        ? { version: MOTION_CAPTCHA_VERSION, ...(turnstileToken ? { turnstileToken } : {}) }
+                        : {}),
+                }),
             })
             if (!mountedRef.current || seqRef.current !== seq) return
             if (!response.ok) {
-                const body = (await response.json().catch(() => ({}))) as { error?: string; final?: boolean }
+                const body = (await response.json().catch(() => ({}))) as {
+                    error?: string
+                    final?: boolean
+                    turnstileSiteKey?: string
+                }
                 if (!mountedRef.current || seqRef.current !== seq) return
                 if (response.status === 401) {
                     if (onSessionExpired) {
@@ -338,6 +329,9 @@ export function VerificationChallenge({
                     setFinal(body.error)
                     return
                 }
+                // The server may have turned Cloudflare on after this page was read
+                const { turnstileSiteKey } = body
+                if (turnstileSiteKey) setView((shown) => shown && { ...shown, turnstile: true, turnstileSiteKey })
                 if (response.status >= 400 && response.status < 500 && body.error) {
                     setError(body.error)
                     setFailedOperation(operation)
@@ -349,25 +343,15 @@ export function VerificationChallenge({
             if (!mountedRef.current || seqRef.current !== seq) return
             setNow(Date.now())
             setView(next)
-            if (
-                operation !== "inspect" ||
-                next.challengeId !== view?.challengeId ||
-                next.status !== view?.status ||
-                next.attemptsRemaining !== view?.attemptsRemaining ||
-                next.motionFrames !== view?.motionFrames
-            )
-                setPath([])
         } catch {
             if (!mountedRef.current || seqRef.current !== seq || controller.signal.aborted) return
             setFailedOperation(operation)
             setError(
                 operation === "inspect" && (view?.status === "solved" || view?.status === "redeemed")
-                    ? "Access could not be checked. Try again when the connection is back"
+                    ? "Your access could not be checked. Try again when the connection is back"
                     : operation === "start"
-                      ? "Verification could not start. Complete the browser check again, then retry or request staff assistance"
-                      : "Verification could not complete. " +
-                        (trace.length ? "Your path has been kept. " : "") +
-                        "Check your account, link and connection, then try again",
+                      ? "It could not start. Try again, or get help from staff"
+                      : "The check could not be loaded. Look at your connection, then try again",
             )
         } finally {
             if (abortRef.current === controller) abortRef.current = null
@@ -383,6 +367,23 @@ export function VerificationChallenge({
             }
         }
     }
+    /** One request of a ride. The canvas repeats it when the connection failed */
+    const sendRide: SendRide = async (body, signal) => {
+        const response = await fetch("/api/verification?ride", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal,
+            body: JSON.stringify({ operation: "ride", challengeId: view?.challengeId, ...body }),
+        })
+        if (response.ok) {
+            if (error) setError("")
+            if (lost && "from" in body) setLost(false)
+            return (await response.json()) as VerificationRide
+        }
+        const refused = (await response.json().catch(() => ({}))) as { error?: string; final?: boolean }
+        if (refused.final && refused.error && mountedRef.current) setFinal(refused.error)
+        throw Object.assign(new Error("The ride could not be checked"), { final: refused.final === true })
+    }
     useEffect(() => {
         if (prevTokenRef.current !== token) {
             prevTokenRef.current = token
@@ -393,7 +394,7 @@ export function VerificationChallenge({
             seqRef.current++
             inFlightRef.current = false
             setView(undefined)
-            setPath([])
+            setLost(false)
             setBusy(false)
             setError("")
             setFailedOperation(null)
@@ -402,7 +403,7 @@ export function VerificationChallenge({
             setTurnstileReset((value) => value + 1)
             setNow(Date.now())
         }
-        void request("inspect", [], { force: true })
+        void request("inspect", { force: true })
         return () => {
             abortRef.current?.abort()
             abortRef.current = null
@@ -445,108 +446,161 @@ export function VerificationChallenge({
             document.removeEventListener("visibilitychange", schedule)
         }
     }, [pending, busy, error, token, view])
-    return (
-        <section className="panel verification-card">
-            <div className="verification-heading">
-                <div>
-                    <h1>Server verification</h1>
-                    <p className="muted">Signed in as {userName}</p>
-                </div>
-                {view?.status === "started" && !final && (
-                    <div
-                        className={"verification-timer" + (remaining <= 15 ? " low" : "")}
-                        role="timer"
-                        aria-label={remaining + " seconds remaining"}
-                    >
-                        <svg viewBox="0 0 60 60" aria-hidden="true">
-                            <circle className="timer-track" cx="30" cy="30" r="26" />
-                            <circle
-                                className="timer-value"
-                                cx="30"
-                                cy="30"
-                                r="26"
-                                pathLength={solveSeconds}
-                                strokeDasharray={solveSeconds}
-                                strokeDashoffset={solveSeconds - Math.min(solveSeconds, remaining)}
-                            />
-                        </svg>
-                        <strong>
-                            {remaining}
-                            <small>sec</small>
-                        </strong>
-                    </div>
-                )}
+    const server = view && serverName?.(view.serverId)
+    const again = "React to the rules message in the server for a new link"
+    const failure = (operation: typeof failedOperation) => (
+        <p className="notice error" role="alert">
+            <span>{error}</span>
+            {operation !== "start" && (
+                <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
+                    Try again
+                </button>
+            )}
+        </p>
+    )
+    /** An end of the check, good or bad. It takes the whole page, since nothing is left to do beside it */
+    const result = (
+        tone: "good" | "waiting" | "problem",
+        art: [file: string, motion: "lift" | "swing" | "spin"],
+        title: string,
+        text?: ReactNode,
+        rest?: ReactNode,
+    ) => (
+        <>
+            <div className="gate-result" data-tone={tone} role={tone === "problem" ? "alert" : "status"}>
+                <ArtEmblem src={`/art/${art[0]}.webp`} motion={art[1]} size={148} />
+                <h1>{title}</h1>
+                {text && <p>{text}</p>}
             </div>
-            {final && (
-                <p className="notice error" role="alert">
-                    {final}
-                </p>
+            {rest}
+        </>
+    )
+    const help = view && !solved && !view.deliveryExpired && (
+        <details className="gate-help" onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}>
+            <summary>Let the staff decide instead</summary>
+            <p>Send this to an administrator of the server</p>
+            <p className="copy-row">
+                <code>
+                    {review} {view.challengeId}
+                </code>
+                <CopyButton value={`${review} ${view.challengeId}`} label="review command" />
+            </p>
+            <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
+                Check again
+            </button>
+        </details>
+    )
+    const who = (
+        <p className="gate-who">
+            <span>Signed in as {userName}</span>
+            {onSignOut && (
+                <button type="button" className="quiet" onClick={onSignOut}>
+                    Sign out
+                </button>
             )}
-            {!view && !error && !final && (
-                <div aria-busy="true">
-                    <p role="status" className="visually-hidden">
-                        Loading your verification request…
-                    </p>
-                    <VerificationCardSkeleton />
-                </div>
-            )}
-            {view && !solved && !view.deliveryExpired && !final && (
-                <details
-                    className="verification-assistance"
-                    onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
-                >
-                    <summary>Request staff assistance</summary>
-                    <p>
-                        Send the reference privately to server staff for manual review. Keep the verification link
-                        private
-                    </p>
-                    <p className="verification-ref-row">
-                        <span>
-                            Your request reference: <code>{view.challengeId}</code>
-                        </span>
-                        <CopyButton value={view.challengeId} label="request reference" />
-                    </p>
-                    <p className="verification-ref-row">
-                        <span>
-                            Give them this reference and ask an administrator to run this in the server{" "}
-                            <code>
-                                {review} {view.challengeId}
-                            </code>
-                        </span>
-                        <CopyButton value={`${review} ${view.challengeId}`} label="review command" />
-                    </p>
-                    <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
-                        Check review status
-                    </button>
-                </details>
-            )}
-            {view?.status === "issued" && !expired && !final && (
+        </p>
+    )
+    if (final)
+        return (
+            <Gate
+                words={
+                    <>
+                        {result("problem", ["b-25-errors-beacon", "swing"], "This did not work", final)}
+                        {who}
+                    </>
+                }
+            />
+        )
+    if (pending)
+        return (
+            <Gate
+                words={
+                    <>
+                        {result("waiting", ["b-34-welcome-door", "lift"], "You passed", "Your role is on its way")}
+                        {error ? (
+                            failure(failedOperation)
+                        ) : (
+                            <button
+                                type="button"
+                                disabled={busy}
+                                className="secondary"
+                                onClick={() => request("inspect")}
+                            >
+                                Check again
+                            </button>
+                        )}
+                    </>
+                }
+            />
+        )
+    if (solved)
+        return (
+            <Gate
+                words={
+                    view.deliveryOutcome === "failed"
+                        ? result(
+                              "problem",
+                              ["b-39-support-lifebuoy", "spin"],
+                              "You passed, but the role is missing",
+                              "Ask the server's staff for help",
+                          )
+                        : result("good", ["b-34-welcome-door", "lift"], server ? `You are in ${server}` : "You are in")
+                }
+            />
+        )
+    if (expired)
+        return (
+            <Gate
+                words={
+                    <>
+                        {view.deliveryExpired
+                            ? result(
+                                  "problem",
+                                  ["b-39-support-lifebuoy", "spin"],
+                                  "You passed, but nobody confirmed it",
+                                  <>
+                                      Send <code>{view.prefix ?? "!"}verify status</code> in the server
+                                  </>,
+                              )
+                            : result("problem", ["b-25-errors-beacon", "swing"], "Time is up", again)}
+                        {help}
+                    </>
+                }
+            />
+        )
+    if (view?.status === "failed")
+        return (
+            <Gate
+                words={
+                    <>
+                        {result("problem", ["b-25-errors-beacon", "swing"], "No tries left", again)}
+                        {help}
+                    </>
+                }
+            />
+        )
+    return (
+        <Gate
+            words={
                 <>
-                    <h2>Guide the spark</h2>
-                    <p>
-                        Follow the moving current from the start into the goal ring. Drag the spark, or focus the field
-                        and use the arrow keys
+                    {!active && <ArtEmblem src="/art/b-36-permission-lock.webp" motion="strike" size={96} />}
+                    <h1>{active ? "Keep the spark in the whirl" : heading}</h1>
+                    {help}
+                </>
+            }
+        >
+            {!view && !error && (
+                <>
+                    <p role="status" className="visually-hidden">
+                        Loading your check…
                     </p>
-                    <p className="muted">
-                        You get {attemptsText(view.attemptsRemaining)} and {solveSeconds} seconds once you start. If
-                        motion is uncomfortable, request staff assistance above
-                    </p>
-                    <aside className="verification-privacy" aria-label="Verification privacy notice">
-                        <p>
-                            Protected by{" "}
-                            <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noreferrer">
-                                Cloudflare Turnstile
-                            </a>
-                            . NeonFlux does not save your IP or track you across servers
-                        </p>
-                        <p>
-                            Prefer human review? Ask staff to run{" "}
-                            <code>
-                                {review} {view.challengeId}
-                            </code>
-                            . DM <code>!mydata</code> to NeonFlux to export or delete your data
-                        </p>
-                    </aside>
+                    <button type="button" className="button" disabled>
+                        Start
+                    </button>
+                </>
+            )}
+            {view?.status === "issued" && (
+                <>
                     {view.turnstileSiteKey ? (
                         <Turnstile
                             siteKey={view.turnstileSiteKey}
@@ -554,152 +608,71 @@ export function VerificationChallenge({
                             onToken={setTurnstileToken}
                         />
                     ) : (
-                        <p className="notice error" role="alert">
-                            Browser verification is not configured. Ask server staff for assistance
-                        </p>
+                        view.turnstile && (
+                            <p className="notice error" role="alert">
+                                Cloudflare&apos;s part of this check is missing here. Ask the server&apos;s staff to let
+                                you in
+                            </p>
+                        )
                     )}
                     <button
                         type="button"
-                        className="verification-action"
-                        disabled={busy || !turnstileToken}
+                        className="button"
+                        disabled={busy || Boolean(view.turnstile && !turnstileToken)}
                         onClick={() => request("start")}
                     >
-                        {busy ? "Starting…" : "Start challenge"}
+                        {busy ? "Starting…" : "Start"}
                     </button>
+                    {error && failure(failedOperation)}
+                    <aside className="gate-privacy" aria-label="Verification privacy notice">
+                        {view.turnstile && (
+                            <>
+                                <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noreferrer">
+                                    Cloudflare Turnstile
+                                </a>{" "}
+                                checks the browser.{" "}
+                            </>
+                        )}
+                        NeonFlux does not save your IP or track you across servers. Send it <code>!mydata</code> to get
+                        or delete your data
+                    </aside>
                 </>
             )}
             {active && (
                 <>
-                    <h2>Guide the spark</h2>
-                    <p id="challenge-instruction">{view.instruction}</p>
+                    <div className="gate-clock" data-low={remaining <= 15 ? "true" : undefined}>
+                        <span
+                            className="gate-clock-bar"
+                            aria-hidden="true"
+                            style={{ scale: `${Math.min(1, remaining / solveSeconds)} 1` }}
+                        />
+                        <strong role="timer" aria-label={remaining + " seconds remaining"}>
+                            {remaining} s
+                        </strong>
+                        <span>{triesText(view.attemptsRemaining)} left</span>
+                    </div>
                     <MotionCanvas
-                        frames={view.motionFrames ?? ""}
-                        paused={assistanceOpen || busy || path.length > 0}
-                        resetKey={view.attemptsRemaining}
-                        onComplete={(trace) => {
-                            setPath(trace)
-                            void request("answer", trace)
+                        motion={view.motion ?? ""}
+                        paused={assistanceOpen || busy}
+                        send={sendRide}
+                        onEnd={(next) => {
+                            setNow(Date.now())
+                            setLost(next.status === "started")
+                            // The field that waits stays the same for the next try, so it is not sent again
+                            setView({ ...next, ...(next.status === "started" ? { motion: view.motion! } : {}) })
+                        }}
+                        onError={() => {
+                            setError("The connection was lost. Take the spark again when it is back")
+                            setFailedOperation("ride")
                         }}
                     />
-                    <div className="verification-play-status">
-                        <span>{attemptsText(view.attemptsRemaining)} remaining</span>
-                        <span role="status">
-                            {busy
-                                ? "Checking your path…"
-                                : path.length
-                                  ? "Path ready to submit"
-                                  : view.attemptsRemaining < 2
-                                    ? "Stay in the current and try again from the start"
-                                    : "Stay in the current until you reach the ring"}
-                        </span>
-                    </div>
-                    {path.length > 0 && !busy && (
-                        <button
-                            type="button"
-                            className="verification-action"
-                            disabled={busy}
-                            onClick={() => request("answer")}
-                        >
-                            Submit path again
-                        </button>
-                    )}
+                    <p className="gate-note" role="status">
+                        {lost ? "The spark went out. Try again" : ""}
+                    </p>
+                    {error && failure(failedOperation)}
                 </>
             )}
-            {expired && !final && (
-                <div className="verification-result expired" role="alert">
-                    <span className="result-mark" aria-hidden="true">
-                        <svg className="result-icon" viewBox="0 0 24 24">
-                            <circle cx="12" cy="12" r="9" />
-                            <path d="M12 7v5l3 2" />
-                        </svg>
-                    </span>
-                    {view?.deliveryExpired ? (
-                        <>
-                            <h2>Access was not confirmed in time</h2>
-                            <p>
-                                The challenge passed. Check <code>{view.prefix ?? "!"}verify status</code> in the server
-                                and ask staff for help if access is missing
-                            </p>
-                        </>
-                    ) : (
-                        <>
-                            <h2>Time's up</h2>
-                            <p>Return to the server and react to the verification panel for a new link</p>
-                        </>
-                    )}
-                </div>
-            )}
-            {view?.status === "failed" && !final && (
-                <div className="verification-result failed" role="alert">
-                    <span className="result-mark" aria-hidden="true">
-                        <svg className="result-icon" viewBox="0 0 24 24">
-                            <path d="M6 6l12 12M18 6L6 18" />
-                        </svg>
-                    </span>
-                    <h2>No attempts remaining</h2>
-                    <p>
-                        Return to the server and react to the verification panel for a new link, or request staff
-                        assistance above
-                    </p>
-                </div>
-            )}
-            {pending && (
-                <div className="verification-result" role="status">
-                    <h2>Challenge passed</h2>
-                    <p>Access is pending. If the role does not arrive, ask server staff to check your access</p>
-                </div>
-            )}
-            {solved && view.deliveryOutcome && !final && (
-                <div
-                    className={"verification-result " + (view.deliveryOutcome === "failed" ? "warning" : "success")}
-                    role={view.deliveryOutcome === "failed" ? "alert" : "status"}
-                >
-                    <span className="result-mark" aria-hidden="true">
-                        {view.deliveryOutcome === "failed" ? (
-                            <svg className="result-icon" viewBox="0 0 24 24">
-                                <path d="M12 7v6M12 17h.01" />
-                            </svg>
-                        ) : (
-                            <svg className="result-icon" viewBox="0 0 24 24">
-                                <path d="M5 13l4 4L19 7" />
-                            </svg>
-                        )}
-                    </span>
-                    <h2>{view.deliveryOutcome === "failed" ? "Role delivery failed" : "Verification complete"}</h2>
-                    <p>
-                        {view.deliveryOutcome === "succeeded"
-                            ? "Your access role was applied"
-                            : "The challenge passed, but the role could not be applied. Ask server staff for assistance"}
-                    </p>
-                </div>
-            )}
-            {pending && !error && (
-                <button
-                    type="button"
-                    disabled={busy}
-                    className="secondary verification-action"
-                    onClick={() => request("inspect")}
-                >
-                    Check access status
-                </button>
-            )}
-            {error && !final && (
-                <p className="notice error" role="alert">
-                    <span>{error}</span>
-                    {failedOperation !== "start" && (
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={busy}
-                            onClick={() =>
-                                request(failedOperation === "answer" && path.length > 0 ? "answer" : "inspect")
-                            }
-                        >
-                            Try again
-                        </button>
-                    )}
-                </p>
-            )}
-        </section>
+            {!view && error && failure(failedOperation)}
+        </Gate>
     )
 }

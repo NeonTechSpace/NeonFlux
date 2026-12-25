@@ -18,7 +18,7 @@ for (const [name, value] of Object.entries({
     HTMLElement: dom.window.HTMLElement,
 }))
     Object.defineProperty(globalThis, name, { value, configurable: true })
-const { render, fireEvent, cleanup, act } = await import("@testing-library/react")
+const { render, fireEvent, cleanup, act, within } = await import("@testing-library/react")
 afterEach(cleanup)
 const at = Date.parse("2026-10-01T12:30:00Z")
 const catalog = {
@@ -63,18 +63,41 @@ const save = async (ui: ReturnType<typeof render>, label: string) => {
 }
 const check = (ui: ReturnType<typeof render>, label: RegExp | string) =>
     fireEvent.click(ui.getByLabelText(label) as HTMLInputElement)
+const press = (ui: ReturnType<typeof render>, name: string) =>
+    fireEvent.click(ui.getByRole("button", { name, hidden: true }))
+const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+/** Flips the one switch of a form and saves it */
+const flip = async (ui: ReturnType<typeof render>, name: string) => {
+    const box = section(ui, name).getByRole("checkbox", { hidden: true }) as HTMLInputElement
+    const before = box.checked
+    fireEvent.click(box)
+    const button = section(ui, name)
+        .getAllByRole("button", { hidden: true })
+        .find((item: HTMLElement) => item.getAttribute("type") === "submit")!
+    await act(async () => {
+        fireEvent.submit(button.closest("form")!)
+    })
+    return before
+}
 const counts = { queued: 1, writing: 1, locked: 40, uncertain: 1, failed: 2, skipped: 5, restored: 0 }
 
-test("With no lockdown the section offers to start one, with an optional reason", async () => {
-    const { ui, calls } = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: null })
-    assert.ok(ui.getByText(/No lockdown has run/))
-    assert.ok(ui.getByText(/Temporarily stop posting in all public channels/))
-    fireEvent.change(ui.getByLabelText(/Reason/), { target: { value: "A raid" } })
-    // A typed reason alone starts nothing
+test("With no lockdown the page offers to start one in two presses, with an optional reason", async () => {
+    const { ui, calls } = setupLockdown({ settings: { exemptChannelIds: ["123"], pauseInvites: true }, lockdown: null })
+    assert.equal(section(ui, "Lockdown").getByRole("status").textContent, "The server is open")
+    // Without the first press nothing starts, however the form is sent
     await save(ui, "Start lockdown")
     assert.deepEqual(calls, [])
-    assert.ok(ui.getByText("Confirm locking the server", { selector: "[role=alert], .notice, .error, p" }))
-    check(ui, "Confirm locking the server")
+    press(ui, "Lock the server")
+    // The second step names what the saved settings add
+    const step = ui.getByRole("group", { name: "Lock the server" })
+    assert.equal(document.activeElement, step)
+    assert.match(step.textContent!, /pauses invites/)
+    assert.match(step.textContent!, /leaves out #general/)
+    press(ui, "Cancel")
+    await save(ui, "Start lockdown")
+    assert.deepEqual(calls, [])
+    press(ui, "Lock the server")
+    fireEvent.change(ui.getByLabelText(/Reason/), { target: { value: "A raid" } })
     await save(ui, "Start lockdown")
     assert.deepEqual(calls, [{ type: "on", reason: "A raid" }])
 })
@@ -91,40 +114,41 @@ test("A lockdown that is on shows its counts and problem channels, lifts and rea
             problems: [{ channelId: "123", state: "uncertain", phase: "lock", bits: "2048" }],
         },
     })
-    assert.ok(ui.getByText("Locked: 40"))
-    assert.ok(ui.getByText("Waiting: 2"))
-    assert.ok(ui.getByText("general: Uncertain"))
+    assert.ok(ui.getByText("40 channels locked"))
+    assert.ok(ui.getByText("2 channels to go"))
+    assert.ok(ui.getByText("#general: Not confirmed"))
     assert.ok(ui.getByText(/by anti-nuke: Anti-nuke incident 3/))
-    check(ui, "Confirm lifting the lockdown")
-    await save(ui, "Lift lockdown")
-    await save(ui, "Read uncertain channels")
+    assert.equal((ui.getByRole("progressbar") as HTMLProgressElement).value, 40)
+    press(ui, "Lift the lockdown")
+    await save(ui, "Lift it now")
+    await save(ui, "Check the unconfirmed ones")
     assert.deepEqual(calls, [{ type: "off" }, { type: "settle" }])
 })
 
 test("While a lockdown is on, failed channels can be tried again", async () => {
     const row = { origin: "command" as const, reason: "", startedAt: at, problems: [], state: "active" as const }
     const owing = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: { ...row, counts } })
-    await save(owing.ui, "Repeat failed channels")
+    await save(owing.ui, "Try the failed ones again")
     assert.deepEqual(owing.calls, [{ type: "on" }])
     cleanup()
     const fine = setupLockdown({
         settings: { exemptChannelIds: [] },
         lockdown: { ...row, counts: { ...counts, failed: 0 } },
     })
-    assert.equal(fine.ui.queryByRole("button", { name: "Repeat failed channels", hidden: true }) === null, true)
+    assert.equal(fine.ui.queryByRole("button", { name: "Try the failed ones again", hidden: true }) === null, true)
 })
 
 test("An ended lockdown that owes channels offers to repeat them, and one being lifted offers no start", async () => {
     const row = { origin: "command" as const, reason: "", startedAt: at, counts, problems: [] }
     const owing = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: { ...row, state: "ended" } })
-    assert.equal(owing.ui.queryByRole("button", { name: "Start lockdown", hidden: true }) === null, true)
-    check(owing.ui, "Confirm lifting the lockdown")
-    await save(owing.ui, "Repeat restoring channels")
+    assert.equal(owing.ui.queryByRole("button", { name: "Lock the server", hidden: true }) === null, true)
+    press(owing.ui, "Give the channels back")
+    await save(owing.ui, "Give them back")
     assert.deepEqual(owing.calls, [{ type: "off" }])
     cleanup()
     const lifting = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: { ...row, state: "restoring" } })
-    assert.equal(lifting.ui.queryByRole("button", { name: "Start lockdown", hidden: true }) === null, true)
-    assert.equal(lifting.ui.queryByRole("button", { name: "Lift lockdown", hidden: true }) === null, true)
+    for (const name of ["Lock the server", "Lift the lockdown", "Give the channels back"])
+        assert.equal(lifting.ui.queryByRole("button", { name, hidden: true }) === null, true)
     cleanup()
     const clean = {
         ...row,
@@ -132,87 +156,97 @@ test("An ended lockdown that owes channels offers to repeat them, and one being 
         counts: { ...counts, failed: 0, uncertain: 0 },
     }
     const done = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: clean })
-    assert.ok(done.ui.getByRole("button", { name: "Start lockdown", hidden: true }))
+    assert.ok(done.ui.getByRole("button", { name: "Lock the server" }))
 })
 
-test("The live stages toggle defaults off and queues the stages operation when saved", async () => {
+test("Ending live stages defaults to off and saves its own operation", async () => {
     const off = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: null })
-    const box = off.ui.getByLabelText("End live stages when locking stage channels") as HTMLInputElement
-    assert.equal(box.checked, false)
-    fireEvent.click(box)
-    await save(off.ui, "Save live stages")
+    assert.equal(await flip(off.ui, "Ends live stages for good"), false)
     assert.deepEqual(off.calls, [{ type: "stages", enabled: true }])
     cleanup()
     const on = setupLockdown({ settings: { exemptChannelIds: [], endLiveStages: true }, lockdown: null })
-    const enabledBox = on.ui.getByLabelText("End live stages when locking stage channels") as HTMLInputElement
-    assert.equal(enabledBox.checked, true)
-    fireEvent.click(enabledBox)
-    await save(on.ui, "Save live stages")
+    assert.equal(await flip(on.ui, "Ends live stages for good"), true)
     assert.deepEqual(on.calls, [{ type: "stages", enabled: false }])
 })
 
-test("Lockdown server pause toggles queue the toggles operation and running lockdowns show active pausedToggles", async () => {
+test("Each pause saves with the other as it is, and only a running lockdown shows what it paused", async () => {
+    const paused = ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"] as const
+    const row = { origin: "dashboard" as const, reason: "Raid defense", startedAt: at, problems: [] }
     const { ui, calls } = setupLockdown({
-        settings: { exemptChannelIds: [] },
-        lockdown: {
-            state: "active",
-            origin: "dashboard",
-            reason: "Raid defense",
-            startedAt: at,
-            counts,
-            problems: [],
-            pausedToggles: ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"],
-        },
+        settings: { exemptChannelIds: [], pauseMemberDms: true },
+        lockdown: { ...row, state: "active", counts, pausedToggles: [...paused] },
     })
-    assert.ok(ui.getByText("Active pauses: Server invites paused, Member DMs paused"))
-    const pauseInvites = ui.getByLabelText("Pause invites during lockdown") as HTMLInputElement
-    const pauseDms = ui.getByLabelText("Pause member DMs during lockdown") as HTMLInputElement
-    assert.equal(pauseInvites.checked, false)
-    assert.equal(pauseDms.checked, false)
-    fireEvent.click(pauseInvites)
-    fireEvent.click(pauseDms)
-    await save(ui, "Save server pauses")
+    assert.ok(ui.getByText("Invites are paused"))
+    assert.ok(ui.getByText("Direct messages between members are paused"))
+    assert.equal(await flip(ui, "Pauses invites"), false)
     assert.deepEqual(calls, [{ type: "toggles", pauseInvites: true, pauseMemberDms: true }])
     cleanup()
     const ended = setupLockdown({
         settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: false },
         lockdown: {
+            ...row,
             state: "ended",
-            origin: "dashboard",
-            reason: "Over",
-            startedAt: at,
             counts: { ...counts, failed: 0, uncertain: 0 },
-            problems: [],
-            pausedToggles: ["INVITES_DISABLED"],
+            pausedToggles: [paused[0]],
         },
     })
-    assert.equal(ended.ui.queryByText(/Active pauses:/) === null, true)
-    assert.equal((ended.ui.getByLabelText("Pause invites during lockdown") as HTMLInputElement).checked, true)
-    assert.equal((ended.ui.getByLabelText("Pause member DMs during lockdown") as HTMLInputElement).checked, false)
+    assert.equal(ended.ui.queryByText("Invites are paused") === null, true)
+    assert.equal(await flip(ended.ui, "Pauses direct messages between members"), false)
+    assert.deepEqual(ended.calls, [{ type: "toggles", pauseInvites: true, pauseMemberDms: true }])
+})
+test("Channels that stay open save as one whole list for the next lockdown", async () => {
+    const { ui, calls } = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: null })
+    const form = section(ui, "Channels that stay open")
+    const input = form.getByRole("combobox", { hidden: true })
+    fireEvent.change(input, { target: { value: "gen" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await act(async () => {
+        fireEvent.submit(input.closest("form")!)
+    })
+    assert.deepEqual(calls, [{ type: "exempt-set", channelIds: ["123"] }])
 })
 
-test("Anti-nuke's settings save with the same operations as chat, and the section shows only how many incidents there are", async () => {
+test("Anti-nuke's settings save with the same operations as chat, and the page shows only how many incidents there are", async () => {
     const { ui, calls } = setupAntiNuke({
         settings: defaultAntiNukeSettings(),
         incidentCount: 4,
         unconfirmedCount: 1,
     })
-    assert.ok(ui.getByText(/Watches the activity log for rapid bans, kicks, or deletions/))
-    assert.ok(ui.getByText("4 kept, 1 not confirmed"))
-    assert.ok(ui.getByText(/under Private cases/))
-    fireEvent.click(ui.getByRole("checkbox", { name: "Anti-nuke on", hidden: true }))
-    await save(ui, "Save anti-nuke")
-    fireEvent.change(ui.getByRole("combobox", { name: "Mode", hidden: true }), { target: { value: "enforce" } })
-    await save(ui, "Save mode")
-    check(ui, "Incidents may start the lockdown")
-    await save(ui, "Save lockdown")
-    fireEvent.change(ui.getAllByLabelText("Count")[2]!, { target: { value: "3" } })
-    await save(ui, "Save channels deleted")
+    assert.ok(ui.getByText("Caught 4, 1 not confirmed"))
+    await flip(ui, "Anti-nuke")
+    for (const [name, choice] of [
+        ["What anti-nuke may do", "Act"],
+        ["How it acts", "Kick it"],
+    ] as const) {
+        const radio = section(ui, name).getByRole("radio", { name: choice, hidden: true })
+        fireEvent.click(radio)
+        await act(async () => {
+            fireEvent.submit(radio.closest("form")!)
+        })
+    }
+    await flip(ui, "Lock the server too")
+    const deleted = section(ui, "Deleted channels")
+    const send = () =>
+        act(async () => {
+            fireEvent.submit(deleted.getByLabelText("Deleted channels").closest("form")!)
+        })
+    // Fewer than two actions are no pattern
+    fireEvent.change(deleted.getByLabelText("Deleted channels"), { target: { value: "1" } })
+    await send()
+    fireEvent.change(deleted.getByLabelText("Deleted channels"), { target: { value: "3" } })
+    await send()
+    const trusted = section(ui, "Trusted accounts")
+    fireEvent.change(trusted.getByRole("textbox", { hidden: true }), { target: { value: "55, 66" } })
+    await act(async () => {
+        fireEvent.submit(trusted.getByRole("textbox", { hidden: true }).closest("form")!)
+    })
     assert.deepEqual(calls, [
         { type: "module", enabled: true },
         { type: "mode", mode: "enforce" },
+        { type: "response", response: "kick" },
         { type: "lockdown", enabled: true },
         { type: "limit", limit: "channels", value: { count: 3, seconds: 30 } },
+        { type: "trust-set", userIds: ["55", "66"] },
     ])
 })
 
@@ -290,7 +324,7 @@ test("Each incident in Private cases acts on itself by number after its own box 
     assert.ok(ui.getAllByText(/Lockdown wanted, but not allowed/).length > 0)
     // An older incident restores itself, not the newest one, and only with its own box ticked
     assert.equal(button(ui, "Give roles back from incident 3").disabled, true)
-    check(ui, "Confirm giving back what incident 3 removed")
+    check(ui, "The account of incident 3 may have its dangerous roles back")
     assert.equal(button(ui, "Give roles back from incident 5").disabled, true)
     await act(async () => {
         fireEvent.click(button(ui, "Give roles back from incident 3"))
@@ -302,7 +336,7 @@ test("Each incident in Private cases acts on itself by number after its own box 
     assert.ok(ui.getByText(/Roles given back, except Role 71, deleted since/))
     await publish([job("job1", "applied", { type: "restore", incidentNo: 3 })])
     await act(async () => {
-        fireEvent.click(button(ui, "Read incident 5"))
+        fireEvent.click(button(ui, "Check the account of incident 5"))
     })
     assert.deepEqual(queued.at(-1), [{ type: "settle", incidentNo: 5 }, 7])
 })
@@ -319,22 +353,20 @@ test("An action waits for its job, shows how it went here and reads the list aga
             incidents: [{ ...incident, outcome: "uncertain" }],
         }),
     )
-    // The note is always there, since only the bot can tell who is an Administrator
-    assert.ok(ui.getByText(/need the server owner or an Administrator/))
     await act(async () => {
-        fireEvent.click(button(ui, "Read incident 3"))
+        fireEvent.click(button(ui, "Check the account of incident 3"))
     })
     assert.equal(changed, 0)
-    assert.equal(button(ui, "Read incident 3").disabled, true)
+    assert.equal(button(ui, "Check the account of incident 3").disabled, true)
     await publish([job("job1", "queued", { type: "settle", incidentNo: 3 })])
     assert.equal(changed, 0)
-    assert.match(ui.getByRole("status").textContent!, /Reading the member for incident 3/)
-    assert.equal(button(ui, "Read incident 3").disabled, true)
+    assert.match(ui.getByRole("status").textContent!, /Checking the account for incident 3/)
+    assert.equal(button(ui, "Check the account of incident 3").disabled, true)
     const refusal = "Only the server owner or an Administrator can make this change"
     await publish([job("job1", "failed", { type: "settle", incidentNo: 3 }, { error: refusal })])
     assert.equal(changed, 1)
     assert.ok(ui.getByText(refusal))
-    assert.equal(button(ui, "Read incident 3").disabled, false)
+    assert.equal(button(ui, "Check the account of incident 3").disabled, false)
     // A later update of the same finished job reads nothing again
     await publish([job("job1", "failed", { type: "settle", incidentNo: 3 }, { error: refusal })])
     assert.equal(changed, 1)
@@ -353,11 +385,11 @@ test("A request the backend calls a conflict is no success, and a viewer who man
         }),
     )
     await act(async () => {
-        fireEvent.click(button(ui, "Read incident 3"))
+        fireEvent.click(button(ui, "Check the account of incident 3"))
     })
     assert.match(ui.getByRole("alert").textContent!, /settings changed just now, so nothing was asked/)
     assert.equal(changed, 0)
-    assert.equal(button(ui, "Read incident 3").disabled, false)
+    assert.equal(button(ui, "Check the account of incident 3").disabled, false)
     cleanup()
     const viewer = incidentClient({ refused: true })
     const read = render(
@@ -369,6 +401,5 @@ test("A request the backend calls a conflict is no success, and a viewer who man
             incidents: [incident],
         }),
     )
-    assert.ok(read.getByText(/need the server owner or an Administrator/))
     assert.equal(button(read, "Give roles back from incident 3").disabled, true)
 })

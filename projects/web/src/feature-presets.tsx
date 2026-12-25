@@ -60,17 +60,6 @@ export function matchesPreset<Values extends Record<string, unknown>>(
     return entries.every(([key, expected]) => deepEqual(values[key], expected))
 }
 
-/** Wraps a SettingsForm edit callback so a preset fills only its listed keys into the form draft */
-export function applyPresetToEdit(
-    edit: (key: string, value: string | boolean) => void,
-): (patch: Partial<FormValues>) => void {
-    return (patch) => {
-        for (const [key, value] of Object.entries(patch)) {
-            if (value !== undefined) edit(key, value)
-        }
-    }
-}
-
 export function FeaturePresetsBar<Values extends Record<string, unknown>>({
     presets,
     values,

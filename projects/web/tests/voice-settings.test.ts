@@ -62,6 +62,23 @@ async function submit(form: ReturnType<typeof within>) {
         )
     })
 }
+const choose = (form: ReturnType<typeof within>, group: string, name: string) =>
+    fireEvent.click(
+        within(form.getByRole("group", { name: group, hidden: true })).getByRole("radio", { name, hidden: true }),
+    )
+/** A number that is not one of the named ones */
+const setSize = (form: ReturnType<typeof within>, value: string) => {
+    choose(form, "Room for", "Other")
+    fireEvent.change(form.getByLabelText("Number of people"), { target: { value } })
+}
+/** An item mounts what it holds once it is opened */
+const openAll = async (ui: ReturnType<typeof render>) => {
+    for (const details of ui.container.querySelectorAll("details.item"))
+        await act(async () => {
+            ;(details as HTMLDetailsElement).open = true
+            fireEvent(details, new window.Event("toggle"))
+        })
+}
 // Clicks a form's button once and checks the form asks for no confirmation tick first
 async function clickOnce(form: ReturnType<typeof within>, name: string) {
     assert.equal(form.queryAllByRole("checkbox", { hidden: true }).length, 0)
@@ -74,14 +91,13 @@ async function clickOnce(form: ReturnType<typeof within>, name: string) {
 
 test("Adding a generator queues every room setting with the shared configuration revision", async () => {
     const { ui, calls } = setup({ generators: [], rooms: 0 })
-    assert.ok(ui.getByText(/Generators 0\/10, live rooms 0\/50/))
-    const form = section(ui, "Add generator")
-    fireEvent.change(form.getByLabelText("New generator name"), { target: { value: "Lobby" } })
-    const picker = form.getByRole("combobox", { name: "Room category", hidden: true })
+    const form = section(ui, "Add voice rooms")
+    fireEvent.change(form.getByLabelText("Its name"), { target: { value: "Lobby" } })
+    const picker = form.getByRole("combobox", { name: "Category for the rooms", hidden: true })
     fireEvent.change(picker, { target: { value: "voice" } })
     fireEvent.keyDown(picker, { key: "Enter" })
-    fireEvent.change(form.getByLabelText("Room name template"), { target: { value: "{owner} hangout" } })
-    fireEvent.change(form.getByLabelText("Default member limit"), { target: { value: "6" } })
+    fireEvent.change(form.getByLabelText(/^Rooms are called/), { target: { value: "{owner} hangout" } })
+    setSize(form, "6")
     fireEvent.change(form.getByLabelText("Voice region"), { target: { value: "eu-west" } })
     await submit(form)
     assert.deepEqual(calls, [
@@ -102,11 +118,8 @@ test("Adding a generator queues every room setting with the shared configuration
 
 test("Adding a generator with the shown defaults queues it without any edit", async () => {
     const { ui, calls } = setup({ generators: [], rooms: 0 })
-    const form = section(ui, "Add generator")
-    assert.equal(
-        (form.getByRole("button", { name: "Add generator", hidden: true }) as HTMLButtonElement).disabled,
-        false,
-    )
+    const form = section(ui, "Add voice rooms")
+    assert.equal((form.getByRole("button", { name: "Create", hidden: true }) as HTMLButtonElement).disabled, false)
     await submit(form)
     assert.deepEqual(calls, [
         {
@@ -124,22 +137,21 @@ test("Adding a generator with the shown defaults queues it without any edit", as
     ])
 })
 
-test("A server with ten generators gets a clear limit error instead of a queued add", async () => {
-    const { ui, calls } = setup({
+test("A server with ten channels that open rooms offers no more, and tells how many rooms are open", () => {
+    const { ui } = setup({
         generators: Array.from({ length: 10 }, (_, index) => ({ ...generator, channelId: String(600 + index) })),
-        rooms: 0,
+        rooms: 3,
     })
-    const form = section(ui, "Add generator")
-    fireEvent.change(form.getByLabelText("New generator name"), { target: { value: "Lobby" } })
-    await submit(form)
-    assert.ok(form.getByRole("alert").textContent?.includes("at most 10 generators"))
-    assert.equal(calls.length, 0)
+    assert.equal(ui.queryByRole("region", { name: "Add voice rooms", hidden: true }), null)
+    assert.ok(ui.getByText(/can have 10 channels that open rooms/))
+    assert.ok(ui.getByText(/3 rooms open right now/))
 })
 
 test("Generator settings keep the exact revision and only rename when the name changes", async () => {
     const { ui, calls } = setup({ generators: [generator], rooms: 2 })
-    const form = section(ui, "Generator Join to create")
-    fireEvent.change(form.getByLabelText("Room name template"), { target: { value: "Room of {owner}" } })
+    await openAll(ui)
+    const form = section(ui, "Rooms of Join to create")
+    fireEvent.change(form.getByLabelText(/^Rooms are called/), { target: { value: "Room of {owner}" } })
     await submit(form)
     assert.deepEqual(calls[0]?.operation, {
         type: "generator-set",
@@ -148,10 +160,11 @@ test("Generator settings keep the exact revision and only rename when the name c
         patch: { categoryId: "789", template: "Room of {owner}", userLimit: null, region: null, panel: true },
     })
     cleanup()
-    const renamed = setup({ generators: [generator], rooms: 2 }),
-        again = section(renamed.ui, "Generator Join to create")
-    fireEvent.change(again.getByLabelText("Generator name"), { target: { value: "Gaming" } })
-    fireEvent.change(again.getByLabelText("Default member limit"), { target: { value: "12" } })
+    const renamed = setup({ generators: [generator], rooms: 2 })
+    await openAll(renamed.ui)
+    const again = section(renamed.ui, "Rooms of Join to create")
+    fireEvent.change(again.getByLabelText("Channel people join"), { target: { value: "Gaming" } })
+    setSize(again, "12")
     await submit(again)
     assert.deepEqual(renamed.calls[0]?.operation, {
         type: "generator-set",
@@ -168,12 +181,13 @@ test("Generator settings keep the exact revision and only rename when the name c
     })
     cleanup()
     // The controls card can be turned off on existing generators and on initial add
-    const panel = setup({ generators: [{ ...generator, panel: false }], rooms: 0 }),
-        card = section(panel.ui, "Generator Join to create")
-    const box = card.getByLabelText(/Post a controls card/) as HTMLInputElement
+    const panel = setup({ generators: [{ ...generator, panel: false }], rooms: 0 })
+    await openAll(panel.ui)
+    const card = section(panel.ui, "Rooms of Join to create")
+    const box = card.getByLabelText(/^Post a card in each room/) as HTMLInputElement
     assert.equal(box.checked, false)
-    const addForm = section(panel.ui, "Add generator")
-    const addBox = addForm.getByLabelText(/Post a controls card/) as HTMLInputElement
+    const addForm = section(panel.ui, "Add voice rooms")
+    const addBox = addForm.getByLabelText(/^Post a card in each room/) as HTMLInputElement
     assert.equal(addBox.checked, true)
     fireEvent.click(addBox)
     await submit(addForm)
@@ -185,12 +199,13 @@ test("Generator settings keep the exact revision and only rename when the name c
 
 test("Invalid templates never reach the queue, and a generator is removed on the first click", async () => {
     const { ui, calls } = setup({ generators: [generator], rooms: 0 })
-    const settings = section(ui, "Generator Join to create")
-    fireEvent.change(settings.getByLabelText("Room name template"), { target: { value: "{user} room" } })
+    await openAll(ui)
+    const settings = section(ui, "Rooms of Join to create")
+    fireEvent.change(settings.getByLabelText(/^Rooms are called/), { target: { value: "{user} room" } })
     await submit(settings)
-    assert.ok(settings.getByRole("alert").textContent?.includes("only the {owner} placeholder"))
+    assert.ok(settings.getByRole("alert").textContent?.includes("{owner} is the only word in braces"))
     assert.equal(calls.length, 0)
-    await clickOnce(section(ui, "Remove generator Join to create"), "Remove generator")
+    await clickOnce(section(ui, "Stop opening rooms from Join to create"), "Stop opening rooms")
     assert.deepEqual(calls[0]?.operation, { type: "generator-remove", channelId: "501", expectedRevision: 3 })
 })
 
@@ -236,8 +251,8 @@ test("A generator missing from the loaded channel list reloads it once, then sho
 
 test("Attaching an existing voice channel offers only non-generator voice channels and queues existingChannelId", async () => {
     const { ui, calls } = setup({ generators: [generator], rooms: 0 })
-    const attach = section(ui, "Add generator")
-    fireEvent.change(attach.getByLabelText("Generator channel"), { target: { value: "attach" } })
+    const attach = section(ui, "Add voice rooms")
+    choose(attach, "People join", "One that exists")
     const picker = attach.getByRole("combobox", { name: "Voice channel", hidden: true })
     // 501 is already a generator and 123 is text, so neither is offered
     fireEvent.change(picker, { target: { value: "Join" } })
@@ -246,15 +261,15 @@ test("Attaching an existing voice channel offers only non-generator voice channe
     assert.ok(attach.queryByRole("option", { name: /General/, hidden: true }) === null)
     cleanup()
     const fresh = setup({ generators: [], rooms: 0 }),
-        form = section(fresh.ui, "Add generator")
-    fireEvent.change(form.getByLabelText("Room name template"), { target: { value: "{owner} study" } })
-    fireEvent.change(form.getByLabelText("Generator channel"), { target: { value: "attach" } })
+        form = section(fresh.ui, "Add voice rooms")
+    fireEvent.change(form.getByLabelText(/^Rooms are called/), { target: { value: "{owner} study" } })
+    choose(form, "People join", "One that exists")
     assert.ok(form.getByText(/Rin study/))
-    assert.equal(form.queryByLabelText("New generator name"), null)
+    assert.equal(form.queryByLabelText("Its name"), null)
     const voicePicker = form.getByRole("combobox", { name: "Voice channel", hidden: true })
     fireEvent.change(voicePicker, { target: { value: "Join" } })
     fireEvent.keyDown(voicePicker, { key: "Enter" })
-    const catPicker = form.getByRole("combobox", { name: "Room category", hidden: true })
+    const catPicker = form.getByRole("combobox", { name: "Category for the rooms", hidden: true })
     fireEvent.change(catPicker, { target: { value: "Voice" } })
     fireEvent.keyDown(catPicker, { key: "Enter" })
     await submit(form)

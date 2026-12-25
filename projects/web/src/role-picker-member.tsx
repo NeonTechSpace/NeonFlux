@@ -1,14 +1,13 @@
+import { plainName } from "./form-parts"
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import type { RolePickerMemberOperation, RolePickerRoleDisplay } from "@neonflux/contracts/role-picker"
-import { colors } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
-import { readableRoleColor } from "./fluxer-glyphs"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
-import { MemberRequests } from "./member-requests"
+import { Empty } from "./page-parts"
 import { SectionSkeleton } from "./section-skeleton"
-import { localTime } from "./time"
+import { RoleTag } from "./welcome-parts"
 
 const REQUEST_SAFETY_MS = 10_000
 
@@ -179,137 +178,114 @@ export function RolePickerMember({
         ),
     )
     const name = (roleId: string) => roles.get(roleId)?.name ?? "Unnamed role"
-    const swatch = (roleId: string) => {
-        const color = roles.get(roleId)?.color ?? 0
-        const dotColor =
-            color > 0 && colors.tryParse(color).ok ? readableRoleColor(colors.toHex(color)) : "var(--surface-3)"
-        return <span className="role-swatch-dot" aria-hidden="true" style={{ background: dotColor }} />
-    }
-    const label = (operation: RolePickerMemberOperation) =>
-        operation.type === "lookup"
-            ? "Check my roles"
-            : `${operation.type === "claim" ? "Claim" : "Drop"} ${name(operation.roleId)}`
     if (error)
         return (
-            <section className="panel">
-                <p role="alert" className="notice error">
-                    The role picker is not available in this server right now. It may have been turned off, or your
-                    sign-in needs a refresh
-                </p>
-            </section>
+            <p role="alert" className="notice error">
+                The role picker is not available here right now. It may be turned off, or your sign-in needs a refresh
+            </p>
         )
-    if (!remote) return <SectionSkeleton variant="cards" label="Loading the role picker…" />
+    if (!remote) return <SectionSkeleton label="Loading the role picker…" />
     const snapshot = remote.snapshot,
         refreshingRoles = pendingLookup || lookupRequested,
         checkingRoles = refreshingRoles || (connected && !snapshot && !notice && !looked.current),
         usable = connected && !sending && Boolean(snapshot?.allowed)
+    // Requests come newest first. Only the last one for each role says how that role stands
+    const latest = new Map<string, (typeof remote.requests)[number]>()
+    for (const row of remote.requests) {
+        const key = row.operation.type === "lookup" ? "" : row.operation.roleId
+        if (!latest.has(key)) latest.set(key, row)
+    }
+    const problem = (row: (typeof remote.requests)[number] | undefined) =>
+        row?.state === "failed" &&
+        !refreshingRoles && (
+            <p className="notice error" role="alert" key={row.id}>
+                <span>
+                    <strong>
+                        {row.operation.type === "lookup"
+                            ? "Your roles could not be checked"
+                            : `${name(row.operation.roleId)} was not ${row.operation.type === "claim" ? "added" : "removed"}`}
+                    </strong>
+                    {row.error && <span className="pick-reason">{row.error}</span>}
+                </span>
+            </p>
+        )
     return (
-        <>
-            <section className="panel" aria-label={title}>
-                <h2>{title}</h2>
-                <p className="muted">Choose or remove your roles below</p>
-                {!snapshot && (
-                    <p role="status" className="notice">
-                        {checkingRoles ? "Checking your current roles…" : "Your current roles are not loaded yet"}
-                    </p>
-                )}
-                {snapshot && !snapshot.allowed && (
-                    <p role="alert" className="notice error">
-                        You cannot use the role picker in this server
-                    </p>
-                )}
-                {!remote.menus.length && <p className="muted">No menus are set up yet</p>}
-                {remote.menus.map((menu) => {
-                    const heldNames = menu.roleIds.filter((id) => snapshot?.roleIds.includes(id)).map(name)
-                    const menuPending = menu.mode === "single" && isMenuPending(menu.name, menu.roleIds)
-                    return (
-                        <fieldset className="mapping-row" key={menu.name}>
-                            <legend>{menu.name}</legend>
-                            {menu.description && <p>{menu.description}</p>}
-                            <p className="field-help" id={`choice-${menu.name}`}>
-                                {menu.mode === "single"
-                                    ? heldNames.length
-                                        ? `Choose one. Claiming another role replaces ${heldNames.join(", ")}. The bot checks that it can remove the previous selection first`
-                                        : "Choose one role at a time"
-                                    : "Choose any number"}
-                            </p>
-                            <ul className="request-list">
-                                {menu.roleIds.map((roleId) => {
-                                    const held = snapshot?.roleIds.includes(roleId) ?? false
-                                    const rolePending = isRolePending(roleId)
-                                    return (
-                                        <li key={roleId} className="list-action-row">
-                                            <span className="role-swatch-label">
-                                                {swatch(roleId)}
-                                                <span>
-                                                    {name(roleId)}
-                                                    {held && <span className="muted"> · You have this role</span>}
-                                                </span>
-                                            </span>
-                                            <button
-                                                type="button"
-                                                className={held ? "secondary" : undefined}
-                                                disabled={!usable || rolePending || menuPending}
-                                                aria-label={`${held ? "Drop" : "Claim"} ${name(roleId)}`}
-                                                aria-describedby={
-                                                    !held && menu.mode === "single" ? `choice-${menu.name}` : undefined
-                                                }
-                                                onClick={() =>
-                                                    void send({
-                                                        type: held ? "drop" : "claim",
-                                                        menu: menu.name,
-                                                        roleId,
-                                                    })
-                                                }
-                                            >
-                                                {rolePending ? "Pending…" : held ? "Drop" : "Claim"}
-                                            </button>
-                                        </li>
-                                    )
-                                })}
-                            </ul>
-                        </fieldset>
-                    )
-                })}
-                <div className="actions">
-                    <button
-                        type="button"
-                        className="secondary"
-                        data-refreshing={refreshingRoles ? "true" : undefined}
-                        disabled={!connected || sending || refreshingRoles}
-                        onClick={() => void send({ type: "lookup" })}
-                    >
-                        <svg
-                            className="inline-refresh-icon"
-                            viewBox="0 0 16 16"
-                            width="13"
-                            height="13"
-                            fill="none"
-                            aria-hidden="true"
-                        >
-                            <path
-                                d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5V6H10"
-                                stroke="currentColor"
-                                strokeWidth="1.7"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                            />
-                        </svg>
-                        <span>{refreshingRoles ? "Checking…" : "Refresh my roles"}</span>
-                    </button>
-                    {snapshot && (
-                        <span className="muted">
-                            Roles checked {localTime(snapshot.observedAt)}. This check expires after ten minutes
-                        </span>
-                    )}
-                </div>
-                {notice && (
-                    <p role="alert" className="notice error">
-                        {notice}
-                    </p>
-                )}
-            </section>
-            <MemberRequests requests={remote.requests} label={label} />
-        </>
+        <section className="pick" aria-label={title}>
+            <h2 className="visually-hidden">{title}</h2>
+            {!snapshot && (
+                // The button below shows the same to everyone who sees it
+                <p role="status" className={refreshingRoles ? "visually-hidden" : "muted"}>
+                    {checkingRoles ? "Checking your current roles…" : "Your current roles are not loaded yet"}
+                </p>
+            )}
+            {snapshot && !snapshot.allowed && (
+                <p role="alert" className="notice error">
+                    You cannot use the role picker in this server
+                </p>
+            )}
+            {problem(latest.get(""))}
+            {notice && (
+                <p role="alert" className="notice error">
+                    {notice}
+                </p>
+            )}
+            {!remote.menus.length && <Empty title="Nothing to choose yet" />}
+            {remote.menus.map((menu) => {
+                const single = menu.mode === "single",
+                    held = menu.roleIds.filter((id) => snapshot?.roleIds.includes(id)),
+                    menuPending = single && isMenuPending(menu.name, menu.roleIds)
+                return (
+                    <section className="panel pick-menu" key={menu.name} aria-label={menu.name}>
+                        <h3>{plainName(menu.name)}</h3>
+                        {menu.description && <p>{menu.description}</p>}
+                        {single && held.length > 0 && (
+                            <p id={`choice-${menu.name}`}>Another one replaces {held.map(name).join(", ")}</p>
+                        )}
+                        <ul>
+                            {menu.roleIds.map((roleId) => {
+                                const has = held.includes(roleId),
+                                    rolePending = isRolePending(roleId)
+                                return (
+                                    <li key={roleId}>
+                                        <button
+                                            type="button"
+                                            data-held={has ? "true" : undefined}
+                                            data-busy={rolePending ? "true" : undefined}
+                                            disabled={!usable || rolePending || menuPending}
+                                            aria-label={`${has ? "Drop" : "Claim"} ${name(roleId)}`}
+                                            aria-describedby={
+                                                !has && single && held.length ? `choice-${menu.name}` : undefined
+                                            }
+                                            onClick={() =>
+                                                void send({ type: has ? "drop" : "claim", menu: menu.name, roleId })
+                                            }
+                                        >
+                                            <RoleTag role={{ name: name(roleId), color: roles.get(roleId)?.color }} />
+                                            {has && !rolePending && (
+                                                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                                    <path d="M5 12.5l4.5 4.5L19 7.5" />
+                                                </svg>
+                                            )}
+                                        </button>
+                                    </li>
+                                )
+                            })}
+                        </ul>
+                        {menu.roleIds.map((roleId) => problem(latest.get(roleId)))}
+                    </section>
+                )
+            })}
+            <div className="pick-checked">
+                <button
+                    type="button"
+                    className="quiet"
+                    data-busy={refreshingRoles ? "true" : undefined}
+                    disabled={!connected || sending || refreshingRoles}
+                    onClick={() => void send({ type: "lookup" })}
+                >
+                    {refreshingRoles ? "Checking…" : "Check my roles again"}
+                </button>
+            </div>
+        </section>
     )
 }

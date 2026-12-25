@@ -6,7 +6,7 @@ import type { YoutubeSubscription, YoutubeView } from "@neonflux/contracts/youtu
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
 import { YoutubeSettings } from "../src/youtube-settings.tsx"
-import { localTime } from "../src/time.ts"
+import { shortTime } from "../src/form-parts.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -64,6 +64,15 @@ function setup(data: YoutubeView) {
     return { ui, calls, update }
 }
 const section = (ui: ReturnType<typeof render>, name: string) => within(ui.getByRole("region", { name, hidden: true }))
+/** Items and folds mount what they hold once they open */
+async function openAll(ui: ReturnType<typeof render>) {
+    for (let round = 0; round < 3; round++)
+        for (const details of ui.container.querySelectorAll<HTMLDetailsElement>("details:not([open])"))
+            await act(async () => {
+                details.open = true
+                fireEvent(details, new window.Event("toggle"))
+            })
+}
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
         fireEvent.submit(
@@ -84,14 +93,13 @@ async function clickOnce(form: ReturnType<typeof within>, name: string) {
     })
 }
 function pick(form: ReturnType<typeof within>, channel: string) {
-    const picker = form.getByRole("combobox", { name: "Alert channel", hidden: true })
+    const picker = form.getByRole("combobox", { name: "Post in", hidden: true })
     fireEvent.change(picker, { target: { value: channel } })
     fireEvent.keyDown(picker, { key: "Enter" })
 }
 
 test("Following a channel takes its ID or /channel/ link, refuses handles and offers only channels that can hold alerts", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [] })
-    assert.ok(ui.getByText(/Posts new uploads from followed channels/))
     assert.equal(
         ui.getByRole("link", { name: "YouTube's Terms of Service" }).getAttribute("href"),
         "https://www.youtube.com/t/terms",
@@ -102,12 +110,12 @@ test("Following a channel takes its ID or /channel/ link, refuses handles and of
     )
     const form = section(ui, "Follow a YouTube channel")
     // A voice channel cannot hold alerts
-    const picker = form.getByRole("combobox", { name: "Alert channel", hidden: true })
+    const picker = form.getByRole("combobox", { name: "Post in", hidden: true })
     fireEvent.focus(picker)
     fireEvent.change(picker, { target: { value: "Lounge" } })
     assert.ok(form.queryByRole("option", { name: /Lounge/, hidden: true }) === null)
     fireEvent.change(picker, { target: { value: "news" } })
-    assert.ok(form.getByRole("option", { name: "news 124", hidden: true }))
+    assert.ok(form.getByRole("option", { name: "news", hidden: true }))
     fireEvent.change(form.getByLabelText("YouTube channel ID"), { target: { value: "@SyntheticCreator" } })
     pick(form, "uploads")
     await submit(form)
@@ -128,16 +136,15 @@ test("Following a channel takes its ID or /channel/ link, refuses handles and of
 
 test("Saving the same alert channel turns a stopped subscription back on, while a running one has nothing to save", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [followed] })
-    const form = section(ui, `Alert channel for Synthetic Channel (${UC})`)
-    assert.equal(
-        (form.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
-        false,
-    )
+    await openAll(ui)
+    const form = section(ui, "Alert channel for Synthetic Channel")
+    assert.equal((form.getByRole("button", { name: "Start again", hidden: true }) as HTMLButtonElement).disabled, false)
     await submit(form)
     assert.deepEqual(calls, [{ type: "add", youtubeChannelId: UC, channelId: "123" }])
     cleanup()
-    const running = setup({ configured: true, subscriptions: [{ ...followed, enabled: true }] }),
-        again = section(running.ui, `Alert channel for Synthetic Channel (${UC})`)
+    const running = setup({ configured: true, subscriptions: [{ ...followed, enabled: true }] })
+    await openAll(running.ui)
+    const again = section(running.ui, "Alert channel for Synthetic Channel")
     assert.equal(
         (again.getByRole("button", { name: "Save channel", hidden: true }) as HTMLButtonElement).disabled,
         true,
@@ -148,28 +155,29 @@ test("Saving the same alert channel turns a stopped subscription back on, while 
 
 test("A followed channel shows its status and problem, moves its alerts and is removed on the first click", async () => {
     const { ui, calls } = setup({ configured: true, subscriptions: [followed] })
-    const status = section(ui, `Status of Synthetic Channel (${UC})`)
-    assert.ok(status.getByText(/Off: NeonFlux cannot post in its alert channel/))
+    // The closed entry already says that something is wrong and where
+    assert.match(
+        ui.container.querySelector("summary")?.textContent ?? "",
+        /Synthetic Channel in #general.*may not post/,
+    )
+    await openAll(ui)
+    assert.ok(ui.getByText(/NeonFlux may not post in this channel/))
+    const facts = [...ui.container.querySelectorAll(".feed-facts > div")].map((row) =>
+        [...row.children].map((cell) => cell.textContent),
+    )
     assert.deepEqual(
-        status
-            .getAllByRole("listitem")
-            .slice(1)
-            .map((item) => item.textContent),
-        [
-            `YouTube subscription: Confirmed until ${localTime(at + 86400000)}`,
-            `Last notification: ${localTime(at)}`,
-            "Last post: None yet",
-            `Newest video: Synthetic upload, published ${localTime(at)}`,
-        ],
+        facts.map(([, value]) => value),
+        [`Yes, renewed before ${shortTime(at + 86400000)}`, shortTime(at), "Synthetic upload", UC],
     )
-    assert.equal(
-        status.getByRole("link", { name: "Synthetic upload" }).getAttribute("href"),
-        "https://www.youtube.com/watch?v=synthVideo1",
+    // The preview and the facts both lead to it
+    assert.deepEqual(
+        ui.getAllByRole("link", { name: "Synthetic upload", hidden: true }).map((link) => link.getAttribute("href")),
+        ["https://www.youtube.com/watch?v=synthVideo1", "https://www.youtube.com/watch?v=synthVideo1"],
     )
-    const move = section(ui, `Alert channel for Synthetic Channel (${UC})`)
+    const move = section(ui, "Alert channel for Synthetic Channel")
     pick(move, "news")
     await submit(move)
-    const remove = section(ui, `Stop alerts for Synthetic Channel (${UC})`)
+    const remove = section(ui, "Stop alerts for Synthetic Channel")
     await clickOnce(remove, "Remove channel")
     assert.deepEqual(calls, [
         { type: "add", youtubeChannelId: UC, channelId: "124" },
@@ -186,8 +194,9 @@ test("A followed channel shows its status and problem, moves its alerts and is r
 
 test("A removal after a change elsewhere removes the current subscription without a review", async () => {
     const { ui, calls, update } = setup({ configured: true, subscriptions: [followed] })
+    await openAll(ui)
     update({ configured: true, subscriptions: [{ ...followed, channelId: "124", enabled: true }] })
-    const remove = section(ui, `Stop alerts for Synthetic Channel (${UC})`)
+    const remove = section(ui, "Stop alerts for Synthetic Channel")
     assert.equal(remove.queryByText("Changed elsewhere") === null, true)
     await clickOnce(remove, "Remove channel")
     assert.deepEqual(calls, [{ type: "remove", youtubeChannelId: UC }])
@@ -204,6 +213,6 @@ test("A full server or a deployment without YouTube alerts offers no add form", 
     assert.ok(full.ui.getByText(/follows the maximum of 10 YouTube channels/))
     cleanup()
     const off = setup({ configured: false, subscriptions: [{ ...followed, youtubeChannelId: OTHER }] })
-    assert.ok(off.ui.getByText(/The bot operator has not set up YouTube alerts yet/))
+    assert.ok(off.ui.getByText("YouTube is not connected yet"))
     assert.ok(off.ui.queryByRole("region", { name: "Follow a YouTube channel", hidden: true }) === null)
 })

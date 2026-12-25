@@ -1,468 +1,547 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
+import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
+import type { GreetingsRoute, GreetingsSettings } from "@neonflux/contracts/greetings"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
+import { publicationChannels } from "./catalog-options"
+import { ConfigForm } from "./configuration-form"
+import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
+import { TemplatePicker } from "./configuration-fields"
+import { numberValue } from "./configuration-values"
 import { dashboardApi } from "./dashboard-api"
 import { useDraftScope } from "./drafts"
-import type { GreetingsRoute } from "@neonflux/contracts/greetings"
-import { ConfigForm } from "./configuration-form"
-import type { ConfigSectionProps } from "./configuration-form"
-import { ChoiceField, NumberField, TemplatePicker } from "./configuration-fields"
-import { idValue, numberValue, templateValue } from "./configuration-values"
-import { FluxerMessagePreview } from "./fluxer-preview"
+import { MessageBuilder } from "./message-builder"
+import { validateMessage } from "./message-content"
+import { Choices, Fold, NumberAmount, useSteps } from "./form-parts"
+import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
-import { publicationChannels } from "./catalog-options"
-import type { FormValues } from "./settings-form"
-import { FeaturePresetsBar, applyPresetToEdit } from "./feature-presets"
-import type { FeaturePreset } from "./feature-presets"
+import { FormInputError, SettingsForm } from "./settings-form"
+import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
+import { mapMessage } from "./welcome-parts"
 
-interface ParsedTemplateSource {
-    kind: string
-    name: string
-    revision: number
+type Props = ConfigSectionProps<"greetings">
+type Operation = DashboardConfigurationOperationMap["greetings"]
+type Saved = Pick<TemplateOption, "kind" | "name" | "revision">
+
+const routes: readonly GreetingsRoute[] = ["welcome", "dm", "goodbye"]
+const words: Record<GreetingsRoute, { title: string; starter: string; channels: RegExp }> = {
+    welcome: {
+        title: "Welcome in a channel",
+        starter: "Welcome {user.mention} to **{server.name}**! Say hi and make yourself at home",
+        channels: /welcome|arrival|entrance|lobby/i,
+    },
+    dm: {
+        title: "Welcome by direct message",
+        starter: "Hi {user.name}, welcome to **{server.name}**! Read the rules first, then come and say hello",
+        channels: /^$/,
+    },
+    goodbye: {
+        title: "Goodbye",
+        starter: "**{user.name}** has left the server. Take care!",
+        channels: /goodbye|farewell|departure|leave|welcome/i,
+    },
+}
+/** What NeonFlux fills in, with what the preview shows for a new member called Alex */
+const placeholders = (route: GreetingsRoute, serverName: string, serverId: string, channelId: string) => [
+    { token: "user.mention", label: "Mention", sample: "@Alex" },
+    { token: "user.name", label: "Name", sample: "Alex" },
+    { token: "server.name", label: "Server name", sample: serverName },
+    { token: "user.id", label: "Member ID", sample: "1000000000000000001" },
+    { token: "server.id", label: "Server ID", sample: serverId },
+    ...(route === "dm" ? [] : [{ token: "channel.id", label: "Channel ID", sample: channelId || "Channel ID" }]),
+]
+/** The name a greeting's own text is saved under, with a number behind it when that name is taken. The backend uses the same names */
+const ownNames: Record<GreetingsRoute, string> = { welcome: "welcome", dm: "welcome-dm", goodbye: "goodbye" }
+const OWN_NAME_TRIES = 20
+const empty = JSON.stringify({ content: "" })
+
+const keyOf = (row: Saved) => JSON.stringify({ kind: row.kind, name: row.name, revision: row.revision })
+const savedOf = (value: FormValues[string] | undefined) => (value ? (JSON.parse(String(value)) as Saved) : undefined)
+const messageOf = (value: FormValues[string] | undefined) => JSON.parse(String(value || empty)) as PublishingContent
+/** Whether a greeting's text belongs to it alone, so it can change in place. Any other saved message is copied first */
+function ownsText(route: GreetingsRoute, all: GreetingsSettings["routes"]) {
+    const name = all[route].templateName
+    return (
+        name !== undefined &&
+        new RegExp(`^${ownNames[route]}(?:-\\d+)?$`).test(name) &&
+        !routes.some((other) => other !== route && all[other].templateName === name)
+    )
 }
 
-function parseTemplateSource(value: string | boolean | undefined): ParsedTemplateSource | undefined {
-    if (typeof value !== "string" || !value) return undefined
-    try {
-        const parsed = JSON.parse(value) as Partial<ParsedTemplateSource>
-        if (typeof parsed.name === "string" && typeof parsed.revision === "number") {
-            return {
-                kind: typeof parsed.kind === "string" ? parsed.kind : "template",
-                name: parsed.name,
-                revision: parsed.revision,
+/** The latest text of a saved message. undefined while it loads, and null once the message is gone or changed again */
+function useSavedText(
+    connection: Props["previewConnection"],
+    serverId: string,
+    saved: Saved | undefined,
+    known: PublishingContent | undefined,
+): PublishingContent | null | undefined | "error" {
+    const [result, setResult] = useState<{ key: string; content: PublishingContent | null | "error" }>()
+    const key = saved && !known ? keyOf(saved) : undefined
+    const { client, sessionToken } = connection ?? {}
+    useEffect(() => {
+        if (!key || !client || !sessionToken) return
+        const { name, revision } = JSON.parse(key) as Saved
+        let disposed = false
+        void client.query(dashboardApi.greetingPreview, { sessionToken, serverId, name, revision }).then(
+            (content) => !disposed && setResult({ key, content }),
+            () => !disposed && setResult({ key, content: "error" }),
+        )
+        return () => {
+            disposed = true
+        }
+    }, [client, sessionToken, serverId, key])
+    if (known) return known
+    if (!key) return null
+    if (!client) return "error"
+    return result?.key === key ? result.content : undefined
+}
+
+function useGreetingSave(props: Props) {
+    const { settings } = props.remote.data,
+        requests = useRef(new Map<string, string>()),
+        run = useSteps(props)
+    /** Saves a text under the greeting's own name and returns where it is. Nobody else's saved message ever changes */
+    async function saveText(route: GreetingsRoute, content: PublishingContent): Promise<Saved> {
+        const connection = props.previewConnection
+        if (!connection) throw new FormInputError("The text could not be saved. Reload the page and try again")
+        const { client, sessionToken } = connection,
+            scope = { sessionToken, serverId: props.remote.serverId, family: "publishing" as const }
+        const view = await client.query(dashboardApi.configurationSnapshot, scope)
+        const stored = view.family === "publishing" ? view.data.drafts.filter((row) => row.kind === "template") : []
+        const publish = async (operation: DashboardConfigurationOperationMap["publishing"], saved: Saved) => {
+            const change = { ...scope, operation, expectedConfigRevision: view.configRevision },
+                key = JSON.stringify(change),
+                requestId = requests.current.get(key) ?? crypto.randomUUID()
+            // The same change keeps its request ID when it is tried again, so it never runs twice
+            requests.current.set(key, requestId)
+            const result = await client.action(dashboardApi.queueConfiguration, { ...change, requestId })
+            requests.current.delete(key)
+            if (result.conflict) throw new FormInputError("Saved messages changed at the same moment. Save again")
+            if (!result.applied) throw new FormInputError("The text could not be saved. Try again")
+            return saved
+        }
+        const text = { kind: "template" as const, content },
+            name = settings.routes[route].templateName
+        const followed = ownsText(route, settings.routes)
+            ? (props.templates?.find((row) => row.kind === "template" && row.name === name) ??
+              stored.find((row) => row.name === name))
+            : undefined
+        if (followed)
+            return publish(
+                { ...text, type: "draft-set", name: followed.name, expectedRevision: followed.revision },
+                { kind: "template", name: followed.name, revision: followed.revision + 1 },
+            )
+        const used = new Set(routes.map((other) => settings.routes[other].templateName)),
+            taken = new Set([...(props.templates ?? []), ...stored].map((row) => row.kind === "template" && row.name))
+        for (let at = 1; at <= OWN_NAME_TRIES; at++) {
+            const candidate = at === 1 ? ownNames[route] : `${ownNames[route]}-${at}`
+            // An earlier try may have saved this very text before it failed
+            const same = stored.find((row) => row.name === candidate && !used.has(candidate))
+            if (same && JSON.stringify(same.content) === JSON.stringify(content))
+                return { kind: "template", name: same.name, revision: same.revision }
+            if (taken.has(candidate)) continue
+            try {
+                return await publish(
+                    { ...text, type: "draft-create", name: candidate },
+                    { kind: "template", name: candidate, revision: 1 },
+                )
+            } catch (error) {
+                // Only the first pages of names are loaded, so a name can still turn out to be taken
+                if (!/already exists/.test(requestError(error, ""))) throw error
             }
         }
-        return undefined
-    } catch {
-        return undefined
+        throw new FormInputError(`Too many saved messages are named ${ownNames[route]}. Delete one, then save again`)
+    }
+    return async (
+        route: GreetingsRoute,
+        values: FormValues,
+        expectedRevision: number,
+        { baseValues: base }: FormSaveMeta,
+    ): Promise<FormSaveResult> => {
+        const current = settings.routes[route],
+            enabled = Boolean(values.enabled),
+            message = messageOf(values.content),
+            channelId = route === "dm" ? undefined : String(values.channelId)
+        const place = { ...(channelId ? { channelId } : {}) },
+            timing = route === "goodbye" ? {} : { timing: values.timing as "join" | "verified" }
+        const rewritten =
+            !values.template && (values.content !== base.content || Boolean(base.template) || !current.templateName)
+        const moved =
+            values.template !== base.template || values.channelId !== base.channelId || values.timing !== base.timing
+        if (rewritten || moved || enabled) {
+            if (rewritten) {
+                if (!message.content.trim() && !message.embed) throw new FormInputError("Write a text first")
+                validateMessage(message)
+                const known = placeholders(route, "", "", "").map(({ token }) => `{${token}}`)
+                mapMessage(message, (text) => {
+                    const unknown = text.match(/\{[^{}]+\}/g)?.find((part) => !known.includes(part))
+                    if (unknown)
+                        throw new FormInputError(`${unknown} cannot be filled in here. These can: ${known.join(", ")}`)
+                    return text
+                })
+            }
+            if (route !== "dm" && !channelId) throw new FormInputError("Choose a channel")
+        }
+        const configure = (saved: Saved): Operation => ({
+            type: "configure",
+            route,
+            templateName: saved.name,
+            expectedTemplateRevision: saved.revision,
+            ...place,
+            ...timing,
+        })
+        // Off comes first and on comes last, so nothing is sent while the text and the channel change
+        const off = current.enabled && !enabled && (() => ({ type: "module" as const, route, enabled: false })),
+            on = enabled && !current.enabled && (() => ({ type: "module" as const, route, enabled: true }))
+        if (rewritten && enabled && !message.embed)
+            return run([() => ({ type: "set", route, text: message.content, ...place, ...timing })], expectedRevision)
+        if (rewritten) {
+            if (off) {
+                const stopped = await run([off], expectedRevision)
+                if (!("saved" in stopped) || !stopped.saved) return stopped
+            }
+            const saved = await saveText(route, message)
+            return run([() => configure(saved), ...(on ? [on] : [])], off ? undefined : expectedRevision)
+        }
+        const steps: Array<() => Operation> = off ? [off] : []
+        if (moved)
+            steps.push(() =>
+                configure(
+                    savedOf(values.template) ?? {
+                        kind: "template",
+                        name: current.templateName!,
+                        revision: current.templateRevision!,
+                    },
+                ),
+            )
+        if (on) steps.push(on)
+        if (!steps.length) throw new FormInputError("These values match the current settings")
+        return run(steps, expectedRevision)
     }
 }
 
-const GREETING_LIMIT_PRESETS: readonly FeaturePreset<FormValues>[] = [
-    {
-        id: "quiet",
-        label: "Quiet server",
-        summary: "10 per minute · 90d history",
-        values: { claimsPerMinute: "10", retentionDays: "90" },
-    },
-    {
-        id: "active",
-        label: "Active community",
-        summary: "30 per minute · 180d history",
-        values: { claimsPerMinute: "30", retentionDays: "180" },
-    },
-    {
-        id: "high-traffic",
-        label: "High-traffic",
-        summary: "60 per minute · 365d history",
-        values: { claimsPerMinute: "60", retentionDays: "365" },
-    },
-]
-const routeLabels = { welcome: "Channel welcome", dm: "Direct-message welcome", goodbye: "Goodbye" }
-
-// Fetch saved content only for a selection whose message isn't already on the route.
-function GreetingPreview({
-    connection,
-    serverId,
-    selected,
-    title,
-    channelLabel,
-    timingLabel,
+function GreetingFields({
     route,
-    channelId,
-    saved,
+    values,
+    edit,
+    disabled,
+    props,
+    base,
+    textState,
 }: {
-    connection?: ConfigSectionProps<"greetings">["previewConnection"]
-    serverId: string
-    selected: ParsedTemplateSource
-    title: string
-    channelLabel: string
-    timingLabel: string
     route: GreetingsRoute
-    channelId: string
-    saved?: PublishingContent | undefined
+    values: FormValues
+    edit: (key: string, value: string | boolean) => void
+    disabled: boolean
+    props: Props
+    base: FormValues
+    /** Whether the greeting's own text is still loading or could not be loaded */
+    textState: "ready" | "loading" | "error"
 }) {
-    const serverName = useDraftScope()?.serverName
-    const preview = (message: PublishingContent) => {
-        const sample: Record<string, string> = {
-            "user.name": "Alex",
-            "user.mention": "@Alex",
-            "user.id": "123456789",
-            "server.name": serverName || "Example server",
-            "server.id": serverId,
-            "channel.id": channelId,
-        }
-        const fill = (text: string) =>
-            text.replace(/\{([^{}]+)\}/g, (token, key: string) =>
-                Object.hasOwn(sample, key) && sample[key] ? sample[key]! : token,
+    const { title, starter, channels: guess } = words[route],
+        current = props.remote.data.settings.routes[route],
+        channels = publicationChannels(props.catalog),
+        serverName = useDraftScope()?.serverName || "Your server"
+    const picked = savedOf(values.template),
+        latest =
+            picked && (props.templates?.find((row) => row.kind === "template" && row.name === picked.name) ?? picked)
+    const pickedText = useSavedText(
+        props.previewConnection,
+        props.remote.serverId,
+        latest,
+        latest?.name === current.templateName && latest?.revision === current.templateRevision
+            ? current.content
+            : undefined,
+    )
+    // A deleted message is still sent from the copy the greeting kept
+    const kept = picked && pickedText === null && picked.name === current.templateName ? current.content : undefined
+    const message: PublishingContent | undefined = !picked
+        ? messageOf(values.content)
+        : pickedText && pickedText !== "error"
+          ? pickedText
+          : kept
+    const loading = picked ? pickedText === undefined : textState === "loading",
+        failed = picked ? pickedText === "error" : textState === "error"
+    // A message made for this greeting in Saved messages is chosen on the way back, once the stored draft is in place
+    const task = props.greetingTask?.route === route ? props.greetingTask.source : undefined,
+        taken = useRef(false)
+    useEffect(() => {
+        if (!task || disabled || taken.current) return
+        // Restoring the draft can replace the choice in the same moment, so it is made again until it holds
+        if (values.template === keyOf(task)) taken.current = true
+        else edit("template", keyOf(task))
+    })
+    const on = Boolean(values.enabled),
+        ready = Boolean(current.templateName),
+        channelId = String(values.channelId),
+        channelName = channels.find((channel) => channel.id === channelId)?.name
+    const unsent = useRef<FormValues>(undefined)
+    const flip = (enabled: boolean) => {
+        edit("enabled", enabled)
+        if (ready) return
+        // A greeting that was never set up opens with a text to start from, and closes again without leaving anything to save
+        if (enabled) {
+            const before = unsent.current
+            edit("content", String(before?.content ?? JSON.stringify({ content: starter })))
+            edit(
+                "channelId",
+                String(before?.channelId ?? channels.find((channel) => guess.test(channel.name))?.id ?? ""),
             )
-        const embed = message.embed
-        const example = {
-            content: fill(message.content),
-            ...(embed
-                ? {
-                      embed: {
-                          ...embed,
-                          ...(embed.title ? { title: fill(embed.title) } : {}),
-                          ...(embed.description ? { description: fill(embed.description) } : {}),
-                          ...(embed.author ? { author: { ...embed.author, name: fill(embed.author.name) } } : {}),
-                          ...(embed.footer ? { footer: { ...embed.footer, text: fill(embed.footer.text) } } : {}),
-                          ...(embed.fields
-                              ? {
-                                    fields: embed.fields.map((field) => ({
-                                        ...field,
-                                        name: fill(field.name),
-                                        value: fill(field.value),
-                                    })),
-                                }
-                              : {}),
-                      },
-                  }
-                : {}),
+            if (before) edit("timing", before.timing!)
+            if (before?.template) edit("template", before.template)
+        } else {
+            unsent.current = values
+            for (const key of ["content", "channelId", "timing", "template"]) edit(key, base[key]!)
         }
-        return (
-            <FluxerMessagePreview
-                message={example}
-                heading={title + " preview"}
-                channelLabel={channelLabel}
-                channelPrefix={route === "dm" ? "" : undefined}
-                timestampLabel={timingLabel}
-                showDisclaimer={false}
-            />
-        )
     }
-    if (saved) return preview(saved)
-    if (!connection) return <p role="status">No saved preview for this version</p>
+    const open = on || ready || values.content !== empty || Boolean(values.template)
     return (
-        <SelectedTemplate
-            key={JSON.stringify([serverId, selected.name, selected.revision])}
-            connection={connection}
-            serverId={serverId}
-            selected={selected}
-            preview={preview}
+        <>
+            <div className="switch-head">
+                <h2>{title}</h2>
+                <label>
+                    <span aria-hidden="true">{on ? "On" : "Off"}</span>
+                    <input
+                        type="checkbox"
+                        aria-label={title}
+                        checked={on}
+                        disabled={disabled}
+                        onChange={(event) => flip(event.target.checked)}
+                    />
+                </label>
+            </div>
+            {open && (
+                <>
+                    {route !== "dm" && (
+                        <SearchPicker
+                            catalog
+                            label="Channel"
+                            options={channels}
+                            loading={props.catalogLoading}
+                            allowManual={props.catalogError}
+                            value={channelId ? [channelId] : []}
+                            onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                            disabled={disabled}
+                        />
+                    )}
+                    {loading && (
+                        <p className="muted" role="status">
+                            Loading the text…
+                        </p>
+                    )}
+                    {failed && (
+                        <p className="notice error" role="alert">
+                            The text could not be loaded. Check your connection and reload the page
+                        </p>
+                    )}
+                    {message && !loading && !failed && (
+                        <MessageBuilder
+                            value={JSON.stringify(message)}
+                            onChange={(next) => {
+                                edit("content", next)
+                                if (values.template) edit("template", "")
+                            }}
+                            disabled={disabled}
+                            // IDs are rarely wanted, so they are offered only once the text uses one
+                            placeholders={placeholders(route, serverName, props.remote.serverId, channelId).filter(
+                                ({ token }) => !token.endsWith(".id") || JSON.stringify(message).includes(`{${token}}`),
+                            )}
+                            names={props.catalog}
+                            channelLabel={route === "dm" ? "Direct message" : (channelName ?? "Choose a channel")}
+                            preview={route === "dm" ? { channelPrefix: "" } : undefined}
+                        />
+                    )}
+                    {base.template && !picked && (
+                        <p className="field-help" role="status">
+                            {savedOf(base.template)!.name} stays as it is, this greeting gets its own text
+                        </p>
+                    )}
+                    {route !== "goodbye" && (
+                        <Choices
+                            label="When"
+                            value={String(values.timing)}
+                            onChange={(value) => edit("timing", value)}
+                            disabled={disabled}
+                            options={[
+                                { value: "join", label: "On joining" },
+                                { value: "verified", label: "After verification" },
+                            ]}
+                        />
+                    )}
+                    <Fold
+                        summary={picked ? `Saved message: ${picked.name}` : "Use a saved message"}
+                        open={Boolean(task)}
+                    >
+                        <TemplatePicker
+                            templates={props.templates}
+                            loading={props.templatesLoading}
+                            error={props.templatesError}
+                            loadMore={props.loadTemplatesPage}
+                            hasMore={props.templatesHasMore}
+                            follows
+                            createTemplate={
+                                props.openGreetingTask
+                                    ? () => props.openGreetingTask?.("publishing", { route })
+                                    : undefined
+                            }
+                            label="Saved message"
+                            value={String(values.template)}
+                            onChange={(value) => edit("template", value)}
+                            disabled={disabled}
+                        />
+                    </Fold>
+                </>
+            )}
+        </>
+    )
+}
+
+function Greeting({
+    route,
+    props,
+    save,
+}: {
+    route: GreetingsRoute
+    props: Props
+    save: ReturnType<typeof useGreetingSave>
+}) {
+    const { data, configRevision: revision, jobs, serverId } = props.remote,
+        current = data.settings.routes[route],
+        own = ownsText(route, data.settings.routes)
+    const saved: Saved | undefined =
+        current.templateName && current.templateRevision
+            ? { kind: "template", name: current.templateName, revision: current.templateRevision }
+            : undefined
+    const latest = props.templates?.find((row) => row.kind === "template" && row.name === saved?.name) ?? saved
+    const text = useSavedText(
+        props.previewConnection,
+        serverId,
+        own ? latest : undefined,
+        latest?.revision === saved?.revision ? current.content : undefined,
+    )
+    const values: FormValues = {
+        enabled: current.enabled,
+        content: own ? JSON.stringify((text !== "error" && text) || (current.content ?? { content: "" })) : empty,
+        template: own || !saved ? "" : keyOf(saved),
+        channelId: current.channelId ?? "",
+        timing: current.timing,
+    }
+    return (
+        <SettingsForm
+            title={words[route].title}
+            description=""
+            connected={props.connected}
+            jobs={jobs}
+            resetAfterApplied
+            fieldLabels={{
+                enabled: "On",
+                content: "Text",
+                template: "Saved message",
+                channelId: "Channel",
+                timing: "When",
+            }}
+            snapshot={{ revision, values }}
+            save={(draft, expectedRevision, meta) => save(route, draft, expectedRevision, meta)}
+            fields={(draft, edit, disabled) => (
+                <GreetingFields
+                    route={route}
+                    values={draft}
+                    edit={edit}
+                    disabled={disabled}
+                    props={props}
+                    base={values}
+                    textState={own && text === undefined ? "loading" : own && text === "error" ? "error" : "ready"}
+                />
+            )}
         />
     )
 }
 
-function SelectedTemplate({
-    connection,
-    serverId,
-    selected,
-    preview,
-}: {
-    connection: NonNullable<ConfigSectionProps<"greetings">["previewConnection"]>
-    serverId: string
-    selected: ParsedTemplateSource
-    preview: (message: PublishingContent) => React.ReactNode
-}) {
-    const [result, setResult] = useState<PublishingContent | null | "error">()
-    const { client, sessionToken } = connection
-    useEffect(() => {
-        let disposed = false
-        setResult(undefined)
-        void client
-            .query(dashboardApi.greetingPreview, {
-                sessionToken,
-                serverId,
-                name: selected.name,
-                revision: selected.revision,
-            })
-            .then(
-                (message) => {
-                    if (!disposed) setResult(message)
-                },
-                () => {
-                    if (!disposed) setResult("error")
-                },
-            )
-        return () => {
-            disposed = true
-        }
-    }, [client, sessionToken, serverId, selected.name, selected.revision])
-    if (result === undefined) return <p role="status">Loading preview…</p>
-    if (result === "error") return <p role="status">Template preview unavailable. Check your connection</p>
-    if (result) return preview(result)
-    return <p role="status">Template removed or changed. Choose a current version</p>
-}
-
-export function GreetingSettings(props: ConfigSectionProps<"greetings">) {
+const paces = [
+    { value: "10", label: "10 a minute" },
+    { value: "30", label: "30 a minute" },
+    { value: "60", label: "60 a minute" },
+]
+const histories = [
+    { value: "90", label: "3 months" },
+    { value: "180", label: "6 months" },
+    { value: "365", label: "1 year" },
+]
+export function GreetingSettings(props: Props) {
     const { data, configRevision: revision, jobs } = props.remote,
         { settings } = data,
-        common = { queue: props.queue, connected: props.connected, jobs }
-    const [editing, setEditing] = useState<Partial<Record<GreetingsRoute, boolean>>>({})
-    const task = props.greetingTask
-    const templates = {
-        templates: props.templates,
-        loading: props.templatesLoading,
-        error: props.templatesError,
-        loadMore: props.loadTemplatesPage,
-        hasMore: props.templatesHasMore,
-    }
-    const channelLabelOf = (route: GreetingsRoute, channelId: string | boolean | undefined) => {
-        if (route === "dm") return "Direct message"
-        if (typeof channelId === "string" && channelId) {
-            const match = props.catalog?.channels.find((channel) => channel.id === channelId)
-            return match ? `#${match.name}` : `#channel-${channelId}`
-        }
-        return "Choose a channel"
-    }
-    const timingLabelOf = (route: GreetingsRoute, timing: string | boolean | undefined) => {
-        if (route === "goodbye") return "On leave"
-        return timing === "verified" ? "After verification" : "On join"
+        common = { queue: props.queue, connected: props.connected, jobs },
+        save = useGreetingSave(props)
+    const cleared = (route: GreetingsRoute): ReactNode => {
+        const current = settings.routes[route]
+        if (!current.templateName && !current.enabled && !current.channelId) return null
+        const what = words[route].title.toLowerCase()
+        return (
+            <ConfigForm<"greetings">
+                key={route}
+                {...common}
+                title={`Clear: ${words[route].title}`}
+                description=""
+                submitUnchanged
+                snapshot={{ revision, values: {}, context: current }}
+                submitLabel={`Clear the ${what}`}
+                operation={() => ({ type: "clear", route })}
+                fields={() => null}
+            />
+        )
     }
     return (
-        <div className="role-section">
-            {(["welcome", "dm", "goodbye"] as GreetingsRoute[])
-                .sort((a, b) => Number(b === task?.route) - Number(a === task?.route))
-                .map((route) => {
-                    const current = settings.routes[route],
-                        title = routeLabels[route],
-                        routeReady =
-                            Boolean(current.templateName && current.templateRevision) &&
-                            (route === "dm" || Boolean(current.channelId)),
-                        canToggle = current.enabled || (routeReady && !editing[route])
-                    return (
-                        <details key={route} open={route === (task?.route ?? "welcome")}>
-                            <summary>
-                                {title}: {current.enabled ? "Enabled" : routeReady ? "Saved · off" : "Needs setup"}
-                            </summary>
-                            <div className="role-section">
-                                <ConfigForm<"greetings">
-                                    {...common}
-                                    title={`${title} route`}
-                                    description={
-                                        route === "dm"
-                                            ? "Choose a template, preview it and save the route"
-                                            : "Choose a channel and template, preview the message and save the route"
-                                    }
-                                    onActivityChange={({ dirty }) =>
-                                        setEditing((current) =>
-                                            current[route] === dirty ? current : { ...current, [route]: dirty },
-                                        )
-                                    }
-                                    snapshot={{
-                                        revision,
-                                        values: {
-                                            source:
-                                                current.templateName && current.templateRevision
-                                                    ? JSON.stringify({
-                                                          kind: "template",
-                                                          name: current.templateName,
-                                                          revision: current.templateRevision,
-                                                      })
-                                                    : "",
-                                            channelId: current.channelId ?? "",
-                                            timing: current.timing,
-                                        },
-                                    }}
-                                    operation={(values) => {
-                                        const source = templateValue(values.source)
-                                        return {
-                                            type: "configure",
-                                            route,
-                                            templateName: source.name,
-                                            expectedTemplateRevision: source.revision,
-                                            ...(route === "dm"
-                                                ? {}
-                                                : { channelId: idValue(values.channelId, "greeting channel") }),
-                                            ...(route === "goodbye"
-                                                ? {}
-                                                : { timing: values.timing as "join" | "verified" }),
-                                        }
-                                    }}
-                                    fields={(values, edit, disabled) => {
-                                        const selectedTemplate = parseTemplateSource(values.source)
-                                        const channelLabel = channelLabelOf(route, values.channelId)
-                                        const timingLabel = timingLabelOf(route, values.timing)
-                                        const followed = props.templates?.find(
-                                            (row) => row.kind === "template" && row.name === selectedTemplate?.name,
-                                        )
-                                        const previewSource = followed ?? selectedTemplate
-                                        const matchingContent =
-                                            previewSource?.name === current.templateName &&
-                                            previewSource?.revision === current.templateRevision
-                                                ? current.content
-                                                : undefined
-                                        return (
-                                            <>
-                                                {route !== "dm" && (
-                                                    <SearchPicker
-                                                        catalog
-                                                        label={`${title} channel`}
-                                                        options={publicationChannels(props.catalog)}
-                                                        loading={props.catalogLoading}
-                                                        allowManual={props.catalogError}
-                                                        value={values.channelId ? [String(values.channelId)] : []}
-                                                        onChange={(ids) => edit("channelId", ids[0] ?? "")}
-                                                        disabled={disabled}
-                                                    />
-                                                )}
-                                                <TemplatePicker
-                                                    {...templates}
-                                                    follows
-                                                    initialSelection={task?.route === route ? task.source : undefined}
-                                                    createTemplate={
-                                                        props.openGreetingTask
-                                                            ? () => props.openGreetingTask?.("publishing", { route })
-                                                            : props.openSection
-                                                              ? () => props.openSection?.("publishing")
-                                                              : undefined
-                                                    }
-                                                    label={`${title} template`}
-                                                    value={String(values.source)}
-                                                    onChange={(value) => edit("source", value)}
-                                                    disabled={disabled}
-                                                />
-                                                {route !== "goodbye" && (
-                                                    <ChoiceField
-                                                        label={`${title} timing`}
-                                                        value={String(values.timing)}
-                                                        onChange={(value) => edit("timing", value)}
-                                                        disabled={disabled}
-                                                        options={[
-                                                            { value: "join", label: "On join" },
-                                                            { value: "verified", label: "After verification" },
-                                                        ]}
-                                                    />
-                                                )}
-                                                <p className="field-help">
-                                                    Greeting text placeholders:{" "}
-                                                    {
-                                                        "{user.name}, {user.mention}, {user.id}, {server.name}, {server.id}"
-                                                    }
-                                                    {route !== "dm" && ", {channel.id}"}
-                                                </p>
-                                                {previewSource && (
-                                                    <div className="fx-greeting-preview">
-                                                        <div className="fx-greeting-preview-meta">
-                                                            <span className="fx-greeting-preview-route">
-                                                                {channelLabel} · {timingLabel}
-                                                            </span>
-                                                            <span className="fx-greeting-preview-note">
-                                                                Member example · {previewSource.name} v
-                                                                {previewSource.revision}
-                                                                {previewSource.name === current.templateName &&
-                                                                current.templateRevision &&
-                                                                previewSource.revision !== current.templateRevision
-                                                                    ? " (saved v" + current.templateRevision + ")"
-                                                                    : ""}
-                                                            </span>
-                                                        </div>
-                                                        <GreetingPreview
-                                                            connection={props.previewConnection}
-                                                            serverId={props.remote.serverId}
-                                                            selected={previewSource}
-                                                            title={title}
-                                                            channelLabel={channelLabel}
-                                                            timingLabel={timingLabel}
-                                                            route={route}
-                                                            channelId={String(values.channelId ?? "")}
-                                                            saved={matchingContent}
-                                                        />
-                                                    </div>
-                                                )}
-                                            </>
-                                        )
-                                    }}
-                                />
-                                <ConfigForm<"greetings">
-                                    {...common}
-                                    connected={common.connected && canToggle}
-                                    title={`${title} enabled`}
-                                    description="Changes apply to future greetings. Saving does not send a test message"
-                                    snapshot={{ revision, values: { enabled: current.enabled } }}
-                                    operation={(values) => ({
-                                        type: "module",
-                                        route,
-                                        enabled: Boolean(values.enabled),
-                                    })}
-                                    fields={(values, edit, disabled) => (
-                                        <>
-                                            <label>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={Boolean(values.enabled)}
-                                                    disabled={disabled || !canToggle}
-                                                    onChange={(event) => edit("enabled", event.target.checked)}
-                                                />
-                                                {title} enabled
-                                            </label>
-                                            {current.enabled && routeReady && (
-                                                <p className="success" role="status">
-                                                    Enabled for {channelLabelOf(route, current.channelId)} ·{" "}
-                                                    {timingLabelOf(route, current.timing)} · {current.templateName}
-                                                </p>
-                                            )}
-                                            {!canToggle && (
-                                                <p className="field-help">
-                                                    Save the route above before turning this on
-                                                </p>
-                                            )}
-                                        </>
-                                    )}
-                                />
-                                {(current.templateName || current.enabled || current.channelId) && (
-                                    <ConfigForm<"greetings">
-                                        {...common}
-                                        title={`Clear ${title.toLowerCase()}`}
-                                        description="Turn off this greeting and clear its template"
-                                        submitUnchanged
-                                        snapshot={{ revision, values: {}, context: current }}
-                                        submitLabel="Clear greeting route"
-                                        operation={() => ({ type: "clear", route })}
-                                        fields={() => null}
-                                    />
-                                )}
-                            </div>
-                        </details>
-                    )
-                })}
+        <div className="role-section own-heads">
+            {routes.map((route) => (
+                <Greeting key={route} route={route} props={props} save={save} />
+            ))}
             <details>
-                <summary>
-                    Limits · {settings.claimsPerMinute} per minute · {settings.retentionDays} days of history
-                </summary>
-                <ConfigForm<"greetings">
-                    {...common}
-                    title="Greeting limits"
-                    description="Limit how fast greetings send and how long history is kept"
-                    snapshot={{
-                        revision,
-                        values: {
-                            claimsPerMinute: String(settings.claimsPerMinute),
-                            retentionDays: String(settings.retentionDays),
-                        },
-                    }}
-                    operation={(values) => ({
-                        type: "settings",
-                        claimsPerMinute: numberValue(values.claimsPerMinute, 1, 60, "max greetings per minute"),
-                        retentionDays: numberValue(values.retentionDays, 30, 3650, "greeting retention days"),
-                    })}
-                    fields={(values, edit, disabled) => (
-                        <>
-                            <FeaturePresetsBar
-                                presets={GREETING_LIMIT_PRESETS}
-                                values={values}
-                                apply={applyPresetToEdit(edit)}
-                                disabled={disabled}
-                            />
-                            <NumberField
-                                label="Max greetings per minute"
-                                value={String(values.claimsPerMinute)}
-                                onChange={(value) => edit("claimsPerMinute", value)}
-                                disabled={disabled}
-                                min={1}
-                                max={60}
-                            />
-                            <NumberField
-                                label="Greeting history retention (days)"
-                                value={String(values.retentionDays)}
-                                onChange={(value) => edit("retentionDays", value)}
-                                disabled={disabled}
-                                min={30}
-                                max={3650}
-                            />
-                        </>
-                    )}
-                />
+                <summary>More options</summary>
+                <div className="role-section">
+                    <ConfigForm<"greetings">
+                        {...common}
+                        title="Pace and history"
+                        description=""
+                        fieldLabels={{ claimsPerMinute: "Greetings", retentionDays: "History" }}
+                        snapshot={{
+                            revision,
+                            values: {
+                                claimsPerMinute: String(settings.claimsPerMinute),
+                                retentionDays: String(settings.retentionDays),
+                            },
+                        }}
+                        operation={(values) => ({
+                            type: "settings",
+                            claimsPerMinute: numberValue(values.claimsPerMinute, 1, 60, "greetings a minute"),
+                            retentionDays: numberValue(values.retentionDays, 30, 3650, "days of history"),
+                        })}
+                        fields={(values, edit, disabled) => (
+                            <>
+                                <NumberAmount
+                                    label="Greetings at most"
+                                    field="Greetings a minute"
+                                    value={String(values.claimsPerMinute)}
+                                    onChange={(value) => edit("claimsPerMinute", value)}
+                                    disabled={disabled}
+                                    options={paces}
+                                    min={1}
+                                    max={60}
+                                />
+                                <NumberAmount
+                                    label="Keep the list of sent greetings for"
+                                    field="Days"
+                                    value={String(values.retentionDays)}
+                                    onChange={(value) => edit("retentionDays", value)}
+                                    disabled={disabled}
+                                    options={histories}
+                                    min={30}
+                                    max={3650}
+                                />
+                            </>
+                        )}
+                    />
+                    <div className="own-heads clear-actions">{routes.map(cleared)}</div>
+                </div>
             </details>
         </div>
     )

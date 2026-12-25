@@ -106,7 +106,17 @@ function authErrorNotice(error: AuthError): string {
             return "Could not finish signing in with Fluxer. Try again shortly"
     }
 }
-export function SignIn({ returnTo = "/", authError }: { returnTo?: string; authError?: AuthError | null | undefined }) {
+export function SignIn({
+    returnTo = "/",
+    authError,
+    title = "Sign in to NeonFlux",
+    about,
+}: {
+    returnTo?: string
+    authError?: AuthError | null | undefined
+    title?: string
+    about?: string
+}) {
     const error =
         authError !== undefined
             ? parseAuthError(authError)
@@ -114,29 +124,18 @@ export function SignIn({ returnTo = "/", authError }: { returnTo?: string; authE
               ? parseAuthError(new URLSearchParams(window.location.search).get("authError"))
               : undefined
     return (
-        <section className="panel status-card sign-in">
-            <div className="status-card-emblem">
-                <BrandMark size="lg" />
-            </div>
-            <p className="eyebrow">NeonFlux dashboard</p>
-            <h2>Sign in to continue</h2>
-            <p className="status-card-copy">Manage your servers or open member features with your Fluxer account</p>
+        <section className="lobby-card">
+            <BrandMark size="lg" />
+            <h1>{title}</h1>
+            {about && <p>{about}</p>}
             {error && (
                 <p className="notice error" role="alert">
                     {authErrorNotice(error)}
                 </p>
             )}
-            <div className="status-card-actions">
-                <a className="button button-primary" href={`/auth/fluxer?returnTo=${encodeURIComponent(returnTo)}`}>
-                    <span>Sign in with Fluxer</span>
-                    <svg className="icon button-arrow" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" />
-                    </svg>
-                </a>
-            </div>
-            <p className="status-card-note">
-                DM <code>!mydata</code> to NeonFlux to export or delete your data
-            </p>
+            <a className="button button-primary" href={`/auth/fluxer?returnTo=${encodeURIComponent(returnTo)}`}>
+                Sign in with Fluxer
+            </a>
         </section>
     )
 }

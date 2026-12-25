@@ -1,0 +1,142 @@
+/* A phone with a fold or a hinge down the middle. The choice sits on the left screen, what was chosen on the right one,
+   and nothing on the hinge */
+@media (horizontal-viewport-segments: 2) {
+    .shell {
+        --half: env(viewport-segment-width 0 0);
+        --right: env(viewport-segment-left 1 0);
+        --hinge: calc(var(--right) - var(--half));
+        --edge: 22px;
+    }
+    .shell:not(.shell-lobby, .shell-member) {
+        --nav-w: 84px;
+        padding-bottom: 0;
+    }
+    /* Both halves start at the page's own edge, so the gap between them is the hinge with room on each side */
+    .workspace {
+        max-width: none;
+        padding: 14px var(--edge) 120px;
+    }
+    .workspace.has-features,
+    .home,
+    .area-page {
+        display: grid;
+        grid-template-columns: calc(var(--half) - var(--nav-w) - var(--edge) * 2) minmax(0, 1fr);
+        align-items: start;
+        column-gap: calc(var(--hinge) + var(--edge) * 2);
+    }
+    .feature-nav {
+        position: sticky;
+        top: calc(var(--bar-h) + 14px);
+        display: grid;
+        gap: 6px;
+        margin: 0;
+    }
+    .feature-nav a {
+        padding: 16px 18px;
+        border-radius: 20px;
+        color: var(--bright);
+        font-size: 19px;
+        line-height: 1.3;
+    }
+    .home > *,
+    .area-head {
+        grid-column: 1;
+    }
+    .home {
+        row-gap: 26px;
+        grid-auto-rows: min-content;
+    }
+    .home > :is(.doors, .starters) {
+        grid-column: 2;
+    }
+    .home > .doors {
+        grid-row: 1 / span 6;
+    }
+    .home[data-fresh] > .starters {
+        grid-row: 1;
+    }
+    .home[data-fresh] > .doors {
+        grid-row: 2 / span 6;
+    }
+    .area-head {
+        position: sticky;
+        top: calc(var(--bar-h) + 14px);
+        flex-direction: column-reverse;
+        align-items: flex-start;
+    }
+    .home-head {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+    }
+    .home-head .mascot-stage {
+        display: block;
+        grid-row: 1;
+        width: 150px;
+        height: auto;
+        aspect-ratio: 1;
+        margin: 0;
+    }
+    .home-head h1,
+    .area-head h1 {
+        font-size: 48px;
+    }
+    .feature-list {
+        grid-column: 2;
+    }
+    .feature-back {
+        display: none;
+    }
+    .shell .starters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .topbar-actions {
+        margin-left: 0;
+        position: absolute;
+        left: calc(var(--right) - var(--nav-w) + var(--edge));
+        right: var(--edge);
+        justify-content: space-between;
+    }
+    .shell-lobby .topbar-actions,
+    .shell-member .topbar-actions {
+        left: calc(var(--right) + var(--edge));
+    }
+    .search-button {
+        flex: 1;
+    }
+    .account {
+        margin-left: auto;
+    }
+    .save-bar {
+        right: var(--edge);
+        left: calc(var(--right) + var(--edge));
+        min-width: 0;
+        width: auto;
+    }
+    .palette-backdrop {
+        justify-items: start;
+        padding: 16px 16px 16px calc(var(--right) + 16px);
+    }
+    .lobby {
+        width: var(--half);
+        padding-inline: var(--edge);
+    }
+    .lobby-wide {
+        width: auto;
+    }
+    .server-select {
+        width: 100%;
+    }
+    .server-grid {
+        grid-template-columns: calc(var(--half) - var(--edge) * 2) minmax(0, 1fr);
+        column-gap: calc(var(--hinge) + var(--edge) * 2);
+    }
+}
+/* Half open and standing like a laptop: search opens above the fold, and what is saved sits below it */
+@media (vertical-viewport-segments: 2) {
+    .palette-backdrop {
+        padding-top: 12px;
+    }
+    .palette-dialog {
+        max-height: calc(env(viewport-segment-height 0 0) - 24px);
+    }
+}

@@ -8,7 +8,6 @@ import type {
 } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
 import { CounterSettings, counterChannelGlyphKind } from "../src/counter-settings.tsx"
-import { GreetingSettings } from "../src/greeting-settings.tsx"
 import { MemberListSettings, readableRoleColor, reorderMemberList } from "../src/memberlist-settings.tsx"
 import { SidebarSettings } from "../src/sidebar-settings.tsx"
 import { StickySettings } from "../src/sticky-settings.tsx"
@@ -95,15 +94,12 @@ test("Member list preview renders Fluxer role groups with colors, sample members
 
     const { ui, calls } = setup(MemberListSettings, "memberlist", {})
     const form = section(ui, "Display order")
-    const list = ui.container.querySelector(".fx-memberlist-list")
-    assert.ok(list)
-
-    const items = Array.from(list.querySelectorAll<HTMLLIElement>(".fx-memberlist-group"))
+    const items = within(form.getByRole("list")).getAllByRole("listitem")
     assert.equal(items.length, 3)
     assert.equal(items[0]?.style.getPropertyValue("--fx-role-color"), "#ff6b9e")
-    assert.ok(items[0]?.querySelector(".fx-memberlist-avatar"))
-    assert.ok(items[0]?.querySelector(".fx-memberlist-status"))
-    assert.ok(items[0]?.querySelector(".fx-drag-grip"))
+    const groups = () =>
+        [...ui.container.querySelectorAll(".fx-memberlist-role")].map((group) => group.textContent?.split(" · ")[0])
+    assert.deepEqual(groups(), ["Admins", "Moderators", "Helpers"])
 
     const dragged = items[2]!
     const target = items[0]!
@@ -112,6 +108,8 @@ test("Member list preview renders Fluxer role groups with colors, sample members
     assert.equal(target.getAttribute("data-drop-edge"), "before")
     fireEvent.drop(target)
     fireEvent.dragEnd(dragged)
+    // The member list beside it follows before anything is saved
+    assert.deepEqual(groups(), ["Helpers", "Admins", "Moderators"])
 
     await submit(form)
     assert.deepEqual(calls, [{ operation: { type: "set", roleIds: ["42", "40", "41"] }, revision: 4 }])
@@ -134,91 +132,11 @@ test("Member list dark role color helper lifts very dark Fluxer colors while pre
         ],
     } as unknown as ConfigSectionProps<"memberlist">["catalog"]
     const { ui } = setup(MemberListSettings, "memberlist", {}, { catalog: darkCatalog })
-    const item = ui.container.querySelector<HTMLLIElement>(".fx-memberlist-group")
+    const item = ui.container.querySelector<HTMLLIElement>(".order-row")
     assert.equal(item?.style.getPropertyValue("--fx-role-color"), liftedBlack)
 })
 
-test("Greeting routes preview a sample member in a channel or DM and never reuse stale template content", () => {
-    const welcomeRoute = {
-        revision: 2,
-        enabled: true,
-        timing: "join" as const,
-        channelId: "127",
-        templateName: "welcome",
-        templateRevision: 2,
-        content: {
-            content: "Welcome {user.mention} to **{server.name}**!",
-            embed: { title: "Hello {user.name}", description: "Posted in {channel.id}" },
-        },
-    }
-    const dmRoute = {
-        revision: 2,
-        enabled: true,
-        timing: "verified" as const,
-        templateName: "welcome",
-        templateRevision: 2,
-        content: { content: "Hi {user.name}, welcome to {server.name}" },
-    }
-    const emptyGoodbye = { revision: 1, enabled: false, timing: "join" as const }
-
-    const { ui } = setup(GreetingSettings, "greetings", {
-        settings: {
-            claimsPerMinute: 10,
-            retentionDays: 180,
-            routes: { welcome: welcomeRoute, dm: dmRoute, goodbye: emptyGoodbye },
-        },
-    })
-
-    const welcomeForm = section(ui, "Channel welcome route")
-    const welcomePreview = welcomeForm.getByRole("region", { name: "Message preview", hidden: true })
-    assert.equal(welcomePreview.querySelector(".fx-preview-title")?.textContent, "welcome")
-    assert.match(welcomePreview.textContent ?? "", /Welcome @Alex/)
-    assert.match(welcomePreview.textContent ?? "", /Hello Alex/)
-    assert.match(welcomePreview.textContent ?? "", /Posted in 127/)
-    pick(welcomeForm, "Channel welcome channel", "news")
-    assert.equal(welcomePreview.querySelector(".fx-preview-title")?.textContent, "news")
-    assert.match(welcomePreview.textContent ?? "", /Posted in 124/)
-
-    const dmForm = section(ui, "Direct-message welcome route")
-    const dmPreview = dmForm.getByRole("region", { name: "Message preview", hidden: true })
-    assert.equal(dmPreview.querySelector(".fx-preview-title")?.textContent, "Direct message")
-    assert.equal(dmPreview.querySelector(".fx-channel-hash"), null)
-    assert.equal(dmPreview.querySelector(".fx-preview-channel")?.textContent, "Direct message")
-    assert.equal(dmPreview.querySelector(".fx-msg-time")?.textContent, "After verification")
-
-    const goodbyeForm = section(ui, "Goodbye route")
-    assert.equal(goodbyeForm.queryByRole("region", { name: "Message preview", hidden: true }), null)
-
-    pick(welcomeForm, "Channel welcome template", "farewell")
-    assert.equal(welcomeForm.queryByRole("region", { name: "Message preview", hidden: true }), null)
-    cleanup()
-
-    // Selecting a newer revision of the same template must not show stale saved content
-    const newerRevision = setup(
-        GreetingSettings,
-        "greetings",
-        {
-            settings: {
-                claimsPerMinute: 10,
-                retentionDays: 180,
-                routes: {
-                    welcome: { ...welcomeRoute, templateRevision: 1 },
-                    dm: emptyGoodbye,
-                    goodbye: emptyGoodbye,
-                },
-            },
-        },
-        {
-            templates: [{ kind: "template", name: "welcome", revision: 2 }],
-        },
-    )
-    const revForm = section(newerRevision.ui, "Channel welcome route")
-    pick(revForm, "Channel welcome template", "version 2")
-    assert.equal(revForm.queryByRole("region", { name: "Message preview", hidden: true }), null)
-    assert.match(revForm.getByText(/welcome v2/).textContent ?? "", /saved v1/)
-})
-
-test("Sticky settings show live Fluxer channel-bottom previews for both existing and new stickies", () => {
+test("Sticky settings show the text right above the channel's message box for both existing and new stickies", async () => {
     const existing = {
         channelId: "123",
         content: "Read **#rules** before posting",
@@ -228,41 +146,36 @@ test("Sticky settings show live Fluxer channel-bottom previews for both existing
         updatedAt: 1,
     }
     const { ui } = setup(StickySettings, "sticky", { stickies: [existing] })
-
+    const item = ui.getByText("#general").closest("details")!
+    await act(async () => {
+        item.open = true
+        fireEvent(item, new window.Event("toggle"))
+    })
     const editForm = section(ui, "Sticky in general")
-    assert.ok(editForm.getByText("Pinned to bottom of #general"))
-    assert.ok(editForm.getByText("Reposts at most every 45s"))
     const editPreview = editForm.getByRole("region", { name: "Message preview", hidden: true })
-    assert.equal(editPreview.classList.contains("is-embedded"), true)
-    assert.equal(editPreview.querySelector(".fx-preview-chrome"), null)
     assert.equal(editPreview.querySelector("strong")?.textContent, "#rules")
-
+    assert.equal(editPreview.querySelector(".fx-composer")?.textContent, "Message #general")
+    assert.equal((editForm.getByLabelText("Seconds") as HTMLInputElement).value, "45")
     fireEvent.change(editForm.getByLabelText("Sticky text"), { target: { value: "Updated sticky notice" } })
     assert.match(editPreview.textContent ?? "", /Updated sticky notice/)
 
     const addForm = section(ui, "Add sticky message")
     pick(addForm, "Channel", "news")
     fireEvent.change(addForm.getByLabelText("Sticky text"), { target: { value: "Announcements stay below" } })
-    fireEvent.change(addForm.getByLabelText("Repost interval in seconds"), { target: { value: "120" } })
-
-    const addBanner = addForm.getByText("Pinned to bottom of #news")
-    assert.equal(addBanner.querySelector("svg")?.getAttribute("data-glyph"), "announcement")
-    assert.ok(addForm.getByText("Reposts at most every 120s"))
-    assert.match(
-        addForm.getByRole("region", { name: "Message preview", hidden: true }).textContent ?? "",
-        /Announcements stay below/,
-    )
+    const addPreview = addForm.getByRole("region", { name: "Message preview", hidden: true })
+    assert.match(addPreview.textContent ?? "", /Announcements stay below/)
+    assert.equal(addPreview.querySelector(".fx-composer")?.textContent, "Message #news")
 })
 
 test("Sidebar settings render live Fluxer sidebar link previews with category headers", () => {
     const empty = setup(SidebarSettings, "sidebar", { link: null })
-    const addForm = section(empty.ui, "Add dashboard link")
+    const addForm = section(empty.ui, "Dashboard link")
     const addSnippet = empty.ui.container.querySelector(".fx-sidebar-snippet")!
     assert.equal(addSnippet.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "link")
     assert.equal(addSnippet.querySelector(".fx-sidebar-channel-name")?.textContent, "NeonFlux dashboard")
     assert.equal(addSnippet.querySelector(".fx-sidebar-category"), null)
 
-    fireEvent.change(addForm.getByLabelText("Link name"), { target: { value: "Control panel" } })
+    fireEvent.change(addForm.getByLabelText("Name"), { target: { value: "Control panel" } })
     pick(addForm, "Category", "Info")
     assert.equal(addSnippet.querySelector(".fx-sidebar-channel-name")?.textContent, "Control panel")
     assert.equal(addSnippet.querySelector(".fx-sidebar-category-name")?.textContent, "Info")
@@ -271,16 +184,15 @@ test("Sidebar settings render live Fluxer sidebar link previews with category he
     cleanup()
 
     const existing = setup(SidebarSettings, "sidebar", { link: { channelId: "601", revision: 1, updatedAt: 1 } })
-    const renameForm = section(existing.ui, "Rename dashboard link")
-    const snippets = existing.ui.container.querySelectorAll(".fx-sidebar-snippet")
-    assert.equal(snippets.length, 2)
-    assert.equal(snippets[0]?.querySelector(".fx-sidebar-category-name")?.textContent, "Info")
+    const renameForm = section(existing.ui, "Dashboard link")
+    const snippet = existing.ui.container.querySelector(".fx-sidebar-snippet")
+    assert.equal(snippet?.querySelector(".fx-sidebar-category-name")?.textContent, "Info")
 
-    fireEvent.change(renameForm.getByLabelText("Link name"), { target: { value: "Staff hub" } })
-    assert.equal(snippets[1]?.querySelector(".fx-sidebar-channel-name")?.textContent, "Staff hub")
+    fireEvent.change(renameForm.getByLabelText("Name"), { target: { value: "Staff hub" } })
+    assert.equal(snippet?.querySelector(".fx-sidebar-channel-name")?.textContent, "Staff hub")
 })
 
-test("Counter settings render live Fluxer sidebar previews with accurate channel glyphs and example counts", () => {
+test("Counter settings render live Fluxer sidebar previews with accurate channel glyphs and example counts", async () => {
     assert.equal(counterChannelGlyphKind(0), "text")
     assert.equal(counterChannelGlyphKind(2), "voice")
     assert.equal(counterChannelGlyphKind(4), "category")
@@ -293,29 +205,32 @@ test("Counter settings render live Fluxer sidebar previews with accurate channel
         counters: [{ channelId: "125", kind: "members", template: "Members: {count}", enabled: true, createdAt: at }],
     })
 
-    const editForm = section(ui, "Name of Members")
-    const editSnippet = editForm.getByText("Fluxer sidebar preview").closest(".fx-sidebar-snippet")!
-    assert.equal(editSnippet.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "voice")
-    assert.equal(editSnippet.querySelector(".fx-sidebar-category-name")?.textContent, "Info")
-    assert.equal(editSnippet.querySelector(".fx-sidebar-channel-name")?.textContent, "Members: 1248")
+    const item = ui.container.querySelector("details.item") as HTMLDetailsElement
+    await act(async () => {
+        item.open = true
+        fireEvent(item, new window.Event("toggle"))
+    })
+    const editForm = section(ui, "Name of Members"),
+        editList = editForm.getByRole("img", { name: /^Channel list/, hidden: true })
+    assert.equal(editList.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "voice")
+    assert.equal(editList.querySelector(".fx-sidebar-category-name")?.textContent, "Info")
+    assert.equal(editList.querySelector(".fx-sidebar-channel-name")?.textContent, "Members: 1248")
+    fireEvent.change(editForm.getByLabelText(/^Channel name/), { target: { value: "Community" } })
+    assert.ok(editForm.getByText(/Add \{count\}/))
 
-    fireEvent.change(editForm.getByLabelText("Channel name"), { target: { value: "Community" } })
-    assert.ok(editForm.getByText("Add {count}"))
-
-    const addForm = section(ui, "Add a counter")
-    const addSnippet = addForm.getByText("Fluxer sidebar preview").closest(".fx-sidebar-snippet")!
-
+    const addForm = section(ui, "Add a counter"),
+        addList = addForm.getByRole("img", { name: /^Channel list/, hidden: true })
     pick(addForm, "Channel to rename", "town-hall")
-    fireEvent.change(addForm.getByLabelText("Channel name"), { target: { value: "Listeners: {count}" } })
-    assert.equal(addSnippet.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "stage")
-    assert.equal(addSnippet.querySelector(".fx-sidebar-channel-name")?.textContent, "Listeners: 1248")
+    fireEvent.change(addForm.getByLabelText(/^Channel name/), { target: { value: "Listeners: {count}" } })
+    assert.equal(addList.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "stage")
+    assert.equal(addList.querySelector(".fx-sidebar-channel-name")?.textContent, "Listeners: 1248")
 
-    fireEvent.change(addForm.getByLabelText("Count"), { target: { value: "role" } })
-    pick(addForm, "Counted role", "Admins")
-    fireEvent.change(addForm.getByLabelText("Channel name"), { target: { value: "Admins: {count}" } })
-    assert.equal(addSnippet.querySelector(".fx-sidebar-channel-name")?.textContent, "Admins: 42")
+    fireEvent.click(addForm.getByRole("radio", { name: "Members with a role", hidden: true }))
+    pick(addForm, "Role", "Admins")
+    fireEvent.change(addForm.getByLabelText(/^Channel name/), { target: { value: "Admins: {count}" } })
+    assert.equal(addList.querySelector(".fx-sidebar-channel-name")?.textContent, "Admins: 42")
 
     pick(addForm, "Channel to rename", "Info")
-    assert.equal(addSnippet.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "category")
-    assert.ok(addSnippet.querySelector(".fx-sidebar-category--active"))
+    assert.equal(addList.querySelector(".fx-sidebar-glyph")?.getAttribute("data-glyph"), "category")
+    assert.ok(addList.querySelector(".fx-sidebar-category--active"))
 })

@@ -93,7 +93,7 @@ export interface CommandPaletteProps {
 }
 
 const sectionCatalog: ReadonlyArray<{ id: SectionId; name: string; group: string; groupKey?: string }> = [
-    { id: "overview", name: "Overview", group: "Summary" },
+    { id: "overview", name: "Home", group: "" },
     ...navigation.flatMap(([group, items]) =>
         items.map(([id, name]) => ({ id, name, group, groupKey: group.toLowerCase() })),
     ),
@@ -264,7 +264,7 @@ export function CommandPalette({
         let offset = 0
         const overviewItem = sectionMatches.find((item) => item.id === "section:overview")
         if (overviewItem) {
-            groups.push({ heading: "Overview", items: [overviewItem], offset })
+            groups.push({ heading: "", items: [overviewItem], offset })
             offset += 1
         }
         for (const [group] of navigation) {
@@ -343,7 +343,7 @@ export function CommandPalette({
         if (!groupItems.length) return null
         return (
             <div className="palette-group" data-group={groupKey} key={`${groupKey ?? "group"}:${heading}`}>
-                <p className="palette-group-label">{heading}</p>
+                {heading && <p className="palette-group-label">{heading}</p>}
                 {groupItems.map((item, localIndex) => {
                     const index = offset + localIndex
                     return (

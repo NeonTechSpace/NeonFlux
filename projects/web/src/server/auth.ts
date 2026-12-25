@@ -523,10 +523,6 @@ export async function peekSessionBootstrapWithCookies(
     }
 }
 
-export async function peekSessionBootstrap(request: Request, deps: SessionPeekDependencies): Promise<SessionBootstrap> {
-    return (await peekSessionBootstrapWithCookies(request, deps)).bootstrap
-}
-
 export function createAuthHandlers(deps: AuthDependencies) {
     const { config, fetch: fetcher } = deps
     const limiters = deps.rateLimiters ?? createDefaultAuthRateLimiters()

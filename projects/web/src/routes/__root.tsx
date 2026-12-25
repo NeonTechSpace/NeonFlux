@@ -1,8 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from "react"
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router"
 import stylesheet from "../app.css?url"
-
-const LazyAmbientLava = lazy(() => import("../ambient-lava").then((module) => ({ default: module.AmbientLava })))
 
 export const Route = createRootRoute({
     head: () => ({
@@ -51,13 +48,9 @@ export const Route = createRootRoute({
 })
 
 const motionInitScript =
-    '(()=>{try{var r=document.documentElement,s=localStorage.getItem("nf.motion"),still=s?s!=="on":matchMedia("(prefers-reduced-motion: reduce)").matches;r.toggleAttribute("data-still",still);r.dataset.motion=still?"off":"on";var c=localStorage.getItem("neonflux:sidebar-collapsed");if(c===null)c=localStorage.getItem("nf.sidebar");r.toggleAttribute("data-sidebar-collapsed",c==="1")}catch{}})()'
+    '(()=>{try{var r=document.documentElement,s=localStorage.getItem("nf.motion"),still=s?s!=="on":matchMedia("(prefers-reduced-motion: reduce)").matches;r.toggleAttribute("data-still",still);r.dataset.motion=still?"off":"on";}catch{}})()'
 
 function Root() {
-    const [mounted, setMounted] = useState(false)
-    useEffect(() => {
-        setMounted(true)
-    }, [])
     return (
         <html lang="en" suppressHydrationWarning>
             <head>
@@ -65,11 +58,6 @@ function Root() {
                 <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: motionInitScript }} />
             </head>
             <body>
-                {mounted ? (
-                    <Suspense fallback={null}>
-                        <LazyAmbientLava />
-                    </Suspense>
-                ) : null}
                 <Outlet />
                 <Scripts />
             </body>

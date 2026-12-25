@@ -2,7 +2,8 @@ import { type BackupChange, type BackupItemState, type BackupPreviewFailure } fr
 import { overwriteText, permissionList, permissionNames } from "@neonflux/contracts/permission-names"
 import type { DashboardBackupChangedItem, DashboardBackupRestore } from "@neonflux/backend/dashboard-contracts"
 import type { ConvexReactClient } from "convex/react"
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { ReactNode } from "react"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import type { ConnectionStatus } from "./live-client"
@@ -12,8 +13,7 @@ import { useAnimatedMount } from "./neonflux-art"
 import { CopyInstruction } from "./copy-instruction"
 import { dmCommand } from "./dm-command"
 import { SectionSkeleton } from "./section-skeleton"
-import { localTime } from "./time"
-import { capital, FieldChanges } from "./change-table"
+import { capital, ChangeRow, FieldChanges } from "./change-table"
 
 const AUTO_CHECK_COOLDOWN_MS = 60 * 1000
 const REQUEST_SAFETY_MS = 10_000
@@ -61,13 +61,6 @@ const itemStates: Record<BackupItemState, string> = {
     failed: "Failed",
     uncertain: "Not confirmed",
 }
-const marks = {
-    create: "+ Create",
-    update: "~ Update",
-    delete: "- Delete",
-    skip: "= Identical",
-    blocked: "! Blocked",
-} as const
 const familyNames: Partial<Record<string, string>> = {
     ticketCategory: "Ticket category",
     milestoneRoute: "Milestone route",
@@ -75,10 +68,11 @@ const familyNames: Partial<Record<string, string>> = {
     panel: "Role panel",
     metadata: "Metadata logs",
     general: "Prefix, reply style and nickname",
+    leveling: "Levels",
     rolepicker: "Role picker",
     temproles: "Temporary role defaults",
     onboarding: "Newcomer checklist",
-    alerts: "Security alerts",
+    alerts: "Alerts",
     lockdown: "Lockdown exempt channels",
     antinuke: "Anti-nuke",
     helpdesk: "Help desk",
@@ -90,7 +84,7 @@ const familyNames: Partial<Record<string, string>> = {
     twitch: "Twitch alerts for",
     commandRule: "Command rule for",
     feeds: "Feed posts for",
-    counters: "Counter channels",
+    counters: "Counters",
     counter: "Counter in channel",
     boards: "Boards",
     board: "Board",
@@ -139,7 +133,7 @@ function Changes({ changes, names }: { changes: BackupChange[]; names?: MentionN
                                 <strong>Permissions for {who}</strong>
                                 {x.dropped ? (
                                     <p>
-                                        The {x.type} is gone, so this is not restored. The archive had:{" "}
+                                        The {x.type} is gone, so this is not restored. The backup had:{" "}
                                         {overwriteText(x.before)}
                                     </p>
                                 ) : (
@@ -148,9 +142,7 @@ function Changes({ changes, names }: { changes: BackupChange[]; names?: MentionN
                                         <p>After: {overwriteText(x.after)}</p>
                                     </>
                                 )}
-                                {permissionNames(x.gain).length > 0 && (
-                                    <p>Added allows or lifted denies: {permissionList(x.gain)}</p>
-                                )}
+                                {permissionNames(x.gain).length > 0 && <p>Newly allowed: {permissionList(x.gain)}</p>}
                             </li>
                         )
                     })}
@@ -159,47 +151,33 @@ function Changes({ changes, names }: { changes: BackupChange[]; names?: MentionN
         </>
     )
 }
-const stateBadgeActions: Partial<Record<BackupItemState, "create" | "update" | "delete" | "blocked" | "matched">> = {
-    created: "create",
-    updated: "update",
-    deleted: "delete",
-    skipped: "matched",
-    conflict: "blocked",
-    blocked: "blocked",
-    failed: "blocked",
-}
 function Row({
     item,
-    index,
     names,
     confirmed,
 }: {
     item: DashboardBackupChangedItem
-    index: number
     names?: MentionNames | undefined
     confirmed: boolean
 }) {
-    const label = item.disposition === "skip" && item.reason ? "= Left alone" : marks[item.disposition]
-    const action = item.disposition === "skip" ? "matched" : item.disposition
     return (
-        <li className={`restore-row ${item.disposition}`} style={{ "--i": index } as CSSProperties}>
-            <div className="restore-head">
-                <strong>{target(item, names)}</strong>
-                <span className="restore-badge" data-action={action}>
-                    {label}
-                </span>
-                {item.gain && <span className="restore-badge strong">More than now</span>}
-                {item.on && <span className="restore-badge strong">Turns on</span>}
-                {confirmed && (
-                    <span className="restore-badge" data-action={stateBadgeActions[item.state]}>
-                        {itemStates[item.state]}
-                    </span>
-                )}
-            </div>
-            {item.reason && <p>{mentionText(item.reason, names)}</p>}
-            {item.warning && <p>{mentionText(item.warning, names)}</p>}
-            {item.disposition !== "delete" && <Changes changes={item.changes} names={names} />}
-        </li>
+        <ChangeRow
+            kind={item.disposition === "skip" ? "same" : item.disposition}
+            title={target(item, names)}
+            {...(confirmed
+                ? { word: itemStates[item.state] }
+                : item.disposition === "skip" && item.reason
+                  ? { word: "Is left alone" }
+                  : item.disposition === "update"
+                    ? { word: plural(item.changes.length, "change") }
+                    : {})}
+            tags={[...(item.gain ? ["Allows more than now"] : []), ...(item.on ? ["Turns on"] : [])]}
+            notes={[item.reason, item.warning].map((note) => note && mentionText(note, names))}
+        >
+            {item.disposition !== "delete" && item.changes.length > 0 && (
+                <Changes changes={item.changes} names={names} />
+            )}
+        </ChangeRow>
     )
 }
 
@@ -551,7 +529,7 @@ export function BackupSection({
                 actionInFlightRef.current = false
                 actionPlanIdRef.current = null
                 setForgetting(false)
-                setActionFailed("This check could not be forgotten. Wait for running or unconfirmed items to settle")
+                setActionFailed("This could not be cleared yet. Wait until every item is finished or confirmed")
             })
     }
     const reconcile = () => {
@@ -584,7 +562,7 @@ export function BackupSection({
                 actionInFlightRef.current = false
                 actionPlanIdRef.current = null
                 setReconcilingAction(false)
-                setActionFailed("Could not start reconciling unconfirmed channels. Check again")
+                setActionFailed("The unconfirmed channels could not be checked. Look again")
             })
     }
     const controlsDisabled = busy || checking || confirming || forgetting || reconcilingAction || !connected
@@ -603,359 +581,327 @@ export function BackupSection({
     const blocker =
         plan &&
         (busy
-            ? "NeonFlux is working on this"
+            ? "NeonFlux is working on it"
             : data?.state === "failed"
-              ? "The last check failed. Check again first"
+              ? "The last look failed. Look again first"
               : now >= plan.confirmBefore
-                ? "This check expired. Check again first"
+                ? "This list is a day old. Look again first"
                 : changes + deletes === 0
-                  ? "Nothing here can be restored"
+                  ? "There is nothing to restore"
                   : !connected
                     ? "Waiting for the connection"
                     : null)
     const attention = plan && [
-        ...(plan.counts.blocked
-            ? [["Blocked", `${plural(plan.counts.blocked, "item")} will not run. Each row says why and how to fix it`]]
-            : []),
         ...(deletes
             ? [
                   [
-                      "Deletes",
-                      `${plural(deletes, "channel or category", "channels and categories")} will be deleted with ${deletes === 1 ? "its" : "their"} messages. This cannot be undone`,
+                      `${plural(deletes, "channel or category", "channels and categories")} will be deleted`,
+                      "The messages go too, and nothing brings them back",
                   ],
               ]
             : []),
         ...(plan.gain.items
             ? [
                   [
-                      "More permission",
-                      `${plural(plan.gain.items, "change")} grant${plan.gain.items === 1 ? "s" : ""} more than the server has now: ${permissionNames(plan.gain.bits).join(", ")}`,
+                      `${plural(plan.gain.items, "change")} ${plan.gain.items === 1 ? "allows" : "allow"} more than now`,
+                      permissionNames(plan.gain.bits).join(", "),
                   ],
               ]
             : []),
-        ...(plan.turnsOn.length ? [["Turns on", plan.turnsOn.map((item) => target(item, catalog)).join(", ")]] : []),
-        ...(plan.warned
-            ? [
-                  [
-                      "Warnings",
-                      `${plural(plan.warned, "item")} ha${plan.warned === 1 ? "s" : "ve"} a warning, such as messages ${plan.warned === 1 ? "it deletes or posts" : "they delete or post"}, as the rows say`,
-                  ],
-              ]
-            : []),
+        ...(plan.turnsOn.length ? [["Switches on", plan.turnsOn.map((item) => target(item, catalog)).join(", ")]] : []),
+        ...(plan.warned ? [[`${plural(plan.warned, "thing")} may delete or post messages`, ""]] : []),
     ]
     const unfinished = plan ? plan.itemCount - plan.settled : 0
+    const step = !plan ? 0 : confirmed ? 2 : 1
+    const finished = confirmed && !busy
+    const lookAgain = (
+        <button
+            type="button"
+            className="secondary"
+            data-refreshing={checking ? "true" : undefined}
+            disabled={controlsDisabled}
+            onClick={() => void request()}
+        >
+            <RefreshIcon />
+            <span>{checking ? "Looking…" : "Look again"}</span>
+        </button>
+    )
+    const collapse = (presence: ReturnType<typeof useAnimatedMount>, children: ReactNode) =>
+        presence.mounted && (
+            <div
+                className="notice-collapse"
+                data-state={presence.state}
+                aria-hidden={presence.isClosing || undefined}
+                inert={presence.isClosing ? true : undefined}
+                onTransitionEnd={presence.onTransitionEnd}
+            >
+                <div className="notice-collapse-inner">{children}</div>
+            </div>
+        )
+    const forgetButton = forgettable && (
+        <button
+            type="button"
+            className="quiet"
+            data-saving={forgetting ? "true" : undefined}
+            disabled={controlsDisabled}
+            onClick={forget}
+        >
+            {confirmed ? "Clear this result" : "Do not restore it"}
+        </button>
+    )
+    const reconcileButton = uncertainCount > 0 && (
+        <button
+            type="button"
+            className="secondary"
+            data-saving={reconcilingAction ? "true" : undefined}
+            disabled={controlsDisabled}
+            onClick={reconcile}
+        >
+            Check unconfirmed channels
+        </button>
+    )
+    const fromChat = (
+        <div className="backup-start">
+            <section className="panel sheet-stack" aria-labelledby="backup-make">
+                <h2 id="backup-make">Make a backup</h2>
+                <p>Send NeonFlux this as a direct message, and keep the files it sends back</p>
+                <CopyInstruction label="Copy export command" text={dm("!backup export config xp structure")} />
+            </section>
+            <section className="panel sheet-stack" aria-labelledby="backup-choose">
+                <h2 id="backup-choose">Go back to a backup</h2>
+                <p>Send NeonFlux all files of that day in one direct message with this</p>
+                <CopyInstruction label="Copy preview command" text={dm("!backup preview")} />
+            </section>
+        </div>
+    )
     return (
         <div className="role-section" data-connecting={!connected && isConnecting ? "true" : undefined}>
-            <section className="panel" aria-labelledby="backup-title">
-                <h2 id="backup-title">Backup restore</h2>
-                <p className="muted">
-                    Preview and restore your latest backup archive. Only the server owner who created it can view or
-                    restore it
+            {(failed || error) && (
+                <p className="notice error" role="alert">
+                    The backup could not be loaded. Refresh your sign-in or try again
                 </p>
-                <details open={!plan}>
-                    <summary>Get an encrypted backup or check an archive</summary>
-                    <ol>
-                        <li>
-                            DM NeonFlux to create a backup, or skip this step for an existing archive
-                            <CopyInstruction
-                                label="Copy export command"
-                                text={dm("!backup export config xp structure")}
-                            />
-                        </li>
-                        <li>
-                            Attach all parts of the archive to one DM with this command
-                            <CopyInstruction label="Copy preview command" text={dm("!backup preview")} />
-                        </li>
-                        <li>
-                            Return to Backup restore on server {serverId} and check the archive ID and changes before
-                            confirming
-                        </li>
-                    </ol>
-                </details>
-                {waitPresence.mounted && (
-                    <div
-                        className="notice-collapse"
-                        data-state={waitPresence.state}
-                        aria-hidden={waitPresence.isClosing || undefined}
-                        inert={waitPresence.isClosing ? true : undefined}
-                        onTransitionEnd={waitPresence.onTransitionEnd}
-                    >
-                        <div className="notice-collapse-inner">
-                            <p className="notice" role="status">
-                                Checked just now
-                            </p>
-                        </div>
-                    </div>
-                )}
-                {(failed || error) && (
-                    <p className="notice error" role="alert">
-                        The check could not be loaded. Refresh your sign-in or try again
-                    </p>
-                )}
-                {data === undefined ? (
-                    !error && <SectionSkeleton inline variant="cards" label="Loading…" />
-                ) : data === null ? (
-                    <p className="muted" role="status">
-                        No check yet
-                    </p>
-                ) : (
-                    <>
-                        {data.state === "queued" && (
-                            <p role="status">
-                                {data.reconciling
-                                    ? "Asking NeonFlux to check unconfirmed channels…"
-                                    : "Asking NeonFlux to read the archive and the server again…"}
-                            </p>
-                        )}
-                        {plan?.building && data.state !== "failed" && (
-                            <p role="status">
-                                Building the check. NeonFlux compares the archive with the server part by part…
-                            </p>
-                        )}
-                        {data.state === "failed" && data.failure && (
-                            <p className="notice error" role="alert">
-                                {failures(dm)[data.failure]}
-                            </p>
-                        )}
-                        {plan && counts && attention && (
-                            <>
-                                <p>
-                                    Archive {plan.backupId}, checked {localTime(plan.createdAt)}
-                                </p>
-                                <ul className="restore-counts" aria-label="Changes by kind">
-                                    {counts.create > 0 && <li>{counts.create} to create</li>}
-                                    {counts.update > 0 && <li>{counts.update} to update</li>}
-                                    {counts.delete > 0 && <li>{counts.delete} to delete</li>}
-                                    {counts.blocked > 0 && <li>{counts.blocked} blocked</li>}
-                                    {counts.skip > 0 && <li>{counts.skip} identical or left alone</li>}
-                                    {plan.itemCount === 0 && <li>Nothing to restore</li>}
-                                </ul>
-                                {attention.length > 0 && (
-                                    <div className="notice restore-attention" role="status">
-                                        <h3>Restore warnings</h3>
-                                        <ul>
-                                            {attention.map(([name, text]) => (
-                                                <li key={name}>
-                                                    <strong>{name}:</strong> {text}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                )}
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        className="confirm-check"
-                                        checked={plan.match}
-                                        disabled={controlsDisabled}
-                                        onChange={(event) => void request(event.target.checked)}
-                                    />
-                                    <span>
-                                        Match fully
-                                        <span className="field-help">
-                                            Also delete the channels and categories that the archive does not hold.
-                                            Changing this makes a new check
-                                        </span>
-                                    </span>
-                                </label>
-                                <div className="actions">
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        data-refreshing={checking ? "true" : undefined}
-                                        disabled={controlsDisabled}
-                                        onClick={() => void request()}
-                                    >
-                                        <RefreshIcon />
-                                        <span>{checking ? "Checking…" : "Check again"}</span>
-                                    </button>
-                                    {uncertainCount > 0 && (
-                                        <button
-                                            type="button"
-                                            className="secondary"
-                                            data-saving={reconcilingAction ? "true" : undefined}
-                                            disabled={controlsDisabled}
-                                            onClick={reconcile}
-                                        >
-                                            Check unconfirmed channels
-                                        </button>
-                                    )}
-                                    {forgettable && (
-                                        <button
-                                            type="button"
-                                            className="secondary"
-                                            data-saving={forgetting ? "true" : undefined}
-                                            disabled={controlsDisabled}
-                                            onClick={forget}
-                                        >
-                                            Forget check
-                                        </button>
-                                    )}
-                                </div>
-                                {actionFailedPresence.mounted && (actionFailed || lastActionFailedRef.current) && (
-                                    <div
-                                        className="notice-collapse"
-                                        data-state={actionFailedPresence.state}
-                                        aria-hidden={actionFailedPresence.isClosing || undefined}
-                                        inert={actionFailedPresence.isClosing ? true : undefined}
-                                        onTransitionEnd={actionFailedPresence.onTransitionEnd}
-                                    >
-                                        <div className="notice-collapse-inner">
-                                            <p className="notice error" role="alert">
-                                                {actionFailed || lastActionFailedRef.current}
-                                            </p>
-                                        </div>
-                                    </div>
-                                )}
-                            </>
-                        )}
-                        {!plan && (
-                            <div className="actions">
-                                <button
-                                    type="button"
-                                    className="secondary"
-                                    data-refreshing={checking ? "true" : undefined}
-                                    disabled={controlsDisabled}
-                                    onClick={() => void request()}
-                                >
-                                    <RefreshIcon />
-                                    <span>{checking ? "Checking…" : "Check again"}</span>
-                                </button>
-                            </div>
-                        )}
-                    </>
-                )}
-            </section>
+            )}
+            {data === undefined && !error && <SectionSkeleton inline label="Loading…" />}
+            {data?.state === "failed" && data.failure && (
+                <p className="notice error" role="alert">
+                    {failures(dm)[data.failure]}
+                </p>
+            )}
+            {data?.state === "queued" && (
+                <p className="notice auto-merge-note" role="status">
+                    {data.reconciling
+                        ? "NeonFlux is checking the unconfirmed channels…"
+                        : "NeonFlux is comparing the backup with the server…"}
+                </p>
+            )}
+            {plan?.building && data?.state !== "failed" && (
+                <p className="notice auto-merge-note" role="status">
+                    NeonFlux is comparing a big backup with the server…
+                </p>
+            )}
+            {collapse(
+                waitPresence,
+                <p className="notice" role="status">
+                    Checked just now
+                </p>,
+            )}
             {plan && (
-                <section className="panel" aria-labelledby="restore-changes-title">
-                    <h2 id="restore-changes-title">Changes</h2>
-                    <p className="muted">Problems come first, then updates and creations</p>
+                <ol className="steps" aria-label="Steps">
+                    {["Choose", "Compare", "Restore"].map((name, index) => (
+                        <li key={name} aria-current={index === step ? "step" : undefined}>
+                            {name}
+                        </li>
+                    ))}
+                </ol>
+            )}
+            {plan && confirmed && (
+                <section className="panel sheet-stack" aria-labelledby="restore-title">
+                    <h2 id="restore-title">{finished ? "The restore has ended" : "Restoring…"}</h2>
+                    <p role="status">
+                        {plan.settled} of {plan.itemCount} done
+                        {data?.state === "waiting" && ". Waiting to confirm channel updates"}
+                    </p>
+                    {plan.itemCount > 0 && (
+                        <div className="progress" aria-hidden="true">
+                            <span
+                                style={{
+                                    width: `${Math.min(100, Math.round((plan.settled / plan.itemCount) * 100))}%`,
+                                }}
+                            />
+                        </div>
+                    )}
+                    {finished && (
+                        <>
+                            <ul className="tally" aria-label="Results">
+                                {Object.entries(itemStates)
+                                    .filter(([state]) => plan.states[state as BackupItemState])
+                                    .map(([state, name]) => (
+                                        <li key={state}>
+                                            <strong>{plan.states[state as BackupItemState]}</strong> {name}
+                                        </li>
+                                    ))}
+                            </ul>
+                            {unfinished > 0 && (
+                                <p className="notice" role="status">
+                                    {plural(unfinished, "thing")} not finished or not confirmed. Look again to compare
+                                    with the server
+                                </p>
+                            )}
+                            {(forgetButton || reconcileButton) && (
+                                <div className="actions">
+                                    {reconcileButton}
+                                    {forgetButton}
+                                </div>
+                            )}
+                        </>
+                    )}
+                </section>
+            )}
+            {plan && counts && attention && (
+                <section className="panel sheet-stack" aria-labelledby="restore-changes-title">
+                    <div className="backup-head">
+                        <h2 id="restore-changes-title">
+                            {confirmed ? "What" : "What would"} change{confirmed ? "d" : ""} with backup{" "}
+                            <span className="backup-id">{plan.backupId}</span>
+                        </h2>
+                        {lookAgain}
+                    </div>
+                    {!confirmed && (
+                        <ul className="tally" aria-label="Changes by kind">
+                            {(
+                                [
+                                    ["create", "added"],
+                                    ["update", "changed"],
+                                    ["delete", "deleted"],
+                                    ["blocked", "left out"],
+                                    ["skip", "the same or left alone"],
+                                ] as const
+                            ).map(
+                                ([kind, word]) =>
+                                    counts[kind] > 0 && (
+                                        <li key={kind} data-kind={kind}>
+                                            <strong>{counts[kind]}</strong> {word}
+                                        </li>
+                                    ),
+                            )}
+                            {plan.itemCount === 0 && <li>Nothing to restore</li>}
+                        </ul>
+                    )}
+                    {!confirmed && attention.length > 0 && (
+                        <ul className="warnings" role="status" aria-label="Good to know first">
+                            {attention.map(([name, text]) => (
+                                <li key={name}>
+                                    <strong>{name}</strong>
+                                    {text && `: ${text}`}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                     {items === undefined ? (
-                        <SectionSkeleton inline variant="table" label="Loading…" />
-                    ) : (
-                        <ol
-                            key={renderedPageKey}
-                            className="restore-list"
-                            data-loading={showPageDim ? "true" : undefined}
-                        >
-                            {items.map((item, index) => (
-                                <Row
-                                    key={item.itemNo}
-                                    item={item}
-                                    index={index}
-                                    names={catalog}
-                                    confirmed={confirmed}
-                                />
+                        <SectionSkeleton inline label="Loading…" />
+                    ) : items.length ? (
+                        <ol key={renderedPageKey} className="change-rows" data-stale={showPageDim ? "true" : undefined}>
+                            {items.map((item) => (
+                                <Row key={item.itemNo} item={item} names={catalog} confirmed={confirmed} />
                             ))}
                         </ol>
+                    ) : (
+                        <p>Nothing would change</p>
                     )}
-                    {items?.length === 0 && <p>Nothing to list. Identical items are hidden</p>}
+                    {(cursors.length > 0 || Boolean(next)) && (
+                        <div className="actions">
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={cursors.length === 0 || pageLoading}
+                                onClick={() => setCursors((prev) => prev.slice(0, -1))}
+                            >
+                                Previous
+                            </button>
+                            <button
+                                type="button"
+                                className="secondary"
+                                disabled={!next}
+                                onClick={() => next && setCursors((prev) => [...prev, next])}
+                            >
+                                Next
+                            </button>
+                        </div>
+                    )}
+                    {plan.counts.skip > 0 && (
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={identical}
+                                onChange={(event) => setIdentical(event.target.checked)}
+                            />
+                            Show {plan.counts.skip} that stay the same
+                        </label>
+                    )}
+                    <label>
+                        <input
+                            type="checkbox"
+                            checked={plan.match}
+                            disabled={controlsDisabled}
+                            onChange={(event) => void request(event.target.checked)}
+                        />
+                        Also delete channels the backup does not have
+                    </label>
+                </section>
+            )}
+            {plan && !confirmed && (
+                <section className="panel sheet-stack restore-confirm" aria-labelledby="restore-title">
+                    <h2 id="restore-title">Restore it?</h2>
+                    <p>This cannot be undone, so make a new backup first</p>
                     <div className="actions">
                         <button
                             type="button"
-                            className="secondary"
-                            disabled={cursors.length === 0 || pageLoading}
-                            onClick={() => setCursors((prev) => prev.slice(0, -1))}
+                            className={deletes > 0 ? "danger-button" : "button"}
+                            data-saving={confirming ? "true" : undefined}
+                            disabled={blocker !== null || controlsDisabled}
+                            onClick={confirm}
                         >
-                            Previous
+                            {changes + deletes === 0
+                                ? "Nothing to restore"
+                                : [
+                                      ...(changes ? [`Restore ${plural(changes, "change")}`] : []),
+                                      ...(deletes
+                                          ? [
+                                                `${changes ? "and delete" : "Delete"} ${plural(deletes, "channel or category", "channels and categories")}`,
+                                            ]
+                                          : []),
+                                  ].join(" ")}
                         </button>
-                        <button
-                            type="button"
-                            className="secondary"
-                            disabled={!next}
-                            onClick={() => next && setCursors((prev) => [...prev, next])}
-                        >
-                            Next
-                        </button>
-                        {plan.counts.skip > 0 && (
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={identical}
-                                    onChange={(event) => setIdentical(event.target.checked)}
-                                />
-                                Show {plan.counts.skip} identical or left alone
-                            </label>
-                        )}
+                        {forgetButton}
+                        {reconcileButton}
+                        {blocker && <span className="muted">{blocker}</span>}
                     </div>
+                    {collapse(
+                        confirmFailedPresence,
+                        <p className="notice error" role="alert">
+                            The restore did not start. The list may be out of date. Look again
+                        </p>,
+                    )}
                 </section>
             )}
-            {plan && (
-                <section className="panel" aria-labelledby="restore-title">
-                    <h2 id="restore-title">Restore</h2>
-                    {confirmed ? (
-                        <>
-                            <p role="status">
-                                Restore started {localTime(plan.confirmedAt!)}: {plan.settled} of {plan.itemCount} items
-                                finished
-                                {data?.state === "waiting" && ". Waiting to confirm channel updates"}
-                            </p>
-                            {plan.itemCount > 0 && (
-                                <div className="restore-progress-bar" aria-hidden="true">
-                                    <span
-                                        style={{
-                                            width: `${Math.min(100, Math.round((plan.settled / plan.itemCount) * 100))}%`,
-                                        }}
-                                    />
-                                </div>
-                            )}
-                            {!busy && (
-                                <p>
-                                    {Object.entries(itemStates)
-                                        .filter(([state]) => plan.states[state as BackupItemState])
-                                        .map(([state, name]) => `${name} ${plan.states[state as BackupItemState]}`)
-                                        .join(", ")}
-                                    {unfinished > 0
-                                        ? `. ${plural(unfinished, "item")} not finished or not confirmed. Check again to compare with the server`
-                                        : ". Check again to compare with the server"}
-                                </p>
-                            )}
-                        </>
-                    ) : (
-                        <>
-                            <p>
-                                This runs exactly the check above. Nothing is undone automatically, so read what is
-                                listed first
-                            </p>
-                            <div className="actions">
-                                <button
-                                    type="button"
-                                    className={deletes > 0 ? "danger-button" : undefined}
-                                    data-saving={confirming ? "true" : undefined}
-                                    disabled={blocker !== null || controlsDisabled}
-                                    onClick={confirm}
-                                >
-                                    {changes + deletes === 0
-                                        ? "Nothing to restore"
-                                        : `${[
-                                              ...(changes ? [`Restore ${plural(changes, "change")}`] : []),
-                                              ...(deletes
-                                                  ? [
-                                                        `${changes ? "and delete" : "Delete"} ${plural(deletes, "channel or category", "channels and categories")}`,
-                                                    ]
-                                                  : []),
-                                          ].join(" ")}`}
-                                </button>
-                                {blocker && <span className="muted">{blocker}</span>}
-                            </div>
-                        </>
-                    )}
-                    {confirmFailedPresence.mounted && (
-                        <div
-                            className="notice-collapse"
-                            data-state={confirmFailedPresence.state}
-                            aria-hidden={confirmFailedPresence.isClosing || undefined}
-                            inert={confirmFailedPresence.isClosing ? true : undefined}
-                            onTransitionEnd={confirmFailedPresence.onTransitionEnd}
-                        >
-                            <div className="notice-collapse-inner">
-                                <p className="notice error" role="alert">
-                                    The restore did not start. The check may be out of date. Check again
-                                </p>
-                            </div>
-                        </div>
-                    )}
-                </section>
+            {collapse(
+                actionFailedPresence,
+                <p className="notice error" role="alert">
+                    {actionFailed || lastActionFailedRef.current}
+                </p>,
+            )}
+            {plan ? (
+                <details>
+                    <summary>Make a backup or choose another one</summary>
+                    {fromChat}
+                </details>
+            ) : (
+                (data !== undefined || error) && (
+                    <>
+                        {fromChat}
+                        <div className="actions">{lookAgain}</div>
+                    </>
+                )
             )}
         </div>
     )
