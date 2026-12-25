@@ -10,16 +10,16 @@ NeonFlux provides three distinct export formats:
 
 - **Server export**: A one-way readable JSON archive of settings alongside private moderation cases, leveling XP and member showcases and profiles
 - **Encrypted backup**: A same-server full disaster recovery archive that restores structure, settings and XP into NeonFlux, described in [the bot guide](BOT.md#selective-backup-and-restore)
-- **Settings templates**: Portable, zero-PII cross-server configuration templates with role and channel ID remapping, described in [the dashboard guide](WEB.md#settings-templates)
+- **Settings templates**: Portable, zero-PII cross-server configuration templates with role and channel ID remapping, described in [the dashboard guide](WEB.md#copy-to-a-server)
 
 ## Get an export
 
 Only the current server owner can export, because the file holds private moderation data
 
-- On the dashboard, open **Server export** under Insights and choose **Export server data**. NeonFlux checks with Fluxer that the signed-in member owns the server, the same live check [private cases](WEB.md#private-cases) use, then reads the export and offers the file to save
+- On the dashboard, open **Run**, **Backups**, **Download** and choose **Collect my data**. NeonFlux checks with Fluxer that the signed-in member owns the server, the same live check [private cases](WEB.md#cases) use, then reads the export and offers the file to save
 - In chat, send `!export` to NeonFlux in a one-to-one DM, with `--server <serverId>` in multi-server mode. NeonFlux checks that the member owns the server and sends the file in the DM, as [the bot guide](BOT.md#server-export) describes
 
-The server's [audit log](WEB.md#audit-log) records each export with who started it and from where, never its content
+The server's [audit log](WEB.md#changes) records each export with who started it and from where, never its content
 
 ## File
 
@@ -54,10 +54,10 @@ An export from the dashboard is always one file. A chat export larger than about
 | `roles` | `settings` for reaction roles, rules verification and autorole, and `panels` with their role mappings |
 | `logs` | Channel log `enabled`, category `routes`, per-event `eventRoutes`, `allChannels`, `webhookPosts`, `messageChannelIds` and `excludedChannelIds` |
 | `responses` | `settings` and the custom command and autoresponder `definitions` |
-| `moderation` | `settings`, the `privateDataRoleId`, automod `rules` and the security `watchlist` with its reasons |
+| `moderation` | `settings`, with `reportChannelId` and `reportHourlyLimit` for member reports once they were set, the `privateDataRoleId`, automod `rules` and the security `watchlist` with its reasons |
 | `publishing` | `settings` and saved `drafts` and templates with their message content |
 | `greetings`, `suggestions` | `settings` |
-| `leveling` | `settings`, which hold `rewardMode` (`stack` or `replace`) and `onlyChannelIds` when only those channels earn XP |
+| `leveling` | `settings`, which hold `rewardMode` (`stack` or `replace`), `onlyChannelIds` when only those channels earn XP and `voice` with its `xp` and `dailyXp` while calls earn XP |
 | `tickets` | `settings` and `categories` with their questions and canned replies |
 | `milestones` | `settings` and the birthday and anniversary `routes` |
 | `cleanup` | `settings` and the per-channel `policies` |
@@ -82,6 +82,7 @@ An export from the dashboard is always one file. A chat export larger than about
 | `feeds` | Followed Bluesky and X account `subscriptions`, each with its service, account ID, post channel, whether posts are on, the problem that turned them off and when it was added |
 | `counters` | Counter channels `enabled` and `counters`, each with its channel, kind, counted role, name template, whether it is on, the problem that turned it off and when it was added |
 | `boards` | Boards `enabled` and `boards`, each with its name, emoji, channel, threshold, whether an author's reaction and messages of bots count, ignored channels, the problem that stopped it and when it was created |
+| `links` | Link preview `settings`: Whether they are on, the host of each platform or `null` for one left alone, and the ignored channels |
 | `reminders` | Personal reminders `settings`: Whether they are on and the limit per member. A member's reminders are never exported here |
 | `giveaways` | Giveaway `settings`: Whether they are on and the required role. Giveaways themselves are live state |
 
@@ -136,6 +137,7 @@ Each entry is a showcase that still exists, with the text as the member wrote it
 | `channelId` | The channel involved, when there is one |
 | `ruleName` | The automod rule that matched, for automod cases |
 | `linkedCaseNo` | The earlier case this one reverses or follows |
+| `message` | The `channelId` and `messageId` of the message staff replied to when they opened the case |
 | `reason` | The reason, an empty string when staff gave none, or `null` when the owner erased the case |
 | `outcome` | `pending`, `succeeded`, `failed` or `uncertain` when NeonFlux could not confirm the action |
 | `voided` | Whether staff voided the warning |

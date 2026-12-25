@@ -68,6 +68,7 @@ const guides = {
     milestones: "birthdays",
     showcase: "profiles",
     lfg: "looking-for-group",
+    links: "link-previews",
     helpdesk: "help-desk",
     audit: "first-steps",
     recovery: "first-steps",

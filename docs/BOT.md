@@ -60,7 +60,7 @@ pnpm run build
 pnpm run start
 ```
 
-`pnpm run start` runs the last build in `bot/dist`, so build again after a change. During development, `pnpm run dev:bot` runs the bot from its source and restarts it when a file changes, without a build.
+`pnpm run start` runs the last build in `bot/dist`, so build again after a change. It and the container image start Node with `--optimize-for-size`, which [about halves the memory in use](TECHNOLOGY.md#bot), so a start command of its own should keep it. During development, `pnpm run dev:bot` runs the bot from its source and restarts it when a file changes, without a build.
 Send `!ping` in the server and expect `Pong!`. Press Ctrl+C to stop. SIGINT and SIGTERM give running handlers the SDK's five-second drain window. Set the SDK's `FLUXERLY_DEBUG` variable for more diagnostics
 
 Before connecting, the bot adopts the backend's scope and website origin. Scope variables in the bot environment stop startup before any backend request. A refused key, a backend that is not configured, an unreachable backend and an unknown answer each stop startup with their own message. A backend that is not configured logs the variable to fix in the Convex deployment's logs. Update the backend before the bot
@@ -96,9 +96,9 @@ A warning about failed background work names its cause in log annotations. `caus
 - Management replies appear in the channel where the command was sent. Use a staff channel for configuration
 - Commands never ask for revision numbers. A chat change applies to the current state, which the bot reads right before it writes, so when two staff members change the same thing, the later change wins. The dashboard keeps its own conflict check, as [the dashboard guide](WEB.md#saving-and-live-updates) describes
 - Events and scheduled posts are named by their name, such as `!event show study`. Records that have no name, such as cases, tickets, suggestions and posts, keep their numbers
-- A reason at the end of a command needs no quotes, such as `!mod warn @user Spamming links`. An apostrophe inside a word, as in don't, counts as text and needs no escape
+- Text at the end of a command needs no quotes, such as a reason in `!warn @user Spamming links` or the idea in `!suggest Add a movie night`, and a suggestion, greeting, rules text or ticket reply keeps its line breaks. An apostrophe inside a word, as in don't, counts as text and needs no escape
 - A member, role or channel is given by its ID or by a mention of its own kind. A role mention where a member is expected is refused, and the same holds for each other pairing. Plain whole numbers such as case numbers and counts are written without leading zeros. The number inside a duration may keep them, as in `07d`
-- A list with more pages ends with a `Next` line. Send the same command with `next` at the end, such as `!mod list next`, for the following page. The bot remembers each member's place in each list in memory, so after a restart a list starts again from its first page
+- A list with more pages ends with a `Next` line. Send the same command with `next` at the end, such as `!cases next`, for the following page. The bot remembers each member's place in each list in memory, so after a restart a list starts again from its first page
 - Commands and actions, such as moderation, role changes, channel permission changes and purges, read current server, role, member and channel data from Fluxer right before they act. A failed read denies the request
 - Evaluating everyday activity, such as message protection, automod, custom responses, leveling, metadata logs, role panel reactions and vote reactions on suggestion cards, uses copies of server, role, member and channel data that the bot keeps in memory, and reads Fluxer only for what it lacks. Gateway events keep the copies current
 - A message in a thread or forum post counts as in its parent channel for channel rules: automod channels and exemptions, honeypot channels, custom response channels, leveling's channels that earn XP and excluded channels and metadata logs' message and excluded channels. A rule that lists the thread itself also matches. The bot learns a thread's parent from thread events and the channels it keeps, or otherwise from one channel read
@@ -116,15 +116,20 @@ Some per-message work is optional, so the bill guard can pause it. The check of 
 | --- | --- | --- |
 | AFK: clearing the author's status and naming AFK members a message mentions | One, none when the author and every member mentioned are known to have no status | None |
 | Custom commands | One, or two when a definition needs the member's roles | None |
-| Autoresponder check of text that is not a command | One, or two when a definition needs the member's roles | 30 at once, then 60 a minute |
-| Message XP credits | Up to two, none while the member is inside the cooldown | None |
+| Autoresponder check of text that is not a command | None while the text fires no enabled autoresponder's trigger, else one, or two when a definition needs the member's roles | 30 at once, then 60 a minute |
+| Message XP credits | One, or two for a member's first credit since a start or a leveling change, none while the member is inside the cooldown | None |
+| Voice XP | One per server every 5 minutes while at least two people talk in a call | None |
 | Analytics counting | None, counts leave in batches | None |
 | Sticky message reposts | One per repost, at most once per interval in each of up to five channels | None |
 | Help desk reply reminder records | One per new post in a help desk forum while reminders are on | None |
 | Logged webhook posts | One per post while `!logs metadata webhook-posts` is on, none while it is off | 30 at once, then 30 a minute |
 | Logged webhook edits and deletions | One per edit or deletion while message events are logged, shared by both, and an edit or deletion over the limit is not logged | 30 at once, then one a minute |
 
-AFK remembers, for each server, up to 5,000 members it knows to have no status. A member leaves that memory when they set a status, and joins it only after a backend answer, so a failed call hides nothing. XP keeps one waiting message for each member, and the bot remembers up to 5,000 members' next earning time from the backend's last answer, so messages inside the cooldown cost no call. `!level` and `!preset` commands and a leveling or preset change on the website forget those times, and `!mydata delete` forgets the member's own. A full XP queue of 1,000 members skips a message and counts it as a skipped optional job
+AFK remembers, for each server, up to 5,000 members it knows to have no status. A member leaves that memory when they set a status, and joins it only after a backend answer, so a failed call hides nothing. XP keeps one waiting message for each member, and the bot remembers up to 5,000 members' next earning time from the backend's last answer, so messages inside the cooldown cost no call. `!level` and `!preset` commands and a leveling or preset change on the website forget those times, and `!mydata delete` forgets the member's own. The bot remembers the same members' score state the same way, so a later credit skips the check before it, and the backend refuses a credit whose state changed, which the bot then checks again. A full XP queue of 1,000 members skips a message and counts it as a skipped optional job
+
+The bot learns the triggers of a server's enabled autoresponders from the first message that fires none and keeps them until an `!auto` or `!preset` command, a dashboard change or a restore. Text that fires one still goes to the backend, which decides about channels, roles and cooldowns
+
+At DEFCON 3 an ordinary message of the server owner, an Administrator or a member with a NeonFlux staff role costs no automod call, because automod and security never act on them
 
 Moderation, automod, security, join protection, DEFCON, built-in commands, including `!afk`, and background workers are never limited or paused
 
@@ -134,8 +139,8 @@ The [bill guard](BACKEND.md#bill-guard) adds a monthly budget of backend calls, 
 
 | Command                              | Behavior                                                                                                                                                                                                                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `!help`                              | List the groups that hold a command the member can use, each with one line on what it covers: Basics, setup, moderation, roles, messages, support, community and voice                                                                                                                 |
-| `!help <group>`                      | List the group's commands the member can use, one line each, such as `!help support`. A feature or command name, such as `!help tickets` or `!help mod`, opens the group that holds it, and an unknown name gets the closest match                                                     |
+| `!help`                              | List the groups that hold a command the member can use, each with one line on what it covers: Basics, setup, moderation, roles, messages, support, community and voice                                                                                                          |
+| `!help <group>`                      | List the group's commands the member can use, one line each, such as `!help support`. A feature or command name, such as `!help tickets` or `!help mod`, opens the group that holds it, and an unknown name gets the closest match                                              |
 | `@NeonFlux help`                     | The same as `!help`, for members who do not know the prefix. Add a group after `help` to open it                                                                                                                                                                                |
 | `!<command> help`                    | Show a command's most used forms, at most eight, such as `!custom help`. Help for a command with more forms ends with a line pointing to `help all`                                                                                                                             |
 | `!<command> help all [next]`         | List the forms that help leaves out, 10 at a time, such as `!custom help all`                                                                                                                                                                                                   |
@@ -161,12 +166,13 @@ A prefixed word that is not a command and is close to one the member can use get
 - While anti-nuke is on, a role with a dangerous permission that ranks at or above NeonFlux, since [anti-nuke](#anti-nuke) can only alert about its members The bot’s own top role is omitted only when a completed member search confirms that nobody else holds it
 - Autorole, reaction roles, rules verification or the role picker being on while the server has a Fluxer verification level. Fluxer skips its verification level for every member who has any role, so a role from these features lets a member past it. The fix is to turn them off when the verification level must hold, or to use rules verification with advanced verification, which gives its role only after a solved challenge and makes autorole wait for it
 - A metadata log destination receiving the `security` category or security and invite events that `@everyone` or a non-staff role can view (`security-log-public`), since security logs can carry invite codes and staff alerts. Restrict that channel to staff roles only
+- A [member report](#member-reports) channel that everyone can read, under the same finding with `feature: "reports"`. The bot posts no reports there until it is private
 
 When a moderation action, a role panel, autorole, verification, role picker or temporary role change, a ticket creation, a temporary voice room change or a group card or room fails because of NeonFlux's permissions or role position, the reply names the fix the same way. A moderation action against a member whose highest role is not below the moderator's says so too
 
 ### Recovery inbox
 
-`!recovery` counts what needs attention in each area, in the order of its entries, current state first and then newest first. `!recovery <area>` lists that area's entries 10 at a time with what happened and how long ago, and `next` shows the following page. The area is its name or a feature's word, such as `tickets`, `welcome` or `permissions`, and features that are on but need a step are under `setup`. `!recovery <area> <number>` shows the command or step that resolves one entry, such as `!publish reconcile 7`, `!temprole reconcile @member` or `!roles next colors`, and a list whose entries share one fix names it once. Commands name members by mention and role panels by name. The dashboard's [recovery inbox](WEB.md#recovery-inbox) shows the same entries. It collects what features already record and adds no tracking of its own:
+`!recovery` counts what needs attention in each area, in the order of its entries, current state first and then newest first. `!recovery <area>` lists that area's entries 10 at a time with what happened and how long ago, and `next` shows the following page. The area is its name or a feature's word, such as `tickets`, `welcome` or `permissions`, and features that are on but need a step are under `setup`. `!recovery <area> <number>` shows the command or step that resolves one entry, such as `!publish reconcile 7`, `!temprole reconcile @member` or `!roles next colors`, and a list whose entries share one fix names it once. Commands name members by mention and role panels by name. The dashboard's [recovery inbox](WEB.md#problems) shows the same entries. It collects what features already record and adds no tracking of its own:
 
 | Source | Shown |
 | --- | --- |
@@ -200,13 +206,13 @@ A preset sets several existing settings at once as a starting point. Community p
 | `!preset apply <name> <code>`    | Apply the preset whose changes were shown. The reply counts what changed                                                      |
 | `!preset help`                   | Show syntax                                                                                                                   |
 
-| Preset     | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `gaming`   | Leveling on with 20 XP per message, a 60-second cooldown, stacking role rewards and in-channel level-up messages, events on with discussion threads, member profiles on with a 30-second cooldown, giveaways on, personal reminders on with 15 per member, publishing on and analytics on                                                                                                                                                                                                                                                                                                                                                                                        |
-| `support`  | Tickets on with 90 days of ticket history and a private `support` starter category (two intake questions, added only when absent), help desk reply reminders at 12 hours, publishing on, personal reminders on with 10 per member, analytics on and leveling off                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `creator`  | Events on with discussion threads, giveaways on, publishing on, member profiles on with a 60-second cooldown, leveling on with 10 XP per message, a 120-second cooldown, stacking role rewards and reward-only in-channel level-up messages, personal reminders on with 10 per member and analytics on                                                                                                                                                                                                                                                                                                                                                                             |
-| `relaxed`  | Manual moderation and appeals on, automatic warning timeouts off, automod on and enforcing without checking webhook and bot messages, security on and enforcing with join-burst detection off, passive alt-account screening at 12 hours (log only), new-member probation off, automod rules that delete spam at 8 in 10 seconds, lookalike links and dangerous file attachments, and lockdown invite-pause preparation on                                                                                                                                                                                                                                                              |
-| `balanced` | Manual moderation, appeals and automatic warning timeouts (3 warnings in 30 days for 1 hour) on, automod on and enforcing without checking webhook and bot messages, security on and enforcing, join-burst detection at 10 joins in 30 seconds pausing invites without DEFCON 2, passive alt-account screening at 24 hours (log only), 15-minute new-member probation deleting links and invites, automod rules deleting spam (6 in 10 seconds), repeats (4 in 30 seconds), single-message mentions (6), mention floods (12 in 30 seconds), lookalike links, dangerous attachments and raid waves (4 accounts in 20 seconds) plus 10-minute timeouts for channel bursts (4 channels in 15 seconds), and lockdown pausing invites and member DMs |
+| Preset     | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gaming`   | Leveling on with 20 XP per message, a 60-second cooldown, stacking role rewards and in-channel level-up messages, events on with discussion threads, member profiles on with a 30-second cooldown, giveaways on, personal reminders on with 15 per member and analytics on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `support`  | Tickets on with 90 days of ticket history and a private `support` starter category (two intake questions, added only when absent), help desk reply reminders at 12 hours, personal reminders on with 10 per member, analytics on and leveling off                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `creator`  | Events on with discussion threads, giveaways on, member profiles on with a 60-second cooldown, leveling on with 10 XP per message, a 120-second cooldown, stacking role rewards and reward-only in-channel level-up messages, personal reminders on with 10 per member and analytics on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `relaxed`  | Manual moderation and appeals on, automatic warning timeouts off, automod on and enforcing without checking webhook and bot messages, security on and enforcing with join-burst detection off, passive alt-account screening at 12 hours (log only), new-member probation off, automod rules that delete spam at 8 in 10 seconds, lookalike links and dangerous file attachments, and lockdown invite-pause preparation on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `balanced` | Manual moderation, appeals and automatic warning timeouts (3 warnings in 30 days for 1 hour) on, automod on and enforcing without checking webhook and bot messages, security on and enforcing, join-burst detection at 10 joins in 30 seconds pausing invites without DEFCON 2, passive alt-account screening at 24 hours (log only), 15-minute new-member probation deleting links and invites, automod rules deleting spam (6 in 10 seconds), repeats (4 in 30 seconds), single-message mentions (6), mention floods (12 in 30 seconds), lookalike links, dangerous attachments and raid waves (4 accounts in 20 seconds) plus 10-minute timeouts for channel bursts (4 channels in 15 seconds), and lockdown pausing invites and member DMs                                                                                                                                                                                        |
 | `strict`   | Manual moderation, appeals and automatic warning timeouts (2 warnings in 30 days for 6 hours) on, automod on and enforcing including webhook and bot messages, security on and enforcing, join-burst detection at 5 joins in 30 seconds with DEFCON 2 and invite pause, alt-account quarantine (1 hour) for accounts under 72 hours or without an avatar, 30-minute new-member probation timing out links, invites, attachments and forwards for 10 minutes, automod timeouts for spam (5 in 10 seconds, 10 minutes), single-message mentions (5, 10 minutes), mention floods (8 in 30 seconds, 10 minutes), lookalike links (15 minutes), channel bursts (3 channels in 15 seconds, 30 minutes) and raid waves (3 accounts in 20 seconds, 15 minutes) plus rules deleting repeats (3 in 30 seconds), link floods (5 in 30 seconds) and dangerous attachments, and lockdown pausing invites, pausing member DMs and ending live stages |
 
 - A preset changes only the settings in its row and only values that differ. Its automod rules are named `preset-spam`, `preset-repeat`, `preset-mentions-single`, `preset-mentions`, `preset-links`, `preset-lookalikes`, `preset-attachments`, `preset-channel-burst` and `preset-raid-wave`. A missing one is added, and an existing one of the same type gets the preset's action and limits and keeps its channels and exemptions. A rule of that name with another type is left alone
@@ -301,7 +307,7 @@ The first responds to `!rules` with optional arguments. The second responds to m
 
 Use `!auto` in place of `!custom` for autoresponders. `!custom help` shows the common forms and `!custom help all` the rest
 
-- Names use 1 to 32 lowercase letters, digits, underscores or hyphens. Built-in command names, including `help`, `health` and `setup`, are reserved, except the DM-only `mydata`
+- Names use 1 to 32 lowercase letters, digits, underscores or hyphens. Built-in command names, including `help`, `health` and `setup`, are reserved, except the DM-only `mydata`. The [short moderation words](#short-commands), such as `ban`, are free, and a custom command with such a name answers instead of the word. So are `previews` and `report`, the names of commands added later, where a custom command answers instead of the built-in one
 - A server stores up to 100 definitions across both kinds
 - Triggers are 1 to 200 code units and match with `exact` or `contains`, ignoring case and the spaces around the
   message. Messages that start with the server's prefix never trigger autoresponders
@@ -319,31 +325,44 @@ A response is reserved before it is sent. A failed or uncertain send still uses 
 
 Moderation needs the server owner, an Administrator or a configured staff role, and a staff role's actions need the real Fluxer permission unless a server turned on [bot-only rights](#bot-only-staff-rights). Assign staff roles per area with `!mod staff moderation|cases|automod|security|appeals @role...`, or clear them with `none`. Changing configuration needs the owner or an Administrator. Native actions also need the bot's native permission and a higher role than the target. The bot refuses destructive actions against itself, the owner, Administrators and members with a higher role. Staff can act on another bot, such as a rogue one, within the same rules
 
-A reason or appeal text is the rest of the command and needs no quotes, as in `!mod warn @user don't post invite links`. An action's reason is optional, and a case without one shows `No reason given`. Correcting a reason, watchlist entries and appeal decisions still need text. Reasons are limited to 512 code units and appeal text to 2000. Durations are whole numbers with the units `s`, `m`, `h`, `d` or `w`, in any case, combined from largest to smallest without spaces, such as `90s` or `1h30m`. A fraction or a sign, as in `1.5h`, is refused, and milliseconds are accepted only when the total is whole seconds
+A reason or appeal text is the rest of the command and needs no quotes, as in `!warn @user don't post invite links`. An action's reason is optional, and a case without one shows `No reason given`. Correcting a reason, watchlist entries and appeal decisions still need text. Reasons are limited to 512 code units and appeal text to 2000. Durations are whole numbers with the units `s`, `m`, `h`, `d` or `w`, in any case, combined from largest to smallest without spaces, such as `90s` or `1h30m`. A fraction or a sign, as in `1.5h`, is refused, and milliseconds are accepted only when the total is whole seconds
 
 ### Moderation and cases
 
 | Task | Command |
 | --- | --- |
-| Warn, with a DM to the member | `!mod warn @user [reason]` |
-| Kick, ban or unban, with a DM to the member on a kick or ban | `!mod kick\|ban\|unban @user [reason]` |
-| Ban temporarily | `!mod ban @user 1d [reason]` |
-| Time out, with a DM to the member, or remove a timeout | `!mod timeout @user 10m [reason]`, `!mod untimeout @user [reason]` |
-| Delete up to 100 recent messages of a member, or of everyone after confirmation | `!mod purge 20 @user [reason]`, or `!mod purge 20 [reason]` and then the same message with `confirm` added |
-| Set slowmode, 0 to clear | `!mod slowmode #channel 10 [reason]` |
+| Warn, with a DM to the member | `!warn @user [reason]` |
+| Kick, ban or unban, with a DM to the member on a kick or ban | `!kick @user [reason]`, `!ban @user [reason]`, `!unban <user-id> [reason]` |
+| Ban temporarily | `!ban @user 1d [reason]`, `!tempban @user 1d [reason]` |
+| Time out, with a DM to the member, or remove a timeout | `!mute @user 10m [reason]`, `!unmute @user [reason]`, or `!timeout` and `!untimeout` |
+| Delete up to 100 recent messages of a member, or of everyone after confirmation | `!purge 20 @user [reason]`, or `!purge 20 [reason]` and then the same message with `confirm` added |
+| Set slowmode, `off` or 0 to clear | `!slowmode [#channel] 10s [reason]` |
+| Stop or allow posting in one channel | `!lock [#channel] [reason]`, `!unlock [#channel] [reason]` |
 | Turn manual sanctions on or off, or inspect | `!mod module on\|off`, `!mod status` |
 | Erase one case's narratives (owner) | `!mod erase <case>` |
 | Choose or clear the role whose members may view private cases on the website (owner) | `!mod private-role @role\|none` |
 | Keep cases for 1 to 3650 days, or until erased (owner or Administrator) | `!mod retention <days>\|keep` |
 | Time out a member after repeated warnings (owner or Administrator) | `!mod warn-limit <warnings> <days> <length>`, `!mod warn-limit on\|off` |
-| List or show cases | `!mod list [@user or user ID] [next]`, `!mod show <case>` |
+| List or show cases | `!cases [@user or user ID] [next]`, `!warnings` as the same list, `!case <number>` |
 | A case's reason changes and voiding, ten to a page | `!mod history <case> [next]` |
 | Correct a reason or void a warning | `!mod reason <case> <new reason>`, `!mod void <case>`. Only a warning can be voided |
 | Check an action with an unknown outcome | `!mod recover <case>` |
 | Set the staff log channel | `!logs channel #channel\|off` |
 | Inspect staff log delivery | `!logs status`, `!logs list [next]`, `!logs show <case>` |
 
-Timeouts allow up to one year, temporary bans one minute to two years and slowmode 0 to 21600 seconds. When Fluxer does not confirm a slowmode change, NeonFlux reads the channel once and records the case as done if the new slowmode is there. Otherwise the case stays not confirmed, and the change is never sent again. To link a sanction or reversal to an earlier case, put `case <case-number>` before the reason, as in `!mod unban @user case 12 Appeal approved`. A purge names a member right after the count, as in `!mod purge 20 @user [reason]`, and then deletes at once. Without a member, NeonFlux only replies with what a purge of everyone would do and the same message with `confirm` added. A final `confirm` is not part of the reason, and stays in the command when the member typed it. Sending that within 2 minutes of its preview, from the same person in the same channel, deletes up to that many of the newest messages before it from every author. It skips the purges staff sent in the channel, member purges included: their commands, and the previews, results and errors NeonFlux answered with. A purge refused for NeonFlux's missing permission or by the backend, and its reply, are skipped too. A command NeonFlux could not read, or one from someone without Manage messages or whose permission check failed, counts like any other message, and so do the purge messages older than the last 20 or 10 minutes NeonFlux remembers. A confirm typed before NeonFlux showed its preview only previews. A purge of a member is not affected by any of this and deletes that member's newest messages among the channel's newest 500, which NeonFlux reads in five requests, so one command never reads a channel's whole history. A confirm after a preview that could not be sent, or with no preview before it, only shows a new preview, and a purge works only in a server channel. A ban is temporary when the word after the member is a length, written as the duration rule above describes. Otherwise any reason must start with a letter, and `!mod ban @user` alone is a permanent ban. Anything else, such as a number, a fraction, quotes or an emoji, is refused with the accepted form shown, instead of becoming a permanent ban, and a reason that begins with a number can start with a word, as in `after 3 strikes`. The reason after a `case <n>` link follows the same rule, and a length later in the reason, as in `spam for 7d`, is not read. The reply says whether a ban is permanent, and how long a ban, timeout or quarantine lasts
+#### Short commands
+
+The words people know from other bots run the action they stand for: `ban`, `tempban`, `unban`, `kick`, `warn`, `mute`, `tempmute`, `unmute`, `timeout`, `untimeout`, `purge`, `slowmode`, `unjail`, `case`, `cases` and `warnings` as `!mod`, and `lock` and `unlock` as `!security`. `!mod mute`, `!mod unmute` and `!mod tempban` work too. `!jail @member` jails, while every other `!jail` form sets jail up. The permission checks, reasons, case records and DEFCON class are those of the full command, also in a DM
+
+- A length may come before the member, as in `!ban 7d @user spam`, and a purge may name the member before the count
+- As a reply to a message, an action without a member is for the message's author, and `!cases` lists that author's cases. The answer names the member, and the case keeps a link to the message, which `!case <number>` shows and erasing the case removes. A named member always wins, and the case keeps the link only when that member wrote the message. In a reply a number shorter than 15 digits is text, as in `!warn 3 strikes`. A purge never takes its member from a reply, and a webhook's message names nobody
+- `!lock`, `!unlock` and `!slowmode` without a channel act on the channel they are sent in
+- `!mute` needs a length, and `!tempban` refuses to run without one
+- A server's own custom command with such a name answers instead while it and the custom command module are on. The names come with the prefix read, so a message costs no request of its own for this, and a custom command changed in chat or on the dashboard counts from the next command. While the last read failed, no word runs, so a server's own command is never replaced by an action
+- The words answer only while manual moderation is on, since another bot may use them until then. An Administrator who sends one while it is off reads once an hour how to turn it on, and nobody else gets an answer. In a DM they work like `!mod`
+- A word whose text cannot be read is explained to members who can use some moderation command. For everyone else it stays unanswered. A typo such as `!wran` gets the usual hint for staff
+
+Timeouts allow up to one year, temporary bans one minute to two years and slowmode 0 to 21600 seconds. When Fluxer does not confirm a slowmode change, NeonFlux reads the channel once and records the case as done if the new slowmode is there. Otherwise the case stays not confirmed, and the change is never sent again. To link a sanction or reversal to an earlier case, put `case <case-number>` before the reason, as in `!unban @user case 12 Appeal approved`. A purge names a member next to the count, as in `!purge 20 @user [reason]`, and then deletes at once. Without a member, NeonFlux only replies with what a purge of everyone would do and the same message with `confirm` added. A final `confirm` is not part of the reason, and stays in the command when the member typed it. Sending that within 2 minutes of its preview, from the same person in the same channel, deletes up to that many of the newest messages before it from every author. It skips the purges staff sent in the channel, member purges included: their commands, and the previews, results and errors NeonFlux answered with. A purge refused for NeonFlux's missing permission or by the backend, and its reply, are skipped too. A command NeonFlux could not read, or one from someone without Manage messages or whose permission check failed, counts like any other message, and so do the purge messages older than the last 20 or 10 minutes NeonFlux remembers. A confirm typed before NeonFlux showed its preview only previews. A purge of a member is not affected by any of this and deletes that member's newest messages among the channel's newest 500, which NeonFlux reads in five requests, so one command never reads a channel's whole history. A confirm after a preview that could not be sent, or with no preview before it, only shows a new preview, and a purge works only in a server channel. A ban is temporary when the word after the member is a length, written as the duration rule above describes. Otherwise any reason must start with a letter, and `!ban @user` alone is a permanent ban. Anything else, such as a number, a fraction, quotes or an emoji, is refused with the accepted form shown, instead of becoming a permanent ban, and a reason that begins with a number can start with a word, as in `after 3 strikes`. The reason after a `case <n>` link follows the same rule, and a length later in the reason, as in `spam for 7d`, is not read. The reply says whether a ban is permanent, and how long a ban, timeout or quarantine lasts
 
 A list shows its first page, and the same command followed by `next` shows the page after the last one shown in that channel, as each page's `Next` line says. This also holds when the pages arrive by DM, so `next` is sent where the list was sent
 
@@ -351,7 +370,7 @@ Case lists and details, case history, recovery checks and watchlist reasons answ
 
 A warning, timeout, kick or ban sends the member a DM titled with the action, the server and the case number, such as `Banned from <server> for 7 days, case #12`, with the reason or `No reason given`. It offers the appeal commands only while appeals are on. A kick or ban notice goes out right before the action, since a member who left may not be reachable, and a warning or timeout notice right after it succeeds. A quarantine sends no notice, since it targets suspected raiders, and bots get none. Each notice is sent at most once, and the staff reply says whether it arrived, could not be delivered or is not confirmed. Every sanction stands even when its notice cannot be delivered, and a DM that does not answer holds the action back for at most 5 seconds
 
-The dashboard's [Private cases](WEB.md#private-cases) section shows cases, appeals and member history to the server owner and to members holding the private data role, which only the owner sets. Administrators also need the role, and staff roles do not grant it. Each view on the website waits for an access check that the bot answers with its own fresh read of the viewer's server membership, roles and the server's owner. A passed check serves views for two minutes. The website records every view in its audit log, and the chat rules above stay unchanged
+The dashboard's [Private cases](WEB.md#cases) section shows cases, appeals and member history to the server owner and to members holding the private data role, which only the owner sets. Administrators also need the role, and staff roles do not grant it. Each view on the website waits for an access check that the bot answers with its own fresh read of the viewer's server membership, roles and the server's owner. A passed check serves views for two minutes. The website records every view in its audit log, and the chat rules above stay unchanged
 
 Cases and closed appeals are kept until erased, unless the owner or an Administrator chooses a period with `!mod retention <days>` or on the dashboard. A period counts from a case's creation and from an appeal's closing, and a change applies to stored cases and appeals too. Records still in recovery or with an appeal stay until resolved. `!mod erase` replaces a case's narratives with an audit marker
 
@@ -376,6 +395,48 @@ No timeout happens in these cases, and the case logs the reason instead:
 
 Such a log case also starts the member again from zero, so one member is not logged at every further warning. A timeout that fails or stays not confirmed is seen in the staff log and is never sent again. DEFCON does not stop the limit, as it does not stop automod. When NeonFlux cannot read the member or reach the backend at that moment, it opens no case, and the member's next warning checks again
 
+### Member reports
+
+Members report a message to staff with `!report`. Reports are off until the owner or an Administrator chooses a staff channel
+
+| Command                                               | Behavior                                                                                                                                                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `!report [reason]`                                    | Report the message it replies to. A member can also put a message link before the reason instead of replying                                                                       |
+| `!report help`                                        | Show both ways to report. `!report help all` lists the staff forms                                                                                                                 |
+| `!report status`                                      | Show the staff channel, the limit, open reports, reports not shown to staff yet and how many members are blocked, for moderation staff                                             |
+| `!report channel #channel\|off`                       | Choose the staff channel, which turns reports on, or turn them off, for the owner and Administrators. A channel that everyone can read is refused, since a card names who reported |
+| `!report limit <1-20>`                                | Set the reports a member can send per hour, 5 by default, for the owner and Administrators                                                                                         |
+| `!report block @member` and `!report unblock @member` | Ignore a member's reports or take them again, for moderation staff, up to 500 members                                                                                              |
+| `!report blocks [next]`                               | List the blocked members, 10 per page                                                                                                                                              |
+
+A DM to the bot that starts with a message link is a report too, with or without `!report` before it. The link names the server, so it needs no `--server`. A DM without `!report` first answers the member's open ticket question, when there is one. The reporter must be able to see the message's channel and its history, and a link to any other channel gets the same answer as one to a message that does not exist
+
+**Privacy:** The bot deletes a report command first and works on it afterwards. The deletion stays out of message logs, and the audit entry it makes on Fluxer has the plain reason `Command cleanup` and stays out of NeonFlux's audit log posts. The reporter is answered by DM. When Fluxer refuses the DM, the bot posts a note in the channel that says only whether it worked, never that it was a report, and deletes it after 10 seconds. Without Manage messages the report still arrives, and the DM asks the member to delete the command. A `!report` that names no message is hidden as well, since it may name someone. A report command is also hidden, and not taken, when automod acted on its words. While reports are off nothing is deleted, and the bot says that the server takes none
+
+**Own command:** A server's own custom command named `report` answers instead of every `!report` form in the server while it and the custom command module are on, and nothing is deleted. Reports by DM still work then, and staff change the settings on the dashboard. Rename the custom command to use `!report`
+
+**Staff card:** Each reported message has one card with its text of up to 1,000 characters, a link, the author, the newest five reporters with their reasons, the count of all reports and how many cases `!mod cases` lists for the author. Another report of the same message updates that card, and a card staff deleted is posted again
+
+**Staff channel:** Neither `!report channel` nor the dashboard accepts a channel that everyone can read. The bot checks again from memory before each card, since permissions change later. In a public channel it posts no card and adds no reporter to an old one. The report is kept without a card, and so is one whose card could not be posted. The reporter reads that staff could not be reached and should be told directly. Staff see it in three places:
+
+- The reports section says it needs setup on the dashboard's home, in `!setup` and in `!recovery` while a report waits
+- The permission check, `!health` and `!recovery` name the public channel
+- `!report status` counts the reports not shown to staff yet
+
+Waiting reports get their cards when the staff channel's own permissions change, when another channel is chosen, or with the next report that reaches staff
+
+| Reaction | Action |
+| --- | --- |
+| 🗑️ | Delete the message |
+| ⏳ | Time the author out for 1 hour |
+| ✅ | Mark the report handled |
+
+🗑️ and ⏳ run the same path as `!mod` with its fresh reads, permission, staff role, rank and DEFCON checks, need manual moderation, and open a case whose reason is `Reported message, report #<number>`, which the member can read and which names nobody. ✅ needs Manage messages and the moderation staff role. A reaction that cannot be followed is taken back, with a note that explains it and goes after 10 seconds. Each action works once per card, and both can be used on one. Reactions work only in the current staff channel
+
+**Reports about staff** are refused: The owner, members with Administrator, Manage community, Manage messages, Moderate members, Kick members or Ban members, and members with a role of any NeonFlux staff class. The accused could read the card and see who sent it, so the reporter is told to talk to the owner or another member of staff. Reports of one's own messages, of NeonFlux's messages and of system messages are refused too
+
+Reports pass DEFCON 2, since they matter most during trouble, and pause at DEFCON 1. Members who are timed out or jailed cannot report. A report is deleted 30 days after its last one. `!mydata` shows and deletes the reports a member sent. The author of a reported message sees its text and count there, without who reported it
+
 ### Automod
 
 Automod starts disabled in `dry-run` mode, which records findings without acting. Create rules, check them, then switch to `enforce` and turn the module on
@@ -398,7 +459,7 @@ Automod starts disabled in `dry-run` mode, which records findings without acting
 | Change the module or mode | `!automod module on\|off`, `!automod mode dry-run\|enforce`, `!automod status` |
 | Check webhook and other bots' messages | `!automod bots on\|off` |
 
-Rule types are `spam`, `repeat`, `mentions`, `mention-rate`, `link-rate`, `channel-burst`, `attachments`, `raid-wave`, `words`, `domains`, `invites` and `deceptive-links`. Actions are `log`, `delete`, `warn` and `timeout`. Spam defaults to 5 messages in 10 seconds, repeat to 3 in 30 seconds, mentions to 5, channel-burst to 4 distinct channels in 15 seconds and raid-wave to 4 distinct accounts in 30 seconds. Thresholds allow 1 to 100 (at least 2 for `channel-burst` and `raid-wave`), windows 1 to 300 seconds and priority -100 to 100. A server holds up to 100 rules, since every message is checked against all of them. Each rule holds up to 1000 patterns of up to 200 code units, and a server's rules hold up to 2000 patterns together, so long lists can be built across several `patterns add` commands. A rule's channels and exempt channels hold up to 500 channels each and its exempt roles up to 250 roles, Fluxer's channel and role limits per server, so no list is too short for a real server. Honeypot channels and each area's staff roles hold as many. Separate the mentions or IDs in a command with spaces or commas, and set a list longer than one message holds on the dashboard, where several can be pasted at once. `!automod show` and other replies name the first 20 patterns, channels or roles of a list and count the rest, and the dashboard lists them all
+Rule types are `spam`, `repeat`, `mentions`, `mention-rate`, `link-rate`, `channel-burst`, `attachments`, `raid-wave`, `words`, `domains`, `invites` and `deceptive-links`. Actions are `log`, `delete`, `warn` and `timeout`. Spam defaults to 5 messages in 10 seconds, repeat to 3 in 30 seconds, mentions to 5, channel-burst to 4 distinct channels in 15 seconds and raid-wave to 4 distinct accounts in 20 seconds. Thresholds allow 1 to 100 (at least 2 for `channel-burst` and `raid-wave`), windows 1 to 300 seconds and priority -100 to 100. A server holds up to 100 rules, since every message is checked against all of them. Each rule holds up to 1000 patterns of up to 200 code units, and a server's rules hold up to 2000 patterns together, so long lists can be built across several `patterns add` commands. A rule's channels and exempt channels hold up to 500 channels each and its exempt roles up to 250 roles, Fluxer's channel and role limits per server, so no list is too short for a real server. Honeypot channels and each area's staff roles hold as many. Separate the mentions or IDs in a command with spaces or commas, and set a list longer than one message holds on the dashboard, where several can be pasted at once. `!automod show` and other replies name the first 20 patterns, channels or roles of a list and count the rest, and the dashboard lists them all
 
 `mentions` limits the mentions in one message, counting `@everyone` and `@here` as mass mentions. `mention-rate` and `link-rate` add up a member's mentions or links across their messages in the window, so spreading them over several messages does not get around the limit. They default to 10 mentions and to 6 links in 30 seconds. Each mentioned user and role counts once, `@everyone` and `@here` count as mentions and each web address counts as one link. `channel-burst` catches one account spraying messages across many channels in a short window. `attachments` inspects attachment filenames (resisting trailing dots, spaces and invisible characters), blocking high-risk executable, script and disk-image extensions plus any listed extensions in `block` mode or allowing only listed extensions in `allow` mode. `raid-wave` catches multiple accounts posting identical normalized text or attachment content hashes in a short window, targeting coordinated sleeper-alt spam waves. Automod inspects forwarded message snapshots (`messageSnapshots`) alongside regular message text, mentions and attachments, and `repeat` and `raid-wave` hash attachment content hashes as well as text. Edits add nothing, and rolling counts are kept only while a matching rule is enabled
 
@@ -477,8 +538,8 @@ A jail takes a member's roles and leaves them only the jail role, whose channel 
 | See setup progress and the channels it could not change | `!jail status` |
 | See who is jailed, here in a staff channel or by DM | `!jail list [next]` |
 | Turn new jails on or off | `!jail module on\|off` |
-| Jail a member, with an optional length and reason | `!mod jail @member [length] [reason]` |
-| Release a member | `!mod unjail @member [reason]` |
+| Jail a member, with an optional length and reason | `!jail @member [length] [reason]` |
+| Release a member | `!unjail @member [reason]` |
 
 `!jail setup` makes a role called Jailed when none is set and a channel called jail when none is set or named, and finds ones an earlier setup left. A worker then writes the role's denial on every other channel, category included, one at a time from a fresh read, and opens the jail channel to the jail role, moderation staff and NeonFlux while the everyone role's view of it stays denied. A channel the everyone role cannot view gets no denial, since a jailed member holds nothing else that opens it. A new channel, or one opened to everyone later, gets the denial 15 seconds after its event while jail is on or anyone is jailed, read from memory, so NeonFlux's own flows finish reading back the channel they made. A change of moderation staff writes the jail channel again, and a role that left the staff keeps what it was given there until someone removes it. A write with an unknown outcome is listed by `!jail status` and never repeated on its own. The next `!jail setup` or start reads each channel first and writes only what is missing. Changing jail needs the owner or an Administrator, and it needs Manage roles and Manage channels for NeonFlux. The jail role must rank below NeonFlux, carry no permissions and not be a staff role, and it cannot change while members are jailed
 
@@ -586,7 +647,8 @@ The settings stay in memory, loaded once when a server starts, and the counts st
 Use `!defcon status`, `!defcon diagnose` and `!defcon set 1|2|3`. Critical controls include status, diagnosis, DEFCON
 changes, disabling protections, recovery checks, the recovery inbox, presets (applying one is still refused at DEFCON
 1), unlock, release, untimeout and unban. Join bursts can raise the level to 2 when `raid-mode defcon2` is set,
-never to 1. DEFCON does not change channel permissions. In single mode the bot shows the level in its presence and
+never to 1. DEFCON limits who can use NeonFlux and locks no channel, which its replies and help say with a pointer to
+`!lockdown on`, the [server-wide lockdown](#server-wide-lockdown). In single mode the bot shows the level in its presence and
 restores it at startup
 
 At level 3 every command passes the DEFCON check, so the bot reads the sender's roles and permissions for that check only while the last answer from the backend reported level 1 or 2, or when the check refuses a command the bot expected at level 3. Commands still read the sender fresh before they act. The check for each member message travels with its message protection while automod or honeypots are on, and the check for a join travels with join protection while it is on
@@ -644,11 +706,10 @@ The send reply gives a post number. To change the sent message, update the draft
 | Check a post with an unknown outcome | `!publish reconcile <post-number>`                                                                                          |
 | Record a post's outcome by hand      | `!publish resolve <post-number> sent <message-id>`, `!publish resolve <post-number> failed`                                 |
 | Stop tracking a post                 | `!publish forget <post-number>`                                                                                             |
-| Configure                            | `!publish module on\|off`, `!publish status`                                                                                |
 
 A message has up to 2000 code units of content and one embed with up to 25 fields and 6000 code units of embed text. URLs must use HTTP or HTTPS and fit in 2048 code units. The bot does not fetch media or upload files
 
-When a send or edit has an unknown outcome, `reconcile` reads the known message, or staff use `resolve` to record what happened. Edit and forget work again once the outcome is known. Deleting a draft or forgetting a post never deletes the message. Attempt history is kept for 180 days. Publishing starts off. Enable saved sends with `!publish module on`. DEFCON 2 still allows Administrators to publish, and DEFCON 1 allows only disabling, status, the post list and reconcile
+When a send or edit has an unknown outcome, `reconcile` reads the known message, or staff use `resolve` to record what happened. Edit and forget work again once the outcome is known. Deleting a draft or forgetting a post never deletes the message. Attempt history is kept for 180 days. Publishing has no switch: A draft or role panel is posted only when staff send it. `!publish module on` and `off`, which older servers needed, answer that they are no longer needed and change nothing. DEFCON 2 still allows Administrators to publish, and DEFCON 1 allows only status, the post list and reconcile
 
 ### Scheduled publishing
 
@@ -679,7 +740,7 @@ Each schedule has a unique name. The first date must be in the future and may be
 
 A repeat stores up to its next 26 dates within 180 days, counted from the first date while that is further ahead, and adds the next one as each comes due. `!publish schedule show` shows the next date, and the dates list shows the stored upcoming dates. A later date whose local time does not exist, or repeats while the schedule uses `reject`, is skipped, never guessed, and `!publish schedule show` names it. A schedule counts toward the limit of 50 while it is not cancelled and has a date left to post
 
-Enabling never catches up on missed dates. A delivery that comes due while the bot is down still sends until local midnight after its due time. Cancel closes remaining dates permanently. Scheduled posts are sent as the bot and need the bot's channel permissions, the scheduling and publishing modules and DEFCON 3. A post that comes due at DEFCON 1 or 2 waits without requests and sends once DEFCON is set to 3, until local midnight after its due time. A post that comes due while its schedule, the scheduling module or publishing is off also waits without requests, and is skipped at local midnight or, if the switch was turned back on first, as before that activation, because enabling never catches up on missed dates. Forgetting removes tracking without deleting messages. Settled history is kept for 180 days. An update removes the future dates it replaces that never started sending, and a content or channel update keeps the same times
+Enabling never catches up on missed dates. A delivery that comes due while the bot is down still sends until local midnight after its due time. Cancel closes remaining dates permanently. Scheduled posts are sent as the bot and need the bot's channel permissions, the scheduling module and DEFCON 3. A post that comes due at DEFCON 1 or 2 waits without requests and sends once DEFCON is set to 3, until local midnight after its due time. A post that comes due while its schedule or the scheduling module is off also waits without requests, and is skipped at local midnight or, if the switch was turned back on first, as before that activation, because enabling never catches up on missed dates. Forgetting removes tracking without deleting messages. Settled history is kept for 180 days. An update removes the future dates it replaces that never started sending, and a content or channel update keeps the same times
 
 ## Role panels, reaction verification, autorole and reservations
 
@@ -689,7 +750,17 @@ The bot adds and removes roles one at a time and keeps unrelated roles. A panel 
 
 ### Reaction role panels
 
-Compose the panel message with `!publish`, then publish it through `!roles` so the bot tracks that exact message
+One command creates a panel, posts it and turns reaction roles on
+
+```text
+!roles post #roles exclusive "Pick a color" 🔵 @Blue 🟢 @Green
+```
+
+`exclusive` allows one choice, and without it members pick any number of roles. The posted message holds the text and a line for each emoji and role, unless the text already names every role. The text may go without quotes, since the emojis and roles are read from the end. The panel takes its name from the text, such as `pick-a-color`, with a number when that name is taken, and the reply shows the name and the commands that change the panel. The text is also saved as a draft, so `!publish set <draft> content "text"` and `!publish edit <post-number> <draft>` change the posted text, which does not follow later changes of the roles
+
+NeonFlux checks the roles, the channel and its Add reactions permission there before it saves anything. When the message still could not be posted, the panel stays saved without a post, and the same command posts it. Reaction roles and the panel turn on once the post is confirmed
+
+A panel can also be built step by step, for example to post it with an embed. Compose the message with `!publish`, then publish it through `!roles` so the bot tracks that exact message
 
 ```text
 !publish create colors
@@ -731,6 +802,14 @@ commands. Settled role history is kept for 180 days
 ### Rules verification
 
 ```text
+!verify set #rules @Member ✅ "Read the rules and react"
+```
+
+The command sets the access role and the reaction, posts the message and turns rules verification on. An acceptance belongs to the exact message a member saw, so once a rules panel is posted, another `!verify set` first says that every member would accept again, and the same command with `confirm` at the end posts the new panel. The earlier message then no longer counts
+
+The same can be done step by step, for example to post the rules with an embed
+
+```text
 !publish create rules
 !publish set rules content "Read and accept the current server rules"
 !verify configure @Member ✅
@@ -740,11 +819,12 @@ commands. Settled role history is kept for 180 days
 
 A member reacts to the rules panel or sends `!verify`. Chat verification uses the server's verification panel whatever
 its name, and `!verify configure` creates it as `rules` and explains a name clash. With advanced verification turned on
-with `!verify advanced on` or in the dashboard (`!verify advanced off` turns it off and stays reachable at DEFCON 1), the bot instead sends a private link to the [web verification](WEB.md#web-verification) flow, where
-the member guides a spark along a current visible only in motion. `!verify` always answers in the channel with the next
+with `!verify advanced on` or in the dashboard (`!verify advanced off` turns it off and stays reachable at DEFCON 1), the bot instead sends a private link to the [web verification](WEB.md#verification) flow, where
+the member keeps a spark inside a wandering whirl of dots that shows only in motion. Where the bot's host set up Cloudflare Turnstile, it is asked too, unless
+`!verify cloudflare off` or the dashboard turned that off. `!verify cloudflare on` turns it on again and is refused without the host's keys. `!verify` always answers in the channel with the next
 step, including when the link could not be sent to the member's direct messages, when the rules panel must be published
 again and when the member is already verified.
-`!verify status` shows whether the acknowledgement was saved and the role granted, and `!roles status` also shows whether advanced verification is on. Administrators use
+`!verify status` shows whether the acknowledgement was saved and the role granted, and `!roles status` also shows whether advanced verification is on and, where the host has the keys, whether Cloudflare is asked. Administrators use
 `!verify review <reference>` with the reference from the member's link message to help a member who cannot complete the
 web challenge, and `!verify reconcile [@user] [next]`, `withdraw [@user]`, `retire` and `next` for recovery. A review that fails
 says why, such as an unknown reference or a request that is already complete
@@ -755,7 +835,7 @@ A rules panel that has a role or a published message holds back member features 
 
 ### Role picker
 
-Members claim and drop roles on the [website](WEB.md#member-role-picker) from menus that the owner or an Administrator sets up in chat or in the dashboard. The role picker starts off
+Members claim and drop roles on the [website](WEB.md#role-picker) from menus that the owner or an Administrator sets up in chat or in the dashboard. The role picker starts off
 
 ```text
 !rolepicker menu add colors single "Pick one colour"
@@ -838,15 +918,15 @@ A checklist of up to five steps guides new members through features the server a
 !onboarding on
 ```
 
-| Task                                     | Command                                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Task                                             | Command                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | Show the member's own checklist and what is left | `!onboarding`                                                                              |
-| Show the checklist as configured         | `!onboarding status`                                                                       |
-| Add a step at the end                    | `!onboarding add rules`, `add panel <name>`, `add menu <name>`, `add link #channel "line"` |
-| Remove a step                            | `!onboarding remove <position>`                                                            |
-| Choose the greeting that carries it      | `!onboarding delivery welcome\|dm`                                                         |
-| Set or clear the completion role         | `!onboarding role @role\|none`                                                             |
-| Turn it on or off                        | `!onboarding on\|off`                                                                      |
+| Show the checklist as configured                 | `!onboarding status`                                                                       |
+| Add a step at the end                            | `!onboarding add rules`, `add panel <name>`, `add menu <name>`, `add link #channel "line"` |
+| Remove a step                                    | `!onboarding remove <position>`                                                            |
+| Choose the greeting that carries it              | `!onboarding delivery welcome\|dm`                                                         |
+| Set or clear the completion role                 | `!onboarding role @role\|none`                                                             |
+| Turn it on or off                                | `!onboarding on\|off`                                                                      |
 
 Members finish each step through the feature it names, and NeonFlux follows what those features already record:
 
@@ -863,7 +943,18 @@ At DEFCON 1 only turning the checklist off and `!onboarding status` work, for th
 
 ## Welcome and goodbye
 
-Owners and Administrators configure three routes: a channel welcome, a private DM greeting and a channel goodbye. All start off and apply to human members. Compose the message as a [publishing template](#drafts-templates-and-posts). A route follows its template by name, so an edit to the template reaches the next greeting right away. When the template is deleted or an edit makes it invalid for the route, such as a placeholder the route cannot fill, the route sends the copy saved when it was last configured. A greeting that waits for rules verification keeps the text rendered when the member joined
+Owners and Administrators configure three routes: a channel welcome, a private DM greeting and a channel goodbye. All start off and apply to human members. One command saves a route's text, picks its channel and turns it on
+
+```text
+!welcome set #welcome Hi {user.mention}, welcome to {server.name}
+!welcome dm set Hi {user.name}, thanks for joining {server.name}
+!goodbye set #departures {user.name} left {server.name}
+!welcome preview
+```
+
+The text runs to the end of the command and keeps its line breaks. The same command changes the text or the channel later and keeps the route's timing. The text is saved as a [publishing template](#drafts-templates-and-posts) named `welcome`, `welcome-dm` or `goodbye`. `set` changes that template only while the route follows it, it holds text alone and no other greeting follows it. Any other template stays as it is, and the text takes the next free name, such as `welcome-2`
+
+A template written with `!publish` can hold an embed, and `configure` chooses it with its timing. A route follows its template by name, so an edit to the template reaches the next greeting right away. When the template is deleted or an edit makes it invalid for the route, such as a placeholder the route cannot fill, the route sends the copy saved when it was last configured. A greeting that waits for rules verification keeps the text rendered when the member joined
 
 ```text
 !welcome configure arrival #welcome join
@@ -875,7 +966,7 @@ Owners and Administrators configure three routes: a channel welcome, a private D
 !welcome preview
 ```
 
-Each of `!welcome`, `!welcome dm` and `!goodbye` supports `configure`, `module on|off`, `clear`, `preview`, `show`, `status [delivery-number]`, `history [next]`, `member @user` and `help`. `!welcome rate <1-60>` sets the shared sending pace per minute, default 10, and `!welcome retention <30-3650>` sets how many days delivery history is kept, default 30
+Each of `!welcome`, `!welcome dm` and `!goodbye` supports `set`, `configure`, `module on|off`, `clear`, `preview`, `show`, `status [delivery-number]`, `history [next]`, `member @user` and `help`. `!welcome rate <1-60>` sets the shared sending pace per minute, default 10, and `!welcome retention <30-3650>` sets how many days delivery history is kept, default 30
 
 - Placeholders are `{user.name}`, `{user.mention}`, `{user.id}`, `{server.name}`, `{server.id}` and `{channel.id}`. `{user.mention}` can notify only the greeted member, and `{channel.id}` works only in channel routes. Fluxer notifies only for mentions in the message text, so a channel greeting whose `{user.mention}` appears only in its embed also starts its text with the mention, unless the text is too long to take it
 - Filled-in placeholders can make a greeting longer than its template. When the message text would pass 2,000 characters, or the embed would pass one of Fluxer's embed limits, every text in that part that grew is cut back to its length in the template, so a valid template always goes out
@@ -919,8 +1010,8 @@ A server channel counts when the everyone role is denied View channel there and 
 !ticket category set <name> parent #category|none
 !ticket category set <name> staff @roles...|none
 !ticket category set <name> enabled on|off
-!ticket question <category> add "question"
-!ticket question <category> set <1..25> "question"
+!ticket question <category> add <question>
+!ticket question <category> set <1..25> <question>
 !ticket question <category> remove <1..25>
 !ticket question <category> clear
 !ticket canned <category> set <name> <publishing-template>
@@ -932,7 +1023,7 @@ Members open a ticket with `!ticket open` in a server channel or a DM, or by rea
 
 ```text
 !ticket open [category]
-!ticket answer <intake-number> <1..25> "answer"
+!ticket answer <intake-number> <1..25> <answer>
 !ticket review|cancel <intake-number>
 !ticket submit <intake-number> private|public
 ```
@@ -968,8 +1059,8 @@ Staff work in the ticket's own channel, where the ticket number may be left out 
 | `!ticket attempt <ticket> [attempt]` | Staff, requester | Show what the ticket's last action did, or one numbered attempt |
 | `!ticket claim\|unclaim [ticket]` | Staff | Take or release the ticket |
 | `!ticket priority [ticket] low\|normal\|high\|urgent` | Staff | Set priority |
-| `!ticket reply [ticket] "text"` or `canned <name>` | Staff | Post a reply in the ticket channel |
-| `!ticket note <ticket> add "text"`, `list [next]` or `show <note>` | Staff | Private staff notes, kept apart from intake and channel history. The list shows 5 notes per page as short snippets, and `show` reads one in full |
+| `!ticket reply <text>`, `!ticket reply <ticket> "text"` or `!ticket reply [ticket] canned <name>` | Staff | Post a reply in the ticket channel. After a ticket number the text needs quotes, since the number could belong to it |
+| `!ticket note <ticket> add <text>`, `list [next]` or `show <note>` | Staff | Private staff notes, kept apart from intake and channel history. The list shows 5 notes per page as short snippets, and `show` reads one in full |
 | `!ticket close\|reopen [ticket]` | Staff, requester | Remove or restore send access |
 | `!ticket reconcile <ticket>` | Staff, requester | Recheck a partial close, reopen or create against the live channel |
 | `!ticket transcript <ticket> capture` | Staff, requester | Bring the ticket's transcript up to date in the background |
@@ -1014,28 +1105,29 @@ Owners and Administrators configure message XP with `!level`. Current members ca
 
 Leveling starts disabled with 15 XP per eligible message and a 60-second cooldown. Level N needs `100 * N²` lifetime XP, up to level 1000. Scores belong to the account in this server and survive leaving and rejoining. While leveling is off, messages cost no leveling backend call: after the backend answers that leveling is off, the bot sends no XP candidates for ten minutes, or until a `!level` or `!preset` command or a leveling or preset change on the dashboard. Turning leveling on from either, or by restoring a backup, takes effect immediately
 
-| Command                                               | Behavior                                                                                                                                                                          |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `!level help`                                         | Show the common forms. `!level help all` lists the rest                                                                                                                           |
-| `!level config`                                       | Show the status, the rate, which channels earn XP, how many excluded channels, excluded roles and role rewards are set, and where level-up messages go                            |
-| `!level config only\|channels\|roles\|rewards [next]` | List the channels that earn XP, the excluded channels, excluded roles or role rewards, 10 per page                                                                                |
-| `!level module on\|off`                               | Start or pause XP and new reward grants                                                                                                                                           |
-| `!level rate <1-100 XP> <15-3600 seconds>`            | Set XP per message and cooldown                                                                                                                                                   |
+| Command                                               | Behavior                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `!level help`                                         | Show the common forms. `!level help all` lists the rest                                                                                                                                                                                                                                         |
+| `!level config`                                       | Show the status, the rate, which channels earn XP, how many excluded channels, excluded roles and role rewards are set, and where level-up messages go                                                                                                                                          |
+| `!level config only\|channels\|roles\|rewards [next]` | List the channels that earn XP, the excluded channels, excluded roles or role rewards, 10 per page                                                                                                                                                                                              |
+| `!level module on\|off`                               | Start or pause XP and new reward grants                                                                                                                                                                                                                                                         |
+| `!level rate <1-100 XP> <15-3600 seconds>`            | Set XP per message and cooldown                                                                                                                                                                                                                                                                 |
+| `!level voice <1-100 XP>\|off [1-10000 daily XP]`     | Give XP for every 5 minutes in a call, see [voice XP](#voice-xp), or stop. Without a daily XP the cap is 48 times the amount, which is 4 hours                                                                                                                                                  |
 | `!level only channels <IDs...\|none>`                 | Let only these channels and their threads earn XP, up to 500, Fluxer's channel limit per server. `none` lets every channel earn XP again. Excluded channels and roles still apply. A category is refused, since it holds no messages. Set a list longer than one message holds on the dashboard |
-| `!level exclude channels\|roles <IDs...\|none>`       | Replace the exclusion list, up to 500 channels or 250 roles, Fluxer's limits per server. A category is refused, since it holds no messages. Set a list longer than one message holds on the dashboard |
-| `!level announce off\|here\|#channel [rewards]`       | Turn level-up messages off, post them where the member leveled up or in one text or announcement channel of this server. `rewards` posts only for levels with a reward role       |
-| `!level rewards stack\|replace`                       | Keep earlier earned reward roles (`stack`, default) or keep only the single highest earned reward role (`replace`)                                                                 |
-| `!level map <1-1000 level> @role`                     | Add a reward role, up to 250 mappings, as many as a server has roles                                                                                                              |
-| `!level unmap <level>`                                | Remove one mapping                                                                                                                                                                |
-| `!level clear [confirm]`                              | Preview, then clear all mappings                                                                                                                                                  |
-| `!level correct @user <0-100000000 XP> <reason>`      | Set an absolute XP value with an audit entry                                                                                                                                      |
-| `!level reset member @user <reason> [confirm]`        | Preview, then reset one member                                                                                                                                                    |
-| `!level reset server <reason> [confirm]`              | Preview, then start a new season for everyone                                                                                                                                     |
-| `!level status`                                       | Show pending and blocked reward work, and how many member records exist, including members who now have no XP                                                                     |
-| `!level reconcile [@user]`                            | Queue a reward check for the server or one member. For a member it first records what Fluxer shows for a reward role change that was not confirmed, one change per command        |
-| `!level audit [next]`                                 | Read correction and reset audits, 10 per page                                                                                                                                     |
-| `!rank [@user or user ID]`                            | Show XP, level and rank                                                                                                                                                           |
-| `!leaderboard [next]`                                 | Show 10 rows ordered by XP                                                                                                                                                        |
+| `!level exclude channels\|roles <IDs...\|none>`       | Replace the exclusion list, up to 500 channels or 250 roles, Fluxer's limits per server. A category is refused, since it holds no messages. Set a list longer than one message holds on the dashboard                                                                                           |
+| `!level announce off\|here\|#channel [rewards]`       | Turn level-up messages off, post them where the member leveled up or in one text or announcement channel of this server. `rewards` posts only for levels with a reward role                                                                                                                     |
+| `!level rewards stack\|replace`                       | Keep earlier earned reward roles (`stack`, default) or keep only the single highest earned reward role (`replace`)                                                                                                                                                                              |
+| `!level map <1-1000 level> @role`                     | Add a reward role, up to 250 mappings, as many as a server has roles                                                                                                                                                                                                                            |
+| `!level unmap <level>`                                | Remove one mapping                                                                                                                                                                                                                                                                              |
+| `!level clear [confirm]`                              | Preview, then clear all mappings                                                                                                                                                                                                                                                                |
+| `!level correct @user <0-100000000 XP> <reason>`      | Set an absolute XP value with an audit entry                                                                                                                                                                                                                                                    |
+| `!level reset member @user <reason> [confirm]`        | Preview, then reset one member                                                                                                                                                                                                                                                                  |
+| `!level reset server <reason> [confirm]`              | Preview, then start a new season for everyone                                                                                                                                                                                                                                                   |
+| `!level status`                                       | Show pending and blocked reward work, and how many member records exist, including members who now have no XP                                                                                                                                                                                   |
+| `!level reconcile [@user]`                            | Queue a reward check for the server or one member. For a member it first records what Fluxer shows for a reward role change that was not confirmed, one change per command                                                                                                                      |
+| `!level audit [next]`                                 | Read correction and reset audits, 10 per page                                                                                                                                                                                                                                                   |
+| `!rank [@user or user ID]`                            | Show XP, level and rank                                                                                                                                                                                                                                                                         |
+| `!leaderboard [next]`                                 | Show 10 rows ordered by XP                                                                                                                                                                                                                                                                      |
 
 Reasons need no quotes. A reset's final word `confirm` confirms it, and the words before it are the reason, so the preview prints the exact command to send. Corrections apply in the order their commands were sent, so an older correction that arrives late is rejected. `!leaderboard next`, `!level audit next` and `!level config <list> next` continue where the member's last page in that channel ended. Rows can shift between pages while XP is awarded. After a server reset, `!leaderboard next` reports the change and forgets its place, so start again with `!leaderboard`. Rank is exact for every member: One plus the members with more XP this season. Members with the same XP share a rank, so the ranks run 1, 2, 2, 4, and the card shows `#26` or, for a member who shares it, `#26, tied with 996 others`. Members with zero XP are unranked. A server that used leveling before exact ranks existed counts its members in the background, 200 at a time, and until then `!rank` answers `Counting, try again in a minute` and `!profile` shows only the level
 
@@ -1046,6 +1138,14 @@ Level-up messages start off. When on, a member who reaches a new level gets one 
 Leveling never stores message text, display names or avatars. It keeps account and message IDs, timestamps and a keyed digest for duplicate detection, retained for ten minutes. Correction and reset audits keep actor, target, XP before and after, reason and time for 180 days
 
 Reward roles use the shared safe-role checks, so NeonFlux needs Manage roles and a role above each reward. By default (`stack`), rewards are cumulative and a member keeps earlier roles as they level up. In `replace` mode (`!level rewards replace`), a member holds only the single highest earned reward role and NeonFlux removes lower leveling rewards it granted itself. Collection itself does not need Manage roles. Awards, corrections, resets, mode switches and mapping changes mark an account for a reward pass, and a failed role change keeps the account marked for a later pass without blocking other roles. While DEFCON is below 3, which refuses new reward grants, an account that is left unsettled only because the backend refused its role changes, which DEFCON does for additions, is tried again after an hour instead of a minute, and setting DEFCON to 3 makes it due at once or within a minute. A removal refused for another reason while DEFCON is below 3 also waits the hour. Any other failure is tried again after a minute. Turning leveling off keeps existing rewards, while clearing mappings, resets and demotions still remove rewards NeonFlux granted. A server reset hides old scores at once. A rejoining member keeps XP but must earn role ownership again through a new message or `!level reconcile @user`. NeonFlux removes only roles it granted and confirmed, and preserves roles granted any other way
+
+### Voice XP
+
+Voice XP is off until `!level voice` or the dashboard sets it. A member earns the chosen XP for every 5 minutes in a call. Time counts only while at least two people in the same channel are active, which leaves out bots, anyone muted or deafened by themselves or the server, anyone kept from speaking in a Stage channel, and the server's AFK channel. Shorter stretches add up while the member stays in a call, and what is left of 5 minutes goes when they leave
+
+Excluded channels and excluded roles apply. `!level only channels` is about messages and does not limit calls. Members who are timed out, quarantined or jailed earn nothing, and nobody earns below DEFCON 3. The daily cap counts voice XP alone and starts again at midnight UTC. Levels, reward roles and the leaderboard use the same score as message XP. A level reached in a call is posted only when level-up messages go to a chosen channel, since a call has no message to answer
+
+The bot counts in memory from the voice states Fluxer already sends, so voice events cost nothing. While anyone counts, it sends one backend request per server every 5 minutes, or one per 100 members. A server nobody talks in sends none, and the first answer that voice XP is off stops the counting until a leveling change. Each request has an ID, so one whose answer was lost is sent again once without crediting anyone twice, and the backend never credits a member for more time than passed since their last credit. A restart loses the minutes that were not sent. The bill guard pauses voice XP with message XP, and the time counted meanwhile is dropped
 
 ## Events and RSVPs
 
@@ -1120,8 +1220,8 @@ line. The line uses the server's prefix when the card is posted or edited, so af
 shows the old prefix until the event changes. `!event show` names the next date that has not ended, or says none are left. Event changes edit
 the card, and RSVPs do not. `!publish` cannot edit or forget event cards. Reminders default to 1440 and 60 minutes
 before start, are skipped if already past due on activation and must send before the event starts. Automatic cards and
-reminders send as NeonFlux and need its channel permissions, the module and publishing switches and a DEFCON level that
-allows them. DEFCON 2 pauses automatic sends and public RSVPs. A reminder that comes due while events or publishing are
+reminders send as NeonFlux and need its channel permissions, the module switch and a DEFCON level that
+allows them. DEFCON 2 pauses automatic sends and public RSVPs. A reminder that comes due while events are
 off or DEFCON is below 3 waits without requests and goes out when they allow it again, if its five minutes have not
 passed. Cancellation and disable never delete or edit posted messages, so a cancelled event's card keeps its text, and
 the event's status shows it as cancelled. A send with an unknown result is never repeated, so use `!event status` and
@@ -1135,7 +1235,7 @@ A server keeps at most 50 events that are not cancelled or completed. RSVPs expi
 
 ## Birthdays and membership anniversaries
 
-Members opt into public birthday and membership-anniversary posts with `!milestone` in a verified one-to-one DM with NeonFlux. Birthdays take only `MM-DD`, including `02-29`, with no year or age. Anniversaries use the member's actual join time, never a supplied date. The module and both routes start disabled, and shared publishing must also be enabled
+Members opt into public birthday and membership-anniversary posts with `!milestone` in a verified one-to-one DM with NeonFlux. Birthdays take only `MM-DD`, including `02-29`, with no year or age. Anniversaries use the member's actual join time, never a supplied date. The module and both routes start disabled
 
 ```text
 !milestone help
@@ -1162,9 +1262,9 @@ Owners and Administrators configure each route from a publishing template. A rou
 Posts go out at the configured local time in the route's zone. February 29 celebrates on February 28 in other years.
 Anniversaries count completed years from one. A late delivery still sends until local midnight, and a missed day does
 not use up that year's birthday. Enrolling skips a celebration already due. Automatic posts send as NeonFlux and need
-its channel permissions, the module and publishing switches and DEFCON 3. A post that comes due at DEFCON 1 or 2 waits
-without requests and sends once DEFCON is set to 3 on its local day. A post that comes due while its route, the module
-or publishing is off also waits without requests, and is skipped at local midnight or, if the switch was turned back on
+its channel permissions, the module switch and DEFCON 3. A post that comes due at DEFCON 1 or 2 waits
+without requests and sends once DEFCON is set to 3 on its local day. A post that comes due while its route or the module
+is off also waits without requests, and is skipped at local midnight or, if the switch was turned back on
 first, as before that activation. Leaving the server ends consent. The bot checks consent when a member leaves or
 rejoins, one member after the other without waiting. A check that failed is tried again at the next minute, and the
 members behind it wait until then. It checks again before each post, not on other member updates such as role or
@@ -1180,22 +1280,23 @@ suggestions off. Members use the other commands in the configured destination
 
 | Command | Who | Behavior |
 | --- | --- | --- |
-| `!suggest submit "text"` | Member | Post a suggestion of at most 2000 characters |
+| `!suggest <text>` | Member | Post a suggestion of at most 2000 characters. It needs no quotes. One word, or a form with a typo such as `!suggest vot 5 up`, is answered with a hint instead of being posted |
+| `!suggest submit <text>` | Member | The same, for a text that starts with a word of this table, such as `list` |
 | `!suggest show <number>` | Member | Read text, author, state, counts and card status |
 | `!suggest list [state] [next]` | Member | List up to ten suggestions. `next` shows the following page |
 | `!suggest vote <number> up\|down\|clear` | Member | Set, change or clear the member's vote |
 | `!suggest mine <number>` | Member | See the member's own vote |
 | `!suggest withdraw <number> [confirm]` | Author | Withdraw permanently. Without `confirm` it asks first |
-| `!suggest status <number> under-review\|planned\|completed\|declined <reason>` | Staff | Change state with a public reason of at most 500 characters. The reason runs to the end of the command and needs no quotes. When someone other than the author changes it, NeonFlux sends the author a DM with the new state and the reason |
-| `!suggest publication <number>` | Staff | Show card delivery state |
-| `!suggest reconcile\|replace <number> [confirm]` | Staff | Recheck a known card, or replace one confirmed missing |
-| `!suggest forget <number> [confirm]` | Staff | Remove settled closed suggestion data in pages |
-| `!suggest recount <number> [next]` | Staff | Count the card's 👍 and 👎 again, such as after NeonFlux was offline. It clears votes whose reaction is gone and counts up to 100 reactors a run, and `next` continues |
-| `!suggest disable` | Staff | Stop submissions, votes and cards and keep data |
+| `!suggest status <number> under-review\|planned\|completed\|declined <reason>` | Owner or Administrator | Change state with a public reason of at most 500 characters. The reason runs to the end of the command and needs no quotes. When someone other than the author changes it, NeonFlux sends the author a DM with the new state and the reason |
+| `!suggest publication <number>` | Owner or Administrator | Show card delivery state |
+| `!suggest reconcile\|replace <number> [confirm]` | Owner or Administrator | Recheck a known card, or replace one confirmed missing |
+| `!suggest forget <number> [confirm]` | Owner or Administrator | Remove settled closed suggestion data in pages |
+| `!suggest recount <number> [next]` | Owner or Administrator | Count the card's 👍 and 👎 again, such as after NeonFlux was offline. It clears votes whose reaction is gone and counts up to 100 reactors a run, and `next` continues |
+| `!suggest disable` | Owner or Administrator | Stop submissions, votes and cards and keep data |
 
 A status change by someone other than the suggestion's author sends the author one DM, such as `Your suggestion #12 in My Server is now planned. Reason: Ships next week`. The reply to staff notifies nobody, and when the DM cannot be sent, for example because the author does not accept DMs from NeonFlux, the reply says so. Members vote by reacting 👍 or 👎 on the card or with `!suggest vote`, and NeonFlux adds both reactions to each new card. A vote follows the reaction the member holds. Adding 👎 while holding 👍 switches the vote and NeonFlux removes the 👍, and taking the last reaction away clears a vote a reaction set. A vote sent as a command stays until the member clears it or reacts again, so taking a reaction away never undoes it. Reactions pass the same checks as the command, and NeonFlux removes an added reaction it may not count, for example from a timed-out member. When a moderator clears a card's reactions, the votes they set are cleared and NeonFlux adds its two reactions again. A reaction changed while NeonFlux is offline counts at the member's next reaction change or when staff run `!suggest recount`. `!suggest mine` says when a vote came from a reaction. Under-review and planned suggestions accept votes. Completed and declined ones close voting and can be reopened with a reason until they expire. Withdrawn suggestions stay closed. Only the latest status reason, actor and time are kept. Self-votes count, and votes stay after the voter leaves. Editing or deleting a command message does not change the recorded text or vote
 
-Cards show author, state, vote totals and the latest reason with mentions suppressed. While a suggestion takes votes, its card ends with a Vote line, such as ``React 👍 or 👎, or send `!suggest vote 12 up` or `down` here``, in the server's prefix. There is no public voter list, but database administrators can see voter IDs. Card updates are grouped for about five seconds and sent as NeonFlux, under its channel permissions, the module and publishing switches and DEFCON 3. At DEFCON 1 or 2 updates wait without requests and go out after DEFCON is set to 3. A card can lag behind the recorded state. Check `!suggest publication` before recovery. A missing card needs explicit replacement, and `!publish` cannot edit or forget suggestion cards. Forgetting data never deletes posted cards
+Cards show author, state, vote totals and the latest reason with mentions suppressed. While a suggestion takes votes, its card ends with a Vote line, such as ``React 👍 or 👎, or send `!suggest vote 12 up` or `down` here``, in the server's prefix. There is no public voter list, but database administrators can see voter IDs. Card updates are grouped for about five seconds and sent as NeonFlux, under its channel permissions, the module switch and DEFCON 3. At DEFCON 1 or 2 updates wait without requests and go out after DEFCON is set to 3. A card can lag behind the recorded state. Check `!suggest publication` before recovery. A missing card needs explicit replacement, and `!publish` cannot edit or forget suggestion cards. Forgetting data never deletes posted cards
 
 The destination can be a forum or media channel. Each suggestion then becomes its own forum post, named after its number and text, whose first message is the card, and the post is the place to discuss it. Members and staff run `!suggest` commands in any post of the forum. The post carries one status tag that follows the suggestion's state: Under review, Planned, Completed, Declined or Withdrawn. Other tags on the post stay. When the destination is configured, NeonFlux adds the status tags the forum lacks, which needs Manage channels. When it cannot, because it lacks the permission or the forum would pass Fluxer's limit of 20 tags, the reply names the fix, such as removing some tags or adding the five by hand. Status tags must not be moderated, since NeonFlux applies them as the post's creator without Manage threads. A card edit reopens an archived post first. A locked post needs a moderator to unlock it before its card can change
 
@@ -1207,19 +1308,19 @@ Limits are 1000 staff and 10000 member commands a day, which keeps one server fr
 
 Owners and Administrators use `!cleanup` to delete messages older than a chosen age in selected Text and Announcement channels. Send a command that names no channel in a Text or Announcement channel, since a thread, forum post or voice channel is refused. The module and every policy start disabled. A server can have cleanup in up to 500 channels, Fluxer's limit of channels in a server. Turning a channel's cleanup off keeps its slot. A channel keeps up to 8,192 excluded authors and 8,192 excluded messages, and a server up to 20,000 across its cleanup channels, since a backup and every cleanup change read all of them at once. Ages run from one hour through 365 days and are written like other durations, in any case, such as `60m`, `1h30m`, `30d` or `2w`. A total that is not whole seconds is refused
 
-| Command                                                      | Behavior                                                                                                                       |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `!cleanup help`                                              | Show the common forms. `!cleanup help all` lists the rest                                                                      |
-| `!cleanup configure #channel <age>`                          | Create or replace a channel policy                                                                                             |
-| `!cleanup show\|preview #channel`                            | Show the policy, or check up to 50 older messages without deleting                                                             |
-| `!cleanup list [next]`                                       | List configured channels, 10 per page. `next` shows the following page                                                         |
-| `!cleanup status [#channel]`                                 | Show the module and channel count, or one channel's state and last run in a few lines                                          |
-| `!cleanup status #channel messages [next]`                   | List links to the channel's handled messages with their outcome, 10 per page and newest first. `next` shows the following page |
-| `!cleanup enable #channel [confirm]`                         | Enable the policy, including existing old messages                                                                             |
-| `!cleanup disable #channel`                                  | Stop new deletions and keep configuration                                                                                      |
-| `!cleanup delete #channel [confirm]`                         | Delete a disabled channel policy and its history. Works for deleted channels and at DEFCON 1                                   |
-| `!cleanup module on\|off`                                    | Turn the module on or off                                                                                                      |
-| `!cleanup exclude #channel author\|message add\|remove <id> [id...]` | Keep the messages of these authors or these messages. Several IDs or mentions, apart or split by commas, change at once |
+| Command                                                              | Behavior                                                                                                                       |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `!cleanup help`                                                      | Show the common forms. `!cleanup help all` lists the rest                                                                      |
+| `!cleanup configure #channel <age>`                                  | Create or replace a channel policy                                                                                             |
+| `!cleanup show\|preview #channel`                                    | Show the policy, or check up to 50 older messages without deleting                                                             |
+| `!cleanup list [next]`                                               | List configured channels, 10 per page. `next` shows the following page                                                         |
+| `!cleanup status [#channel]`                                         | Show the module and channel count, or one channel's state and last run in a few lines                                          |
+| `!cleanup status #channel messages [next]`                           | List links to the channel's handled messages with their outcome, 10 per page and newest first. `next` shows the following page |
+| `!cleanup enable #channel [confirm]`                                 | Enable the policy, including existing old messages                                                                             |
+| `!cleanup disable #channel`                                          | Stop new deletions and keep configuration                                                                                      |
+| `!cleanup delete #channel [confirm]`                                 | Delete a disabled channel policy and its history. Works for deleted channels and at DEFCON 1                                   |
+| `!cleanup module on\|off`                                            | Turn the module on or off                                                                                                      |
+| `!cleanup exclude #channel author\|message add\|remove <id> [id...]` | Keep the messages of these authors or these messages. Several IDs or mentions, apart or split by commas, change at once        |
 
 Only human messages of ordinary or reply type that are unpinned, older than the cutoff and outside every exclusion and publishing or panel protection are deleted. Anything with unknown pin state, author, type or time is kept. Preview counts unknown messages as skipped. Replies contain metadata only and suppress mentions
 
@@ -1272,7 +1373,7 @@ Categories are the eight grouped streams across two tiers: `bot-config` (`settin
 
 `!logs metadata status` is a summary: Whether the module is on, how many categories post to a channel, the number of event overrides, the message channels, the log channels that no longer exist and the log channels where NeonFlux currently lacks View channel, Send messages, Embed links or Read message history. It shows the stored record count only once 8000 of the 10000 records are in use. `!logs metadata categories` shows each category's channel and whether NeonFlux can post there. Replies and log post titles name events in plain words, such as Member joined or Audit: Member kicked. `event` and `inherit` take that name, in any case and with or without the colon, as in `!logs metadata event member joined off`, or the event code, such as `member-add` or `audit-entry:20`. `!logs counters` shows open tickets, stored moderation cases, stored metadata records by category and the log posts that are waiting, failed or not confirmed
 
-The dashboard's Channel logs section configures the same settings, including per-event overrides for every event type and the forty-one audit actions, and the switch for what webhooks post. An event without an override uses its category route. An audit-action override, such as `audit-entry:20` for kicks, wins over the audit category. An enabled override sends even when its category is off, a disabled one suppresses the event, and `inherit` removes the override
+The dashboard's Logs section configures the same settings, including per-event overrides for every event type and the forty-one audit actions, and the switch for what webhooks post. An event without an override uses its category route. An audit-action override, such as `audit-entry:20` for kicks, wins over the audit category. An enabled override sends even when its category is off, a disabled one suppresses the event, and `inherit` removes the override
 
 Each category has a color: Bot Config amber, Moderation crimson, Security pink, Bot Health coral red, Messages cyan, Members green, Server blue and Voice emerald. Shade shows the kind of change, with the darkest tone for destructive actions. A member leaving is neutral and unattributed, while kicks and bans proven by the audit log use the darkest tone. Every Fluxer log post sets zero-ping `allowedMentions` so mentions in log embeds never notify members or roles
 
@@ -1331,7 +1432,7 @@ Security alerts tell staff about changes that often come before a raid or a take
 | List the server's invites with their codes, newest first | `!invites list [next]` |
 | Revoke an invite | `!invites revoke <code>` |
 
-All commands need the server owner, an Administrator or Manage community. Turning an action on needs the server owner or an Administrator, since the action spends NeonFlux's own permissions. The reply says when NeonFlux lacks the action's permission, and while the action and its alert are on, `!setup`, `!health` and the dashboard's permission check name it too. The dashboard's [Security alerts section](WEB.md#security-alerts) changes the same settings
+All commands need the server owner, an Administrator or Manage community. Turning an action on needs the server owner or an Administrator, since the action spends NeonFlux's own permissions. The reply says when NeonFlux lacks the action's permission, and while the action and its alert are on, `!setup`, `!health` and the dashboard's permission check name it too. The dashboard's [Security alerts section](WEB.md#alerts) changes the same settings
 
 Every action starts off and runs only while its alert is on, at every DEFCON level. It runs only once its alert is on record, so nothing acts while metadata logs are off. Any alerts manager can turn an action off, also at DEFCON 1
 
@@ -1353,36 +1454,36 @@ Every alert becomes its own record, and Fluxer's rate limits pace their delivery
 
 ## Temporary voice rooms
 
-A member who joins a generator voice channel gets a room of their own, and NeonFlux moves them into it. Staff create and configure generators with `!voice generator`, and room owners manage their room with the other `!voice` commands, the [controls card](#room-controls-card) in the room's chat or their [website page](WEB.md#your-voice-room). The dashboard's Temporary voice section configures the same generator settings
+A member who joins a generator voice channel gets a room of their own, and NeonFlux moves them into it. Staff create and configure generators with `!voice generator`, and room owners manage their room with the other `!voice` commands, the [controls card](#room-controls-card) in the room's chat or their [website page](WEB.md#voice-rooms). The dashboard's Temporary voice section configures the same generator settings
 
 ```text
 !voice generator add "Join to create" <category-ID>
 !voice generator set #generator template "{owner}'s room"
 !voice generator set #generator limit 5
-!voice rename "Study hall"
+!voice rename Study hall
 ```
 
-| Command                                                        | Who                | Behavior                                                                               |
-| -------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------- |
-| `!voice generator add "name" [category-ID\|none]`              | Staff              | Create a generator voice channel in the category, which also receives its rooms        |
-| `!voice generator attach #voice [category-ID\|none]`           | Staff              | Register an existing voice channel as a generator (also accepted by `add #voice`)      |
-| `!voice generator list`                                        | Staff              | Show each generator's settings and the live room count                                 |
-| `!voice generator set #generator name "name"`                  | Staff              | Rename the generator channel                                                           |
-| `!voice generator set #generator category <category-ID\|none>` | Staff              | Choose where new rooms are created, or none for top-level rooms                        |
-| `!voice generator set #generator template "text"`              | Staff              | Name new rooms. `{owner}` becomes the owner's server nickname or username              |
-| `!voice generator set #generator limit <1-99\|none>`           | Staff              | Set the default member limit of new rooms                                              |
-| `!voice generator set #generator region <region-ID\|auto>`     | Staff              | Give new rooms a fixed voice region, or use Fluxer's automatic routing                 |
-| `!voice generator remove #generator`                           | Staff              | Stop using the channel as a generator. The channel stays                               |
-| `!voice generator set #generator panel on\|off`                | Staff              | Choose whether new rooms get a controls card. It starts on                             |
-| `!voice rename "name"`                                         | Owner, staff       | Rename the room                                                                        |
-| `!voice lock`, `!voice unlock`                                 | Owner, staff       | Stop new members joining, or let them join again                                       |
-| `!voice region <region-ID\|auto>`                              | Owner, staff       | Give the room a fixed voice region, or use Fluxer's automatic routing                  |
-| `!voice panel`                                                 | Owner, staff       | Post the room's controls card again and remove the old one                             |
-| `!voice hide`, `!voice show`                                   | Owner, staff       | Hide the room from everyone without explicit access, or show it again                  |
-| `!voice allow @member`, `!voice block @member`                 | Owner, staff       | Let a member see and join the room, or stop them from doing so                         |
-| `!voice limit <0-99>`                                          | Owner, staff       | Set the member limit, with 0 for no limit                                              |
+| Command                                                        | Who                | Behavior                                                                                             |
+| -------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `!voice generator add "name" [category-ID\|none]`              | Staff              | Create a generator voice channel in the category, which also receives its rooms                      |
+| `!voice generator attach #voice [category-ID\|none]`           | Staff              | Register an existing voice channel as a generator (also accepted by `add #voice`)                    |
+| `!voice generator list`                                        | Staff              | Show each generator's settings and the live room count                                               |
+| `!voice generator set #generator name "name"`                  | Staff              | Rename the generator channel                                                                         |
+| `!voice generator set #generator category <category-ID\|none>` | Staff              | Choose where new rooms are created, or none for top-level rooms                                      |
+| `!voice generator set #generator template "text"`              | Staff              | Name new rooms. `{owner}` becomes the owner's server nickname or username                            |
+| `!voice generator set #generator limit <1-99\|none>`           | Staff              | Set the default member limit of new rooms                                                            |
+| `!voice generator set #generator region <region-ID\|auto>`     | Staff              | Give new rooms a fixed voice region, or use Fluxer's automatic routing                               |
+| `!voice generator remove #generator`                           | Staff              | Stop using the channel as a generator. The channel stays                                             |
+| `!voice generator set #generator panel on\|off`                | Staff              | Choose whether new rooms get a controls card. It starts on                                           |
+| `!voice rename <name>`                                         | Owner, staff       | Rename the room                                                                                      |
+| `!voice lock`, `!voice unlock`                                 | Owner, staff       | Stop new members joining, or let them join again                                                     |
+| `!voice region <region-ID\|auto>`                              | Owner, staff       | Give the room a fixed voice region, or use Fluxer's automatic routing                                |
+| `!voice panel`                                                 | Owner, staff       | Post the room's controls card again and remove the old one                                           |
+| `!voice hide`, `!voice show`                                   | Owner, staff       | Hide the room from everyone without explicit access, or show it again                                |
+| `!voice allow @member`, `!voice block @member`                 | Owner, staff       | Let a member see and join the room, or stop them from doing so                                       |
+| `!voice limit <0-99>`                                          | Owner, staff       | Set the member limit, with 0 for no limit                                                            |
 | `!voice claim`                                                 | Member in the room | Take over the room the member is in when its owner is not in it, unless the member owns another room |
-| `!voice transfer @member`                                      | Owner, staff       | Give the room to a member who is in it, is not a bot and owns no other room            |
+| `!voice transfer @member`                                      | Owner, staff       | Give the room to a member who is in it, is not a bot and owns no other room                          |
 
 Room commands act on the room the member owns. Put `#room` after the verb, such as `!voice limit #room 5`, to choose another room. Staff means the server owner, an Administrator or a member with a moderation staff role and Manage channels, the same rule as `!mod slowmode`. Generator commands are staff commands, and room commands are member commands that DEFCON 2 pauses
 
@@ -1410,7 +1511,7 @@ Room commands act on the room the member owns. Put `#room` after the verb, such 
 
 ### Room controls card
 
-Each new room, group rooms included, gets a card in its own chat unless its generator's `panel` setting is off. `!voice panel` posts it again. The card links the room's [website page](WEB.md#your-voice-room) when the bot knows the website
+Each new room, group rooms included, gets a card in its own chat unless its generator's `panel` setting is off. `!voice panel` posts it again. The card links the room's [website page](WEB.md#voice-rooms) when the bot knows the website
 
 | Reaction | Does | Who |
 | --- | --- | --- |
@@ -1446,23 +1547,23 @@ Members post a group for an activity, others join it, and once the group is full
 !lfg config channel #looking-for-group
 !lfg config generator #join-to-create
 !lfg config on
-!lfg "Deep Rock" 4 in 30m bring mics
+!lfg Deep Rock 4 in 30m bring mics
 !lfg join 1
 ```
 
-| Command                                                                       | Who            | Behavior                                                                                                                                                        |
-| ----------------------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `!lfg "activity" <size> [in <time>] [note]`                                   | Members        | Post a group. The size counts the host, from 2 to the server's largest size. A time such as `in 30m`, `in 2h` or `in 1d`, up to 7 days, shows when the host plans to start |
-| `!lfg join <group>`, `!lfg leave <group>`                                     | Members        | Join or leave a group (members can also add or remove ✅ on the group card). The host cancels instead of leaving                                                |
-| `!lfg start <group>`                                                          | Host, managers | Start a group before it is full                                                                                                                                 |
-| `!lfg cancel <group>`                                                         | Host, managers | Cancel a group                                                                                                                                                  |
-| `!lfg list [next]`                                                            | Members        | Show the open groups, 10 at a time                                                                                                                              |
-| `!lfg config`                                                                 | Managers       | Show the settings                                                                                                                                               |
-| `!lfg config on\|off`                                                         | Managers       | Turn the feature on or off                                                                                                                                      |
-| `!lfg config channel #channel`, `!lfg config generator #generator\|none`      | Managers       | Choose the group channel and the voice generator                                                                                                                |
-| `!lfg config expiry <10-1440>`, `size <2-25>`, `hosting <1-5>`, `open <1-50>` | Managers       | Minutes a group stays open, the largest group size, open groups per host and open groups per server                                                             |
+| Command                                                                       | Who            | Behavior                                                                                                                                                                   |
+| ----------------------------------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `!lfg <activity> <size> [in <time>] [note]`                                   | Members        | Post a group. The size counts the host, from 2 to the server's largest size. A time such as `in 30m`, `in 2h` or `in 1d`, up to 7 days, shows when the host plans to start |
+| `!lfg join <group>`, `!lfg leave <group>`                                     | Members        | Join or leave a group (members can also add or remove ✅ on the group card). The host cancels instead of leaving                                                           |
+| `!lfg start <group>`                                                          | Host, managers | Start a group before it is full                                                                                                                                            |
+| `!lfg cancel <group>`                                                         | Host, managers | Cancel a group                                                                                                                                                             |
+| `!lfg list [next]`                                                            | Members        | Show the open groups, 10 at a time                                                                                                                                         |
+| `!lfg config`                                                                 | Managers       | Show the settings                                                                                                                                                          |
+| `!lfg config on\|off`                                                         | Managers       | Turn the feature on or off                                                                                                                                                 |
+| `!lfg config channel #channel`, `!lfg config generator #generator\|none`      | Managers       | Choose the group channel and the voice generator                                                                                                                           |
+| `!lfg config expiry <10-1440>`, `size <2-25>`, `hosting <1-5>`, `open <1-50>` | Managers       | Minutes a group stays open, the largest group size, open groups per host and open groups per server                                                                        |
 
-Managers are the server owner and members with Administrator or Manage community, read fresh from Fluxer. Member commands pause at DEFCON 2 like other member commands. Activities have 1 to 50 characters and notes up to 200, each on one line. An activity with spaces needs quotes
+Managers are the server owner and members with Administrator or Manage community, read fresh from Fluxer. Member commands pause at DEFCON 2 like other member commands. Activities have 1 to 50 characters and notes up to 200, each on one line. The activity runs up to the first number, so only a name that holds a number needs quotes, as in `!lfg "Portal 2" 2`
 
 | Setting                               | Default | Range      |
 | ------------------------------------- | ------- | ---------- |
@@ -1526,13 +1627,13 @@ A sticky message keeps one bot message at the bottom of a channel. After members
 
 Fluxer link channels open an external address from the server sidebar. NeonFlux can keep one that opens the server's own dashboard page, `<website>` in single mode or `<website>/servers/<server ID>` in multi mode, where `<website>` is `NEONFLUX_WEBSITE_URL`
 
-| Command                               | Behavior                                                                                                    |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `!sidebar`                            | Show the link channel and the address it opens                                                              |
+| Command                               | Behavior                                                                                                        |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `!sidebar`                            | Show the link channel and the address it opens                                                                  |
 | `!sidebar add ["name"] [category-ID]` | Create the link channel, named `NeonFlux dashboard` unless a name is given, at the top level or in the category |
-| `!sidebar set "name"`                 | Rename the link and point it at the current website address                                                 |
-| `!sidebar remove`                     | Delete the link channel                                                                                     |
-| `!sidebar help`                       | Show syntax                                                                                                 |
+| `!sidebar set "name"`                 | Rename the link and point it at the current website address                                                     |
+| `!sidebar remove`                     | Delete the link channel                                                                                         |
+| `!sidebar help`                       | Show syntax                                                                                                     |
 
 - Creating or changing the link needs `NEONFLUX_WEBSITE_URL` in the Convex deployment and Manage channels for NeonFlux
 - If the backend cannot record a new link, NeonFlux deletes the channel it just created
@@ -1559,11 +1660,43 @@ Fluxer shows members grouped under their roles that are set to display separatel
 - Reset clears the positions of all roles, including roles above the member's top role, so it needs the server owner or an Administrator
 - The order is applied in Fluxer first and then recorded for the settings history. If the record fails, the reply says so and the new order stays. Fluxer applies an order role by role, so an interrupted change can leave part of it applied. Check `!memberlist` and set it again
 
+## Link previews
+
+Link previews answer links to posts on X, TikTok, Instagram, Reddit and Bluesky that show nothing in Fluxer with the same post on a preview host. They are off by default. The server owner and members with Administrator or Manage community change them, and DEFCON 2 treats `!previews` as a staff command. A server's own custom command named `previews` answers instead while it and the custom command module are on, and `links` is free for one
+
+| Command                                                                     | Behavior                                                                                                                  |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `!previews`                                                                 | Show whether they are on, the host of each platform and the ignored channels                                              |
+| `!previews on\|off`                                                         | Turn them on or off                                                                                                       |
+| `!previews host x\|tiktok\|instagram\|reddit\|bluesky <host>\|default\|off` | Choose a platform's preview host, go back to NeonFlux's default or leave the platform's links alone                       |
+| `!previews ignore <#channels...>\|none`                                     | Replace the ignored channels, up to 500, whose threads are ignored too. A category is refused, since it holds no messages |
+
+| Platform | Links | Default host |
+| --- | --- | --- |
+| X | `x.com` and `twitter.com` posts | `fxtwitter.com` |
+| TikTok | Videos, photos and the short `vm.tiktok.com`, `vt.tiktok.com` and `/t/` links | `tnktok.com` |
+| Instagram | Posts and reels | `kkinstagram.com` |
+| Reddit | Posts, comments, share links and `redd.it` | `rxddit.com` |
+| Bluesky | Posts | `fxbsky.app` |
+
+The hosts are free services outside NeonFlux, which come and go. A server stores only the hosts it chose itself, so the others follow the defaults of a later release. Whether each default works at a given time is not checked. An answer drops the tracking parameters of the original link
+
+The bot waits 5 seconds, then reads the message once more. A preview counts as useful when it has a picture, a video or a text and its title is not the platform's sign-in or start page. A link with a useful preview gets no answer. **Not tested live:** Which of these links Fluxer previews by itself, and whether it shows the previews of the default hosts, was only simulated
+
+- Links in code, in spoilers and in angle brackets are left alone, and so are profiles and searches
+- One answer per message, with at most three links. Edits are never answered
+- The answer notifies nobody. It goes only where the member and the bot may both show previews, so a member without Embed links gets none through the bot
+- With Manage messages the bot hides the original's previews, but only when the message has no other link, since hiding takes all of them
+- Deleting a message deletes its answer. The bot remembers the last 2,000 answers of a server in memory, so a restart ends this for older messages
+- Messages automod acted on, commands, messages of bots and webhooks, and members in jail get no answer
+
+A server gets 20 answers at once and then 30 a minute. The settings are read once at the first such link after a start and kept in memory, so messages cost no backend call. An answer costs two Fluxer requests, and hiding a preview a third
+
 ## YouTube upload alerts
 
 NeonFlux posts the new uploads of up to 10 YouTube channels per server. It learns about uploads only from YouTube's own push notifications, which arrive through YouTube's public WebSub hub, and uses no YouTube API key. Those notifications look the same for every kind of upload, so livestreams, premieres and Shorts arrive as ordinary new videos, and upcoming streams are not announced. Alerts still come only from push notifications, so an upload YouTube sends no notification for is not posted. NeonFlux reads a channel's public feed once when the channel is added, to learn its name and a recent video for `!youtube test`, and never polls the feed or reads YouTube's pages
 
-The commands work for the server owner and members with Administrator or Manage community, read fresh from Fluxer like `!prefix`. DEFCON 2 treats them as staff commands. The dashboard's [YouTube alerts](WEB.md#youtube-alerts) section has the same settings, and chat and dashboard changes reach the dashboard's settings history
+The commands work for the server owner and members with Administrator or Manage community, read fresh from Fluxer like `!prefix`. DEFCON 2 treats them as staff commands. The dashboard's [YouTube alerts](WEB.md#youtube) section has the same settings, and chat and dashboard changes reach the dashboard's settings history
 
 | Command                              | Behavior                                                                                                                                                                                                                     |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1580,7 +1713,7 @@ The commands work for the server owner and members with Administrator or Manage 
 - Each alert is one embed whose title links to the video's `watch?v=` page, with the video's thumbnail, the channel's name and YouTube named in the footer. Mentions in titles are broken up, so they notify no one. In a forum each alert becomes its own post, named after the video
 - A video that changes, such as a new title, posts nothing again, and a deleted video changes nothing. Each server gets at most one alert per video
 - NeonFlux needs View channel, Send messages and Embed links in the alert channel and reads them fresh before each alert. When the channel is gone or cannot hold alerts, or NeonFlux lacks those permissions, it turns that channel's alerts off and posts one note in the server's system channel, or else in the first text channel it can write in. The [recovery inbox](#recovery-inbox) shows it too. `!youtube add` with a working channel turns the alerts back on
-- Alerts go through the [publisher](#drafts-templates-and-posts), so each is sent at most once. They wait while publishing is off or DEFCON is below 3, and an alert that could not be posted within a day is dropped. For an alert with an unknown outcome, `!publish reconcile <post-number>` checks it and `!publish resolve` records it. Both read the message from the alert channel itself, so an alert in a forum can only be recorded with `!publish resolve <post-number> failed`. Alerts cannot be edited or forgotten by hand, and NeonFlux forgets them 30 days after the video's notification
+- Alerts go through the [publisher](#drafts-templates-and-posts), so each is sent at most once. They wait while DEFCON is below 3, and an alert that could not be posted within a day is dropped. For an alert with an unknown outcome, `!publish reconcile <post-number>` checks it and `!publish resolve` records it. Both read the message from the alert channel itself, so an alert in a forum can only be recorded with `!publish resolve <post-number> failed`. Alerts cannot be edited or forgotten by hand, and NeonFlux forgets them 30 days after the video's notification
 - Every server that follows a channel shares one subscription with YouTube. NeonFlux renews it before it ends and cancels it once no server follows the channel. A failed request to YouTube is tried again on its own, waiting longer after each failure, and `!youtube status <name>` and the recovery inbox show the latest error
 - A test alert is sent directly and is not tracked. It needs the same permissions as an alert
 - YouTube alerts need the hub address in the backend deployment's settings, described in [the backend guide](BACKEND.md#youtube-upload-alerts). Without it `!youtube add` answers that YouTube alerts are not available
@@ -1589,7 +1722,7 @@ The commands work for the server owner and members with Administrator or Manage 
 
 NeonFlux posts live alerts for up to 10 Twitch streamers per server, only from Twitch's `stream.online` version 1 webhook notifications. No stream polling runs, and adding a streamer who is already live posts nothing until the next live stream starts
 
-The commands have the same manager permissions and DEFCON staff rules as [YouTube upload alerts](#youtube-upload-alerts). The dashboard's [Twitch alerts](WEB.md#twitch-alerts) section changes the same settings
+The commands have the same manager permissions and DEFCON staff rules as [YouTube upload alerts](#youtube-upload-alerts). The dashboard's [Twitch alerts](WEB.md#twitch) section changes the same settings
 
 | Command | Behavior |
 | --- | --- |
@@ -1603,7 +1736,7 @@ A login or `twitch.tv/<login>` link names a streamer. Status, remove and test al
 
 Each alert is one embed linking the streamer's Twitch channel, with the display name and Twitch in the footer. A best-effort read adds the title, game and thumbnail, with a two-second deadline and no retry. Mentions in titles are broken up. In a forum, each alert becomes its own post
 
-Delivery uses the same [publisher](#drafts-templates-and-posts) rules as YouTube: Fresh channel permissions, stopped alerts and a staff note for a missing channel or permission, a hold while publishing is off or DEFCON is below 3, at most one send per server and stream, no retry after an unknown outcome, a drop after two hours, since the stream may have ended by then, and 30-day retention. Unknown outcomes stay until resolved. Test alerts are direct and untracked
+Delivery uses the same [publisher](#drafts-templates-and-posts) rules as YouTube: Fresh channel permissions, stopped alerts and a staff note for a missing channel or permission, a hold while DEFCON is below 3, at most one send per server and stream, no retry after an unknown outcome, a drop after two hours, since the stream may have ended by then, and 30-day retention. Unknown outcomes stay until resolved. Test alerts are direct and untracked
 
 All servers share one Twitch subscription per broadcaster. The last unfollow deletes it, including when a removed server is purged. Failed Twitch requests retry with backoff. A revoked subscription shows Twitch's reason in status and recovery, and only a recoverable delivery or maintenance failure retries automatically. Missing credentials make adds unavailable, as described in [the backend guide](BACKEND.md#twitch-live-alerts)
 
@@ -1617,7 +1750,7 @@ Active offers go out on activation. Each game card stays in its text or announce
 
 NeonFlux posts new posts from up to 10 followed accounts per server. Bluesky works through its public API with no key. X needs the bot operator's own paid key and has only been tested against a local copy of X's published API description, never against the real service
 
-The commands work for the server owner and members with Administrator or Manage community, and DEFCON staff rules match [YouTube upload alerts](#youtube-upload-alerts). The dashboard's [Bluesky and X feeds](WEB.md#bluesky-and-x-feeds) section changes the same settings
+The commands work for the server owner and members with Administrator or Manage community, and DEFCON staff rules match [YouTube upload alerts](#youtube-upload-alerts). The dashboard's [Bluesky and X feeds](WEB.md#bluesky-and-x) section changes the same settings
 
 | Command | Behavior |
 | --- | --- |
@@ -1640,7 +1773,7 @@ Own posts and quote posts go out. Reposts, retweets, replies including replies t
 
 Each post is one embed linking the post, with the author, an excerpt cut at a sentence when the text is long, the first image or video still, and the service in the footer. Mentions in the text are broken up. In a forum, each post becomes its own forum post
 
-Delivery uses the same [publisher](#drafts-templates-and-posts) rules as YouTube: Fresh channel permissions, a stopped follow and a staff note for a missing channel or permission, a hold while publishing is off or DEFCON is below 3, at most one send per server and post, no retry after an unknown outcome and 30-day retention. Unknown outcomes appear in the recovery inbox and use `!publish reconcile` and `!publish resolve`
+Delivery uses the same [publisher](#drafts-templates-and-posts) rules as YouTube: Fresh channel permissions, a stopped follow and a staff note for a missing channel or permission, a hold while DEFCON is below 3, at most one send per server and post, no retry after an unknown outcome and 30-day retention. Unknown outcomes appear in the recovery inbox and use `!publish reconcile` and `!publish resolve`
 
 Bluesky accounts are checked every 5 minutes and X accounts every 30 minutes, later when a deployment follows many accounts. Polling waits while the [bill guard](BACKEND.md#bill-guard) pauses optional work. When a deployment has spent its monthly X reads, X accounts wait for the next month and status says so. Without an X key, status shows X accounts as off. The limits are described in [the backend guide](BACKEND.md#bluesky-and-x-feeds)
 
@@ -1674,7 +1807,7 @@ The gateway member count, a role count from the member search, a rename by the r
 
 ## Personal reminders
 
-A member asks NeonFlux to send them a reminder later. It goes by DM, and the feature is on by default, since a reminder needs no setup and posts nothing while the member's DMs are open
+A member asks NeonFlux to send them a reminder later. It goes by DM, so it posts nothing in the server while the member's DMs are open. The feature is off until staff turn it on
 
 | Goal | Command |
 | --- | --- |
@@ -1685,7 +1818,7 @@ A member asks NeonFlux to send them a reminder later. It goes by DM, and the fea
 | Turn reminders on or off | `!remind module on\|off` |
 | Set how many reminders each member keeps, from 1 to 25 | `!remind limit <number>` |
 
-`module` and `limit` need the server owner, Administrator or Manage community, and the dashboard's Personal reminders section has the same settings. Those changes reach the [audit log](WEB.md#audit-log), and nothing else about a member's reminders appears to staff. Commands work in a server channel, and a DM gets one line saying so
+`module` and `limit` need the server owner, Administrator or Manage community, and the dashboard's Personal reminders section has the same settings. Those changes reach the [audit log](WEB.md#changes), and nothing else about a member's reminders appears to staff. Commands work in a server channel, and a DM gets one line saying so
 
 A duration is written like other durations, such as 30m, 12h or 1d12h, from 1 minute to 1 year. Text holds up to 500 characters, stored as typed and sent with no ping. Each member's reminders have numbers of their own. A member keeps up to 25 reminders per server and a server up to 5,000, and uncertain and undelivered reminders count until they go. `!remind list` sends the list by DM, because the text is the member's own. When that DM cannot be sent the channel gets only a note
 
@@ -1718,7 +1851,7 @@ A giveaway is one card in a text or announcement channel. Members enter by react
 | Turn giveaways on or off | `!giveaway module on\|off` |
 | Set the role a member needs to win | `!giveaway role @role\|none` |
 
-Every form needs the server owner, Administrator or Manage community, and the dashboard's Giveaways section has the same settings and actions. Every setting change and every start, end, reroll and cancel reaches the [audit log](WEB.md#audit-log). NeonFlux needs View channel, Send messages, Add reactions and Read message history in the channel
+Every form needs the server owner, Administrator or Manage community, and the dashboard's Giveaways section has the same settings and actions. Every setting change and every start, end, reroll and cancel reaches the [audit log](WEB.md#changes). NeonFlux needs View channel, Send messages, Add reactions and Read message history in the channel
 
 A server runs up to 25 giveaways at once. Each has 1 to 20 winners and runs for 1 minute to 60 days, and its prize holds up to 256 characters on one line, checked against the [automod content rules](#automod). A running giveaway keeps the required role it started with, so a later change applies to new ones
 
@@ -1741,7 +1874,7 @@ Unknown outcomes and problems:
 - A deleted card or channel ends the giveaway with a problem shown by `!giveaway show` and `!recovery`. A channel NeonFlux cannot post in ends it before its card goes out
 - When NeonFlux cannot read the entries, the draw tries again every 10 minutes and says why
 
-A start is refused while giveaways or publishing are off or DEFCON is below 3, since a held card could post after its end and draw from no entries. While giveaways are off or DEFCON is below 3, draws of giveaways already running wait and resume after. A card already queued also waits while publishing is off. A cancel's edit waits only for DEFCON
+A start is refused while giveaways are off or DEFCON is below 3, since a held card could post after its end and draw from no entries. While giveaways are off or DEFCON is below 3, draws of giveaways already running wait and resume after. A cancel's edit waits only for DEFCON
 
 An ended or cancelled giveaway expires after 90 days, with its winners and tracked post. See [your data](#your-data) for what `!mydata` deletes
 
@@ -1778,7 +1911,7 @@ A post is one embed with the author's name, the text cut to 2,000 characters, th
 
 Each board posts a message once. A post with an unknown outcome shows as uncertain in `!board show` and the recovery inbox, and NeonFlux never posts it again. `!publish reconcile <post>` settles it only once NeonFlux knows the message's ID. After a timeout that left no ID, `!publish resolve <post> sent <message-id>` or `!publish resolve <post> failed` does. The count changes at most once a minute, and only on a post that already exists. A message that falls below the threshold stays posted. Moving a board leaves its earlier posts where they are, with their last count
 
-Deleting the source message, or its channel or thread, deletes its post, and so does `!mydata delete` by its author. These are best effort: A post NeonFlux may not delete stays, and a delete with an unknown outcome is listed in the recovery inbox and never sent again. One asked for while the post's own outcome is unknown runs once staff settle that outcome. A message its author deleted their data after is not reposted later. DEFCON below 3, publishing off and the module off hold new posts, which go out afterwards while their reactions still reach the threshold
+Deleting the source message, or its channel or thread, deletes its post, and so does `!mydata delete` by its author. These are best effort: A post NeonFlux may not delete stays, and a delete with an unknown outcome is listed in the recovery inbox and never sent again. One asked for while the post's own outcome is unknown runs once staff settle that outcome. A message its author deleted their data after is not reposted later. DEFCON below 3 and the module off hold new posts, which go out afterwards while their reactions still reach the threshold
 
 A missing channel or permission stops the board, posts one note in the server and adds a recovery inbox entry. `!board set <name> channel #channel` turns it back on. While it is stopped, waiting posts are dropped and a later reaction queues them again
 
@@ -1790,7 +1923,7 @@ Checked against Fluxer: The visibility check on real public, private and role-li
 
 ## Server structure editor
 
-The dashboard's [server structure](WEB.md#server-structure) section has no chat command. The bot answers its requests through the same dashboard worker as the permission check, with its own token and never the manager's sign-in:
+The dashboard's [server structure](WEB.md#channels) section has no chat command. The bot answers its requests through the same dashboard worker as the permission check, with its own token and never the manager's sign-in:
 
 - A read lists the categories and channels the manager can view, in Fluxer's order by position, with Manage channels for each, and the server's active threads in those channels. Private threads are listed only where the manager has Manage threads. It costs one read each of the server, its roles, the manager, the bot's member, the channel list and the active threads
 - Closed threads of one channel come from one read of its closed public threads, and of its closed private threads when the channel is a text channel and both the bot and the manager have Manage threads there. These reads need Read message history
@@ -1834,7 +1967,7 @@ Fluxer stores a default auto-archive time on text, announcement, forum and media
 
 ## Showcases and profiles
 
-Members share what they made and describe themselves on the [website](WEB.md#member-showcases-and-profiles). Both start off, and the server owner and members with Manage community set them up in chat or in the dashboard
+Members share what they made and describe themselves on the [website](WEB.md#showcases). Both start off, and the server owner and members with Manage community set them up in chat or in the dashboard
 
 ```text
 !showcase channel #showcase
@@ -1858,7 +1991,7 @@ A member posts a showcase on the website with a title of up to 100 characters, t
 
 `!showcase channel` checks that NeonFlux has View channel, Send messages and Embed links there and names what it lacks. The limit counts showcases that still exist, and the wait counts from the member's newest showcase that still exists. Showcases already posted stay in their channel when the channel changes. The access lists work like the role picker's: A block always wins, and with no allowed roles or users every member who is not blocked may post
 
-Each post goes through publishing as a tracked post, which `!publish status <post>` shows with its showcase number. NeonFlux checks the member's current roles, the switch, the access lists, the limits and the server's automod rules right before it posts, and needs DEFCON 3 and publishing on. A post or edit whose outcome Fluxer does not confirm is never sent again, and the member's request says so. Staff check it with `!publish reconcile <post>` or record it with `!publish resolve`. `!publish edit` and `!publish forget` refuse a showcase's post, so only its author changes it
+Each post goes through publishing as a tracked post, which `!publish status <post>` shows with its showcase number. NeonFlux checks the member's current roles, the switch, the access lists, the limits and the server's automod rules right before it posts, and needs DEFCON 3. A post or edit whose outcome Fluxer does not confirm is never sent again, and the member's request says so. Staff check it with `!publish reconcile <post>` or record it with `!publish resolve`. `!publish edit` and `!publish forget` refuse a showcase's post, so only its author changes it
 
 ### Profiles
 
@@ -1885,19 +2018,19 @@ Only the current server Owner can use `!backup`, in a verified one-to-one DM wit
 
 An export sends the archive as one file, or as numbered parts such as `neonflux-backup-0123abcd-1of3.nfb` when it holds more than 4 MiB, one DM message per part. To inspect or preview it, attach every part to one message, in any order, with the names unchanged. After `neonflux-backup-` a name may hold up to 128 letters, digits, `-` and `_`, so rename a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` first. A message that lacks a part, or holds a part of another archive, gets a reply that names how many parts the archive has
 
-| Command                              | Behavior                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `!backup help`                       | Show the backup commands                                                                                                                                                                                                                                                                                              |
-| `!backup export config xp structure` | Export only the named categories                                                                                                                                                                                                                                                                                   |
-| `!backup inspect`                    | Validate the attached encrypted `.nfb` archive, every part of it, and show its metadata                                                                                                                                                                                                                               |
+| Command                              | Behavior                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `!backup help`                       | Show the backup commands                                                                                                                                                                                                                                                                                                    |
+| `!backup export config xp structure` | Export only the named categories                                                                                                                                                                                                                                                                                            |
+| `!backup inspect`                    | Validate the attached encrypted `.nfb` archive, every part of it, and show its metadata                                                                                                                                                                                                                                     |
 | `!backup preview`                    | With an attached archive, check what a restore would change on the server as it is now and make the restore plan that can be confirmed for a day. It shows the first page of the plan, 10 items to a page, problems first. Without an archive, it shows the first page of the plan shown last. `!backup plan` does the same |
-| `!backup preview match`              | As preview, and the plan also deletes the channels and categories the archive does not hold. It needs the archive                                                                                                                                                                                                     |
-| `!backup preview next`               | Show the next page of that plan                                                                                                                                                                                                                                                                                       |
-| `!backup items [next]`               | List the plan's items with their reasons, 10 to a page, problems first                                                                                                                                                                                                                                                |
-| `!backup confirm`                    | Run the plan to the end in the background, and post the outcome in the DM                                                                                                                                                                                                                                             |
-| `!backup status`                     | Show the owner's newest plan that is not forgotten and how far it got                                                                                                                                                                                                                                                        |
-| `!backup reconcile`                  | Recheck up to 20 created items with unknown results                                                                                                                                                                                                                                                                   |
-| `!backup forget`                     | Drop a settled plan and keep what it created                                                                                                                                                                                                                                                                          |
+| `!backup preview match`              | As preview, and the plan also deletes the channels and categories the archive does not hold. It needs the archive                                                                                                                                                                                                           |
+| `!backup preview next`               | Show the next page of that plan                                                                                                                                                                                                                                                                                             |
+| `!backup items [next]`               | List the plan's items with their reasons, 10 to a page, problems first                                                                                                                                                                                                                                                      |
+| `!backup confirm`                    | Run the plan to the end in the background, and post the outcome in the DM                                                                                                                                                                                                                                                   |
+| `!backup status`                     | Show the owner's newest plan that is not forgotten and how far it got                                                                                                                                                                                                                                                       |
+| `!backup reconcile`                  | Recheck up to 20 created items with unknown results                                                                                                                                                                                                                                                                         |
+| `!backup forget`                     | Drop a settled plan and keep what it created                                                                                                                                                                                                                                                                                |
 
 Items, confirm, reconcile and forget work on the plan NeonFlux showed the owner last, through `!backup preview` or
 `!backup status`, so a confirmation runs exactly the plan the owner saw. NeonFlux remembers that plan in memory. After a
@@ -1923,7 +2056,7 @@ a channel's parent as its category. A newer preview replaces the plan nobody con
 is always the one the owner saw last. A preview of the same archive on an unchanged server keeps the plan and gives it another
 day. A confirmed plan runs until every item is done, however long that takes. A confirmation of a plan that
 a newer preview replaced, such as one made by **Check again** on the dashboard, says so and points to `!backup status`,
-which picks up the newest plan, or to a new preview. The [dashboard](WEB.md#backup-restore) also shows the preview as a
+which picks up the newest plan, or to a new preview. The [dashboard](WEB.md#backups) also shows the preview as a
 diff, asks NeonFlux to read the archive message and the server again and, for the owner, confirms and runs the plan
 there. A preview names the reason when the archive cannot be read, when it was made by an older NeonFlux, when the restore
 refuses the archive as a whole and when the key is missing. A large archive is checked in parts, and
@@ -1978,7 +2111,7 @@ item runs. A role panel that is missing returns unposted, and the preview warns 
   subscription secret, which an archive never holds. The dashboard link, the member list order and presets are not in an
   archive, because `!sidebar` makes the link again, Fluxer keeps the role order and presets store nothing of their own.
   Ticket panels are not in an archive either, since each belongs to its posted message, so post them again with `!ticket
-  panel`
+panel`
 - `xp`: Current-season XP of every member who has some. The plan holds the members in items of up to 100. A restore
   creates missing profiles and sets a differing profile to the archived XP, records the correction in the leveling audit
   and leaves members who are not in the archive alone. A member whose XP changed after the check is left alone too, and
@@ -2052,7 +2185,7 @@ stored on the platform are not durable backup storage
 | `!export`      | Send this server's data as a JSON file in the DM |
 | `!export help` | Show what the export holds                       |
 
-Only the current server Owner can export, in a verified one-to-one DM with NeonFlux, because the file holds private moderation data. Running it in the server returns only a private hint, and anyone else gets no answer. NeonFlux reads the owner and the DM from Fluxer before it starts, at least every 45 seconds while it reads and right before it sends each file. An export larger than about 4 MiB arrives as several numbered files, each a complete file of the same format. The dashboard's [Server export](WEB.md#server-export) section offers the same export as a download. The server's audit log records each export, never its content
+Only the current server Owner can export, in a verified one-to-one DM with NeonFlux, because the file holds private moderation data. Running it in the server returns only a private hint, and anyone else gets no answer. NeonFlux reads the owner and the DM from Fluxer before it starts, at least every 45 seconds while it reads and right before it sends each file. An export larger than about 4 MiB arrives as several numbered files, each a complete file of the same format. The dashboard's [Server export](WEB.md#download-your-settings) section offers the same export as a download. The server's audit log records each export, never its content
 
 ## Server analytics
 
@@ -2082,24 +2215,25 @@ or forced stop loses the counts not yet saved, at most the last five minutes
 
 Any member can see, export and delete what NeonFlux stores about them. These commands work only in a one-to-one DM with the bot. They cover every server at once and take no `--server` selector
 
-| Command                                        | Behavior                                                                                                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Command                                        | Behavior                                                                                                                          |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `!mydata [next]`                               | List the servers where NeonFlux stores something under the member's user ID, numbered, 10 to a page, with a record count for each |
-| `!mydata <number or server ID>`                | Show what it stores in that server per feature, and what deletion keeps and why                                           |
-| `!mydata export [server ID] [next]`                   | Send that data as a JSON file, for every server or for one                                                                |
+| `!mydata <number or server ID>`                | Show what it stores in that server per feature, and what deletion keeps and why                                                   |
+| `!mydata export [server ID] [next]`            | Send that data as a JSON file, for every server or for one                                                                        |
 | `!mydata delete <number or server ID>`         | Show what deleting the member's data in that server removes and what it keeps                                                     |
-| `!mydata delete <number or server ID> confirm` | Delete it. This cannot be undone                                                                                          |
-| `!mydata help`                                 | Show syntax                                                                                                               |
+| `!mydata delete <number or server ID> confirm` | Delete it. This cannot be undone                                                                                                  |
+| `!mydata help`                                 | Show syntax                                                                                                                       |
 
 A number means the server at that place in the last `!mydata` list shown to the member. A server ID names a server the list did
 not reach, and its records are counted for that server alone. When the list reached its read limit, every count says "or more" and a note says that a server can be missing. A confirmation deletes only in the server whose deletion
 the member previewed last, and a newer list asks for a new preview
 
-Deletion removes the member's AFK status, reminders, board posts of their messages, their ID from the winners of giveaways, custom command cooldowns, leveling XP with its message receipts and staff corrections, greeting records, rules acknowledgment, newcomer checklist completion, role picker role checks, birthday and anniversary enrollment with the receipts of those commands, ticket drafts, event RSVPs, suggestion votes, the member's places in open groups, the member's closed suggestions, the member's showcase records, the message log records of the member's edited and deleted messages, the log records of the member's joins, departures and member changes, the audit log records about the member, such as a kick, a ban or a nickname or role change, with their reasons, the member's place in a bulk deletion's log record, which keeps the other authors, and the member's profile with any profile save from the website that the bot has not handled yet. A seat the member held goes to the next member on the event's waitlist, and suggestion cards update their vote counts. After the rules acknowledgment is deleted, the rules must be acknowledged again before features that require it work for the member. Deletion does not remove messages NeonFlux already sent, such as greetings, event cards, showcases or log entries. Delete a showcase on the website first to remove its message too
+Deletion removes the member's AFK status, reminders, the reports they sent, board posts of their messages, their ID from the winners of giveaways, custom command cooldowns, leveling XP with its message receipts and staff corrections, greeting records, rules acknowledgment, newcomer checklist completion, role picker role checks, birthday and anniversary enrollment with the receipts of those commands, ticket drafts, event RSVPs, suggestion votes, the member's places in open groups, the member's closed suggestions, the member's showcase records, the message log records of the member's edited and deleted messages, the log records of the member's joins, departures and member changes, the audit log records about the member, such as a kick, a ban or a nickname or role change, with their reasons, the member's place in a bulk deletion's log record, which keeps the other authors, and the member's profile with any profile save from the website that the bot has not handled yet. A seat the member held goes to the next member on the event's waitlist, and suggestion cards update their vote counts. After the rules acknowledgment is deleted, the rules must be acknowledged again before features that require it work for the member. Deletion does not remove messages NeonFlux already sent, such as greetings, event cards, showcases or log entries. Delete a showcase on the website first to remove its message too
 
 Some data stays because a rule needs it, and the reply says why:
 
 - Moderation cases with their corrections and appeals protect the server. They are kept for the period the server chose, or until erased, and the server owner can erase a case's text
+- A reported message of the member stays with its report until 30 days after the last one, without naming who reported it, and a block from reporting stays until staff lift it
 - A running jail keeps the roles the member gets back, shown by `!mydata`, since it protects the server as a case does. It ends with the release
 - Tickets are a support record shared with staff. A closed ticket's private content expires after the server's ticket retention, 30 days by default, and staff can erase it sooner
 - The roles NeonFlux gave the member stay recorded while the member may hold them, because NeonFlux removes only roles it can prove it gave

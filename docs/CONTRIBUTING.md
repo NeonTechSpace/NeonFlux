@@ -205,11 +205,14 @@ To tune a detector, work only from `train.json`. A false positive costs more tha
 
 The public docs live in `projects/site/content/docs/<version>/`. `nightly/` is the version being written. Its pages are for server staff and people hosting NeonFlux, while `docs/` stays for contributors and describes every detail
 
-- Add a page as a Markdown file with `title` and `description` in its frontmatter, and list it in that version's `meta.json`. The build fails when a page and the list disagree
+- A guide serves someone who has never set up a bot and someone who wants every detail, in that order. It opens with one or two sentences on what the feature does and whether it starts off, then **Set it up** with the shortest way that works, then **Example**. Options, `How it works`, `Commands` and `Limits` follow. [welcome.md](../projects/site/content/docs/nightly/features/welcome.md) is the model
+- **Set it up** has one to four steps a way, each with one thing to do and what shows afterwards. Its first steps use no placeholder in angle brackets, no word that needs explaining and no option. Whatever can wait stands further down
+- Two headings `On the dashboard` and `In chat`, one after the other, become one choice, and the page remembers it for every guide. Commands in numbered steps can be copied with one press, so write each one complete and working
+- Add a page as a Markdown file with `title` and `description` in its frontmatter, and list it in that version's `meta.json`. The build fails when a page and the list disagree. `searchTitle` is what a search result shows where the title alone says too little, such as `Set up tickets on Fluxer`, and `navTitle` a shorter name for the sidebar
 - Link another page by its file, such as `./tickets.md#commands`. The build turns that into an address that works in every version, and `pnpm run lint` checks the file and heading exist
 - Mark anything not built with a line that starts `> **Planned:**`
 - A table of sentences or long commands becomes a list of entries when built, and a code block past 28 lines opens with a button, so neither needs special writing
-- After changing a Markdown step in `astro.config.mjs` or `src/docs/`, delete `projects/site/.astro/` and build again, because Astro keeps pages it already rendered
+- After changing a Markdown step in `astro.config.mjs` or `src/docs/`, delete `projects/site/node_modules/.astro/data-store.json` and build again, because Astro keeps pages it already rendered
 
 To add a Stable version, copy `nightly/` to a folder named for the Epoch SemVer version, such as `1000.0.0/`, and add `{ folder: "1000.0.0", channel: "stable" }` to `versions` in `projects/site/src/docs/versions.js`. The newest Stable then takes `/docs/`, Nightly moves to `/docs/nightly/` and older Stable versions stay at their own address, and the version menu appears
 
@@ -227,6 +230,7 @@ A new feature or backend table usually has to be registered in several places. E
 | Retention of expiring rows | `RETENTION_PASSES` in `backend/convex/retention.ts`, or a stated exemption in `RETENTION_EXEMPT` in `backend/tests/retention.test.ts` | `backend/tests/retention.test.ts`, which treats a table as expiring when an index is named for expiry, cleanup or history or a field holds an expiry time, and fails when no pass reads it |
 | Background work | `WORK_SOURCES` in `backend/convex/workDispatch.ts` | `backend/tests/work-dispatch.test.ts`, whose tests check each worker kind and the dashboard passes |
 | Help pages and reserved command names | The command table in `bot/src/help.ts` | `bot/tests/help.test.ts` |
+| Short moderation words, such as `!ban` | `MODERATION_WORDS` in `contracts/src/responses.ts` and `wordForms` in `bot/src/moderation-command.ts` | The typecheck, since every word needs a form, and `bot/tests/moderation-words.test.ts` |
 | Setup and overview states | `backend/convex/setupCheck.ts` and `bot/src/setup-check.ts` | `backend/tests/setup-check.test.ts` and `bot/tests/setup-check.test.ts` |
 | Recovery inbox sources | `RecoverySource` in `contracts/src/setup.ts` and `backend/convex/recovery.ts` | `backend/tests/recovery.test.ts`, which fails until its scenario shows every source, and the bot typecheck, through `areas` in `bot/src/setup-check.ts` |
 | Backends in backend tests | `convexBackend` in `backend/tests/convex-backend.ts` | `backend/tests/document-limits.test.ts`, which refuses a test that imports `convex-test` directly. After each test the scan fails when a stored document is over 1 MiB or an array holds more than 8,192 values |
@@ -235,6 +239,6 @@ A new feature or backend table usually has to be registered in several places. E
 | Backup configuration families | The backup snapshot and restore in `backend/convex/backup.ts` | `backend/tests/backup.test.ts` |
 | Feature navigation | The feature table in [the repository guide](REPOSITORY.md#find-a-feature), or a link from the guide for a file outside a feature | `pnpm run lint`, through [repository-guide.mjs](../projects/scripts/repository-guide.mjs) |
 | Public docs | A page or section in `site/content/docs/nightly/features/`, as [public docs](#public-docs) describes | Review only, since nothing checks that a new feature has a page |
-| Public feature pages | An entry in `FE` in `site/src/features.js`, with its art and example in `site/src/scripts/home.js` | Review only, since a feature need not have a page. `site/tests/seo.test.mjs` then checks its address, heading and docs link |
+| Public feature pages | An entry in `FE` in `site/src/features.js` with its headline, search title and introduction, its picture in `OBJECTS` in `site/src/pictures.js`, and an example in `site/src/components/examples/` and a script of the same name in `site/src/scripts/examples/` | Review only, since a feature need not have a page. `site/tests/home.test.mjs` then checks its picture, example and commands, and `site/tests/seo.test.mjs` its address, heading and docs link |
 
 Document the feature's usable behavior and limits in [the bot guide](BOT.md), [the backend guide](BACKEND.md) or [the dashboard guide](WEB.md)

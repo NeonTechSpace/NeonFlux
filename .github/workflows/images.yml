@@ -605,6 +605,8 @@ jobs:
           docker buildx imagetools create \
             "${tag_args[@]}" \
             --annotation "index:org.opencontainers.image.title=${IMAGE_TITLE}" \
+            --annotation "index:org.opencontainers.image.description=Open-source Fluxer bot for moderation, tickets, roles, welcome messages, levels and events" \
+            --annotation "index:org.opencontainers.image.url=https://neonflux.neontechspace.com" \
             --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
             --annotation "index:org.opencontainers.image.version=${OCI_VERSION}" \
             --annotation "index:org.opencontainers.image.source=${SOURCE_URL}" \
@@ -817,6 +819,8 @@ jobs:
           docker buildx imagetools create \
             "${tag_args[@]}" \
             --annotation "index:org.opencontainers.image.title=${IMAGE_TITLE}" \
+            --annotation "index:org.opencontainers.image.description=Web dashboard of NeonFlux, the open-source Fluxer bot" \
+            --annotation "index:org.opencontainers.image.url=https://neonflux.neontechspace.com" \
             --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
             --annotation "index:org.opencontainers.image.version=${OCI_VERSION}" \
             --annotation "index:org.opencontainers.image.source=${SOURCE_URL}" \

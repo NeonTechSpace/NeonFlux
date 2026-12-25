@@ -137,11 +137,6 @@ export function shardGroupOf(source, { useTsx = false } = {}) {
     return "default"
 }
 
-/** Whether a test file has no top-level mutable hooks or process-wide state so it can run in the default shard pool */
-export function isSafeToShard(source, { useTsx = false } = {}) {
-    return shardGroupOf(source, { useTsx }) === "default"
-}
-
 const matchesName = (file, set) => set.has(file) || set.has(basename(file))
 
 /** Expands simple `<dir>/*.<ext>` patterns so direct non-shell spawns work across platforms */

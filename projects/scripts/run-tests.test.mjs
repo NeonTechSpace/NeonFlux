@@ -2,47 +2,45 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { extractTimings, isPureNodeTest, isSafeToShard, planTestBatches, shardGroupOf } from "./run-tests.mjs"
+import { extractTimings, isPureNodeTest, planTestBatches, shardGroupOf } from "./run-tests.mjs"
 
-test("isSafeToShard and shardGroupOf keep stateful, global-timer and custom-hook test files isolated", () => {
-    assert.equal(isSafeToShard('import test from "node:test"\ntest("pure", () => {})\n'), true)
-    assert.equal(isSafeToShard('process.env.FOO = "1"\n'), false)
-    assert.equal(isSafeToShard("beforeEach(() => {})\n"), false)
-    assert.equal(isSafeToShard("afterEach(() => {})\n"), false)
-    assert.equal(isSafeToShard("installBackupEnv()\n"), false)
+test("shardGroupOf keeps stateful, global-timer and custom-hook test files isolated", () => {
+    assert.equal(shardGroupOf('import test from "node:test"\ntest("pure", () => {})\n'), "default")
+    assert.notEqual(shardGroupOf('process.env.FOO = "1"\n'), "default")
+    assert.notEqual(shardGroupOf("beforeEach(() => {})\n"), "default")
+    assert.notEqual(shardGroupOf("afterEach(() => {})\n"), "default")
+    assert.notEqual(shardGroupOf("installBackupEnv()\n"), "default")
     // Pure bot backup-fixture helpers have no process.env mutation and shard cleanly
-    assert.equal(isSafeToShard('import { syntheticPlan } from "./backup-fixture.ts"\n'), true)
+    assert.equal(shardGroupOf('import { syntheticPlan } from "./backup-fixture.ts"\n'), "default")
     // Clean adapter-fixture contract tests use their own dedicated shard pool, isolated from default shards
-    assert.equal(isSafeToShard('import { adapterFixture } from "./adapter-fixture.ts"\n'), false)
+    assert.notEqual(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\n'), "default")
     assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\n'), "adapter")
     assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\nprocess.env.X = "1"\n'), null)
     assert.equal(shardGroupOf('import { adapterFixture } from "./adapter-fixture.ts"\nafter(() => {})\n'), null)
     // Bare process-global mock.* stays isolated while TestContext-scoped <ctx>.mock.* resets per test
-    assert.equal(isSafeToShard("mock.timers.enable()\n"), false)
-    assert.equal(isSafeToShard('mock.method(Date, "now", () => 0)\n'), false)
-    assert.equal(isSafeToShard("mock.restoreAll()\n"), false)
-    assert.equal(isSafeToShard("t.mock.timers.enable()\n"), true)
-    assert.equal(isSafeToShard('t.mock.method(Date, "now", () => 0)\n'), true)
-    assert.equal(isSafeToShard("context.mock.timers.enable()\n"), true)
-    assert.equal(isSafeToShard("globalThis.fetch = async () => new Response()\n"), false)
-    assert.equal(isSafeToShard("fetch = async () => new Response()\n"), false)
-    assert.equal(isSafeToShard("const fetch = respond()\n"), true)
-    assert.equal(isSafeToShard("const customFetch: typeof fetch = async () => new Response()\n"), true)
-    assert.equal(isSafeToShard("if (fetch === other) {}\n"), true)
-    assert.equal(isSafeToShard('import { createServer } from "node:http"\n'), false)
+    assert.notEqual(shardGroupOf("mock.timers.enable()\n"), "default")
+    assert.notEqual(shardGroupOf('mock.method(Date, "now", () => 0)\n'), "default")
+    assert.notEqual(shardGroupOf("mock.restoreAll()\n"), "default")
+    assert.equal(shardGroupOf("t.mock.timers.enable()\n"), "default")
+    assert.equal(shardGroupOf('t.mock.method(Date, "now", () => 0)\n'), "default")
+    assert.equal(shardGroupOf("context.mock.timers.enable()\n"), "default")
+    assert.notEqual(shardGroupOf("globalThis.fetch = async () => new Response()\n"), "default")
+    assert.notEqual(shardGroupOf("fetch = async () => new Response()\n"), "default")
+    assert.equal(shardGroupOf("const fetch = respond()\n"), "default")
+    assert.equal(shardGroupOf("const customFetch: typeof fetch = async () => new Response()\n"), "default")
+    assert.equal(shardGroupOf("if (fetch === other) {}\n"), "default")
+    assert.notEqual(shardGroupOf('import { createServer } from "node:http"\n'), "default")
     // Scoped test-env helpers shard cleanly when setTestEnv is paired with scopedTest, and stay isolated otherwise
     assert.equal(
-        isSafeToShard(
+        shardGroupOf(
             'import { scopedTest, setTestEnv } from "./test-env.ts"\nconst test = scopedTest({ env: { A: "1" } })\ntest("x", () => { setTestEnv({ A: "2" }) })\n',
         ),
-        true,
+        "default",
     )
-    assert.equal(isSafeToShard('import { setTestEnv } from "./test-env.ts"\nsetTestEnv({ A: "2" })\n'), false)
+    assert.notEqual(shardGroupOf('import { setTestEnv } from "./test-env.ts"\nsetTestEnv({ A: "2" })\n'), "default")
     assert.equal(
-        isSafeToShard(
-            'import { withTestEnv } from "./test-env.ts"\ntest("x", (t) => { withTestEnv(t, { A: "1" }) })\n',
-        ),
-        true,
+        shardGroupOf('import { withTestEnv } from "./test-env.ts"\ntest("x", (t) => { withTestEnv(t, { A: "1" }) })\n'),
+        "default",
     )
 
     // tsx JSDOM tests with standard idempotent cleanup() can shard, while custom hooks or local dom refs stay isolated
@@ -54,22 +52,25 @@ test("isSafeToShard and shardGroupOf keep stateful, global-timer and custom-hook
         'const { render, cleanup } = await import("@testing-library/react")',
         "afterEach(cleanup)",
     ].join("\n")
-    assert.equal(isSafeToShard(standardJsdom, { useTsx: true }), true)
+    assert.equal(shardGroupOf(standardJsdom, { useTsx: true }), "default")
     assert.equal(
-        isSafeToShard(`${standardJsdom}\ntest("x", (t) => { t.mock.timers.enable({ apis: ["Date"] }) })\n`, {
+        shardGroupOf(`${standardJsdom}\ntest("x", (t) => { t.mock.timers.enable({ apis: ["Date"] }) })\n`, {
             useTsx: true,
         }),
-        true,
+        "default",
     )
-    assert.equal(isSafeToShard(`${standardJsdom}\nmock.timers.enable({ apis: ["Date"] })\n`, { useTsx: true }), false)
-    assert.equal(isSafeToShard(`${standardJsdom}\nafterEach(() => { customReset() })\n`, { useTsx: true }), false)
-    assert.equal(
-        isSafeToShard(`${standardJsdom}\ntest("x", () => { dom.window.history.pushState({}, "", "/") })\n`, {
+    assert.notEqual(
+        shardGroupOf(`${standardJsdom}\nmock.timers.enable({ apis: ["Date"] })\n`, { useTsx: true }),
+        "default",
+    )
+    assert.notEqual(shardGroupOf(`${standardJsdom}\nafterEach(() => { customReset() })\n`, { useTsx: true }), "default")
+    assert.notEqual(
+        shardGroupOf(`${standardJsdom}\ntest("x", () => { dom.window.history.pushState({}, "", "/") })\n`, {
             useTsx: true,
         }),
-        false,
+        "default",
     )
-    assert.equal(isSafeToShard(`${standardJsdom}\nwindow.sessionStorage.clear()\n`, { useTsx: true }), false)
+    assert.notEqual(shardGroupOf(`${standardJsdom}\nwindow.sessionStorage.clear()\n`, { useTsx: true }), "default")
 })
 
 test("isPureNodeTest identifies tsx-free pure TypeScript web tests", () => {
