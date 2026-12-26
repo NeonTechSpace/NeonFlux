@@ -6,7 +6,7 @@ import { moderationActor } from "./moderation.ts"
 import { ModerationStoreError, moderationErrorMessage, type ModerationStore } from "./moderation-store.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { labelList } from "./permission-fix.ts"
-import { code, notSetUp, replyCard, replyText } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import { reportHelp, reportUsage, type ReportCommand, type ReportTarget } from "./report-command.ts"
 import { ReportStoreError, type ReportStore } from "./report-store.ts"
 import { membersView, namedStaffRoles, reportChannelProblem, type ReportRuntime } from "./reports.ts"
@@ -88,7 +88,7 @@ export function handleReportCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(`${reportHelp}\n${reportUsage}`)
+            yield* replyCard(context, serverId, commandHelp(prefix, "report", `${reportHelp}\n${reportUsage}`))
             return
         }
         const authority = yield* readSafetyAuthority(
@@ -152,11 +152,26 @@ export function handleReportCommand(
                 return
             }
             yield* runtime.saved(command.channelId)
-            yield* reply(
-                command.channelId
-                    ? `Reports now go to ${format.channelMention(command.channelId)}. Members reply to a message with ${code("!report")} and a reason, or send me its link in a DM${result.settings.manualModerationEnabled ? "" : `. The card's delete and timeout reactions need manual moderation, so turn it on with ${code("!mod module on")}`}`
-                    : "Reports are off",
-            )
+            if (command.channelId)
+                yield* replyCard(context, serverId, {
+                    title: "Reports are on",
+                    fields: [
+                        ["Reports go to", format.channelMention(command.channelId)],
+                        [
+                            "How members report",
+                            `They reply to a message with ${code(`${prefix}report`)} and a reason, or send its link in a DM`,
+                        ],
+                        ...(result.settings.manualModerationEnabled
+                            ? []
+                            : [
+                                  [
+                                      "Still needed",
+                                      `${code(`${prefix}mod module on`)}, so staff can delete messages and time members out from a report`,
+                                  ] as const,
+                              ]),
+                    ],
+                })
+            else yield* reply("Reports are off")
             return
         }
         if (command.type === "status") {

@@ -20,6 +20,7 @@ import { LfgStoreError, type LfgStore } from "../src/lfg-store.ts"
 import { startLfgWorker } from "../src/lfg-worker.ts"
 import type { VoiceStore } from "../src/voice-store.ts"
 import { voiceRuntimes } from "../src/voice-worker.ts"
+import { shown } from "./shown.ts"
 
 const token = Redacted.make("synthetic-lfg-test-token")
 const generatorId = "5001",
@@ -365,8 +366,8 @@ test("a posted group gets one card in the group channel, which every join keeps 
             yield* say(bot, hostId, '!lfg "Deep Rock" 3 in 30m bring mics')
             const [card] = native.sent(lfgChannelId)
             assert.match(
-                card!.content,
-                /^\*\*Group #1: Deep Rock\*\* 1 of 3\nHost: <@6001>\nMembers: <@6001>\nStarts <t:1800:f>\nNote: bring mics\nJoin with `!lfg join 1`/,
+                shown(card),
+                /^Group #1: Deep Rock\nbring mics\nHost: <@6001>\nMembers, 1 of 3: <@6001>\nStarts: <t:1800:f>\nOpen until: <t:\d+:f>\nJoin: React with ✅ or send `!lfg join 1`$/,
             )
             assert.deepEqual(card!.allowed_mentions, { parse: [], users: [], roles: [], replied_user: false })
             const messageId = memory.groups.get(1)!.messageId!
@@ -379,7 +380,9 @@ test("a posted group gets one card in the group channel, which every join keeps 
             yield* say(bot, otherId, "!lfg join 1")
             const [edit] = native.edits.requests()
             assert.equal(edit!.path, `/channels/${lfgChannelId}/messages/${messageId}`)
-            assert.match((edit!.body as { content: string }).content, /2 of 3\n.*\nMembers: <@6001>, <@6002>/)
+            assert.match(shown(edit!.body), /\nMembers, 2 of 3: <@6001>, <@6002>\n/)
+            // The edit clears the text of a card from before cards were embeds
+            assert.equal((edit!.body as { content: string }).content, "")
             yield* say(bot, otherId, "!lfg list")
             const [list] = (native.sent(bot.fixtures.ids.channel).at(-1) as unknown as { embeds: Embed[] }).embeds
             assert.equal(list!.title, "Open groups")
@@ -435,7 +438,7 @@ test("a full group gets a room only it can see, its members are called once and 
                     ["7001", bot.fixtures.ids.guild, "0", view],
                 ],
             )
-            const calls = native.sent(lfgChannelId).filter((message) => message.content.includes("is ready"))
+            const calls = native.sent(lfgChannelId).filter((message) => shown(message).includes("is ready"))
             assert.deepEqual(
                 calls.map((message) => [message.content, message.allowed_mentions]),
                 [
@@ -445,7 +448,7 @@ test("a full group gets a room only it can see, its members are called once and 
                     ],
                 ],
             )
-            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /Started in <#7001>$/)
+            assert.match(shown(native.edits.requests().at(-1)!.body), /Started in <#7001>$/)
             // Generator rooms go after 45 empty seconds, but a group room first waits ten minutes for its members
             yield* TestClock.adjust("9 minutes")
             yield* bot.idle()
@@ -604,7 +607,7 @@ test("a start whose answer is lost is never sent again, keeps a room the backend
             )
             assert.equal(
                 reply(bot, native),
-                "NeonFlux could not confirm that group #1 started, and its new room was not recorded, so the room was removed. Check !lfg list and start the group again if it is still open",
+                "Group #1 may not have started, and its room was removed. Check !lfg list and start the group again if it is still open",
             )
         }),
     )
@@ -659,7 +662,7 @@ test("a card that cannot be posted cancels the group, and cancelling another mem
             assert.equal(second.groups.size, 1)
             yield* say(bot, serverOwnerId, "!lfg cancel 1")
             assert.equal(second.groups.size, 0)
-            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /Cancelled$/)
+            assert.match(shown(native.edits.requests().at(-1)!.body), /Cancelled$/)
         }),
     )
 })
@@ -668,7 +671,7 @@ test("a full group with a start time waits for it, says so on its card and opens
     const memory = lfgMemory({ dueRooms: true })
     await run(memory, (bot, native) =>
         Effect.gen(function* () {
-            const cardText = () => (native.edits.requests().at(-1)!.body as { content: string }).content
+            const cardText = () => shown(native.edits.requests().at(-1)!.body)
             yield* say(bot, hostId, '!lfg "Deep Rock" 2 in 1d')
             yield* say(bot, otherId, "!lfg join 1")
             assert.equal(native.create.requests().length, 0)
@@ -717,7 +720,7 @@ test("a member who leaves the server gives their place back, a group closes with
     }
     await run(memory, (bot, native) =>
         Effect.gen(function* () {
-            const cardText = () => (native.edits.requests().at(-1)!.body as { content: string }).content
+            const cardText = () => shown(native.edits.requests().at(-1)!.body)
             const leaves = (id: string) =>
                 bot
                     .emit("GUILD_MEMBER_REMOVE", {
@@ -769,7 +772,7 @@ test("the work dispatcher's wake closes expired groups and marks their cards", a
             const worker = yield* startLfgWorker(memory.store, bot.fixtures.ids.guild, bot.client as unknown as Client)
             yield* worker.notify()
             yield* native.edits.next()
-            assert.match((native.edits.requests()[0]!.body as { content: string }).content, /Closed before it filled$/)
+            assert.match(shown(native.edits.requests()[0]!.body), /Closed before it filled$/)
             assert.equal(memory.groups.size, 0)
         }),
     )

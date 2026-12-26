@@ -30,7 +30,7 @@ Alex reacts with 👍
 Mara: !suggest vote 12 up
 
 Sam: !suggest status 12 planned Ships next week
-NeonFlux (DM to Jo): Your suggestion #12 in My Server is now planned. Reason: Ships next week
+NeonFlux (DM to Jo): Your suggestion #12 is now planned, with the reason and the server's name
 ```
 
 ## Answer a suggestion

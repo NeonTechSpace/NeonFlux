@@ -1,17 +1,15 @@
 import type { EventsOccurrence } from "@neonflux/contracts/events"
-import { AllowedMentions, type Client } from "@neontechspace/fluxerly/effect"
+import type { Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
 import { contained } from "./contained.ts"
-import { eventSeatText, eventWaitingText } from "./event-render.ts"
+import { eventSeatCard, eventWaitingCard } from "./event-render.ts"
 import type { EventsStore } from "./event-store.ts"
-import { serverLabel } from "./server-scope.ts"
+import { sendMemberCard } from "./reply-style.ts"
 
 /** A member who takes an answer back and gives it again hears of the waiting list at most once in this time */
 const AGAIN_MS = 3600000
 const told = new WeakMap<Client, Map<string, number>>()
 
-const tell = (client: Client, userId: string, content: string) =>
-    client.directMessages.send(userId, { content, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 })
 const untold = "A member could not be told about their place in an event"
 
 /** Tells a member by DM that their ✅ put them on the waiting list, since a reaction has no reply that could say so */
@@ -32,11 +30,7 @@ export function tellWaiting(
         known.set(key, now)
         const found = yield* store.delivery({ serverId, operation: { type: "show", eventNo: date.eventNo } })
         if (found.type !== "event") return
-        yield* tell(
-            client,
-            userId,
-            eventWaitingText(found.event.title, yield* serverLabel(client, serverId), date.startsAt),
-        )
+        yield* sendMemberCard(client, serverId, userId, eventWaitingCard(found.event.title, date.startsAt))
     }).pipe((told) => contained(told, untold))
 }
 
@@ -46,10 +40,4 @@ export const tellSeat = (
     serverId: string,
     userId: string,
     { title, startsAt }: { title: string; startsAt: number },
-) =>
-    contained(
-        serverLabel(client, serverId).pipe(
-            Effect.flatMap((server) => tell(client, userId, eventSeatText(title, server, startsAt))),
-        ),
-        untold,
-    )
+) => contained(sendMemberCard(client, serverId, userId, eventSeatCard(title, startsAt)), untold)

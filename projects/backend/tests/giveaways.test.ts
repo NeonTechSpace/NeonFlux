@@ -297,10 +297,12 @@ test("A card goes through the publisher once, and only then does the giveaway wa
     const { grant } = await f.reserve()
     assert.deepEqual(grant.consumer, { type: "giveaway", giveawayNo: 1 })
     assert.equal(grant.sourceId, "giveaway_1")
-    assert.match(grant.content.content, /\*\*Giveaway #1: Game key\*\*/)
-    assert.match(grant.content.content, /React with \u{1F389} to enter/u)
-    assert.match(grant.content.content, /Hosted by <@99>/)
-    assert.match(grant.content.content, new RegExp(`<t:${(start + 3600000) / 1000}:f>`))
+    const { title, description, fields, footer } = grant.content.embed!
+    assert.deepEqual([title, footer?.text], ["Game key", "Giveaway #1"])
+    assert.match(description!, /React with \u{1F389} to enter/u)
+    const shown = Object.fromEntries(fields!.map((field: { name: string; value: string }) => [field.name, field.value]))
+    assert.equal(shown["Hosted by"], "<@99>")
+    assert.match(shown["Ends"]!, new RegExp(`<t:${(start + 3600000) / 1000}:f>`))
     // A second reserve hands out nothing
     assert.deepEqual(await f.reserve(), { type: "skipped" })
     assert.deepEqual(await f.list(), [])
@@ -570,7 +572,7 @@ test("The edit is claimed once, a failed DM stops nothing, and a claim that neve
         [done.phase, done.problem, done.capped, done.winners.map((w: { dm: string }) => w.dm)],
         ["done", undefined, true, ["sent", "failed"]],
     )
-    assert.match(giveawayCard(done), /Only the first 5,000 entries by account age were read/)
+    assert.match(JSON.stringify(giveawayCard(done)), /Only the 5,000 oldest accounts were counted/)
     // The same story when the bot stops after its claim: The card's edit and the DM stay uncertain and are never repeated
     const other = await f.running()
     now += 3600000
@@ -599,9 +601,9 @@ test("A reroll draws new winners, excludes earlier ones and keeps both on the ca
     await f.work({ type: "draw-record", giveawayNo: no, winnerIds: ["73"], entrants: 3, capped: false })
     const announce = await f.work({ type: "announce-claim", giveawayNo: no })
     assert.deepEqual(announce.winnerIds, ["73"])
-    const card = giveawayCard(announce.giveaway)
-    assert.match(card, /Winners: <@71>, <@72>/)
-    assert.match(card, /Rerolled: <@73>/)
+    const card = JSON.stringify(giveawayCard(announce.giveaway))
+    assert.match(card, /"Winners","value":"<@71>, <@72>"/)
+    assert.match(card, /"Rerolled","value":"<@73>"/)
     await f.work({ type: "announce-outcome", giveawayNo: no, card: "sent", dms: [{ userId: "73", outcome: "sent" }] })
     assert.equal((await f.show(no)).state, "ended")
     // A giveaway stops at the stored limit
@@ -628,7 +630,10 @@ test("Cancel edits the card, and a cancelled giveaway draws nothing", async () =
     assert.deepEqual(await f.list(), [{ giveawayNo: no, channelId: CHANNEL, action: "cancel" }])
     assert.deepEqual(await f.work({ type: "draw-claim", giveawayNo: no }), { type: "skipped" })
     const claim = await f.work({ type: "cancel-claim", giveawayNo: no })
-    assert.match(giveawayCard(claim.giveaway), /cancelled: Game key/)
+    assert.match(
+        JSON.stringify(giveawayCard(claim.giveaway)),
+        /"title":"Game key","description":"This giveaway was cancelled"/,
+    )
     await f.work({ type: "cancel-outcome", giveawayNo: no, card: "sent" })
     const done = await f.show(no)
     assert.deepEqual([done.state, done.phase], ["cancelled", "done"])
@@ -757,7 +762,7 @@ test("The required role is copied when a giveaway starts, so a later change does
     const no = await f.running()
     await f.manage({ type: "settings", patch: { requiredRoleId: null } })
     assert.equal((await f.show(no)).requiredRoleId, "77")
-    assert.match(giveawayCard(await f.show(no)), /Needs the role <@&77> to win/)
+    assert.match(JSON.stringify(giveawayCard(await f.show(no))), /Members with <@&77>/)
     const other = await f.running()
     assert.equal((await f.show(other)).requiredRoleId, undefined)
 })

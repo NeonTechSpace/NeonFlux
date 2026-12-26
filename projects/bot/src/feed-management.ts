@@ -17,7 +17,7 @@ import { alertProblemState } from "./follow-alerts.ts"
 import { followRole } from "./follow-role.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { SafetyPermissionError, channelPermissionInput } from "./safety-permissions.ts"
 import { readTwitchDestination, twitchAlertChannel, twitchPostPermissions, twitchProblemText } from "./twitch-worker.ts"
 
@@ -157,7 +157,7 @@ export function handleFeedCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(feedHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "feed", feedHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(
@@ -226,10 +226,10 @@ export function handleFeedCommand(
             }
             // Nobody has looked up a handle that no server followed yet, so a typing error shows only in a moment
             yield* reply(
-                `NeonFlux posts new ${feedPosts(subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}${mention.note}. Nothing published before now is posted, and the first check can take a few minutes${
+                `New ${feedPosts(subscription)} go to ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}${mention.note}. ${
                     feedPendingHandle(subscription.accountId)
-                        ? `. NeonFlux still looks this name up. In a minute ${code(`${prefix}feed status ${command.provider} ${typed(subscription)}`)} says whether it exists`
-                        : ""
+                        ? `In a minute ${code(`${prefix}feed status ${command.provider} ${typed(subscription)}`)} says whether that name exists`
+                        : "The first check can take a few minutes, and earlier posts stay out"
                 }`,
             )
             return

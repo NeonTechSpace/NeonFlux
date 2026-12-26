@@ -28,7 +28,7 @@ Sam: !lockdown on Raid in progress
 NeonFlux: Lockdown on: 24 channels being locked, left alone: 5 only staff can see, 1 exempt. Check !lockdown status
 
 Sam: !lockdown off Raid over
-NeonFlux: Lockdown lifting: 24 channels being restored. Channels locked with !security lock stay locked. Check !lockdown status
+NeonFlux: The lockdown ends, and 24 channels get back what they had. Check !lockdown status
 ```
 
 ## Which channels are locked

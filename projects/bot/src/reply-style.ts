@@ -1,6 +1,7 @@
 import {
     AllowedMentions,
     EmbedLimits,
+    errors,
     format,
     MessageLimits,
     text,
@@ -11,8 +12,8 @@ import {
     type EmbedInput,
 } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
-import { serverReplyStyle, type ReplyStyle } from "./general-settings.ts"
-import { serverLabel, serverReply, type DeploymentScope } from "./server-scope.ts"
+import { serverReplyStyle, withPrefix, type ReplyStyle } from "./general-settings.ts"
+import { namedRoles, serverLabel, serverReply, type DeploymentScope } from "./server-scope.ts"
 
 /**
  * One status, detail or list reply, built once and rendered in the server's reply style.
@@ -123,6 +124,11 @@ type Replier = Pick<BotEventContext<"messageCreate">, "reply">
 /** Reply with a card in the server's chosen style, never notifying anyone */
 export const replyCard = (context: Replier, serverId: string, card: Card) =>
     Effect.forEach(renderCard(card, serverReplyStyle(serverId)), (body) => context.reply(body), { discard: true })
+/** The same, returning the IDs of the messages it sent */
+export const replyCardIds = (context: Replier, serverId: string, card: Card) =>
+    Effect.forEach(renderCard(card, serverReplyStyle(serverId)), (body) =>
+        Effect.map(context.reply(body), (sent) => sent.id),
+    )
 /** Reply with plain text, split to fit message text limits, never notifying anyone */
 export const replyText = (context: Replier, content: string) =>
     Effect.forEach(text.split(content, { maxLength: LIMIT.content }), (piece) => context.reply({ content: piece }), {
@@ -164,7 +170,75 @@ export function duration(seconds: number) {
     return `${seconds / size} ${unit}${seconds === size ? "" : "s"}`
 }
 
-/** Send a card to a channel, such as a private DM, in the server's style. In multi mode it names its server */
+/**
+ * A command's help as a card. Each form shows as code with what it does, and closing lines without a form, such as the hint to the other
+ * forms, stand on their own below them. more titles the page of those other forms
+ */
+export function commandHelp(prefix: string, command: string, help: string, more = false): Card {
+    const lines = withPrefix(help, prefix).split("\n"),
+        isForm = (line: string) => (line.startsWith("!") || line.startsWith(prefix)) && line.includes(": ")
+    const forms = lines.findLastIndex(isForm) + 1 || lines.length,
+        closing = lines.slice(forms)
+    return {
+        title: `${more ? "More " : ""}${prefix}${command} commands`,
+        description: lines
+            .slice(0, forms)
+            .map((line) => {
+                const end = line.indexOf(": ")
+                return isForm(line) ? `${code(line.slice(0, end))}${line.slice(end)}` : line
+            })
+            .join("\n"),
+        ...(closing.length ? { note: `\n${closing.join("\n")}` } : {}),
+    }
+}
+
+/** A rendered card as an edit, which also clears what the message held in the other style */
+export const wholeBody = (body: RenderedReply) => ({ content: "", embeds: [] as readonly EmbedInput[], ...body })
+/** Runs a post or an edit of a card. In a channel where NeonFlux may not post embeds, it goes out as text instead */
+export const inPostableStyle = <A, E, R>(style: ReplyStyle, write: (style: ReplyStyle) => Effect.Effect<A, E, R>) =>
+    write(style).pipe(
+        Effect.catchIf(
+            (error) => style !== "text" && errors.apiCode(error) === "missingPermissions",
+            () => write("text"),
+        ),
+    )
+/**
+ * Post a card in a server channel, in the server's style. It notifies nobody but a member it calls, whose mention stands in the message
+ * text, since Fluxer notifies nobody for a mention inside an embed
+ */
+export const postCard = (client: Client, serverId: string, channelId: string, card: Card, callId?: string) =>
+    inPostableStyle(serverReplyStyle(serverId), (style) => {
+        const body = renderCard(card, style)[0]!,
+            call = callId ? format.userMention(callId) : undefined
+        return client.messages.send(
+            channelId,
+            {
+                ...body,
+                ...(call ? { content: "content" in body ? `${call}\n${body.content}` : call } : {}),
+                allowedMentions: callId
+                    ? { users: [callId], roles: [], everyone: false, repliedUser: false }
+                    : NO_MENTIONS,
+            },
+            { timeoutMs: 5000 },
+        )
+    })
+
+/** Send a member a card by DM, in the server's style and under the server's name. It notifies nobody it names */
+export const sendMemberCard = (client: Client, serverId: string, userId: string, card: Card) =>
+    Effect.gen(function* () {
+        const label = yield* serverLabel(client, serverId)
+        for (const body of renderCard(card, serverReplyStyle(serverId)))
+            yield* client.directMessages.send(
+                userId,
+                {
+                    ...(yield* namedRoles(client, serverId, serverReply(body, label))),
+                    allowedMentions: NO_MENTIONS,
+                },
+                { timeoutMs: 5000 },
+            )
+    })
+
+/** Send a card to an opened DM in the server's style, with the names of roles. In multi mode it names its server */
 export const sendCard = (
     client: Client,
     channelId: string,
@@ -176,7 +250,7 @@ export const sendCard = (
         for (const body of renderCard(card, serverReplyStyle(config.serverId)))
             yield* client.messages.send(
                 channelId,
-                { ...(label ? serverReply(body, label) : body) },
+                { ...(yield* namedRoles(client, config.serverId, label ? serverReply(body, label) : body)) },
                 { timeoutMs: 5000 },
             )
     })

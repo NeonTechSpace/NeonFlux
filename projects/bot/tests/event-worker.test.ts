@@ -27,6 +27,7 @@ import { publishingBoundary } from "./publishing-fixture.ts"
 import { eventDefinition, eventDelivery, eventTimerGrant, eventNow, eventsBoundary } from "./event-fixture.ts"
 import { platform } from "./moderation-fixture.ts"
 import { createEventCalendar } from "../src/event-calendar.ts"
+import { shown } from "./shown.ts"
 
 type Bot = Effect.Success<ReturnType<typeof createTestBot>>
 function native(bot: Bot) {
@@ -1450,13 +1451,16 @@ test("a notice page sends one DM per member with mentions off, and a failed DM i
                 assert.equal(yield* processEventNotices(remote.store, bot.fixtures.ids.guild, bot.client), 4)
                 const dms = p.send.requests().filter((request) => request.path === `/channels/${p.dmId}/messages`)
                 assert.equal(dms.length, 1)
-                const body = dms[0]!.body as { content: string; allowed_mentions: unknown }
-                assert.deepEqual(body.content.split("\n").slice(1), [
-                    `Date #4 now starts ${at(eventNow + 7200000)}, it was ${at(eventNow)}. Your reply stays Going`,
-                    "Date #5 was cancelled",
-                    `And 3 more. See !event mine in <#${event.channelId}>`,
+                const body = dms[0]!.body as { allowed_mentions: unknown }
+                // The last line names the server
+                assert.deepEqual(shown(body).split("\n").slice(0, -1), [
+                    "Event changed",
+                    "**Study @\u200beveryone**",
+                    `Date #4: Now starts ${at(eventNow + 7200000)}, not ${at(eventNow)}`,
+                    "Your answer stays Going",
+                    "Date #5: Cancelled",
+                    `More dates: 3 more changed. \`!event mine\` in <#${event.channelId}> lists them`,
                 ])
-                assert.match(body.content, /^Event Study @\u200beveryone in .+ changed\n/)
                 assert.deepEqual(body.allowed_mentions, { parse: [], users: [], roles: [], replied_user: false })
                 assert.deepEqual(outcomes, [{ type: "notice-outcome", eventNo: 1, revision: 3, sent: 1, failed: 1 }])
                 const opened = () =>

@@ -312,7 +312,7 @@ export const work = serviceMutation({
                     source: consumer,
                     provenance: consumer,
                     consumer,
-                    content: { content: giveawayCard(await view()) },
+                    content: giveawayCard(await view()),
                 })
                 await ctx.db.patch(row._id, {
                     phase: "sending",

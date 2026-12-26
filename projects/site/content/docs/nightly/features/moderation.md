@@ -30,7 +30,10 @@ Sam: !mute @Alex 10m Spamming after a warning
 NeonFlux: Case #13: Timeout of @Alex for 10 minutes succeeded. Member notified by DM
 
 Sam replies to a message by Alex: !warn Posting the link again
-NeonFlux: Case #14: Warning of @Alex succeeded. The case links the message you replied to. Member notified by DM
+NeonFlux: Case #14
+Warning of @Alex succeeded
+The case links the message you replied to
+Member notified by DM
 
 Sam: !case 14
 ```

@@ -15,6 +15,7 @@ import { REPORT_EMOJI, reportCard, reportCardBody, reportNoteMs } from "../src/r
 import { reloadServerRuntime } from "../src/runtime-reload.ts"
 import { boundary, caseGrant } from "./moderation-fixture.ts"
 import { ownCommands } from "./own-commands-fixture.ts"
+import { shown } from "./shown.ts"
 
 const token = Redacted.make("synthetic-reports-test-token"),
     staffChannel = "7300",
@@ -793,8 +794,8 @@ test("only an administrator chooses the channel, and one everyone can read is re
                 )
                 // A helper role named as staff may hold no permission of its own
                 s.moderation.current.staffRoleIds.moderation = [memberRole]
-                const [on] = yield* say(`!report channel <#${staffChannel}>`, "owner")
-                assert(on!.startsWith(`Reports now go to <#${staffChannel}>`))
+                const [on] = yield* s.bot.say(`!report channel <#${staffChannel}>`, { persona: "owner" })
+                assert.ok(shown(on).startsWith(`Reports are on\nReports go to: <#${staffChannel}>\n`))
                 yield* s.report(yield* s.offense(), "rude")
                 assert.equal(s.cards().length, 1)
                 assert.deepEqual(yield* say(`!report block <@${second}>`, "owner"), [

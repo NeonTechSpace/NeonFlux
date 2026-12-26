@@ -9,7 +9,8 @@ import { ChannelType, errors, format, type Client } from "@neontechspace/fluxerl
 import { Cause, Effect, Fiber, Scope } from "effect"
 import { contained, createLastingRead, warnFailure } from "./contained.ts"
 import type { CounterStore } from "./counter-store.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
+import { code } from "./reply-style.ts"
 import { postServerNote } from "./install-note.ts"
 
 /**
@@ -195,14 +196,22 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
                 ),
             }
             if (recorded)
-                yield* postServerNote(
-                    client,
-                    serverId,
-                    withPrefix(
-                        `A counter is off. ${counterProblemText(reason, counter.channelId)}${reason === "permission" ? `, then turn it back on with \`!counter set ${counter.channelId} "${counter.template}"\`` : ""}`,
-                        replyPrefix(serverId, serverId),
-                    ),
-                ).pipe(
+                yield* postServerNote(client, serverId, {
+                    title: "A counter is off",
+                    description: counterProblemText(reason, counter.channelId),
+                    ...(reason === "permission"
+                        ? {
+                              fields: [
+                                  [
+                                      "Turn it back on",
+                                      code(
+                                          `${replyPrefix(serverId, serverId)}counter set ${counter.channelId} "${counter.template}"`,
+                                      ),
+                                  ],
+                              ],
+                          }
+                        : {}),
+                }).pipe(
                     Effect.catchCause((cause) =>
                         Cause.hasInterrupts(cause)
                             ? Effect.failCause(cause)

@@ -29,7 +29,19 @@ import {
 } from "./publishing-permissions.ts"
 import { moderationActor } from "./moderation.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
+import {
+    ago,
+    at,
+    code,
+    commandHelp,
+    duration,
+    notSetUp,
+    onOff,
+    replyCard,
+    replyText,
+    usage,
+    type Card,
+} from "./reply-style.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
@@ -103,7 +115,7 @@ export function handleEventCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(eventHelp(), prefix))
+            yield* card(commandHelp(prefix, "event", eventHelp()))
             return
         }
         const { client, message } = context
@@ -697,7 +709,7 @@ export function handleEventCommand(
             yield* reply(
                 result.complete
                     ? `Event ${found!.name} forgotten. Posted messages stay`
-                    : `Event ${found!.name} is being forgotten. It has many records, so NeonFlux deletes the rest in the background. Posted messages stay`,
+                    : `Event ${found!.name} is being forgotten, which takes a while. Posted messages stay`,
             )
         } else {
             if (command.type === "change" && (command.change.type === "cancel" || operation.type === "repost"))

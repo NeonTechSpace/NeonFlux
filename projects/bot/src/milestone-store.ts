@@ -156,7 +156,7 @@ export function milestonesErrorMessage(error: MilestonesStoreError) {
         return "You can't do that with birthdays and anniversaries right now. Your permissions, consent, verification or the DEFCON level don't allow it"
     if (error.status === 404) return "That channel setting or post was not found. Status shows the configured channels"
     if (error.status === 409)
-        return "Birthdays and anniversaries changed while this command ran, or a post is still being sent. Send the command again if it still applies. A post that is not confirmed yet is never sent twice or forgotten"
+        return "Birthdays and anniversaries changed while this command ran, or a post is not confirmed yet. Send the command again if it still applies"
     if (error.status === 400)
         return "That change is not valid. Check the channel, the confirm step and the syntax in !milestone help"
     if (error.status === 429) return "This server reached a limit for birthdays and anniversaries. Try again later"

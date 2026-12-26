@@ -54,7 +54,7 @@ import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { serverOption } from "./server-scope.ts"
 import { belowPost } from "./sticky-worker.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { at, code, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import { at, code, commandHelp, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { channelFix } from "./dashboard-fix.ts"
 import { causeFix } from "./permission-fix.ts"
 
@@ -530,7 +530,7 @@ export function checkedPost(post: PublishingPost, label: string) {
         settledAt = post.attempt.dispatchExpiresAt + post.attempt.nativeDeadlineMs + 5000
     // While the send or edit could still be on its way, the message says nothing final, whether it matches or not
     if (!matched && post.outcome === "uncertain" && observation && observation.observedAt < settledAt)
-        return `${label} cannot be confirmed yet${equalPublishingContent(observation.content, canonicalContent) ? `, though its message in ${where} matches what NeonFlux sent` : ""}. Check it again after ${at(settledAt)}. Nothing was sent, edited or deleted`
+        return `${label} cannot be confirmed yet${equalPublishingContent(observation.content, canonicalContent) ? `, though its message in ${where} matches what NeonFlux sent` : ""}. Check it again after ${at(settledAt)}`
     return `${
         matched === "intended" || (!matched && post.outcome === "sent")
             ? `${label} is confirmed in ${where}`
@@ -584,7 +584,7 @@ export function handlePublishing(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(publishingHelp, prefix))
+            yield* card(commandHelp(prefix, "publish", publishingHelp))
             return
         }
         if (command.type === "module") {

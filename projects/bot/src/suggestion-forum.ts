@@ -263,7 +263,7 @@ function tellIgnoredPost(client: Client, serverId: string, threadId: string, rea
                 threadId,
                 {
                     content: withPrefix(
-                        `This post is no suggestion, so it gets no votes. ${reason}`,
+                        `This post did not become a suggestion. ${reason}`,
                         replyPrefix(serverId, serverId),
                     ),
                     allowedMentions: AllowedMentions.none,

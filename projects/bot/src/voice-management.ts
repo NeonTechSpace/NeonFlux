@@ -32,7 +32,7 @@ import { voiceGeneratorLimit, voiceRoomLimit, voiceRuntimes, type VoiceRuntime }
 import { isConfined } from "./jail-memory.ts"
 import { memberTimeout, readSafetyAuthority, SafetyPermissionError, shareServerReads } from "./safety-permissions.ts"
 import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
-import { clip, code, replyCard, replyText } from "./reply-style.ts"
+import { clip, code, commandHelp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { explainRefusedReaction } from "./refused-reaction.ts"
@@ -81,6 +81,15 @@ const rooms = (generator: VoiceGenerator) =>
     `Rooms named "${generator.template}"${generator.categoryId ? ` in ${format.channelMention(generator.categoryId)}` : ""}, ` +
     `${generator.userLimit ? `up to ${members(generator.userLimit)}` : "no member limit"}, ${generator.region ? `region ${generator.region}` : "automatic region"}` +
     `${generator.panel === false ? ", no controls card" : ""}`
+/** What a new generator does. Members read the name on their room, so it shows before the first one opens */
+const generatorCard = (channelId: string, prefix: string): Card => ({
+    title: "Room generator ready",
+    description: `Members who join ${format.channelMention(channelId)} get a room of their own`,
+    fields: [
+        ["Room name", voiceDefaultTemplate],
+        ["Change the name, limit, region or category", code(`${prefix}voice generator set`)],
+    ],
+})
 /** The one generator setting a command changed, with its new value */
 function generatorChange(patch: VoiceGeneratorPatch, generator: VoiceGenerator) {
     const where = format.channelMention(generator.channelId),
@@ -118,7 +127,15 @@ export function handleVoiceCommand(
         }
         if (command.type === "help") {
             const page = voiceRoomPage(config.websiteUrl, config.serverId, config.scope?.mode === "multi")
-            yield* reply(page ? `${voiceHelp}\nControl your room on the website: ${page}` : voiceHelp)
+            yield* replyCard(
+                context,
+                config.serverId,
+                commandHelp(
+                    prefix,
+                    "voice",
+                    page ? `${voiceHelp}\nControl your room on the website: ${page}` : voiceHelp,
+                ),
+            )
             return
         }
         if (
@@ -238,8 +255,10 @@ function manageGenerators(
                 region: null,
             })
             if (result.type === "generator") runtime.setGenerator(result.generator)
-            yield* reply(
-                `Generator attached to ${format.channelMention(channel.id)}. Members who join it get their own room named "${voiceDefaultTemplate}"\nChange its name, room names, limit, region or category with \`!voice generator set\``,
+            yield* replyCard(
+                context,
+                config.serverId,
+                generatorCard(channel.id, replyPrefix(config.serverId, config.serverId)),
             )
             return
         }
@@ -269,8 +288,10 @@ function manageGenerators(
                 ),
             )
             if (result.type === "generator") runtime.setGenerator(result.generator)
-            yield* reply(
-                `Generator ${format.channelMention(created.id)} created. Members who join it get their own room named "${voiceDefaultTemplate}"\nChange its name, room names, limit, region or category with \`!voice generator set\``,
+            yield* replyCard(
+                context,
+                config.serverId,
+                generatorCard(created.id, replyPrefix(config.serverId, config.serverId)),
             )
             return
         }

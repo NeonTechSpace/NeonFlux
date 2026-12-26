@@ -21,7 +21,7 @@ import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, permissionNames } from "./permission-fix.ts"
-import { ago, code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { readAuthenticatedBotId, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
 
@@ -213,7 +213,7 @@ export function handleAntiNukeCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(antinukeHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "antinuke", antinukeHelp))
             return
         }
         const { authority, actor } = yield* readServerManager(client, serverId, message.author.id)

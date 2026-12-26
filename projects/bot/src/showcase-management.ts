@@ -15,7 +15,7 @@ import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts
 import { fixSentence, permissionNames } from "./permission-fix.ts"
 import { forumType, postChannel } from "./publishing-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { clip, code, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { clip, code, commandHelp, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import {
     memberAccessCard,
     memberAccessChange,
@@ -88,7 +88,7 @@ function titleLink({ title, messageId, channelId }: Showcase, serverId: string) 
     const shown = clip(title, 100)
     if (!messageId) return shown
     try {
-        return `[${shown.replace(/[[\]]/g, "\\$&")}](${links.message({ id: messageId, channelId }, { id: channelId, guildId: serverId })})`
+        return `[${shown.replace(/[[\]\\]/g, "\\$&")}](${links.message({ id: messageId, channelId }, { id: channelId, guildId: serverId })})`
     } catch {
         return shown
     }
@@ -103,7 +103,7 @@ function describe(error: unknown, prefix: string) {
             )
         if (error.status === 400)
             return withPrefix(
-                `Check the command. Use !showcase help. Access lists hold up to ${MEMBER_ACCESS_ROLES} roles or ${MEMBER_ACCESS_USERS} members each`,
+                `Check the command with !showcase help. Access lists hold up to ${MEMBER_ACCESS_ROLES} roles or ${MEMBER_ACCESS_USERS} members each`,
                 prefix,
             )
     }
@@ -135,7 +135,7 @@ export function handleShowcaseCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(page ? `${showcaseHelp}: ${page}` : showcaseHelp, prefix))
+            yield* card(commandHelp(prefix, "showcase", page ? `${showcaseHelp}: ${page}` : showcaseHelp))
             return
         }
         if (command.type === "list") {

@@ -464,7 +464,7 @@ test("DEFCON 2 allows security role lock with ManageRoles alone and the executor
                 assert.equal(request?.actor.nativePermissionAuthorized, true)
                 assert.equal(writes.requests().length, 1)
                 assert.equal((writes.requests()[0]!.body as { deny: string }).deny, Permissions.SendMessages.toString())
-                assert.match(bodies(p).at(-1)!.content, /succeeded/)
+                assert.match(shown(bodies(p).at(-1)), /succeeded/)
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -537,17 +537,18 @@ test("a warning remains successful when the log acknowledgement is lost, its log
                 assert.deepEqual(notice!.embeds, [
                     {
                         color: 0x5560e6,
-                        title: "Warning in Fixture Guild, case #1",
-                        description: "private reason",
+                        title: "Warning in Fixture Guild",
                         fields: [
+                            { name: "Reason", value: "private reason" },
+                            { name: "Case", value: "#1" },
                             { name: "Appeal", value: "Reply here with `!appeal submit 1 <your reason>`" },
                             { name: "Your cases", value: "Reply here with `!appeal cases`" },
                         ],
                     },
                 ])
                 assert.equal(
-                    reply!.content,
-                    `Case #1: Warning of <@${targetId}> succeeded. Member notified by DM. The staff log may not have arrived, and NeonFlux does not send it again`,
+                    shown(reply),
+                    `Case #1\nWarning of <@${targetId}> succeeded\nMember notified by DM\nThe staff log may not have arrived, and NeonFlux does not send it again`,
                 )
                 for (const body of bodies(p)) assert.deepEqual(body.allowed_mentions, safeMentions)
                 assert.equal(bot.failures().length, 0)
@@ -1774,8 +1775,8 @@ test("ordinary uncertain case recovery observes current state without resending 
                         .filter((body) => body.content)
                         .map((body) => body.content),
                     [
-                        "Case #1 checked. Nothing was done again. Details sent by DM, since members who may not read them can see this channel",
-                        "Case #1 checked. Nothing was done again. Details sent by DM, since members who may not read them can see this channel",
+                        "Case #1 was only checked. Details sent by DM, since members who may not read them can see this channel",
+                        "Case #1 was only checked. Details sent by DM, since members who may not read them can see this channel",
                     ],
                 )
                 assert.equal(writes.requests().length, 0)
@@ -2141,8 +2142,8 @@ test("lock and unlock grants own the thread bits too and keep unrelated overwrit
                               },
                     )
                     assert.match(
-                        bodies(p).at(-1)!.content,
-                        action === "lock" ? /succeeded.*reply in threads or start threads/ : /succeeded/,
+                        shown(bodies(p).at(-1)),
+                        action === "lock" ? /succeeded[^]*reply in threads or start threads/ : /succeeded/,
                     )
                     assert.equal(bot.failures().length, 0)
                 }),
@@ -2197,7 +2198,7 @@ test("a lock owns only the thread permissions NeonFlux holds and says which stay
                     ],
                 )
                 assert.match(
-                    bodies(p).at(-1)!.content,
+                    shown(bodies(p).at(-1)),
                     /NeonFlux lacks Create public threads, Create private threads here, so those stay open/,
                 )
                 assert.equal(bot.failures().length, 0)
@@ -3235,13 +3236,13 @@ test("staff appeal decisions and text are delivered privately while guild confir
                 const guild = p.replies.requests().filter((request) => request.path.includes(f.ids.channel))
                 // The member reads the decision and its reason, and the reviewer the whole appeal with the command that undoes its case
                 assert.equal(dm.length, 2)
-                assert.match(shown(dm[0]!.body), /^Your appeal #3 .* accepted\nprivate decision/)
+                assert.match(shown(dm[0]!.body), /^Your appeal #3 .* accepted\n.+\nReason: private decision/)
                 assert.doesNotMatch(shown(dm[0]!.body), /confidential appeal narrative/)
                 assert.match(shown(dm[1]!.body), /confidential appeal narrative/)
                 assert.match(shown(dm[1]!.body), /Undo it with: `!mod unban \d+ case 2`/)
                 assert.equal(guild.length, 1)
                 const confirmation = (guild[0]!.body as Body).content!
-                assert.match(confirmation, /^Appeal #3 accepted\. The member was told by DM/)
+                assert.match(confirmation, /^Appeal #3 accepted, details sent by DM\. The member was told by DM$/)
                 assert.doesNotMatch(confirmation, /private decision|confidential/)
                 assert.deepEqual(requests[0]?.operation, {
                     type: "decide",
@@ -3373,7 +3374,10 @@ test("a reviewer with closed DMs still gets the decision confirmed, and a lookup
                 })
                 yield* bot.ready()
                 yield* emit(bot, "!appeal approve 3 fine")
-                assert.match(shown(bodies(p).at(-1)), /^Appeal #3 accepted\. .*Allow DMs from this server/)
+                assert.match(
+                    shown(bodies(p).at(-1)),
+                    /^Appeal #3 accepted, but its details could not reach your DMs\. The member takes no DMs/,
+                )
                 yield* emit(bot, "!appeal review 3")
                 assert.match(shown(bodies(p).at(-1)), /Allow DMs from this server/)
             }),
@@ -4454,8 +4458,11 @@ test("a kick DMs the member after the claim and before the kick, and a refused D
                     assert.deepEqual(notice.embeds, [
                         {
                             color: 0x5560e6,
-                            title: "Kicked from Fixture Guild, case #1",
-                            description: "No reason given",
+                            title: "Kicked from Fixture Guild",
+                            fields: [
+                                { name: "Reason", value: "No reason given" },
+                                { name: "Case", value: "#1" },
+                            ],
                         },
                     ])
                     assert.equal(notices.length, 1)
@@ -4571,21 +4578,23 @@ test("a timeout DMs the member after it lands, a ban notice names its length, an
                 assert.deepEqual((dm.requests()[0]!.body as Body).embeds, [
                     {
                         color: 0x5560e6,
-                        title: `Timed out in Fixture Guild until <t:${Date.parse(until) / 1000}:f>, case #1`,
-                        description: "No reason given",
+                        // A title shows a timestamp as raw text, so the end stands in a field
+                        title: "Timed out in Fixture Guild",
+                        fields: [
+                            { name: "Reason", value: "No reason given" },
+                            { name: "Until", value: `<t:${Date.parse(until) / 1000}:f>` },
+                            { name: "Case", value: "#1" },
+                        ],
                     },
                 ])
                 assert.match(bodies(p).at(-1)!.content, /for 10 minutes succeeded\. Member notified by DM$/)
                 // The ban's native request carries no reason when none was given
                 yield* emit(bot, `!mod ban <@${targetId}> 7d raid`)
                 assert.equal(bans.requests().length, 1)
-                assert.deepEqual(
-                    (dm.requests()[1]!.body as Body).embeds![0]!.title,
-                    "Banned from Fixture Guild for 1 week, case #2",
-                )
+                assert.deepEqual((dm.requests()[1]!.body as Body).embeds![0]!.title, "Banned from Fixture Guild")
                 assert.deepEqual(
                     (dm.requests()[1]!.body as Body).embeds![0]!.fields!.map((x) => x.name),
-                    ["Appeal", "Your cases"],
+                    ["Reason", "Length", "Case", "Appeal", "Your cases"],
                 )
                 yield* emit(bot, `!mod ban <@${targetId}>`)
                 assert.equal("reason" in (bans.requests()[1]!.body as object), false)

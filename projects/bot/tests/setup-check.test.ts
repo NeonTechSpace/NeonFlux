@@ -458,8 +458,11 @@ test("health audits dangerous roles of the everyone role or many members, staff 
                     [
                         "Safety warnings",
                         "The everyone role gives Use @everyone/@here and @roles to every member. Remove it from that role",
+                        "",
                         `<@&${p.targetRole.id}> gives Ban members and Manage webhooks to 25 members. Keep them on a role only trusted staff hold`,
+                        "",
                         `The moderation staff role <@&${p.targetRole.id}> lacks Kick members, Manage channels, Manage messages and Time out members, which its !mod commands need. Grant them to the role`,
+                        "",
                         "Fluxer skips its verification level for members with any role, so Autorole and Reaction roles let members past it. If you rely on it, turn these off or set up rules verification with `!verify set`",
                     ].join("\n"),
                 ])
@@ -468,10 +471,10 @@ test("health audits dangerous roles of the everyone role or many members, staff 
                 p.roles.push(...extra)
                 staff.push(...extra.map((role) => role.id))
                 const [first] = yield* say("!health safety")
-                assert.equal(first!.split("\n").length, 12)
+                assert.equal(first!.split("\n").filter(Boolean).length, 12)
                 assert.equal(first!.split("\n").at(-1), "Next: `!health safety next`")
                 const [second] = yield* say("!health safety next")
-                assert.equal(second!.split("\n").length, 7)
+                assert.equal(second!.split("\n").filter(Boolean).length, 7)
                 // An empty inbox answers with the same card
                 assert.deepEqual(yield* say("!recovery"), ["Recovery inbox\nNothing needs attention"])
                 assert.equal(bot.failures().length, 0)
@@ -523,7 +526,7 @@ test("health recognizes explicitly limited moderation rights and still warns on 
                 enabled = true
                 limits = { ...limits, ban: { count: 20, minutes: 10 } }
                 const [second] = yield* say("!health safety")
-                assert.match(second!, /Bot-only staff rights are on with limits above the default for ban/)
+                assert.match(second!, /Bot-only staff rights have limits above the default for ban/)
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -745,7 +748,12 @@ test("recovery sums up its entries by area, lists one area 10 at a time without 
                 assert.deepEqual(yield* say("!recovery"), [
                     [
                         "Recovery inbox",
-                        "20 things need attention: Setup 1, Permissions 1, Publishing 18",
+                        "20 things need attention",
+                        "",
+                        "Setup: 1",
+                        "Permissions: 1",
+                        "Publishing: 18",
+                        "",
                         "Send `!recovery <area>` to see one, for example `!recovery setup`",
                     ].join("\n"),
                 ])
@@ -846,7 +854,10 @@ test("recovery lists every stopped role removal, 10 a page with each one's next 
                 assert.deepEqual(yield* say("!recovery"), [
                     [
                         "Recovery inbox",
-                        "10 or more things need attention: Role removals 10 or more",
+                        "10 or more things need attention",
+                        "",
+                        "Role removals: 10 or more",
+                        "",
                         "Send `!recovery <area>` to see one, for example `!recovery removals`",
                     ].join("\n"),
                 ])
@@ -872,7 +883,7 @@ test("recovery lists every stopped role removal, 10 a page with each one's next 
     )
 })
 
-test("recovery in its worst case of 100 entries in every area stays one summary line", async () => {
+test("recovery in its worst case of 100 entries in every area stays one line an area", async () => {
     const sources = [
         "publishing",
         "schedules",
@@ -911,8 +922,27 @@ test("recovery in its worst case of 100 entries in every area stays one summary 
                 assert.deepEqual(yield* say("!recovery"), [
                     [
                         "Recovery inbox",
-                        "100 or more things need attention: Setup 1, Permissions 1, Publishing 7, Scheduled posts 7, Events 7, Suggestions 7, Roles 7, Temporary roles 7, " +
-                            "Tickets 7, Message cleanup 7, Welcome and goodbye 7, Birthdays and anniversaries 7, Metadata logs 7, Help desk 7, YouTube alerts 7, DEFCON 7",
+                        "100 or more things need attention",
+                        "",
+                        "Setup: 1",
+                        "Permissions: 1",
+                        ...[
+                            "Publishing",
+                            "Scheduled posts",
+                            "Events",
+                            "Suggestions",
+                            "Roles",
+                            "Temporary roles",
+                            "Tickets",
+                            "Message cleanup",
+                            "Welcome and goodbye",
+                            "Birthdays and anniversaries",
+                            "Metadata logs",
+                            "Help desk",
+                            "YouTube alerts",
+                            "DEFCON",
+                        ].map((area) => `${area}: 7`),
+                        "",
                         "Send `!recovery <area>` to see one, for example `!recovery setup`",
                     ].join("\n"),
                 ])
@@ -1014,7 +1044,7 @@ test("the dashboard check answers only a waiting request, with the bot's own rea
     )
     assert.equal(
         problemText({ kind: "gateway", state: "Recovering" }),
-        "Connection: NeonFlux's connection to Fluxer is recovering. It reconnects on its own. If this lasts, tell the bot operator",
+        "Connection: NeonFlux's connection to Fluxer is recovering and comes back on its own. If this lasts, tell the bot operator",
     )
 })
 
@@ -1357,7 +1387,7 @@ test("health safety flags public security log channels and ignores staff-only on
                     new RegExp(`Security logs go to <#${memberVisibleId}>, which non-staff members can view`),
                 )
                 assert.equal(safety!.includes(`<#${privateId}>`), false)
-                assert.match(safety!, new RegExp(`can read <#${publicId}>, which is chosen for member reports`))
+                assert.match(safety!, new RegExp(`can read <#${publicId}>, where member reports name who sent them`))
                 assert.match(
                     problemText({ kind: "security-log-public", channel: { id: publicId, name: "security-public" } }),
                     new RegExp(`^Safety: Security logs go to <#${publicId}>`),

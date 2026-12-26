@@ -1,7 +1,7 @@
 import type { HelpDeskOperation } from "@neonflux/contracts/helpdesk"
 
 export const HELPDESK_DEFAULT_GREETING =
-    "Thanks for posting. Members and staff reply in this post. Send !solved once your question is answered"
+    "Thanks for posting, answers follow here. Send !solved once the question is answered"
 export const HELPDESK_DEFAULT_TAG = "Solved",
     HELPDESK_DEFAULT_NUDGE_HOURS = 24
 // Thread budget passes run hourly while the guard is on, and ten minutes apart while auto-archive changes remain. Fluxer allows

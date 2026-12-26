@@ -31,6 +31,7 @@ import { processShowcasePass } from "../src/showcase-worker.ts"
 import { fakeClient, quietSignal } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 const access = { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] }
 // An in-memory showcase boundary that answers start with the given result and keeps what the bot sent
@@ -919,13 +920,13 @@ test("profile and showcase prompts include the direct section link in single and
                     const bodies = p.replies
                         .requests()
                         .map((row) => row.body as { content?: string; embeds?: { description?: string }[] })
-                    assert.ok(bodies[0]!.content!.includes(profileLink))
+                    assert.ok(shown(bodies[0]).endsWith(`Members edit their profile on the website: ${profileLink}`))
                     assert.ok(bodies[1]!.embeds![0]!.description!.includes(profileLink))
                     assert.equal(
                         bodies[2]!.content,
                         `You have no profile yet. Create one on the NeonFlux website: ${profileLink}`,
                     )
-                    assert.ok(bodies[3]!.content!.includes(showcaseLink))
+                    assert.ok(shown(bodies[3]).includes(showcaseLink))
                     assert.equal(
                         bodies[4]!.embeds![0]!.description,
                         `Members post their showcases on the website: ${showcaseLink}`,

@@ -15,6 +15,7 @@ import { TwitchStoreError, type TwitchStore } from "../src/twitch-store.ts"
 import { processTwitchDelivery, startTwitchWorker } from "../src/twitch-worker.ts"
 import { platform } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 const now = Date.parse("2026-10-01T00:00:00Z"),
     LOGIN = "synthetic"
@@ -32,7 +33,7 @@ const delivery = (channelId: string, streamId = "10001"): TwitchDelivery => ({
 })
 const sent = (request: { path: string; body?: unknown }) => ({
     path: request.path,
-    content: (request.body as { content: string }).content,
+    content: shown(request.body),
 })
 
 test("Commands accept a Twitch login or link and show help and status", () => {
@@ -367,7 +368,7 @@ test("A missing channel or permission turns the subscription off once, and only 
             assert.deepEqual(p.replies.requests().map(sent), [
                 {
                     path: `/channels/${systemId}/messages`,
-                    content: `Twitch alerts for Synthetic Channel are off. <#${missing}> is gone, hidden from NeonFlux or cannot hold alerts. If it still exists, give NeonFlux View channel there, otherwise choose a text, announcement or forum channel, then turn them back on with \`!twitch add Synthetic Channel #channel\``,
+                    content: `Twitch alerts stopped\nTwitch alerts for Synthetic Channel are off\nWhat to do: <#${missing}> is gone, hidden from NeonFlux or cannot hold alerts. If it still exists, give NeonFlux View channel there, otherwise choose a text, announcement or forum channel\nTurn them back on: \`!twitch add Synthetic Channel #channel\``,
                 },
             ])
             // A report that changed nothing, because the subscription was already off or moved, posts no second note

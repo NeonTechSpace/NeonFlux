@@ -14,7 +14,7 @@ import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { dashboardUrl } from "./install-note.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, replyCard, replyText } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import { nativeFix, pauseFix } from "./permission-fix.ts"
 import { SafetyPermissionError } from "./safety-permissions.ts"
 import { parseSidebarCommand, sidebarHelp } from "./sidebar-command.ts"
@@ -110,7 +110,7 @@ export function handleSidebarCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(sidebarHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "sidebar", sidebarHelp))
             return
         }
         const { actor, manager } = yield* readServerManager(client, serverId, message.author.id)

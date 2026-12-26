@@ -2,6 +2,7 @@ import {
     GIVEAWAY_ENTRANTS_TEXT,
     GIVEAWAY_RUNNING,
     giveawayCard,
+    giveawayText,
     noWinnersText,
     type Giveaway,
     type GiveawayOperation,
@@ -10,6 +11,7 @@ import {
     type GiveawaySettings,
     type GiveawaySettingsPatch,
 } from "@neonflux/contracts/giveaways"
+import { canonicalPublishingContent, equalPublishingContent } from "@neonflux/contracts/publishing-base"
 import { format, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
 import { refusedReason } from "./backend-http.ts"
@@ -20,7 +22,19 @@ import { giveawayChannel, giveawayPermissionNames, giveawayPermissions } from ".
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence } from "./permission-fix.ts"
-import { at, code, notSetUp, onOff, replyCard, replyText, snippet, usage, type Card } from "./reply-style.ts"
+import { publishingMessageContent } from "./publishing-content.ts"
+import {
+    at,
+    code,
+    commandHelp,
+    notSetUp,
+    onOff,
+    replyCard,
+    replyText,
+    snippet,
+    usage,
+    type Card,
+} from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { channelPermissionInput, SafetyPermissionError } from "./safety-permissions.ts"
 
@@ -182,7 +196,7 @@ export function handleGiveawayCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(giveawayHelp)
+            yield* card(commandHelp(prefix, "giveaway", giveawayHelp))
             return
         }
         // Every other form needs a manager, read fresh, with the channel a start names
@@ -224,7 +238,13 @@ export function handleGiveawayCommand(
                 const current = yield* client.messages
                     .fetch({ channelId: found.channelId, id: found.messageId }, { timeoutMs: 5000 })
                     .pipe(Effect.catch(() => Effect.succeed(undefined)))
-                if (current?.content === giveawayCard(found)) {
+                const shown = current && publishingMessageContent(current)
+                // The card is text where NeonFlux may not post embeds, and on giveaways from before it was an embed
+                if (
+                    shown &&
+                    (equalPublishingContent(shown, canonicalPublishingContent(giveawayCard(found))) ||
+                        equalPublishingContent(shown, canonicalPublishingContent({ content: giveawayText(found) })))
+                ) {
                     yield* store.work({
                         serverId,
                         operation: { type: "confirm", giveawayNo: found.giveawayNo },

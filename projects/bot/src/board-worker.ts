@@ -30,7 +30,8 @@ import { readBoardVisibility } from "./board-permissions.ts"
 import type { BoardStore } from "./board-store.ts"
 import { readKnownChannel } from "./channel-parents.ts"
 import { contained, createLastingRead, warnFailure } from "./contained.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
+import { code, type Card } from "./reply-style.ts"
 import { postServerNote } from "./install-note.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { performPublishingGrant } from "./publishing.ts"
@@ -59,8 +60,11 @@ export const boardProblemText = (problem: BoardProblem, channelId: string) =>
     problem === "channel"
         ? `NeonFlux cannot find ${format.channelMention(channelId)}, or it is not a text or announcement channel. Choose another channel`
         : `NeonFlux lacks View channel, Send messages or Embed links in ${format.channelMention(channelId)}. Grant them`
-const stopNote = (board: Board, problem: BoardProblem) =>
-    `Board ${board.name} is stopped. ${boardProblemText(problem, board.channelId)}, then turn it back on with \`!board set ${board.name} channel #channel\``
+const stopNote = (board: Board, problem: BoardProblem, prefix: string): Card => ({
+    title: `Board ${board.name} stopped`,
+    description: boardProblemText(problem, board.channelId),
+    fields: [["Turn it back on", code(`${prefix}board set ${board.name} channel #channel`)]],
+})
 const destinationContext = (client: Client, serverId: string, channelId: string) =>
     readTwitchDestination(client, serverId, channelId).pipe(
         Effect.flatMap((read) =>
@@ -167,11 +171,7 @@ export function createBoardRuntime(
                 boards: view.boards.map((row) => (row.name === board.name ? { ...row, problem: reason } : row)),
             }
             if (result.type === "progress" && result.recorded)
-                yield* postServerNote(
-                    client,
-                    serverId,
-                    withPrefix(stopNote(board, reason), replyPrefix(serverId, serverId)),
-                ).pipe(
+                yield* postServerNote(client, serverId, stopNote(board, reason, replyPrefix(serverId, serverId))).pipe(
                     Effect.catchCause((cause) =>
                         Cause.hasInterrupts(cause)
                             ? Effect.failCause(cause)

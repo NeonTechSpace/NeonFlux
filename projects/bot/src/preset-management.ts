@@ -5,7 +5,7 @@ import { refusedReason } from "./backend-http.ts"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { SafetyPermissionError } from "./safety-permissions.ts"
 import { presetHelp, type PresetCommand } from "./preset-command.ts"
 import { PresetStoreError, type PresetStore } from "./preset-store.ts"
@@ -88,7 +88,7 @@ export function handlePresetCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(presetHelp)
+            yield* card(commandHelp(prefix, "preset", presetHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(client, serverId, message.author.id)

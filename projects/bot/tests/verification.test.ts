@@ -14,6 +14,7 @@ import { rolesBoundary } from "./roles-fixture.ts"
 import { RolesStoreError } from "../src/roles-store.ts"
 import { nativeRoles, savedPanel } from "./roles-native-fixture.ts"
 import { boundary, token } from "./moderation-fixture.ts"
+import { shown } from "./shown.ts"
 
 function verificationBoundary() {
     const issues: Parameters<VerificationStore["issue"]>[0][] = [],
@@ -123,17 +124,12 @@ test("gateway advanced verification leaves unrelated reaction-role events intact
                 assert.equal(remote.calls.filter((call) => call.method === "evaluate").length, evaluateBefore)
                 assert.equal(native.open.requests().length, 1)
                 const privateMessage = sent.requests().find((request) => request.path.includes(native.dmId))!
-                assert.ok(
-                    (privateMessage.body as { content: string }).content.includes(
-                        "https://synthetic.neonflux.invalid/verify?token=",
-                    ),
-                )
-                assert.ok((privateMessage.body as { content: string }).content.includes("90 seconds"))
-                // Staff can find the request only by this reference, so it stays as one short labeled line
-                const dmLines = (privateMessage.body as { content: string }).content.split("\n")
-                assert.equal(dmLines.length, 3)
-                assert.equal(dmLines.at(-1), "Reference: `synthetic-request-id`")
-                assert.ok(!/experimental|request ID/i.test((privateMessage.body as { content: string }).content))
+                const card = shown(privateMessage.body)
+                assert.match(card, /\nYour link: https:\/\/synthetic\.neonflux\.invalid\/verify\?token=\w+\n/)
+                assert.ok(card.includes("90 seconds"))
+                // Staff can find the request only by this reference
+                assert.match(card, /reference: `synthetic-request-id`$/)
+                assert.ok(!/experimental|request ID/i.test(card))
                 yield* emit(rules.published!.messageId)
                 assert.equal(native.open.requests().length, 1)
                 assert.equal(native.add.requests().length, 1)
@@ -239,12 +235,12 @@ test("staff read once in the server that NeonFlux cannot give the access role, a
                         messageId: rules.published!.messageId,
                     }).pipe(Effect.ignore, Effect.andThen(bot.idle()))
                 })
-                const said = () => native.send.requests().map((row) => (row.body as { content: string }).content)
+                const said = () => native.send.requests().map((row) => shown(row.body))
                 yield* pass
                 yield* pass
                 assert.equal(native.roleIds.has(native.role.id), false)
                 assert.equal(said().length, 1)
-                assert.match(said()[0]!, /cannot let them in\. The role .* was deleted\..*!verify set/)
+                assert.match(said()[0]!, /^New members cannot get in\n[^]*The role .* was deleted\..*!verify set/)
 
                 verification.store.issue = () =>
                     Effect.fail(new VerificationStoreError({ operation: "issue", status: 429, code: "REFUSED" }))
@@ -527,7 +523,7 @@ test("!verify with advanced verification answers the member in the channel for e
                     const message = f.message({
                         channel_id: request.path.split("/")[2],
                         author: f.botUser(),
-                        content: (request.body as { content: string }).content,
+                        content: (request.body as { content?: string }).content ?? "",
                     })
                     const { guild_id: _guildId, ...privateMessage } = message
                     return { body: request.path.split("/")[2] === native.dmId ? privateMessage : message }
@@ -605,8 +601,8 @@ test("!verify with advanced verification answers the member in the channel for e
                 })
                 assert.equal(
                     yield* answer(),
-                    "NeonFlux could not send your verification link. Allow direct messages from this server, " +
-                        "then send !verify again in a minute. If it keeps failing, ask server staff",
+                    "NeonFlux could not send your verification link. Allow direct messages from this server " +
+                        "and send !verify again in a minute, or ask server staff if it keeps failing",
                 )
                 // A refused link and an edited rules panel name their own next step instead of direct messages
                 const issue = verification.store.issue
@@ -615,7 +611,7 @@ test("!verify with advanced verification answers the member in the channel for e
                     [403, "Verification is not open right now. Ask server staff"],
                     [
                         500,
-                        "NeonFlux could not prepare your verification link. Send !verify again in a minute. If it keeps failing, ask server staff",
+                        "NeonFlux could not make your verification link. Send !verify again in a minute, or ask server staff if it keeps failing",
                     ],
                 ] as const) {
                     verification.store.issue = () =>

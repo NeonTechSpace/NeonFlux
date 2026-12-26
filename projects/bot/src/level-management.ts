@@ -24,7 +24,18 @@ import { RolesStoreError, rolesErrorMessage, type RolesStore } from "./roles-sto
 import { moderationActor } from "./moderation.ts"
 import { postChannel } from "./publishing-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, duration, onOff, replyCard, replyText, snippet, usage, type Card } from "./reply-style.ts"
+import {
+    ago,
+    code,
+    commandHelp,
+    duration,
+    onOff,
+    replyCard,
+    replyText,
+    snippet,
+    usage,
+    type Card,
+} from "./reply-style.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import type { startLevelRoleWorker } from "./level-worker.ts"
@@ -49,7 +60,7 @@ function settingsChange(c: LevelCommand, s: LevelingSettings) {
             return `Members now earn ${s.xpPerMessage} XP at most every ${duration(s.cooldownSeconds)}`
         case "voice":
             return s.voice
-                ? `Members now earn ${s.voice.xp} XP for every 5 minutes in a call, up to ${s.voice.dailyXp.toLocaleString("en-US")} XP a day. At least two people must be there, not muted, not deafened and not in the AFK channel${s.enabled ? "" : ". Leveling itself is off, so this waits for `!level module on`"}`
+                ? `Members now earn ${s.voice.xp} XP for every 5 minutes in a call, up to ${s.voice.dailyXp.toLocaleString("en-US")} XP a day, while at least two unmuted people are there${s.enabled ? "" : ". Leveling itself is off, so this waits for `!level module on`"}`
                 : "Time in calls no longer earns XP"
         // A long list is named by its count, since !level config only, channels or roles pages it
         case "only":
@@ -154,7 +165,7 @@ export function handleLevelCommand(
             return
         }
         if (invocation.name === "level" && !("error" in invocation.command) && invocation.command.type === "help") {
-            yield* reply(withPrefix(levelHelp(), prefix))
+            yield* card(commandHelp(prefix, "level", levelHelp()))
             return
         }
         const authority = yield* readSafetyAuthority(context.client, config.serverId, context.message.author.id)
@@ -466,7 +477,7 @@ export function handleLevelCommand(
             yield* reply(
                 `${recorded ? `${recorded}. ` : ""}${
                     result.queued
-                        ? `Checking level reward roles now. See ${code(`${prefix}level status`)}`
+                        ? `Checking level reward roles now, see ${code(`${prefix}level status`)}`
                         : "Level reward roles are already up to date"
                 }`,
             )

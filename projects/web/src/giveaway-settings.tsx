@@ -101,7 +101,7 @@ function Winners({ row, prefix }: { row: Giveaway; prefix: string }) {
     )
 }
 /** The post members would see, or a plain one while the length is not readable yet */
-function draftCard(values: FormValues, giveawayNo: number, requiredRoleId: string | null): string {
+function draftCard(values: FormValues, giveawayNo: number, requiredRoleId: string | null) {
     let seconds = 86400
     try {
         seconds = durationValue(values.duration, ...GIVEAWAY_LENGTH_SECONDS, "length")
@@ -122,6 +122,18 @@ function draftCard(values: FormValues, giveawayNo: number, requiredRoleId: strin
         winners: [],
     })
 }
+
+/** The card with names and times in place of the mentions and timestamps only Fluxer shows */
+const shownCard = ({ embed }: ReturnType<typeof draftCard>, catalog: ConfigSectionProps<"giveaways">["catalog"]) => ({
+    content: "",
+    embed: {
+        ...embed,
+        fields: (embed?.fields ?? []).map((field) => ({
+            ...field,
+            value: readable(field.value, catalog, { "1": "you" }),
+        })),
+    },
+})
 
 /** The tick without which nothing that members notice and nobody can take back happens */
 function Confirm({
@@ -322,15 +334,7 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                                 ? channelName(props.catalog, String(values.channelId))
                                                 : undefined
                                         }
-                                        message={{
-                                            content: readable(
-                                                draftCard(values, nextNo, requiredRoleId),
-                                                props.catalog,
-                                                {
-                                                    "1": "you",
-                                                },
-                                            ),
-                                        }}
+                                        message={shownCard(draftCard(values, nextNo, requiredRoleId), props.catalog)}
                                         reactions={[GIVEAWAY_EMOJI]}
                                     />
                                 }

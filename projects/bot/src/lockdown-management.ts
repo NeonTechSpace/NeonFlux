@@ -17,7 +17,7 @@ import { lockdownRuntimes, settleLockdown, type LockdownRuntime } from "./lockdo
 import { moderationActor } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
-import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
 
@@ -159,7 +159,7 @@ export function handleLockdownCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(lockdownHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "lockdown", lockdownHelp))
             return
         }
         // The same rule as !security lock: The member's native permission here, and the backend's staff check
@@ -298,7 +298,7 @@ export function handleLockdownCommand(
                 ? "No lockdown is on. Check !lockdown status"
                 : result.ended
                   ? "Lockdown off. No channel had anything to restore"
-                  : `Lockdown lifting: ${plural(c?.queued ?? 0, "channel")} being restored. Channels locked with !security lock stay locked. Check !lockdown status`,
+                  : `The lockdown ends, and ${plural(c?.queued ?? 0, "channel")} get back what they had. Check !lockdown status`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),

@@ -7,6 +7,7 @@ import { parseServerScope } from "@neonflux/contracts/service"
 import type { AfkStore } from "../src/afk-store.ts"
 import { createBotOptions } from "../src/bot.ts"
 import { dashboardUrl, installNote } from "../src/install-note.ts"
+import { renderCard, type Card } from "../src/reply-style.ts"
 import { fakeClient } from "./backend-fake.ts"
 import { eventsBoundary } from "./event-fixture.ts"
 import { levelsBoundary } from "./level-fixture.ts"
@@ -115,6 +116,7 @@ function server(bot: TestBot, options: { systemWritable: boolean; anyWritable?: 
     }))
     return { channels, sent }
 }
+const embedsOf = (card: Card) => renderCard(card, "embed").flatMap((body) => ("embeds" in body ? [...body.embeds] : []))
 const added = (bot: TestBot) =>
     bot.emit("GUILD_CREATE", bot.fixtures.guildCreate({ guild: { id: serverId }, channels: [] }))
 
@@ -129,17 +131,17 @@ test("a new installation posts one note in the system channel, and repeated join
                 yield* added(bot)
                 const note = yield* native.sent.next()
                 assert.equal(note.path, `/channels/${systemId}/messages`)
+                const card = installNote(serverId, "?", "https://dashboard.synthetic.invalid", true)
+                assert.deepEqual((note.body as { embeds: unknown }).embeds, embedsOf(card))
+                const fields = Object.fromEntries(card.fields!)
+                assert.match(fields["Set it up"]!, /`\?setup`/)
+                assert.match(fields["Commands"]!, /`\?help`/)
+                assert.equal(fields["Dashboard"], "https://dashboard.synthetic.invalid/servers/1100000000000000004")
                 assert.equal(
-                    (note.body as { content: string }).content,
-                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", true),
-                )
-                assert.match(
-                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", true),
-                    /\?help.*\?setup[\s\S]*dashboard: https:\/\/dashboard\.synthetic\.invalid\/servers\/1100000000000000004$/,
-                )
-                assert.match(
-                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", false),
-                    /\?help.*\?setup[\s\S]*dashboard: https:\/\/dashboard\.synthetic\.invalid$/,
+                    Object.fromEntries(installNote(serverId, "?", "https://dashboard.synthetic.invalid").fields!)[
+                        "Dashboard"
+                    ],
+                    "https://dashboard.synthetic.invalid",
                 )
                 yield* added(bot)
                 yield* bot.idle()
@@ -248,9 +250,9 @@ test("single mode posts one install note on first GUILD_CREATE without calling l
                 yield* added(bot)
                 const note = yield* native.sent.next()
                 assert.equal(note.path, `/channels/${systemId}/messages`)
-                assert.equal(
-                    (note.body as { content: string }).content,
-                    installNote(serverId, "?", "https://dashboard.synthetic.invalid", false),
+                assert.deepEqual(
+                    (note.body as { embeds: unknown }).embeds,
+                    embedsOf(installNote(serverId, "?", "https://dashboard.synthetic.invalid")),
                 )
                 // Reconnect GUILD_CREATE does not spam join or re-post
                 yield* added(bot)

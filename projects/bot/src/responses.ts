@@ -166,7 +166,7 @@ function validateScopes(
         if (operation.field !== "channels") return undefined
         return (yield* channelsExist(context.client, serverId, operation.channelIds))
             ? undefined
-            : "Every selected channel must exist in this server and be visible to the bot. A category does not count, so name the channels in it. No configuration was changed"
+            : "Every channel must exist here and be visible to the bot, and a category does not count. Nothing was changed"
     })
 }
 

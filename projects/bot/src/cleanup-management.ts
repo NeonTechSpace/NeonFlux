@@ -21,9 +21,9 @@ import { fixSentence, labelList } from "./permission-fix.ts"
 import { CleanupStoreError, type CleanupStore } from "./cleanup-store.ts"
 import { CleanupHandlingError } from "./cleanup.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { ago, at, code, duration, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, at, code, commandHelp, duration, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 
 type Status = Extract<CleanupQueryResult, { type: "status" }>
 /** Cleanup channels per !cleanup list page */
@@ -173,7 +173,7 @@ export function handleCleanupCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(cleanupHelp, prefix))
+            yield* card(commandHelp(prefix, "cleanup", cleanupHelp))
             return
         }
         const channelId = "channelId" in command && command.channelId ? command.channelId : message.channelId
@@ -259,7 +259,7 @@ export function handleCleanupCommand(
             if (result.type !== "preview") return yield* Effect.fail(new CleanupHandlingError({ stage: "response" }))
             yield* card({
                 title: "Cleanup preview",
-                description: `${format.channelMention(channelId)}. Nothing was deleted. Pins, permissions and history can change before cleanup runs`,
+                description: `Nothing was deleted in ${format.channelMention(channelId)} yet. Pins and permissions can still change before cleanup runs`,
                 fields: [
                     ["Messages checked", String(messages.length)],
                     ["Would delete", String(result.eligible)],
@@ -275,7 +275,7 @@ export function handleCleanupCommand(
         if (command.type === "enable" && !command.confirmed) {
             yield* fresh(false)
             yield* reply(
-                `Turning cleanup on may delete existing messages older than the set age. Pins and permissions can change right before it reads them\nConfirm: ${prefix}cleanup enable ${where} confirm`,
+                `Turning cleanup on deletes messages older than the set age, also ones that are there already\nConfirm: ${prefix}cleanup enable ${where} confirm`,
             )
             return
         }

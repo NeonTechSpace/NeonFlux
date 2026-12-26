@@ -8,6 +8,7 @@ import { createBotOptions } from "../src/bot.ts"
 import { serverExportParts } from "../src/server-export.ts"
 import type { ServerExportStore } from "../src/server-export-store.ts"
 import { platform, token } from "./moderation-fixture.ts"
+import { shown } from "./shown.ts"
 
 const f = createFixtures()
 const levels = (from: number, count: number): ServerExportLevel[] =>
@@ -173,7 +174,7 @@ test("!export sends the owner the server's data as one JSON file in a DM, gives 
                 yield* bot.emit("MESSAGE_CREATE", { ...message, id: bot.fixtures.nextId(), content: "!export help" })
                 while (p.replies.requests().length < 4) yield* p.replies.next()
                 yield* bot.idle()
-                assert.match((p.replies.requests()[3]!.body as { content: string }).content, /separate from !backup/)
+                assert.match(shown(p.replies.requests()[3]!.body), /^Server export\n[^]*Not a backup: /)
 
                 p.guildRoute.remove()
                 bot.rest.respond(`GET /guilds/${f.ids.guild}`, {

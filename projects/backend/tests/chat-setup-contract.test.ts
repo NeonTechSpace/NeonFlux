@@ -219,7 +219,9 @@ function kitOf(
     const acceptRules = (message: Parameters<typeof bot.react>[0]) =>
         Effect.gen(function* () {
             yield* react(message, "✅")
-            const link = [...world.messages.values()].findLast((sent) => /\/verify\?token=/.test(sent.content ?? ""))
+            const link = [...world.messages.values()].findLast((sent) =>
+                embedOf(sent)?.fields?.some((field) => /\/verify\?token=/.test(field.value)),
+            )
             assert.ok(link, "The bot sends Jo a link")
             yield* Effect.promise(() =>
                 f.backend.run(async (ctx) => {
@@ -366,8 +368,11 @@ test("the moderation words act, refuse and stay quiet by persona, and a reply na
             // A reply without a member acts on the author of the message and keeps the message with the case
             const spam = yield* inReply("Buy cheap things at my shop")
             const warned = yield* one("!warn spam", "moderator", spam.message)
-            assert.match(warned.text, new RegExp(`^Case #2: Warning of <@${ids.member}> succeeded`))
-            assert.match(warned.text, /The case links the message you replied to/)
+            // Two facts beside the result stand below it, one a line
+            assert.match(
+                warned.text,
+                new RegExp(`^Warning of <@${ids.member}> succeeded\nThe case links the message you replied to\n`),
+            )
             const [, second] = yield* cases()
             assert.deepEqual(second!.message, { channelId: channels.general, messageId: spam.id })
             assert.equal(second!.reason, "spam")
@@ -1136,7 +1141,7 @@ test("a repeating event takes answers, moves its card to the next date, comes ba
                 told = (userId: string, text: RegExp) =>
                     [...world.messages.values()].some(
                         (message) =>
-                            text.test(message.content ?? "") &&
+                            text.test(`${embedOf(message)?.title}\n${embedOf(message)?.description}`) &&
                             [...world.dmChannels.values()].some(
                                 (dm) =>
                                     dm.id === message.channel_id &&
@@ -1151,10 +1156,10 @@ test("a repeating event takes answers, moves its card to the next date, comes ba
             const mara = [...world.members.values()].find((member) => member.user?.id === ids.moderator)!
             f.advance(1000)
             yield* bot.react(card(), "✅", { persona: "moderator", action: "add", member: mara, timeoutMs: 15000 })
-            assert.ok(told(ids.moderator, /Raid night.*waiting list/))
+            assert.ok(told(ids.moderator, /^You are on the waiting list\n\*\*Raid night\*\*/))
             yield* react(card(), "✅", "remove")
             pushWork()
-            yield* settled("Mara's seat", () => told(ids.moderator, /^You have a seat at event Raid night/))
+            yield* settled("Mara's seat", () => told(ids.moderator, /^You have a seat\n.*\*\*Raid night\*\*/))
 
             // A moderator clears the card. The emojis come back, and Mara keeps the seat
             world.clearReactions(card().id)
@@ -1212,7 +1217,7 @@ test("a repeating event takes answers, moves its card to the next date, comes ba
             pushWork()
             yield* settled("The cancelled card", () => field("Cancelled") !== undefined)
             assert.equal(field("RSVP"), undefined)
-            yield* settled("Jo's message", () => told(ids.member, /Raid night.*was cancelled/))
+            yield* settled("Jo's message", () => told(ids.member, /^Event cancelled\n\*\*Raid night\*\*/))
         }),
     )
 })

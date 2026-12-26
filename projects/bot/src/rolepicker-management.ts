@@ -21,7 +21,7 @@ import { dashboardUrl } from "./install-note.ts"
 import { moderationActor } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, replyCard, replyText, usage, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { readRoleAuthority, rolePermissionFix } from "./role-permissions.ts"
 import { reconcileRoleChange, roleSnapshots } from "./roles.ts"
 import { RolesStoreError, rolesErrorMessage, type RolesStore } from "./roles-store.ts"
@@ -272,10 +272,11 @@ export function handleRolePickerCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(
-                withPrefix(
-                    page ? `${rolePickerHelp}\nMembers choose roles on the website: ${page}` : rolePickerHelp,
+            yield* card(
+                commandHelp(
                     prefix,
+                    "rolepicker",
+                    page ? `${rolePickerHelp}\nMembers choose roles on the website: ${page}` : rolePickerHelp,
                 ),
             )
             return

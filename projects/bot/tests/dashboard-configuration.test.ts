@@ -17,6 +17,7 @@ import { processRuntimeReloadPass, reloadServerRuntime } from "../src/runtime-re
 import { mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 const now = Date.parse("2026-10-05T10:00:00Z")
 const scalar: D.DashboardConfigurationOperation[] = [
@@ -1136,7 +1137,7 @@ test("Track C Commit 2 bot hooks: ticket panel-post nativeFirst/undo/replaced cl
                     )
                     assert.equal(claimCalled, true)
                     assert.equal(sends.requests().length, 1)
-                    assert.match((sends.requests()[0]!.body as { content: string }).content, /Billing help/)
+                    assert.match(shown(sends.requests()[0]!.body), /Billing help/)
                     assert.equal(reacts.requests().length, 1)
                     assert.deepEqual((executePayloads[0] as { ticketPanelPost?: unknown }).ticketPanelPost, {
                         channelId: f.ids.channel,

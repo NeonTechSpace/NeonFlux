@@ -6,7 +6,7 @@ import { readServerManager, replyPrefix, withPrefix } from "./general-settings.t
 import { parsePreviewsCommand, previewsHelp, type PreviewsCommand } from "./links-command.ts"
 import { LinkPreviewStoreError, type LinkPreviewStore } from "./links-store.ts"
 import type { LinkPreviewRuntime } from "./links-worker.ts"
-import { clip, notSetUp, onOff, replyCard, replyText } from "./reply-style.ts"
+import { clip, commandHelp, notSetUp, onOff, replyCard, replyText } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { SafetyPermissionError } from "./safety-permissions.ts"
 
@@ -40,7 +40,7 @@ function change(command: Extract<PreviewsCommand, { type: "change" }>, settings:
             ? `Links in ${clip(settings.ignoredChannelIds.map(format.channelMention).join(", "), 1500)} get no answer now`
             : "Links in every channel get an answer now"
     return settings.enabled
-        ? `Link previews are on for ${answered(settings) || "no platform yet. Choose a host with !previews host"}. NeonFlux answers a link only when Fluxer shows no preview for it`
+        ? `Link previews are on for ${answered(settings) || "no platform yet, so choose a host with !previews host"}. NeonFlux answers a link only when Fluxer shows no preview for it`
         : "Link previews are off"
 }
 
@@ -67,7 +67,7 @@ export function handlePreviewsCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(previewsHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "previews", previewsHelp))
             return
         }
         const { actor, manager } = yield* readServerManager(client, serverId, message.author.id)

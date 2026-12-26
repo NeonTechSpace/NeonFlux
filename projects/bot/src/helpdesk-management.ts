@@ -25,7 +25,7 @@ import {
 } from "./helpdesk-worker.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, hiddenChannel, nativeFix, permissionNames, sentenceList } from "./permission-fix.ts"
-import { code, duration, notSetUp, onOff, replyCard, replyText, snippet, usage } from "./reply-style.ts"
+import { code, commandHelp, duration, notSetUp, onOff, replyCard, replyText, snippet, usage } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import {
     channelPermissionInput,
@@ -157,7 +157,11 @@ function handleHelpDeskCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(context, config, helpDeskHelp)
+            yield* replyCard(
+                context,
+                serverId,
+                commandHelp(replyPrefix(serverId, message.guildId), "helpdesk", helpDeskHelp),
+            )
             return
         }
         const channelId =
@@ -353,7 +357,11 @@ function handleAnswerCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(context, config, answerHelp)
+            yield* replyCard(
+                context,
+                serverId,
+                commandHelp(replyPrefix(serverId, message.guildId), "answer", answerHelp),
+            )
             return
         }
         const authority = yield* readSafetyAuthority(client, serverId, message.author.id, {

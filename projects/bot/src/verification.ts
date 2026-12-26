@@ -8,14 +8,14 @@ import { VerificationStoreError, type VerificationStore } from "./verification-s
 import { evaluateRoleRequest, RoleHandlingError, roleMemberContext, verifyRolePanel, withRoleMember } from "./roles.ts"
 import { targetedReactionPresent } from "./role-permissions.ts"
 import { verifyWelcomeMessage, verifyWelcomePrivateChannel } from "./welcome-permissions.ts"
-import { code } from "./reply-style.ts"
+import { code, renderCard, type Card } from "./reply-style.ts"
 import { serverLabel } from "./server-scope.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
 import { SafetyPermissionError, shareServerReads } from "./safety-permissions.ts"
 import { moderationActor } from "./moderation.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 import { contained, warnFailure } from "./contained.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix, serverReplyStyle, withPrefix } from "./general-settings.ts"
 import { postServerNote } from "./install-note.ts"
 
 export class VerificationHandlingError extends Data.TaggedError("VerificationHandlingError")<{
@@ -98,14 +98,11 @@ function notesOf(client: Client, serverId: string) {
     return notes
 }
 /** Tells the server once that newcomers cannot get in, since nothing else shows it to staff */
-function noteStaff(client: Client, serverId: string, about: "role" | "limit", text: string) {
+function noteStaff(client: Client, serverId: string, about: "role" | "limit", note: Card) {
     const notes = notesOf(client, serverId)
     if (notes.has(about)) return Effect.void
     notes.add(about)
-    return contained(
-        postServerNote(client, serverId, withPrefix(text, replyPrefix(serverId, serverId))),
-        "A note about the rules check could not be posted",
-    )
+    return contained(postServerNote(client, serverId, note), "A note about the rules check could not be posted")
 }
 /** Names what keeps NeonFlux from giving the access role, when that is something staff can change */
 const noteAccessRole = (client: Client, serverId: string, userId: string, roleIds: readonly string[]) =>
@@ -116,12 +113,17 @@ const noteAccessRole = (client: Client, serverId: string, userId: string, roleId
             (error) => {
                 const fix = accessRoleFix(error)
                 return fix
-                    ? noteStaff(
-                          client,
-                          serverId,
-                          "role",
-                          `New members pass the rules check, but NeonFlux cannot let them in. ${fix}. Members who tried meanwhile react to the rules again or send \`!verify\``,
-                      )
+                    ? noteStaff(client, serverId, "role", {
+                          title: "New members cannot get in",
+                          description: "They accept the rules, but NeonFlux cannot give them their role",
+                          fields: [
+                              ["What to do", withPrefix(fix, replyPrefix(serverId, serverId))],
+                              [
+                                  "Members who already tried",
+                                  `They react to the rules again or send ${code(`${replyPrefix(serverId, serverId)}verify`)}`,
+                              ],
+                          ],
+                      })
                     : Effect.void
             },
         ),
@@ -145,7 +147,7 @@ type LinkReply =
 export const verificationLinkReplies = {
     sent: "Check your direct messages for your verification link",
     verified: "You are already verified",
-    pending: "Rules accepted. Access is not confirmed yet. Check with !verify status or ask server staff for help",
+    pending: "The rules are accepted, but your access is not confirmed yet. Check !verify status or ask server staff",
     "react-first": "React to the rules panel first, then send !verify again",
     unavailable: "Verification is not open right now. Ask server staff",
     refused:
@@ -156,9 +158,9 @@ export const verificationLinkReplies = {
     "server-limit":
         "This server gave out as many verification links as it can in one hour. Try again later or ask server staff",
     undelivered:
-        "NeonFlux could not send your verification link. Allow direct messages from this server, " +
-        "then send !verify again in a minute. If it keeps failing, ask server staff",
-    failed: "NeonFlux could not prepare your verification link. Send !verify again in a minute. If it keeps failing, ask server staff",
+        "NeonFlux could not send your verification link. Allow direct messages from this server " +
+        "and send !verify again in a minute, or ask server staff if it keeps failing",
+    failed: "NeonFlux could not make your verification link. Send !verify again in a minute, or ask server staff if it keeps failing",
 } as const satisfies Record<LinkReply, string>
 
 /** The answer to a !verify link request that fails. Only a failure to reach the member's direct messages asks them to allow them */
@@ -186,12 +188,11 @@ export const answerVerificationLink = (...args: Parameters<typeof requestVerific
         ),
         Effect.tap((link) =>
             link === "server-limit"
-                ? noteStaff(
-                      client,
-                      config.serverId,
-                      "limit",
-                      "This server gave out 500 verification links within one hour, the most it can, so newcomers have to wait. If many accounts are joining at once, look at `!security status`",
-                  )
+                ? noteStaff(client, config.serverId, "limit", {
+                      title: "New members have to wait",
+                      description: "This server gave out 500 verification links within one hour, the most it can",
+                      note: `If many accounts join at once, look at ${code(`${replyPrefix(config.serverId, config.serverId)}security status`)}`,
+                  })
                 : Effect.void,
         ),
     )
@@ -204,6 +205,17 @@ export const verificationReactionNote = (serverId: string, link: LinkReply) =>
     link === "sent" || link === "verified" || link === "react-first"
         ? {}
         : { note: withPrefix(verificationLinkReplies[link], replyPrefix(serverId, serverId)) }
+
+/** The DM with a member's verification link. Staff look the member up by the reference when the link does not work for them */
+const verificationLinkCard = (server: string, link: string, reference: string): Card => ({
+    title: `Get access to ${server}`,
+    description: "Open the link, sign in with this account and press Start",
+    fields: [
+        ["Your link", link],
+        ["Time", "10 minutes to open the link, then 90 seconds and two tries for the check"],
+        ["If it does not work", `Send server staff this reference: ${code(reference)}`],
+    ],
+})
 
 /** Sends a member their verification link. It is the member's own role request, so callers run it in the member's line with memberRoleWork */
 export function requestVerificationLink(
@@ -262,13 +274,11 @@ export function requestVerificationLink(
         yield* Effect.gen(function* () {
             const dm = yield* client.directMessages.open(userId, { timeoutMs: 5000 })
             yield* verifyWelcomePrivateChannel(dm, userId, fresh.context.botId)
-            const returned = yield* client.messages.send(
-                dm.id,
-                {
-                    content: `Complete verification for **${label}**: ${link.href}\nThe link expires in 10 minutes. Sign in as the same account, then press Start. You have 90 seconds and two attempts. If you cannot use it, ask server staff for help with this reference\nReference: ${code(issued.challengeId!)}`,
-                },
-                { timeoutMs: 5000 },
+            const [body] = renderCard(
+                verificationLinkCard(label, link.href, issued.challengeId!),
+                serverReplyStyle(config.serverId),
             )
+            const returned = yield* client.messages.send(dm.id, { ...body! }, { timeoutMs: 5000 })
             yield* verifyWelcomeMessage(returned, { channelId: dm.id, botId: fresh.context.botId })
         }).pipe(
             // The member may ask again at once, since nothing reached them

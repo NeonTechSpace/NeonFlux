@@ -922,7 +922,7 @@ test("a metadata log change sent in a thread says which channels it works in and
                 yield* bot.idle()
                 assert.equal(
                     (reply.body as { content: string }).content,
-                    "Use a text or announcement channel for this command. A thread, forum post or voice channel does not work. Nothing was changed",
+                    "Use a text or announcement channel for this command, not a thread, forum post or voice channel. Nothing was changed",
                 )
                 assert.deepEqual(manage, [])
                 assert.equal(bot.failures().length, 0)

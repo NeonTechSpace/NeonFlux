@@ -6,7 +6,7 @@ import type {
     SuggestionsManageOperation,
     SuggestionsPostBinding,
 } from "@neonflux/contracts/suggestions"
-import { AllowedMentions, errors, format, type BotEventContext } from "@neontechspace/fluxerly/effect"
+import { errors, format, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit } from "effect"
 import type { BotConfig } from "./config.ts"
 import {
@@ -37,9 +37,8 @@ import { publishingMessageContent } from "./publishing-content.ts"
 import { verifyPublishingMessage } from "./publishing-permissions.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, clip, code, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
-import { serverLabel } from "./server-scope.ts"
+import { ago, clip, code, commandHelp, onOff, replyCard, replyText, sendMemberCard, type Card } from "./reply-style.ts"
+import { replyPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 
 const votes = (s: SuggestionsDefinition) => `${s.up} up, ${s.down} down`
@@ -112,7 +111,7 @@ export function handleSuggestionCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(suggestionHelp, prefix))
+            yield* card(commandHelp(prefix, "suggest", suggestionHelp))
             return
         }
         // A command in any post of a forum destination counts as in the forum
@@ -515,7 +514,7 @@ export function handleSuggestionCommand(
             yield* reply(
                 result.complete
                     ? `Suggestion #${result.suggestionNo} forgotten. Posted messages stay`
-                    : `Suggestion #${result.suggestionNo} is being forgotten. The rest of its votes go in the next minutes. Posted messages stay`,
+                    : `Suggestion #${result.suggestionNo} is being forgotten, which takes a few minutes. Posted messages stay`,
             )
         else if (command.type === "status") {
             const state = suggestionStateNames[command.state].toLowerCase(),
@@ -524,16 +523,11 @@ export function handleSuggestionCommand(
             // Someone else's change reaches the author by DM, wherever staff sent it. The reply still notifies nobody
             let told = true
             if (authorId !== message.author.id) {
-                const name = yield* serverLabel(client, serverId)
                 const sent = yield* Effect.exit(
-                    client.directMessages.send(
-                        authorId,
-                        {
-                            content: `Your suggestion #${command.suggestionNo} in ${name} is now ${state}${command.reason ? `. Reason: ${command.reason}` : ""}`,
-                            allowedMentions: AllowedMentions.none,
-                        },
-                        { timeoutMs: 5000 },
-                    ),
+                    sendMemberCard(client, serverId, authorId, {
+                        title: `Your suggestion #${command.suggestionNo} is now ${state}`,
+                        ...(command.reason ? { fields: [["Reason", command.reason]] } : {}),
+                    }),
                 )
                 if (Exit.isFailure(sent) && Cause.hasInterrupts(sent.cause)) return yield* Effect.failCause(sent.cause)
                 told = Exit.isSuccess(sent)

@@ -40,6 +40,6 @@ export function parseBackupCommand(args: readonly string[]): BackupCommand {
         // Without a part named, everything is saved
         return { type, selected: rest.length ? (rest as BackupCategory[]) : ["config", "xp", "structure"] }
     return {
-        error: "Invalid backup command. Use !backup help in a DM. Attach backup files directly instead of sending keys, links or file paths",
+        error: "Check the command with !backup help in a DM. Attach backup files directly instead of sending keys, links or file paths",
     }
 }

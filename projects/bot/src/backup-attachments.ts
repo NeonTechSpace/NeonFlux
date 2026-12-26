@@ -195,13 +195,16 @@ export function downloadBackupAttachments(client: Client, invocation: BackupAtta
         ),
     )
 }
-const keep = "Keep this file and the bot's backup key somewhere safe offline. Fluxer may not keep attachments forever"
 /** The text and file name of one part, numbered when an archive has more than one, such as neonflux-backup-<id>-1of3.nfb */
 export function backupPartMessage(backupId: string, partNo: number, partCount: number) {
     return partCount === 1
-        ? { content: `Your encrypted backup. ${keep}`, filename: `neonflux-backup-${backupId}.nfb` }
+        ? {
+              content:
+                  "Your encrypted backup. Save this file and the bot's backup key somewhere safe, since Fluxer may not keep it",
+              filename: `neonflux-backup-${backupId}.nfb`,
+          }
         : {
-              content: `Your encrypted backup, part ${partNo} of ${partCount}. Keep every part and the bot's backup key somewhere safe offline. Fluxer may not keep attachments forever. To restore, attach every part to one message`,
+              content: `Your encrypted backup, part ${partNo} of ${partCount}. Save every part and the bot's backup key somewhere safe, since Fluxer may not keep them\nTo restore, attach every part to one message`,
               filename: `neonflux-backup-${backupId}-${partNo}of${partCount}.nfb`,
           }
 }

@@ -139,6 +139,8 @@ function platform(bot: Bot) {
             history = messages
         },
         historyReads: () => reads.requests().map((request) => new URL(request.url).searchParams.get("limit")),
+        posts: () =>
+            messages.requests().filter(({ body }) => !(body as { message_reference?: unknown }).message_reference),
         copies: () =>
             messages
                 .requests()
@@ -276,7 +278,8 @@ test("a sticky Fluxer refuses for a reason that stays stops once, says why and s
     run([sticky({})], (bot, native, memory) =>
         Effect.gen(function* () {
             const answers = { 403: "MISSING_PERMISSIONS", 404: "UNKNOWN_CHANNEL" } as const,
-                notes = native.copies
+                // The notes are cards, and the save posts the text again
+                notes = native.posts
             bot.rest.respond("GET /guilds/:id/channels", {
                 body: [bot.fixtures.channel({ id: commandChannel, type: 0 })],
             })

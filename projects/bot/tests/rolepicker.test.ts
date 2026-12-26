@@ -36,6 +36,7 @@ import { fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { rolesBoundary, uncertainClaim } from "./roles-fixture.ts"
 import { nativeRoles, savedPanel } from "./roles-native-fixture.ts"
+import { shown } from "./shown.ts"
 
 test("Member requests run only after the work dispatcher wakes a server's dashboard worker, and idle servers make no role picker requests", async () => {
     const serverA = "1100000000000000001",
@@ -1062,7 +1063,7 @@ test("rolepicker help, status and enable replies include the direct website link
                                 embeds?: { fields?: { name: string; value: string }[] }[]
                             },
                     )
-                    assert.ok(bodies[0]!.content!.includes(`Members choose roles on the website: ${pickerLink}`))
+                    assert.ok(shown(bodies[0]).includes(`Members choose roles on the website: ${pickerLink}`))
                     assert.equal(
                         bodies[1]!.embeds![0]!.fields![0]!.value,
                         `On. Members choose roles from these menus on the website: ${pickerLink}`,

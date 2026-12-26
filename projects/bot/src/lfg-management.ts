@@ -35,7 +35,20 @@ import {
     updateLfgCard,
     lfgJoinEmoji,
 } from "./lfg-worker.ts"
-import { at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
+import { belowPost } from "./sticky-worker.ts"
+import {
+    at,
+    code,
+    commandHelp,
+    duration,
+    notSetUp,
+    onOff,
+    postCard,
+    replyCard,
+    replyText,
+    usage,
+    type Card,
+} from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { memberFacts } from "./member-evidence.ts"
 import { fixSentence, nativeFix, pauseFix } from "./permission-fix.ts"
@@ -84,7 +97,7 @@ export function lfgRefusalText(result: LfgRefused) {
         case "room-limit":
             return `This server has reached its limit of ${voiceRoomLimit} temporary voice rooms. Try again when one is gone`
         case "ineligible":
-            return "You cannot post or join groups right now. Accept the server rules first if you have not. If that does not help, ask staff"
+            return "You cannot post or join groups right now. Accept the server rules first, or ask staff if you already did"
     }
 }
 // A refusal the backend reported means nothing was written. No status, 429 and 5xx leave the outcome unknown
@@ -306,7 +319,7 @@ export function startLfgGroup(
                 return {
                     ok: false as const,
                     reason: undefined,
-                    text: `NeonFlux could not confirm that group #${groupNo} started, and its new room was not recorded, so the room was removed. Check !lfg list and start the group again if it is still open`,
+                    text: `Group #${groupNo} may not have started, and its room was removed. Check !lfg list and start the group again if it is still open`,
                 }
             }
             if (recorded) forgetLfgCard(client, serverId, group.messageId)
@@ -323,7 +336,7 @@ export function startLfgGroup(
                 ok: true as const,
                 text: recorded
                     ? `Group #${groupNo} started in ${format.channelMention(created.id)}, but NeonFlux could not finish inviting the group or locking access. Share the room directly`
-                    : `NeonFlux could not confirm whether group #${groupNo} started. Its new room ${format.channelMention(created.id)} stays and is removed once it is empty. Check !lfg list before starting the group again`,
+                    : `NeonFlux could not confirm whether group #${groupNo} started, but its room ${format.channelMention(created.id)} is there. Check !lfg list before starting the group again`,
             }
         }
         if (result.type !== "started") {
@@ -464,7 +477,7 @@ export function handleLfgCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(lfgHelp)
+            yield* card(commandHelp(prefix, "lfg", lfgHelp))
             return
         }
         const source: LfgSource = {
@@ -593,12 +606,16 @@ export function handleLfgCommand(
             }
             if (result.type !== "group") return
             const group = result.group
-            const sent = yield* client.messages
-                .send(group.channelId, { content: lfgCard(group, { state: "open" }, prefix) }, { timeoutMs: 5000 })
-                .pipe(
-                    Effect.map((value) => ({ id: value.id })),
-                    Effect.catch((error) => Effect.succeed({ error })),
-                )
+            const sent = yield* postCard(
+                client,
+                serverId,
+                group.channelId,
+                lfgCard(group, { state: "open" }, prefix),
+            ).pipe(
+                Effect.tap(() => belowPost(serverId, group.channelId)),
+                Effect.map((value) => ({ id: value.id })),
+                Effect.catch((error) => Effect.succeed({ error })),
+            )
             // A group nobody can see is not left open
             if ("error" in sent) {
                 yield* manage({ type: "cancel", groupNo: group.groupNo })

@@ -268,7 +268,7 @@ test("Setup makes the role and channel, then denies the role every other channel
                         channelId: JAIL_CHANNEL,
                     },
                 )
-                assert.match(replies(p).at(-1)!, /Jail on with/)
+                assert.match(replies(p).at(-1)!, /Jail is on with/)
                 yield* TestClock.adjust("1 millis")
                 yield* bot.idle()
                 const writes = overwrites.requests().map((request) => ({

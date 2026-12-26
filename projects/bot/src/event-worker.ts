@@ -1,5 +1,5 @@
 import type { EventsMemberCursor } from "@neonflux/contracts/events"
-import { AllowedMentions, type Client } from "@neontechspace/fluxerly/effect"
+import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit, Fiber } from "effect"
 import type { EventsStore } from "./event-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -7,9 +7,9 @@ import { processEventDelivery, processEventPromotion, processEventThread, eventD
 import { processEventCards } from "./event-cards.ts"
 import { EventsHandlingError } from "./event-management.ts"
 import { readNativeMember } from "./member-evidence.ts"
-import { eventNoticeText } from "./event-render.ts"
+import { eventNoticeCard } from "./event-render.ts"
 import { replyPrefix } from "./general-settings.ts"
-import { serverLabel } from "./server-scope.ts"
+import { sendMemberCard } from "./reply-style.ts"
 import { createHeldAnswer, READ_AGAIN_MS, warnFailure } from "./contained.ts"
 import { startKeyedWorker, startSignalledWorker } from "./signalled-worker.ts"
 
@@ -35,8 +35,7 @@ export function processEventNotices(store: EventsStore, serverId: string, client
         if (claimed.type !== "notices") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
         const page = claimed.page
         if (!page?.targets.length) return 0
-        const server = yield* serverLabel(client, serverId),
-            prefix = replyPrefix(serverId, serverId)
+        const prefix = replyPrefix(serverId, serverId)
         let sent = 0,
             failed = 0
         for (const target of page.targets) {
@@ -50,14 +49,7 @@ export function processEventNotices(store: EventsStore, serverId: string, client
             }
             if (member.value.member?.joinedAt !== target.joinedAt) continue
             const outcome = yield* Effect.exit(
-                client.directMessages.send(
-                    target.userId,
-                    {
-                        content: eventNoticeText(page, target, server, prefix),
-                        allowedMentions: AllowedMentions.none,
-                    },
-                    { timeoutMs: 5000 },
-                ),
+                sendMemberCard(client, serverId, target.userId, eventNoticeCard(page, target, prefix)),
             )
             if (Exit.isFailure(outcome) && Cause.hasInterrupts(outcome.cause))
                 return yield* Effect.failCause(outcome.cause)

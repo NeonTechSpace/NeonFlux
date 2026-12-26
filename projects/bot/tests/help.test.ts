@@ -33,7 +33,7 @@ import { onboardingHelp } from "../src/onboarding-command.ts"
 import { presetHelp } from "../src/preset-command.ts"
 import { profileHelp } from "../src/profile-command.ts"
 import { publishingHelp, publishingHelpAll } from "../src/publishing-command.ts"
-import { renderCard } from "../src/reply-style.ts"
+import { commandHelp, renderCard } from "../src/reply-style.ts"
 import { managementHelp, managementHelpAll, parseManagement } from "../src/response-command.ts"
 import { roleHelp, roleHelpAll } from "../src/role-command.ts"
 import { rolePickerHelp, rolePickerHelpAll } from "../src/rolepicker-command.ts"
@@ -445,45 +445,53 @@ test("help all lists a command's remaining forms ten at a time with next, also f
             Effect.gen(function* () {
                 const { bot, say } = yield* helpBot({ actorOwner: false, actorPermissions: 0n })
                 // Lines about a DM keep !, which every DM uses
-                const prefixed = (lines: readonly string[]) => withPrefix(lines.join("\n"), "?")
+                const page = (command: string, lines: readonly string[]) => {
+                    const { title, description, note } = commandHelp("?", command, lines.join("\n"), true)
+                    return [title, description, ...(note ? [note] : [])].join("\n")
+                }
+                // Every form shows as code, and what follows the forms stands below an empty line
+                assert.match(
+                    page("publish", publishingHelpAll),
+                    /^More \?publish commands\n`\?publish show\|delete <name>`: Show or delete a draft\n/,
+                )
                 // Fewer than ten forms fill one page, so the page offers no next
                 assert.equal(managementHelpAll("auto").length, 8)
-                assert.deepEqual(yield* say("?auto help all"), [prefixed(managementHelpAll("auto"))])
+                assert.deepEqual(yield* say("?auto help all"), [page("auto", managementHelpAll("auto"))])
                 assert.deepEqual(yield* say("?auto help all next"), [
                     "There is no next page to show. Send ?auto help all to start the list again",
                 ])
                 // Ten forms fill one page, so the page offers no next
                 assert.equal(scheduleHelpAll.length, 10)
-                assert.deepEqual(yield* say("?publish schedule help all"), [prefixed(scheduleHelpAll)])
+                assert.deepEqual(yield* say("?publish schedule help all"), [page("publish schedule", scheduleHelpAll)])
                 assert.deepEqual(yield* say("?publish schedule help all next"), [
                     "There is no next page to show. Send ?publish schedule help all to start the list again",
                 ])
                 assert.ok(publishingHelpAll.length > 10 && publishingHelpAll.length <= 20)
                 assert.deepEqual(yield* say("?publish help all"), [
-                    prefixed([...publishingHelpAll.slice(0, 10), "Send !publish help all next for more"]),
+                    page("publish", [...publishingHelpAll.slice(0, 10), "Send !publish help all next for more"]),
                 ])
                 const last = (yield* say("?publish help all next"))[0]!
-                assert.equal(last, prefixed(publishingHelpAll.slice(10)))
-                assert.ok(last.split("\n").length <= 10)
+                assert.equal(last, page("publish", publishingHelpAll.slice(10)))
+                assert.ok(last.split("\n").length <= 13)
                 assert.deepEqual(yield* say("?publish help all next"), [
                     "There is no next page to show. Send ?publish help all to start the list again",
                 ])
                 assert.ok(ticketHelpAll.length > 20 && ticketHelpAll.length <= 30)
                 assert.deepEqual(yield* say("?ticket help all"), [
-                    prefixed([...ticketHelpAll.slice(0, 10), "Send !ticket help all next for more"]),
+                    page("ticket", [...ticketHelpAll.slice(0, 10), "Send !ticket help all next for more"]),
                 ])
                 assert.deepEqual(yield* say("?ticket help all next"), [
-                    prefixed([...ticketHelpAll.slice(10, 20), "Send !ticket help all next for more"]),
+                    page("ticket", [...ticketHelpAll.slice(10, 20), "Send !ticket help all next for more"]),
                 ])
                 const third = (yield* say("?ticket help all next"))[0]!
-                assert.equal(third, prefixed(ticketHelpAll.slice(20)))
-                assert.ok(third.split("\n").length <= 10)
+                assert.equal(third, page("ticket", ticketHelpAll.slice(20)))
+                assert.ok(third.split("\n").length <= 13)
                 assert.deepEqual(yield* say("?ticket help all next"), [
                     "There is no next page to show. Send ?ticket help all to start the list again",
                 ])
-                assert.deepEqual(yield* say("?publish schedule help all"), [prefixed(scheduleHelpAll)])
-                assert.deepEqual(yield* say("?welcome dm help all"), [prefixed(greetingsHelpAll("dm"))])
-                assert.deepEqual(yield* say("?logs metadata help all"), [prefixed(metadataLogHelpAll)])
+                assert.deepEqual(yield* say("?publish schedule help all"), [page("publish schedule", scheduleHelpAll)])
+                assert.deepEqual(yield* say("?welcome dm help all"), [page("welcome dm", greetingsHelpAll("dm"))])
+                assert.deepEqual(yield* say("?logs metadata help all"), [page("logs metadata", metadataLogHelpAll)])
                 for (const [path, forms] of Object.entries(helpAlls))
                     assert.ok(forms.length > 0 && forms.length <= 30, path)
                 assert.equal(bot.failures().length, 0)

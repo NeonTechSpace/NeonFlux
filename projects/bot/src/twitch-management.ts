@@ -9,7 +9,7 @@ import { Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { SafetyPermissionError, channelPermissionInput } from "./safety-permissions.ts"
 import { channelIdHint, parseTwitchCommand, twitchHelp, type TwitchTarget } from "./twitch-command.ts"
 import { TwitchStoreError, type TwitchStore } from "./twitch-store.ts"
@@ -129,7 +129,7 @@ export function handleTwitchCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(twitchHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "twitch", twitchHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(

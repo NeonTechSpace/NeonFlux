@@ -389,7 +389,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                             : notice(
                                   generator,
                                   userId,
-                                  `NeonFlux could not move you into ${format.channelMention(channelId)} (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after ${duration(voiceGraceMs / 1000)}`,
+                                  `Your room is ${format.channelMention(channelId)}. Fluxer did not let NeonFlux move you there, so join it yourself within ${duration(voiceGraceMs / 1000)}`,
                               ),
                     ),
                 )

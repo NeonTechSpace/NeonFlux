@@ -20,7 +20,7 @@ import {
     type GeneralSettingsStore,
 } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 
@@ -47,7 +47,7 @@ function describe(error: unknown, prefix: string) {
             )
         if (error.status === 400)
             return withPrefix(
-                `Check the command. Use !commands help. A rule holds up to ${COMMAND_RULE_CHANNELS} channels and ${COMMAND_RULE_ROLES} roles`,
+                `Check the command with !commands help. A rule holds up to ${COMMAND_RULE_CHANNELS} channels and ${COMMAND_RULE_ROLES} roles`,
                 prefix,
             )
     }
@@ -77,7 +77,7 @@ export function handleCommandRulesCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(commandRulesHelp)
+            yield* card(commandHelp(prefix, "commands", commandRulesHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(client, serverId, message.author.id)

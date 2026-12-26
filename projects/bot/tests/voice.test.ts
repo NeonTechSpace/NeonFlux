@@ -43,6 +43,7 @@ import {
 import { voiceRoomPage } from "../src/voice-panel.ts"
 import { createRoomChannel, createVoiceRuntime, renderRoomName, settleMs, slowSettleMs } from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
+import { shown } from "./shown.ts"
 
 const token = Redacted.make("synthetic-voice-test-token")
 
@@ -332,7 +333,7 @@ const snapshot = (bot: Bot, states: ReturnType<typeof voice>[] = []) =>
 const say = (bot: Bot, userId: string, content: string) =>
     bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content, author: bot.fixtures.user({ id: userId }) }))
 const replies = (native: ReturnType<typeof platform>) =>
-    native.messages.requests().map((request) => (request.body as { content: string }).content)
+    native.messages.requests().map((request) => shown(request.body))
 /** The next move, which waits until the member's app had time to connect to the generator */
 const settledMove = (native: ReturnType<typeof platform>, wait = settleMs) =>
     TestClock.adjust(wait).pipe(Effect.andThen(native.move.next()))
@@ -2343,7 +2344,7 @@ test("staff create, configure and remove generators, capped at ten per server", 
                 // The follow-up command names the new generator by its mention, never by a raw ID
                 assert.equal(
                     text[0],
-                    `Generator <#${created}> created. Members who join it get their own room named "{owner}'s room"\nChange its name, room names, limit, region or category with \`!voice generator set\``,
+                    `Room generator ready\nMembers who join <#${created}> get a room of their own\nRoom name: {owner}'s room\nChange the name, limit, region or category: \`!voice generator set\``,
                 )
                 assert.ok(!text[0]!.replaceAll(`<#${created}>`, "").includes(created!))
                 assert.equal(text[1], "A server can have at most 10 generators")
@@ -2503,7 +2504,7 @@ test("a member Fluxer refuses to move, such as the server owner, is told where t
             const [roomId] = native.created
             assert.equal(
                 (notice.body as { content: string }).content,
-                `<@${ownerId}> NeonFlux could not move you into <#${roomId}> (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after 45 seconds`,
+                `<@${ownerId}> Your room is <#${roomId}>. Fluxer did not let NeonFlux move you there, so join it yourself within 45 seconds`,
             )
             assert.equal(native.created.length, 1)
         }),
@@ -3326,7 +3327,10 @@ test("!voice generator attach and !voice generator add #channel attach existing 
             assert.equal(native.create.requests().length, 0)
             assert.equal(native.remove.requests().length, 0)
             assert.equal(memory.generators.get(existingId)?.categoryId, categoryId)
-            assert.match(replies(native).at(-1)!, new RegExp(`^Generator attached to <#${existingId}>\\.`))
+            assert.match(
+                replies(native).at(-1)!,
+                new RegExp(`^Room generator ready\nMembers who join <#${existingId}> get`),
+            )
             // !voice generator add <#id> none attaches with null category override
             yield* send(`!voice generator add <#${secondId}> none`)
             assert.equal(native.create.requests().length, 0)

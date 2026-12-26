@@ -4,26 +4,35 @@ import {
     GIVEAWAY_EMOJI,
     GIVEAWAY_ENTRANTS,
     giveawayCard,
+    giveawayText,
+    GIVEAWAY_WINNERS_STORED,
     type Giveaway,
     type GiveawayOperation,
     type GiveawayWorkOperation,
     type GiveawayWorkResult,
 } from "@neonflux/contracts/giveaways"
-import { canonicalPublishingContent, giveawaySourceId, type PublishingGrant } from "@neonflux/contracts/publishing-base"
+import {
+    canonicalPublishingContent,
+    giveawaySourceId,
+    PublishingContent,
+    type PublishingEmbed,
+    type PublishingGrant,
+} from "@neonflux/contracts/publishing-base"
 import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Exit, Redacted, type Scope } from "effect"
+import { Effect, Exit, Redacted, Schema, type Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
 import { giveawayCritical, giveawayHelp, parseGiveawayCommand } from "../src/giveaway-command.ts"
 import { giveawayDetail, giveawayList } from "../src/giveaway-management.ts"
 import { GiveawayStoreError, type GiveawayStore } from "../src/giveaway-store.ts"
-import { drawOrder, processGiveaway } from "../src/giveaway-worker.ts"
+import { drawOrder, giveawayPermissions, processGiveaway } from "../src/giveaway-worker.ts"
 import { mockBackend } from "./backend-fake.ts"
 import { answerMemberRequests } from "./member-chunks-fixture.ts"
 import { platform } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 const now = Date.parse("2026-10-01T00:00:00Z"),
     CARD = "7001"
@@ -33,6 +42,13 @@ const parse = (line: string) => parseGiveawayCommand(line.split(" "))
 const sent = (request: { path: string; body?: unknown }) => ({
     path: request.path,
     ...(request.body as { content: string }),
+})
+/** An embed as Fluxer answers with it */
+const answered = (embed: PublishingEmbed) => ({
+    type: "rich",
+    color: 0,
+    ...embed,
+    fields: embed.fields?.map((field) => ({ inline: false, ...field })) ?? [],
 })
 const giveaway = (fields: Partial<Giveaway> = {}): Giveaway => ({
     giveawayNo: 3,
@@ -110,42 +126,53 @@ test("The draw order is uniform: Every sequence of random picks gives every orde
 })
 
 test("The card shows the prize, end time, winners, host and how to enter, and each later state", () => {
-    const running = giveawayCard(giveaway({ requiredRoleId: "77" }))
+    const card = (fields: Partial<Giveaway>) => {
+        const content = giveawayCard(giveaway(fields))
+        assert.ok(Schema.is(PublishingContent)(content))
+        return shown({ content: content.content, embeds: [content.embed!] })
+    }
+    const running = card({ requiredRoleId: "77" })
     const seconds = (now + 3600000) / 1000
     assert.equal(
         running,
         [
-            "**Giveaway #3: Game key**",
-            `Ends <t:${seconds}:f>, <t:${seconds}:R>`,
-            "Winners: 2",
-            "Hosted by <@4000>",
-            "Needs the role <@&77> to win",
+            "Game key",
             `React with ${GIVEAWAY_EMOJI} to enter`,
+            `Ends: <t:${seconds}:R>, <t:${seconds}:f>`,
+            "Winners: 2",
+            "Who can win: Members with <@&77>",
+            "Hosted by: <@4000>",
+            "Giveaway #3",
         ].join("\n"),
     )
-    const ended = giveawayCard(
-        giveaway({
-            state: "ended",
-            endedAt: now,
-            capped: true,
-            winners: [
-                { userId: "71", drawNo: 1, dm: "sent" },
-                { userId: "72", drawNo: 1, dm: "failed" },
-                { userId: "73", drawNo: 2, dm: "sent" },
-            ],
-        }),
-    )
-    assert.match(ended, /\*\*Giveaway #3 ended: Game key\*\*/)
-    assert.match(ended, /Winners: <@71>, <@72>\nRerolled: <@73>/)
-    assert.match(ended, /Only the first 5,000 entries by account age were read/)
-    assert.match(giveawayCard(giveaway({ state: "ended", endedAt: now })), /No winner: No valid entries/)
-    assert.equal(
-        giveawayCard(giveaway({ state: "cancelled" })),
-        "**Giveaway #3 cancelled: Game key**\nHosted by <@4000>",
-    )
+    const ended = card({
+        state: "ended",
+        endedAt: now,
+        capped: true,
+        winners: [
+            { userId: "71", drawNo: 1, dm: "sent" },
+            { userId: "72", drawNo: 1, dm: "failed" },
+            { userId: "73", drawNo: 2, dm: "sent" },
+        ],
+    })
+    assert.match(ended, /^Game key\nThis giveaway ended\nWinners: <@71>, <@72>\nRerolled: <@73>\n/)
+    assert.match(ended, /Only the 5,000 oldest accounts were counted/)
+    assert.match(card({ state: "ended", endedAt: now }), /Winners: None, no valid entries/)
+    assert.equal(card({ state: "cancelled" }), "Game key\nThis giveaway was cancelled\nHosted by: <@4000>\nGiveaway #3")
+    // The most winners a giveaway keeps, one a draw, still fit the card's fields and their length
+    const most = card({
+        state: "ended",
+        endedAt: now,
+        winners: Array.from({ length: GIVEAWAY_WINNERS_STORED }, (_, index) => ({
+            userId: String(1456074443980800000n + BigInt(index)),
+            drawNo: index + 1,
+            dm: "sent" as const,
+        })),
+    })
+    assert.equal(most.match(/<@\d+>/g)!.length, GIVEAWAY_WINNERS_STORED + 1)
     // A host who deleted their data leaves the card's next edit
     const { hostId: _hostId, ...hostless } = giveaway({ state: "cancelled" })
-    assert.doesNotMatch(giveawayCard(hostless), /Hosted/)
+    assert.doesNotMatch(JSON.stringify(giveawayCard(hostless)), /Hosted/)
 })
 
 test("A giveaway that ended unposted says why", () => {
@@ -362,27 +389,29 @@ test("A role that is not the server's is refused, and a refusal from the backend
     )
 })
 
-test("Show reads the card to settle an unknown update, and never sends it again", async () => {
-    const c = chatStore()
-    await controlled(
-        Effect.gen(function* () {
-            const { say, p, bot, f } = yield* chat(c.store)
-            const fetched = bot.rest.respond(`GET /channels/5001/messages/${CARD}`, {
-                body: f.message({
-                    id: CARD,
-                    channel_id: "5001",
-                    author: f.botUser(),
-                    content: giveawayCard(giveaway({ state: "ended", phase: "done" })),
-                }),
-            })
-            const edits = bot.rest.respond("PATCH /channels/:id/messages/:id", { body: {} })
-            yield* say("!giveaway show 3")
-            assert.equal(fetched.requests().length, 1)
-            assert.equal(edits.requests().length, 0)
-            assert.deepEqual(c.work, [{ type: "confirm", giveawayNo: 3 }])
-            assert.doesNotMatch(JSON.stringify(p.replies.requests().at(-1)!.body), /does not know whether/)
-        }),
-    )
+test("Show reads the card to settle an unknown update, as an embed or as text, and never sends it again", async () => {
+    const ended = giveaway({ state: "ended", phase: "done" })
+    for (const posted of [
+        { content: "", embeds: [answered(giveawayCard(ended).embed!)] },
+        // A card from before it was an embed, or in a channel where NeonFlux may not post embeds
+        { content: giveawayText(ended) },
+    ]) {
+        const c = chatStore()
+        await controlled(
+            Effect.gen(function* () {
+                const { say, p, bot, f } = yield* chat(c.store)
+                const fetched = bot.rest.respond(`GET /channels/5001/messages/${CARD}`, {
+                    body: f.message({ id: CARD, channel_id: "5001", author: f.botUser(), ...posted }),
+                })
+                const edits = bot.rest.respond("PATCH /channels/:id/messages/:id", { body: {} })
+                yield* say("!giveaway show 3")
+                assert.equal(fetched.requests().length, 1)
+                assert.equal(edits.requests().length, 0)
+                assert.deepEqual(c.work, [{ type: "confirm", giveawayNo: 3 }])
+                assert.doesNotMatch(JSON.stringify(p.replies.requests().at(-1)!.body), /does not know whether/)
+            }),
+        )
+    }
     const other = chatStore()
     await controlled(
         Effect.gen(function* () {
@@ -500,49 +529,99 @@ const rolesRoute = (bot: Effect.Success<ReturnType<typeof createTestBot>>, ids: 
         body: [bot.fixtures.ids.guild, ...ids].map((id) => bot.fixtures.role({ id })),
     })
 
+/** The grant of giveaway #3's card, which the publisher waits to send */
+function cardGrant(publishing: ReturnType<typeof publishingBoundary>, f: ReturnType<typeof createFixtures>) {
+    const consumer = { type: "giveaway" as const, giveawayNo: 3 },
+        content = giveawayCard(giveaway({ channelId: f.ids.channel }))
+    const grant = {
+        attemptId: "attempt1",
+        postNo: 1,
+        generation: 1,
+        sourceId: giveawaySourceId(3),
+        actorId: f.ids.bot,
+        botId: f.ids.bot,
+        action: "send",
+        channelId: f.ids.channel,
+        source: consumer,
+        provenance: consumer,
+        consumer,
+        content,
+        canonicalContent: canonicalPublishingContent(content),
+        dispatchExpiresAt: now + 180000,
+        nativeDeadlineMs: 5000,
+    } satisfies PublishingGrant
+    publishing.posts.set(1, {
+        postNo: 1,
+        generation: 1,
+        botId: f.ids.bot,
+        channelId: f.ids.channel,
+        outcome: "pending",
+        createdAt: now,
+        updatedAt: now,
+        consumer,
+        attempt: { ...grant, outcome: "pending", createdAt: now },
+    })
+    return grant
+}
+/** Posts in the giveaway's channel, answered as Fluxer would */
+const cardRoute = (bot: Effect.Success<ReturnType<typeof createTestBot>>) =>
+    bot.rest.respond(`POST /channels/${bot.fixtures.ids.channel}/messages`, (request) => {
+        const { content, embeds } = request.body as { content: string; embeds: PublishingEmbed[] }
+        return {
+            body: bot.fixtures.message({
+                id: CARD,
+                channel_id: bot.fixtures.ids.channel,
+                author: bot.fixtures.botUser(),
+                content,
+                embeds: embeds.map(answered) as never,
+            }),
+        }
+    })
+
+test("A channel that takes no embeds gets the card as text", async () => {
+    await controlled(
+        Effect.gen(function* () {
+            const { bot, f } = yield* worker(giveawayPermissions)
+            const publishing = publishingBoundary(),
+                shownGiveaway = giveaway({ channelId: f.ids.channel }),
+                posts = cardRoute(bot)
+            bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
+            const s = workStore({ reserve: { type: "reserved", grant: cardGrant(publishing, f) } })
+            yield* processGiveaway(
+                {
+                    ...s.store,
+                    query: () =>
+                        Effect.succeed({
+                            settings: { enabled: true, requiredRoleId: null },
+                            giveaways: [shownGiveaway],
+                            running: 1,
+                        }),
+                },
+                publishing.store,
+                f.ids.guild,
+                bot.client,
+                { giveawayNo: 3, channelId: f.ids.channel, action: "post" },
+            )
+            assert.deepEqual(
+                posts.requests().map((request) => {
+                    const { content, embeds } = request.body as { content: string; embeds: unknown[] }
+                    return [content, embeds]
+                }),
+                [[giveawayText(shownGiveaway), []]],
+            )
+            assert.equal(publishing.posts.get(1)!.outcome, "sent")
+        }),
+    )
+})
+
 test("A card goes through the publisher with the bot's fresh read, and the entry emoji follows once", async () => {
     await controlled(
         Effect.gen(function* () {
             const { bot, f } = yield* worker()
             const publishing = publishingBoundary()
-            const consumer = { type: "giveaway" as const, giveawayNo: 3 },
-                content = { content: giveawayCard(giveaway({ channelId: f.ids.channel })) }
-            const grant: PublishingGrant = {
-                attemptId: "attempt1",
-                postNo: 1,
-                generation: 1,
-                sourceId: giveawaySourceId(3),
-                actorId: f.ids.bot,
-                botId: f.ids.bot,
-                action: "send",
-                channelId: f.ids.channel,
-                source: consumer,
-                provenance: consumer,
-                consumer,
-                content,
-                canonicalContent: canonicalPublishingContent(content),
-                dispatchExpiresAt: now + 180000,
-                nativeDeadlineMs: 5000,
-            }
-            publishing.posts.set(1, {
-                postNo: 1,
-                generation: 1,
-                botId: f.ids.bot,
-                channelId: f.ids.channel,
-                outcome: "pending",
-                createdAt: now,
-                updatedAt: now,
-                consumer,
-                attempt: { ...grant, outcome: "pending", createdAt: now },
-            })
-            const posts = bot.rest.respond(`POST /channels/${f.ids.channel}/messages`, (request) => ({
-                body: f.message({
-                    id: CARD,
-                    channel_id: f.ids.channel,
-                    author: f.botUser(),
-                    content: (request.body as { content: string }).content,
-                }),
-            }))
+            const grant = cardGrant(publishing, f)
+            const { consumer } = grant,
+                posts = cardRoute(bot)
             const reacts = bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
             const s = workStore({ reserve: { type: "reserved", grant } })
             yield* processGiveaway(s.store, publishing.store, f.ids.guild, bot.client, {
@@ -931,7 +1010,7 @@ test("The result edits the card with no ping, each winner gets a DM, and a faile
                 action: "announce",
             })
             const body = edits.requests()[0]!.body as { content: string; allowed_mentions: unknown }
-            assert.match(body.content, /Winners: <@71>, <@72>/)
+            assert.match(shown(body), /Winners: <@71>, <@72>/)
             assert.deepEqual(body.allowed_mentions, { parse: [], users: [], roles: [], replied_user: false })
             // One reply to the card names the winners and notifies only them
             const [note, ...dm] = p.replies.requests().map((request) => request.body as SentNote)
@@ -975,7 +1054,10 @@ test("An edit's outcome is reported as it is, and a card edit is sent once", asy
                     channelId: f.ids.channel,
                     action: "announce",
                 })
-                assert.equal(edits.requests().length, 1)
+                // Only a channel that refuses the embed is asked once more, with the card as text
+                const [first, ...more] = edits.requests().map((request) => shown(request.body))
+                assert.match(first!, /^Game key\nThis giveaway ended/)
+                assert.deepEqual(more, card === "failed" ? [giveawayText(claim)] : [])
                 assert.deepEqual(s.operations.at(-1), { type: "announce-outcome", giveawayNo: 3, card, dms: [] })
             }),
         )
@@ -996,7 +1078,7 @@ test("A cancel edits the card once its claim is held", async () => {
                 channelId: f.ids.channel,
                 action: "cancel",
             })
-            assert.match((edits.requests()[0]!.body as { content: string }).content, /cancelled: Game key/)
+            assert.match(shown(edits.requests()[0]!.body), /^Game key\nThis giveaway was cancelled/)
             assert.deepEqual(s.operations.at(-1), { type: "cancel-outcome", giveawayNo: 3, card: "sent" })
         }),
     )

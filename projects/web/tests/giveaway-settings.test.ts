@@ -95,10 +95,10 @@ test("The preview is the post members get, with the saved role, the prize, the w
     choose(form, "Winners", "3")
     const preview = within(form.getByRole("region", { name: "Message preview" }))
     assert.ok(preview.getByText(/Sticker pack/))
-    const text = preview.getByText(/Ends/).textContent ?? ""
+    const text = form.getByRole("region", { name: "Message preview" }).textContent ?? ""
     assert.ok(text.includes(shortTime(at + 36 * 3600000)))
-    assert.match(text, /Winners: 3/)
-    assert.match(text, /Needs the role @Winners to win/)
+    assert.match(text, /Winners3/)
+    assert.match(text, /Members with @Winners/)
     assert.deepEqual(calls, [])
 })
 

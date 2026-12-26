@@ -10,7 +10,11 @@ import {
 import { errors, ChannelType, notFoundToUndefined, Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect, Exit } from "effect"
 import { randomUUID } from "node:crypto"
-import { canonicalPublishingContent, equalPublishingContent } from "@neonflux/contracts/publishing-base"
+import {
+    canonicalPublishingContent,
+    equalPublishingContent,
+    type PublishingContent,
+} from "@neonflux/contracts/publishing-base"
 import { publishingMessageContent } from "./publishing-content.ts"
 import { verifyPublishingMessage } from "./publishing-permissions.ts"
 import { allowBotPosting, ownedPostingBits } from "./safety-permissions.ts"
@@ -133,7 +137,7 @@ export function performTicketGrant(
                 : message
                   ? Permissions.ViewChannel |
                     Permissions.SendMessages |
-                    (grant.content?.embed ? Permissions.EmbedLinks : 0n)
+                    (grant.content?.embed && grant.action === "reply" ? Permissions.EmbedLinks : 0n)
                   : remove
                     ? Permissions.ViewChannel | Permissions.ManageChannels
                     : Permissions.ViewChannel | Permissions.ManageRoles
@@ -246,22 +250,51 @@ export function performTicketGrant(
                 channel = observed
                 observedAt = yield* Clock.currentTimeMillis
             } else if (message) {
-                const { content, embed } = grant.content!
+                const { content, embed } = grant.content!,
+                    // A ticket always gets its first message, as text where NeonFlux may not post embeds
+                    plain = {
+                        content: [
+                            content,
+                            embed?.title && `**${embed.title}**`,
+                            embed?.description,
+                            embed?.footer?.text,
+                        ]
+                            .filter(Boolean)
+                            .join("\n"),
+                    }
+                let sentContent: PublishingContent = grant.content!
                 // The first message notifies the support roles that the backend wrote into it, and a reply notifies nobody
                 const notified =
                     grant.action === "introduction"
                         ? grant.supportRoleIds.filter((id) => content?.includes(`<@&${id}>`))
                         : []
-                const returned = yield* client.messages.send(
-                    grant.channelId!,
-                    {
-                        content,
-                        embeds: embed ? [embed] : [],
-                        ...(notified.length
-                            ? { allowedMentions: { users: [], roles: notified, everyone: false, repliedUser: false } }
-                            : {}),
-                    },
-                    { timeoutMs: 5000 },
+                const send = (value: PublishingContent) =>
+                    client.messages.send(
+                        grant.channelId!,
+                        {
+                            content: value.content,
+                            embeds: value.embed ? [value.embed] : [],
+                            ...(notified.length
+                                ? {
+                                      allowedMentions: {
+                                          users: [],
+                                          roles: notified,
+                                          everyone: false,
+                                          repliedUser: false,
+                                      },
+                                  }
+                                : {}),
+                        },
+                        { timeoutMs: 5000 },
+                    )
+                const returned = yield* send(sentContent).pipe(
+                    Effect.catchIf(
+                        (error) =>
+                            grant.action === "introduction" &&
+                            embed !== undefined &&
+                            errors.apiCode(error) === "missingPermissions",
+                        () => send((sentContent = plain)),
+                    ),
                 )
                 nativeStage = false
                 yield* verifyPublishingMessage(returned, {
@@ -274,7 +307,7 @@ export function performTicketGrant(
                 channelId = grant.channelId
                 messageId = returned.id
                 const comparable = publishingMessageContent(returned)
-                if (!comparable || !equalPublishingContent(comparable, canonicalPublishingContent(grant.content!)))
+                if (!comparable || !equalPublishingContent(comparable, canonicalPublishingContent(sentContent)))
                     return yield* Effect.fail(new TicketHandlingError({ stage: "content" }))
                 observedAt = yield* Clock.currentTimeMillis
             } else if (remove) {

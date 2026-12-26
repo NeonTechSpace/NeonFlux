@@ -1,11 +1,11 @@
 import { LFG_WORK_PAGE, lfgRoomAt, type LfgGroup, type LfgSettings } from "@neonflux/contracts/lfg"
-import { AllowedMentions, format, type Client, type MessageReference } from "@neontechspace/fluxerly/effect"
+import { format, type Client, type MessageReference } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
-import { replyPrefix } from "./general-settings.ts"
+import { replyPrefix, serverReplyStyle } from "./general-settings.ts"
 import type { LfgStore } from "./lfg-store.ts"
 import { inLine } from "./roles.ts"
 import { panelIndexTtlMs } from "./role-panel-index.ts"
-import { at, code } from "./reply-style.ts"
+import { at, code, inPostableStyle, NO_MENTIONS, renderCard, wholeBody, type Card } from "./reply-style.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 import { contained, warnFailure } from "./contained.ts"
 
@@ -152,21 +152,27 @@ type LfgCardState =
     | { readonly state: "cancelled" | "expired" | "host-left" }
     | { readonly state: "started"; readonly roomId: string }
 
-/** What an open group's card ends with: How to join, or what a full group waits for */
-function openFooter(group: LfgGroup, problem: string | undefined, prefix: string) {
+/** What an open group's card says last: How to join, or what a full group waits for */
+function openFields(group: LfgGroup, problem: string | undefined, prefix: string): (readonly [string, string])[] {
     if (group.memberIds.length < group.size)
-        return `Join with ${code(`${prefix}lfg join ${group.groupNo}`)} or react with ${lfgJoinEmoji}. Open until ${at(group.expiresAt)}`
-    if (problem)
-        return `Full, but its room could not open. ${problem}. ${code(`${prefix}lfg start ${group.groupNo}`)} tries again`
+        return [
+            ["Open until", at(group.expiresAt)],
+            ["Join", `React with ${lfgJoinEmoji} or send ${code(`${prefix}lfg join ${group.groupNo}`)}`],
+        ]
     const roomAt = lfgRoomAt(group)
-    return roomAt === undefined ? "Full" : `Full. The room opens ${at(roomAt)}`
+    return problem
+        ? [
+              ["Full, but its room could not open", problem],
+              ["Try again", code(`${prefix}lfg start ${group.groupNo}`)],
+          ]
+        : [["Status", roomAt === undefined ? "Full" : `Full. The room opens ${at(roomAt)}`]]
 }
 
 /** The one message that shows a group. Its mentions name members without notifying them */
-export function lfgCard(group: LfgGroup, card: LfgCardState, prefix: string) {
-    const footer =
+export function lfgCard(group: LfgGroup, card: LfgCardState, prefix: string): Card {
+    const closed =
         card.state === "open"
-            ? openFooter(group, card.problem, prefix)
+            ? undefined
             : card.state === "started"
               ? `Started in ${format.channelMention(card.roomId)}`
               : card.state === "cancelled"
@@ -176,14 +182,18 @@ export function lfgCard(group: LfgGroup, card: LfgCardState, prefix: string) {
                   : group.memberIds.length < group.size
                     ? "Closed before it filled"
                     : "Closed without a room"
-    return [
-        `**Group #${group.groupNo}: ${group.activity}** ${group.memberIds.length} of ${group.size}`,
-        `Host: ${format.userMention(group.hostId)}`,
-        `Members: ${group.memberIds.map(format.userMention).join(", ")}`,
-        ...(group.startsAt !== undefined ? [`Starts ${at(group.startsAt)}`] : []),
-        ...(group.note ? [`Note: ${group.note}`] : []),
-        footer,
-    ].join("\n")
+    return {
+        title: `Group #${group.groupNo}: ${group.activity}`,
+        ...(group.note ? { description: group.note } : {}),
+        fields: [
+            ["Host", format.userMention(group.hostId)],
+            [`Members, ${group.memberIds.length} of ${group.size}`, group.memberIds.map(format.userMention).join(", ")],
+            ...(group.startsAt !== undefined ? [["Starts", at(group.startsAt)] as const] : []),
+            ...(closed === undefined
+                ? openFields(group, card.state === "open" ? card.problem : undefined, prefix)
+                : [["Status", closed] as const]),
+        ],
+    }
 }
 /**
  * Runs a change of a group with the edit of its card, after the changes of that group before it. Members join side by side, and without this
@@ -194,21 +204,23 @@ export const inGroup = <A, E, R>(client: Client, serverId: string, groupNo: numb
 /** Brings a group's card up to date. A card that cannot be edited, for example because staff deleted it, stays as it is */
 export function updateLfgCard(client: Client, serverId: string, group: LfgGroup, card: LfgCardState) {
     if (!group.messageId) return Effect.void
-    return client.messages
-        .edit(
-            { channelId: group.channelId, id: group.messageId },
+    const target = { channelId: group.channelId, id: group.messageId },
+        shown = lfgCard(group, card, replyPrefix(serverId, serverId))
+    return inPostableStyle(serverReplyStyle(serverId), (style) =>
+        client.messages.edit(
+            target,
             // Fluxer highlights every mention of an edit that leaves the setting out
-            { content: lfgCard(group, card, replyPrefix(serverId, serverId)), allowedMentions: AllowedMentions.none },
+            { ...wholeBody(renderCard(shown, style)[0]!), allowedMentions: NO_MENTIONS },
             { timeoutMs: 5000 },
-        )
-        .pipe(
-            Effect.asVoid,
-            Effect.catchCause((cause) =>
-                Cause.hasInterrupts(cause)
-                    ? Effect.failCause(cause)
-                    : warnFailure("A group card could not be updated", cause),
-            ),
-        )
+        ),
+    ).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+            Cause.hasInterrupts(cause)
+                ? Effect.failCause(cause)
+                : warnFailure("A group card could not be updated", cause),
+        ),
+    )
 }
 
 /**

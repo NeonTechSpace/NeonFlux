@@ -15,6 +15,7 @@ import { YoutubeStoreError, type YoutubeStore } from "../src/youtube-store.ts"
 import { processYoutubeDelivery, startYoutubeWorker } from "../src/youtube-worker.ts"
 import { platform } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 const now = Date.parse("2026-10-01T00:00:00Z"),
     UC = `UC${"a".repeat(22)}`
@@ -32,7 +33,7 @@ const delivery = (channelId: string, videoId = "synthVideo1"): YoutubeDelivery =
 })
 const sent = (request: { path: string; body?: unknown }) => ({
     path: request.path,
-    content: (request.body as { content: string }).content,
+    content: shown(request.body),
 })
 
 test("Commands take a channel ID, a link that holds one or a followed channel's name, refuse handles with how to find the ID and take no revision", () => {
@@ -430,7 +431,7 @@ test("A missing channel or permission turns the subscription off once, and only 
             assert.deepEqual(p.replies.requests().map(sent), [
                 {
                     path: `/channels/${systemId}/messages`,
-                    content: `YouTube alerts for Synthetic Channel are off. <#${missing}> is gone, hidden from NeonFlux or cannot hold alerts. If it still exists, give NeonFlux View channel there, otherwise choose a text, announcement or forum channel, then turn them back on with \`!youtube add Synthetic Channel #channel\``,
+                    content: `YouTube alerts stopped\nYouTube alerts for Synthetic Channel are off\nWhat to do: <#${missing}> is gone, hidden from NeonFlux or cannot hold alerts. If it still exists, give NeonFlux View channel there, otherwise choose a text, announcement or forum channel\nTurn them back on: \`!youtube add Synthetic Channel #channel\``,
                 },
             ])
             // A report that changed nothing, because the subscription was already off or moved, posts no second note

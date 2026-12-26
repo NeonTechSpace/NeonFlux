@@ -129,7 +129,7 @@ export function schedulesErrorMessage(error: SchedulesStoreError) {
         return "You can't do that with schedules right now. Your permissions or the DEFCON level don't allow it"
     if (error.status === 404) return "That schedule or post was not found"
     if (error.status === 409)
-        return "The schedule changed while this command ran. Send the command again. A post that is still being sent or not confirmed yet also blocks changes"
+        return "The schedule changed while this command ran, or a post of it is not confirmed yet. Send the command again"
     if (error.status === 400)
         return "That schedule change is not valid. Check the dates and the confirm step in !publish schedule help"
     if (error.status === 429)

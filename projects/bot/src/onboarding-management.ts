@@ -13,7 +13,7 @@ import type { BotConfig } from "./config.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { moderationActor } from "./moderation.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { readRoleAuthority, rolePermissionFix, RolePermissionError } from "./role-permissions.ts"
 import { memberRoleWork, reconcileRoleChange, roleSnapshots } from "./roles.ts"
 import { RolesStoreError, rolesErrorMessage, type RolesStore } from "./roles-store.ts"
@@ -143,7 +143,7 @@ export function handleOnboardingCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(onboardingHelp)
+            yield* card(commandHelp(prefix, "onboarding", onboardingHelp))
             return
         }
         // The check runs in the author's line beside the event handlers, and says so first when it has to wait for their other role work

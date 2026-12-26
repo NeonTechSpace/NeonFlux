@@ -12,6 +12,7 @@ import { createBotOptions } from "../src/bot.ts"
 import { parseMemberDataCommand } from "../src/member-data-command.ts"
 import { MemberDataStoreError, type MemberDataStore } from "../src/member-data-store.ts"
 import { levelingForgets } from "../src/leveling.ts"
+import { shown } from "./shown.ts"
 
 const token = Redacted.make("synthetic-neonflux-test-token")
 
@@ -141,7 +142,7 @@ test("!mydata in a private conversation lists, exports and deletes only after co
                         yield* bot.idle()
                         return sent.requests().at(-1)
                     })
-                const text = (request: { body: unknown } | undefined) => (request?.body as { content: string }).content
+                const text = (request: { body: unknown } | undefined) => shown(request?.body)
 
                 yield* say(groupId, "!mydata")
                 assert.equal(calls.length, 0)
@@ -206,7 +207,7 @@ test("!mydata in a private conversation lists, exports and deletes only after co
                 const preview = text(yield* say(dmId, "!mydata delete 1"))
                 assert.match(
                     preview,
-                    /^Deleting your data in \*\*Unknown server\*\* removes:\n- Leveling XP\nIt keeps:\n- Moderation cases: Moderation cases protect the server/,
+                    /^Delete your data\nIn \*\*Unknown server\*\*\. This cannot be undone\nGoes: - Leveling XP\nStays: - Moderation cases: Moderation cases protect the server/,
                 )
                 assert.match(preview, /\nConfirm: `!mydata delete 1 confirm`$/)
                 yield* say(dmId, "!mydata")
@@ -229,7 +230,7 @@ test("!mydata in a private conversation lists, exports and deletes only after co
                 )
                 assert.match(
                     done,
-                    /^Deleted in \*\*Unknown server\*\*:\n- Messages counted for XP: 150\nKept:\n- Moderation cases: 4\. Moderation cases protect the server/,
+                    /^Your data is deleted\nIn \*\*Unknown server\*\*\nDeleted: - Messages counted for XP: 150\nKept: - Moderation cases: 4\. Moderation cases protect the server/,
                 )
                 assert.equal(bot.failures().length, 0)
             }),
@@ -263,9 +264,9 @@ test("!mydata shows and deletes a server by its ID when no list reached it, coun
                             embeds?: { description: string }[]
                         }
                     })
-                const shown = (yield* say(`!mydata ${omitted}`)).embeds![0]!
+                const listed = (yield* say(`!mydata ${omitted}`)).embeds![0]!
                 assert.match(
-                    shown.description,
+                    listed.description,
                     /^\*\*Unknown server\*\*: 3 records\n`!mydata delete 123456789012345678`/,
                 )
                 assert.deepEqual(calls.at(-1), {
@@ -278,14 +279,14 @@ test("!mydata shows and deletes a server by its ID when no list reached it, coun
                     `Send \`!mydata delete ${omitted}\` first to see what it deletes`,
                 )
                 assert.match(
-                    (yield* say(`!mydata delete ${omitted}`)).content!,
+                    shown(yield* say(`!mydata delete ${omitted}`)),
                     /Confirm: `!mydata delete 123456789012345678 confirm`$/,
                 )
                 // The server's XP wait for the member goes with their data
                 const forgotten: string[] = []
                 levelingForgets.set(omitted, (userId) => void forgotten.push(userId))
                 yield* Effect.addFinalizer(() => Effect.sync(() => levelingForgets.delete(omitted)))
-                assert.match((yield* say(`!mydata delete ${omitted} confirm`)).content!, /^Deleted in /)
+                assert.match(shown(yield* say(`!mydata delete ${omitted} confirm`)), /^Your data is deleted\n/)
                 assert.deepEqual(forgotten, [bot.fixtures.ids.user])
                 assert.deepEqual(
                     calls.filter((call) => call.operation === "delete").map((call) => call.input.serverId),
@@ -362,7 +363,7 @@ test("!mydata numbers servers ten to a page and next continues the numbering", a
                 assert.equal(calls.find((call) => call.operation === "delete")!.input.serverId, "20")
                 // Number 12 is the twelfth server of the list
                 yield* say("!mydata delete 12")
-                assert.match((yield* say("!mydata delete 12 confirm")).content!, /^Deleted in/)
+                assert.match(shown(yield* say("!mydata delete 12 confirm")), /^Your data is deleted\n/)
                 assert.equal(calls.at(-1)!.input.serverId, "31")
                 assert.equal(bot.failures().length, 0)
             }),
@@ -421,7 +422,7 @@ const inPrivate = (store: MemberDataStore, commands: string[], failPart?: number
                         delete message.guild_id
                         yield* bot.emit("MESSAGE_CREATE", message)
                         yield* bot.idle()
-                        return (sent.requests().at(-1)!.body as { content: string }).content
+                        return shown(sent.requests().at(-1)!.body)
                     }),
                 )
             }),

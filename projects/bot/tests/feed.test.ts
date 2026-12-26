@@ -17,6 +17,7 @@ import { parseTwitchCommand } from "../src/twitch-command.ts"
 import { parseYoutubeCommand } from "../src/youtube-command.ts"
 import { platform } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 const now = Date.parse("2026-10-01T00:00:00Z"),
     DID = "did:plc:syntheticaaaaaaaaaaaaaaa",
@@ -37,7 +38,7 @@ const storeWith = (work: FeedStore["work"]): FeedStore => ({
 })
 const sent = (request: { path: string; body?: unknown }) => ({
     path: request.path,
-    content: (request.body as { content: string }).content,
+    content: shown(request.body),
 })
 const keyed = { xConfigured: true, xPaused: false }
 const followed = (fields: Partial<FeedSubscription> = {}): FeedSubscription => ({
@@ -150,7 +151,7 @@ test("Managers add, inspect and remove accounts while other members cannot manag
                     { type: "add", provider: "bluesky", accountId: `pending:${HANDLE}`, channelId: f.ids.channel },
                     { type: "remove", provider: "bluesky", accountId: DID },
                 ])
-                assert.match(sent(p.replies.requests()[0]!).content, /Nothing published before now is posted/)
+                assert.match(sent(p.replies.requests()[0]!).content, /earlier posts stay out$/)
                 assert.match(sent(p.replies.requests().at(-2)!).content, /does not follow an account called nobody/)
                 assert.match(
                     sent(p.replies.requests().at(-1)!).content,
@@ -383,7 +384,7 @@ test("A missing channel or permission turns the follow off once, and only the ch
             assert.equal(notes[0]!.path, `/channels/${systemId}/messages`)
             assert.match(
                 notes[0]!.content,
-                /Feed posts of news\.example\.test are off\. <#\d+> is gone, hidden from NeonFlux/,
+                /^Feed posts stopped\nFeed posts of news\.example\.test are off\nWhat to do: <#\d+> is gone, hidden from NeonFlux/,
             )
             assert.match(notes[0]!.content, /!feed add bluesky news\.example\.test #channel/)
             // A report that changed nothing, because the follow was already off or moved, posts no second note

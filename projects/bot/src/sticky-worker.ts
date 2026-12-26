@@ -2,8 +2,9 @@ import type { StickyMessage, StickyProblem } from "@neonflux/contracts/sticky"
 import { errors, format, ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Context, Effect, Scope, Semaphore } from "effect"
 import { contained, createLastingRead, forkContained, warnFailure } from "./contained.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
 import { postServerNote } from "./install-note.ts"
+import { code } from "./reply-style.ts"
 import type { StickyStore } from "./sticky-store.ts"
 import { readAuthenticatedBotId } from "./safety-permissions.ts"
 
@@ -158,16 +159,19 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
             if (!result.accepted || !stickies.has(channelId)) return
             stickies.set(channelId, result.sticky)
             const where = format.channelMention(channelId)
-            yield* postServerNote(
-                client!,
-                serverId,
-                withPrefix(
-                    problem === "channel"
-                        ? `The sticky message in ${where} (${channelId}) stopped, because the channel is gone or NeonFlux may not see it. !sticky remove ${channelId} removes it`
-                        : `The sticky message in ${where} stopped, because NeonFlux cannot post there. Give it View channel and Send messages, then start it again with !sticky interval ${where} ${sticky.intervalSeconds}`,
-                    replyPrefix(serverId, serverId),
-                ),
-            )
+            const prefix = replyPrefix(serverId, serverId)
+            yield* postServerNote(client!, serverId, {
+                title: "A sticky message stopped",
+                ...(problem === "channel"
+                    ? {
+                          description: `Its channel ${where} (${channelId}) is gone, or NeonFlux may not see it`,
+                          note: `Remove it with ${code(`${prefix}sticky remove ${channelId}`)}`,
+                      }
+                    : {
+                          description: `NeonFlux cannot post in ${where}. It needs View channel and Send messages there`,
+                          note: `Then start it again with ${code(`${prefix}sticky interval`)} ${where} ${code(String(sticky.intervalSeconds))}`,
+                      }),
+            })
         }).pipe(Effect.ignore)
     // Removes unconfirmed copies, posts a fresh copy, records it and then deletes the copy before it. Answers what became of the post
     const repost = (channelId: string): Effect.Effect<StickyRepost, unknown> =>

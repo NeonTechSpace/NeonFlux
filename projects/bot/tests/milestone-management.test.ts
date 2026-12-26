@@ -17,6 +17,7 @@ import { platform, boundary, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
 import { milestoneDelivery, milestoneEpoch, milestoneRoute, milestonesBoundary } from "./milestone-fixture.ts"
 import { fakeClient, prefixStore, quietSignal } from "./backend-fake.ts"
+import { shown } from "./shown.ts"
 
 function options(
     remote: ReturnType<typeof milestonesBoundary>,
@@ -336,7 +337,7 @@ test("moving celebrations to another channel says how many members have to sign 
                     const answer = yield* p.replies.next()
                     yield* p.replies.next()
                     yield* bot.idle()
-                    return (answer.body as { content: string }).content
+                    return shown(answer.body)
                 })
                 const moved = yield* configure
                 assert.match(moved, /12 members/)
@@ -581,7 +582,7 @@ test("milestone instructions sent to the DM print the fixed ! even when the serv
                 const response = yield* p.replies.next()
                 yield* bot.idle()
                 assert.equal(response.path, `/channels/${p.dmId}/messages`)
-                const content = (response.body as { content: string }).content
+                const content = shown(response.body)
                 assert.match(content, /!milestone/)
                 assert.doesNotMatch(content, /\?milestone/)
                 assert.equal(bot.failures().length, 0)

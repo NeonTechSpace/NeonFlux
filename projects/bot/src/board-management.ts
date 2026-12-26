@@ -14,7 +14,7 @@ import { boardProblemText, type BoardRuntime } from "./board-worker.ts"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { SafetyPermissionError, channelPermissionInput } from "./safety-permissions.ts"
 import { twitchPostPermissions } from "./twitch-worker.ts"
 
@@ -104,7 +104,7 @@ export function handleBoardCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(boardHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "board", boardHelp))
             return
         }
         const target =
@@ -176,7 +176,7 @@ export function handleBoardCommand(
                   : !saved
                     ? "Boards changed while this command ran. Check !board list"
                     : command.type === "add"
-                      ? `Board ${saved.name} saved. A message with ${saved.threshold} ${saved.emoji} goes to ${channelOf(saved)}${view.enabled ? "" : `. Boards are off, so turn them on with ${code(`${prefix}board module on`)}`}`
+                      ? `Board ${saved.name} saved, and a message with ${saved.threshold} ${saved.emoji} goes to ${channelOf(saved)}${view.enabled ? "" : `. Boards are off, so turn them on with ${code(`${prefix}board module on`)}`}`
                       : command.type === "ignore"
                         ? `Board ${saved.name} ${command.ignored ? "leaves out" : "takes in"} ${format.channelMention(command.channelId)}`
                         : `Board ${saved.name} saved: ${saved.emoji} at ${saved.threshold} in ${channelOf(saved)}`,

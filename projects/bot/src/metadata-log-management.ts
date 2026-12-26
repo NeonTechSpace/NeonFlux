@@ -33,7 +33,7 @@ import { MetadataLogHandlingError, observeMetadataLogRecord } from "./metadata-l
 import { sourceTimestamp } from "./responses.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { ago, code, onOff, replyCard, replyText, sendCard, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, onOff, replyCard, replyText, sendCard, type Card } from "./reply-style.ts"
 
 /** Event overrides per !logs metadata overrides page */
 export const OVERRIDE_PAGE = 10
@@ -398,16 +398,20 @@ export function handleMetadataLogCommand(
     return Effect.gen(function* () {
         const { message } = context
         if (message.guildId !== undefined && message.guildId !== config.serverId) return
-        if ("error" in command || command.type === "help") {
-            yield* context.reply({
-                content:
-                    "error" in command
-                        ? command.error
-                        : withPrefix(
-                              message.guildId === undefined ? serverCommands(metadataLogHelp, config) : metadataLogHelp,
-                              replyPrefix(config.serverId, message.guildId),
-                          ),
-            })
+        if ("error" in command) {
+            yield* context.reply({ content: command.error })
+            return
+        }
+        if (command.type === "help") {
+            yield* replyCard(
+                context,
+                config.serverId,
+                commandHelp(
+                    replyPrefix(config.serverId, message.guildId),
+                    "logs metadata",
+                    message.guildId === undefined ? serverCommands(metadataLogHelp, config) : metadataLogHelp,
+                ),
+            )
             return
         }
         if (command.type === "query") {
@@ -600,7 +604,7 @@ function manageMetadataLogs(
                                 ? "Current permissions or server restrictions do not allow this metadata log change"
                                 : "The metadata log change was not confirmed. Check !logs metadata status before another change"))
                     : error instanceof MetadataLogPermissionError && error.stage === "channelType"
-                      ? "Use a text or announcement channel for this command. A thread, forum post or voice channel does not work. Nothing was changed"
+                      ? "Use a text or announcement channel for this command, not a thread, forum post or voice channel. Nothing was changed"
                       : "Current permissions, the log channel or the record could not be checked. Nothing was changed",
             ).pipe(Effect.asVoid),
         ),

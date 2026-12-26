@@ -290,7 +290,7 @@ test("A delivered reminder goes by DM with no ping and is deleted", async () => 
             assert.equal(yield* d.deliver(), "delivered")
             const [dm] = d.p.replies.requests().map(sent)
             assert.equal(dm!.path, `/channels/${d.p.dmId}/messages`)
-            assert.match(dm!.content, /Reminder from .*: take <@&5> out @everyone/)
+            assert.match(dm!.content, /Reminder from .*: take a deleted role out @everyone/)
             assert.deepEqual(
                 (d.p.replies.requests()[0]!.body as { allowed_mentions: unknown }).allowed_mentions,
                 silent,

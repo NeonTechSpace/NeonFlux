@@ -9,7 +9,7 @@ import { Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { SafetyPermissionError, channelPermissionInput } from "./safety-permissions.ts"
 import { channelIdHint, parseYoutubeCommand, youtubeHelp, type YoutubeTarget } from "./youtube-command.ts"
 import { YoutubeStoreError, type YoutubeStore } from "./youtube-store.ts"
@@ -131,7 +131,7 @@ export function handleYoutubeCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(youtubeHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "youtube", youtubeHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(

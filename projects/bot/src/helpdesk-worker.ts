@@ -15,7 +15,8 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Clock, Context, Effect, Scope } from "effect"
 import { contained, createLastingRead, forkContained, warnFailure } from "./contained.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
+import { code, postCard } from "./reply-style.ts"
 import type { HelpDeskStore } from "./helpdesk-store.ts"
 import { nativeFix } from "./permission-fix.ts"
 import { forumType } from "./publishing-permissions.ts"
@@ -197,16 +198,16 @@ function remind(client: Client, serverId: string, threadId: string) {
         if (!isOpenThread(thread)) return
         const history = yield* client.messages.fetchHistory(threadId, { limit: 50 }, { timeoutMs: 5000 })
         if (history.some((message) => message.author.id !== thread.ownerId && !message.author.isBot)) return
-        yield* client.messages.send(
+        yield* postCard(
+            client,
+            serverId,
             threadId,
             {
-                content: withPrefix(
-                    `${format.userMention(thread.ownerId)} Nobody has replied to this post yet. Adding details, such as what you tried and any error text, helps others answer. Send !solved once it is answered`,
-                    replyPrefix(serverId, serverId),
-                ),
-                allowedMentions: { users: [thread.ownerId], roles: [], everyone: false, repliedUser: false },
+                title: "No reply yet",
+                description: "Details help others answer, such as what was tried and any error text",
+                note: `Once it is answered, send ${code(`${replyPrefix(serverId, serverId)}solved`)}`,
             },
-            { timeoutMs: 5000 },
+            thread.ownerId,
         )
     }).pipe(ignoreNotFound())
 }
@@ -267,16 +268,11 @@ function budgetPass(
         if (threads.length < guard.threshold && !more) return
         const report = yield* store.guard({ serverId, activeThreads: threads.length, more })
         if (report.warn && guard.channelId)
-            yield* client.messages.send(
-                guard.channelId,
-                {
-                    content: withPrefix(
-                        `This server has ${threads.length} of Fluxer's ${helpDeskThreadCap} active threads. At the cap no new thread or forum post can start. Close answered help posts with !solved and archive threads that are done`,
-                        replyPrefix(serverId, serverId),
-                    ),
-                },
-                { timeoutMs: 5000 },
-            )
+            yield* postCard(client, serverId, guard.channelId, {
+                title: "Almost no threads left",
+                description: `${threads.length} of ${helpDeskThreadCap} threads are active. At ${helpDeskThreadCap}, nobody can start a thread or a forum post`,
+                note: `Close answered help posts with ${code(`${replyPrefix(serverId, serverId)}solved`)} and archive finished threads`,
+            })
     })
 }
 

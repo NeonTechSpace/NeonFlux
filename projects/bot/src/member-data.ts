@@ -13,7 +13,7 @@ import type { MemberDataStore } from "./member-data-store.ts"
 import { verifyPrivateAuthor } from "./safety-permissions.ts"
 import { levelingForgets } from "./leveling.ts"
 import { readNativeMember } from "./member-evidence.ts"
-import { code, notSetUp, renderEmbeds, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, renderEmbeds, replyText, type Card } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 
 // One request reads or deletes at most this many pages, so a member with a lot of data continues with another request.
@@ -86,7 +86,7 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
             return
         }
         if (command.type === "help") {
-            yield* respond(memberDataHelp)
+            yield* card(commandHelp("!", "mydata", memberDataHelp))
             return
         }
         // A list numbers the servers it shows. !mydata <number> and !mydata delete <number> use the numbering of the last list shown here
@@ -202,9 +202,9 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
                     message.channelId,
                     {
                         content: more
-                            ? `${summary}. ${search ? "The server search is still in progress. " : ""}Continue within 15 minutes with ${code(`${start} next`)}`
+                            ? `${summary}. ${search ? "More servers are still being searched, so continue" : "Continue"} within 15 minutes with ${code(`${start} next`)}`
                             : part > 1
-                              ? `${summary}. Export complete. Keep all ${part} files`
+                              ? `${summary}. That was the last part, so keep all ${part} files`
                               : "Your NeonFlux data. It holds what NeonFlux stores under your user ID in each server",
                         attachments: [
                             {
@@ -291,17 +291,21 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
                 return
             }
             // A confirmation deletes only the server whose deletion was previewed last, and only while no newer list renumbered the servers
-            yield* respond(
-                [
-                    `Deleting your data in ${where} removes:`,
-                    ...(removable.length
-                        ? removable.map((item) => `- ${item.feature}`)
-                        : ["- Nothing that may be deleted"]),
-                    ...(kept.length ? ["It keeps:", ...kept.map((item) => `- ${item.feature}: ${item.kept}`)] : []),
-                    "Some items in use, such as a greeting being sent or an open suggestion, may also stay for now. The reply after deleting says which. This cannot be undone",
-                    `Confirm: ${code(`!mydata delete ${chosen} confirm`)}`,
-                ].join("\n"),
-            )
+            yield* card({
+                title: "Delete your data",
+                description: `In ${where}. This cannot be undone`,
+                fields: [
+                    ["Goes", removable.map((item) => `- ${item.feature}`).join("\n") || "Nothing that may be deleted"],
+                    ...(kept.length
+                        ? [["Stays", kept.map((item) => `- ${item.feature}: ${item.kept}`).join("\n")] as const]
+                        : []),
+                    [
+                        "May stay for now",
+                        "Items in use, such as a greeting being sent or an open suggestion. The reply after deleting names them",
+                    ],
+                    ["Confirm", code(`!mydata delete ${chosen} confirm`)],
+                ],
+            })
             save(numbersKey, {
                 ...(numbering ?? { servers: [], complete: true }),
                 preview: { serverId, cursor: null, part: 1 },
@@ -354,27 +358,36 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
         if (numbering.preview) numbering.preview.part++
         // The deleted XP profile no longer holds the member's last earning time, so the bot's wait for it goes too
         levelingForgets.get(serverId)?.(userId)
-        yield* respond(
-            [
-                deleted.size ? `Deleted in ${where}:` : `Nothing was deleted in ${where}`,
-                ...[...deleted].map(([name, count]) => `- ${name}: ${count}`),
+        yield* card({
+            title: cursor
+                ? `Deleting your data, part ${part}`
+                : deleted.size || part > 1
+                  ? "Your data is deleted"
+                  : "Nothing was deleted",
+            description: `In ${where}`,
+            fields: [
+                ...(deleted.size
+                    ? [["Deleted", [...deleted].map(([name, count]) => `- ${name}: ${count}`).join("\n")] as const]
+                    : []),
                 ...(kept.size
-                    ? ["Kept:", ...[...kept].map(([name, item]) => `- ${name}: ${item.count}. ${item.reason}`)]
+                    ? [
+                          [
+                              "Kept",
+                              [...kept].map(([name, item]) => `- ${name}: ${item.count}. ${item.reason}`).join("\n"),
+                          ] as const,
+                      ]
                     : []),
                 ...(deleted.size
                     ? [
-                          "The server's managers see in their audit log that you deleted data and from which features, never the data itself",
+                          [
+                              "What the server sees",
+                              "Managers read in their audit log that you deleted data and from which features, never the data itself",
+                          ] as const,
                       ]
                     : []),
-                cursor
-                    ? `Part ${part}. Continue within 15 minutes: ${code(`!mydata delete ${chosen} confirm`)}`
-                    : part > 1
-                      ? `Part ${part}. Deletion complete`
-                      : "",
-            ]
-                .filter(Boolean)
-                .join("\n"),
-        )
+                ...(cursor ? [["Continue within 15 minutes", code(`!mydata delete ${chosen} confirm`)] as const] : []),
+            ],
+        })
     }).pipe(
         Effect.catchTag("MemberDataStoreError", () =>
             respond("Your data could not be read or deleted right now. Try again shortly"),

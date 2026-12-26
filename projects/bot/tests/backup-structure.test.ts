@@ -34,7 +34,7 @@ test("match is a word of preview and plan and of nothing else", () => {
         ["preview", "match", "next"],
         ["preview", "all"],
     ])
-        assert.match((parseBackupCommand(invalid) as { error: string }).error, /^Invalid backup command/)
+        assert.match((parseBackupCommand(invalid) as { error: string }).error, /^Check the command with !backup help/)
 })
 
 /** The channel as an edit sees it, read through the SDK from a wire channel, and its snapshot */

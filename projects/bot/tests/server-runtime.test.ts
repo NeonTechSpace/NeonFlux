@@ -13,6 +13,7 @@ import { createBotOptions } from "../src/bot.ts"
 import { deriveServiceKey } from "../src/backend-http.ts"
 import { fakeClient, type BackendCall, type BackendResponder } from "./backend-fake.ts"
 import { settings } from "./moderation-fixture.ts"
+import { shown } from "./shown.ts"
 import { MessageType, Permissions } from "@neontechspace/fluxerly/effect"
 
 const scope = parseServerScope({ NEONFLUX_SERVER_MODE: "multi" })
@@ -316,7 +317,7 @@ function exchange(bot: TestBot, sent: { requests(): readonly { body: unknown }[]
         const replies = sent
             .requests()
             .slice(before)
-            .map((request) => (request.body as { content: string }).content)
+            .map((request) => shown(request.body))
         assert.ok(replies.length <= 1)
         return replies[0]
     })
@@ -748,7 +749,7 @@ test(
                     // A command that works in a DM reaches the server's ticket handler. Help needs no reads
                     assert.match(
                         (yield* exchange(bot, sent, `!ticket --server ${server} help`))!,
-                        /open \[category\]: Open a ticket\. NeonFlux asks its questions privately/,
+                        /open \[category\]`: Open a ticket\. NeonFlux asks its questions privately/,
                     )
                     // The test serves no member to read, and a failed read before any write says nothing ran
                     assert.match(
@@ -1583,8 +1584,8 @@ test(
                     yield* bot.idle()
                     assert.equal(replies.length, 1)
                     assert.match(
-                        replies[0]!.content ?? "",
-                        /open \[category\]: Open a ticket\. NeonFlux asks its questions privately/,
+                        shown(replies[0]),
+                        /open \[category\]`: Open a ticket\. NeonFlux asks its questions privately/,
                     )
                     assert.equal(bot.failures().length, 0)
                 }),

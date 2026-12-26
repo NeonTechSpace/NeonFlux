@@ -18,7 +18,7 @@ export const memberDataHelp = [
     "Use these in a DM with NeonFlux. Lists, confirmations and export progress expire after 15 minutes or a restart",
 ].join("\n")
 const usage =
-    "Use !mydata, !mydata <number>, !mydata export or !mydata delete <number>. A server ID also works in place of a number. !mydata help explains each"
+    "Use !mydata, !mydata <number or server ID>, !mydata export or !mydata delete <number or server ID>. !mydata help explains each"
 
 // Member data commands are private and cover every server, so they take the fixed ! prefix and no --server selector
 export function isMemberDataCommand(content: string) {

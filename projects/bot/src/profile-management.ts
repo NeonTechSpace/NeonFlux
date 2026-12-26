@@ -10,7 +10,7 @@ import { dashboardUrl } from "./install-note.ts"
 import { profileHelp, type ProfileCommand } from "./profile-command.ts"
 import { ProfileStoreError, type ProfileStore } from "./profile-store.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import {
     memberAccessCard,
@@ -51,7 +51,7 @@ function describe(error: unknown, prefix: string) {
             )
         if (error.status === 400)
             return withPrefix(
-                `Check the command. Use !profile help. Access lists hold up to ${MEMBER_ACCESS_ROLES} roles or ${MEMBER_ACCESS_USERS} members each`,
+                `Check the command with !profile help. Access lists hold up to ${MEMBER_ACCESS_ROLES} roles or ${MEMBER_ACCESS_USERS} members each`,
                 prefix,
             )
     }
@@ -81,7 +81,7 @@ export function handleProfileCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(page ? `${profileHelp}: ${page}` : profileHelp, prefix))
+            yield* card(commandHelp(prefix, "profile", page ? `${profileHelp}: ${page}` : profileHelp))
             return
         }
         if (command.type === "show") {

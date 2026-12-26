@@ -9,7 +9,7 @@ import type { BotEventContext, Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
 import { BackupPermissionError, readBackupContext } from "./backup-permissions.ts"
 import type { BotConfig } from "./config.ts"
-import { notSetUp } from "./reply-style.ts"
+import { code, notSetUp, sendCard, type Card } from "./reply-style.ts"
 import { serverOption, serverCommands, serverLabel, serverText } from "./server-scope.ts"
 import type { ServerExportStore } from "./server-export-store.ts"
 
@@ -17,11 +17,21 @@ import type { ServerExportStore } from "./server-export-store.ts"
 export const SERVER_EXPORT_PART_BYTES = 4 * 1024 * 1024
 // The backend accepts owner evidence for a minute, so a long export reads it again before it gets that old
 const EVIDENCE_MS = 45000
-const help = [
-    "!export sends this server's NeonFlux data to you as readable JSON: settings, leveling profiles, member showcases and profiles, moderation cases with their corrections and appeals",
-    "Other bots can load it. It is separate from !backup, whose encrypted backups only restore into NeonFlux",
-    "Only the server owner can export, in a direct message with NeonFlux, because the export holds private moderation data. The server's audit log records each export",
-].join("\n")
+const helpCard = (config: BotConfig): Card => ({
+    title: "Server export",
+    description: `${code(`!export${serverOption(config)}`)} sends you this server's NeonFlux data as readable JSON`,
+    fields: [
+        [
+            "What it holds",
+            "Settings, leveling profiles, member showcases and profiles, and moderation cases with their corrections and appeals",
+        ],
+        ["Not a backup", `Other bots can load it. Only what ${code("!backup")} makes restores into NeonFlux`],
+        [
+            "Who can export",
+            "Only the server owner, in a direct message with NeonFlux. The server's audit log records each export",
+        ],
+    ],
+})
 
 // The bytes a value adds to the file, printed with two spaces per level at the depth it sits in the file
 function bytes(value: unknown, depth: number) {
@@ -106,7 +116,7 @@ export function handleServerExportCommand(
                 { timeoutMs: file ? 30000 : 5000 },
             )
         if (args.length === 1 && args[0]!.toLowerCase() === "help") {
-            yield* send(serverCommands(help, config))
+            yield* sendCard(client, message.channelId, config, helpCard(config))
             return
         }
         if (args.length) {

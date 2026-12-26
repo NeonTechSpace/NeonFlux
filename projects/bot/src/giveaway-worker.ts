@@ -3,6 +3,7 @@ import {
     GIVEAWAY_ENTRANTS,
     GIVEAWAY_WORK_BATCH,
     giveawayCard,
+    giveawayText,
     type Giveaway,
     type GiveawayCardOutcome,
     type GiveawayDeliveryContext,
@@ -13,6 +14,7 @@ import {
     ChannelType,
     errors,
     format,
+    permissionBits,
     Permissions,
     type Client,
     type MessageReference,
@@ -20,14 +22,21 @@ import {
 import { Cause, Clock, Data, Effect, Exit, Stream } from "effect"
 import { randomInt } from "node:crypto"
 import { neutralMentions } from "@neonflux/contracts/member-content"
+import { canonicalPublishingContent } from "@neonflux/contracts/publishing-base"
 import { contained } from "./contained.ts"
 import type { GiveawayStore } from "./giveaway-store.ts"
 import { readNativeMembers } from "./member-evidence.ts"
 import { sendOutcome } from "./moderation.ts"
 import { sentenceList } from "./permission-fix.ts"
-import { performPublishingGrant } from "./publishing.ts"
+import { inputContent, performPublishingGrant } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
-import { readAuthenticatedBotId, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
+import { inPostableStyle } from "./reply-style.ts"
+import {
+    channelPermissionInput,
+    readAuthenticatedBotId,
+    readSafetyAuthority,
+    SafetyPermissionError,
+} from "./safety-permissions.ts"
 import { serverLabel } from "./server-scope.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 
@@ -44,7 +53,7 @@ export const giveawayPermissionNames = ["ViewChannel", "SendMessages", "AddReact
 const MEMBER_BATCH = 100
 const MEMBER_READ_MS = 30000
 
-/** The bot's fresh read of a card's destination. A missing channel or permission is a problem, and any other failed read tries again */
+/** The bot's fresh read of a card's destination, and whether it may post embeds there. A missing channel or permission is a problem, and any other failed read tries again */
 export function readGiveawayDestination(client: Client, serverId: string, channelId: string) {
     return Effect.gen(function* () {
         const botId = yield* readAuthenticatedBotId(client)
@@ -65,6 +74,15 @@ export function readGiveawayDestination(client: Client, serverId: string, channe
         const { authority } = read
         if (!giveawayChannel(authority.channel)) return { problem: "channel" as const }
         if (!authority.botPermissionAuthorized) return { problem: "permission" as const }
+        const embeds = permissionBits.has(
+            client.permissions.calculate({
+                guild: authority.guild,
+                member: authority.bot,
+                roles: authority.roles,
+                ...channelPermissionInput(authority),
+            }),
+            "EmbedLinks",
+        )
         const context: GiveawayDeliveryContext = {
             originServerId: authority.guild.id,
             observedAt: yield* Clock.currentTimeMillis,
@@ -72,7 +90,7 @@ export function readGiveawayDestination(client: Client, serverId: string, channe
             botId: authority.botId,
             botAuthorized: true,
         }
-        return { context }
+        return { context, embeds }
     })
 }
 
@@ -92,10 +110,18 @@ const permissionFailure = (error: unknown) =>
 function editCard(client: Client, giveaway: Giveaway) {
     return Effect.gen(function* () {
         const edited = yield* Effect.exit(
-            client.messages.edit(
-                { channelId: giveaway.channelId, id: giveaway.messageId! },
-                { content: giveawayCard(giveaway), allowedMentions: AllowedMentions.none },
-                { timeoutMs: 5000 },
+            inPostableStyle("embed", (style) =>
+                client.messages.edit(
+                    { channelId: giveaway.channelId, id: giveaway.messageId! },
+                    // Both parts are sent, so a card that was text before it was an embed leaves nothing behind
+                    {
+                        ...inputContent(
+                            style === "text" ? { content: giveawayText(giveaway) } : giveawayCard(giveaway),
+                        ),
+                        allowedMentions: AllowedMentions.none,
+                    },
+                    { timeoutMs: 5000 },
+                ),
             ),
         )
         if (Exit.isSuccess(edited)) return "sent" satisfies GiveawayCardOutcome
@@ -144,7 +170,13 @@ function postCard(
             grant.action !== "send"
         )
             return yield* Effect.fail(new GiveawayHandlingError({ stage: "grant" }))
-        const posted = yield* performPublishingGrant(publishing, serverId, grant.botId, client, grant, () =>
+        // Without Embed links the card goes out as text, as Fluxer would refuse the embed
+        const [plain] = destination.embeds
+            ? []
+            : (yield* store.query({ serverId, giveawayNo: item.giveawayNo })).giveaways
+        const text = plain && canonicalPublishingContent({ content: giveawayText(plain) }),
+            shown = text ? { ...grant, content: text, canonicalContent: text } : grant
+        const posted = yield* performPublishingGrant(publishing, serverId, grant.botId, client, shown, () =>
             readGiveawayDestination(client, serverId, item.channelId).pipe(
                 Effect.flatMap((read) =>
                     "context" in read

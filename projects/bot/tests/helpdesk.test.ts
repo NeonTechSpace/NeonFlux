@@ -24,6 +24,7 @@ import {
     processHelpDeskPass,
 } from "../src/helpdesk-worker.ts"
 import { ticketBoundary } from "./ticket-fixture.ts"
+import { shown } from "./shown.ts"
 
 const token = Redacted.make("synthetic-helpdesk-test-token")
 const forumId = "5001",
@@ -586,7 +587,7 @@ test("a work pass reminds an unanswered post's author once, and skips answered, 
                 const result = yield* processHelpDeskPass(memory.store, bot.fixtures.ids.guild, bot.client as Client)
                 assert.deepEqual(result, { more: false })
                 const reminder = native.sent("8501")[0]!
-                assert.match(reminder.content, new RegExp(`^<@${authorId}> Nobody has replied`))
+                assert.match(shown(reminder), new RegExp(`^<@${authorId}>\\nNo reply yet\\n`))
                 assert.deepEqual(reminder.allowed_mentions, {
                     parse: [],
                     users: [authorId],
@@ -614,8 +615,11 @@ test("the reply reminder and the thread warning name the commands with the serve
                 // Any message from the server teaches the bot its prefix
                 yield* say(bot, memberId, "?ping", staffChannelId)
                 yield* processHelpDeskPass(memory.store, bot.fixtures.ids.guild, bot.client as Client)
-                assert.match(native.sent("8501")[0]!.content, /Send \?solved once it is answered$/)
-                assert.match(native.sent(staffChannelId).at(-1)!.content, /Close answered help posts with \?solved and/)
+                assert.match(shown(native.sent("8501")[0]!), /Once it is answered, send `\?solved`$/)
+                assert.match(
+                    shown(native.sent(staffChannelId).at(-1)!),
+                    /Close answered help posts with `\?solved` and/,
+                )
             }),
         {
             nudges: [{ threadId: "8501", forumId }],
@@ -667,8 +671,8 @@ test("a thread budget pass applies stored default auto-archive times in bounded 
                     native.thread(String(10000 + index), { thread_metadata: metadata({ auto_archive_duration: 1440 }) })
                 yield* processHelpDeskPass(memory.store, bot.fixtures.ids.guild, bot.client as Client)
                 assert.match(
-                    native.sent(staffChannelId)[0]!.content,
-                    /^This server has 950 of Fluxer's 1000 active threads/,
+                    shown(native.sent(staffChannelId)[0]!),
+                    /^Almost no threads left\n950 of 1000 threads are active/,
                 )
                 assert.equal(native.edits.requests().length, 0)
             }),
@@ -717,8 +721,8 @@ for (const [code, warning] of [
                         input: { serverId: bot.fixtures.ids.guild, activeThreads: 953, more: false },
                     })
                     assert.match(
-                        native.sent(staffChannelId)[0]!.content,
-                        /^This server has 953 of Fluxer's 1000 active threads/,
+                        shown(native.sent(staffChannelId)[0]!),
+                        /^Almost no threads left\n953 of 1000 threads are active/,
                     )
                 }),
             { nudges: [], more: false, guard: { channelId: staffChannelId, autoArchive: true, threshold: 900 } },

@@ -4,7 +4,8 @@ import type { GreetingsStore } from "./welcome-store.ts"
 import { greetingsBinding, processGreetingsCandidate } from "./welcome.ts"
 import { contained, warnFailure } from "./contained.ts"
 import { channelFix } from "./dashboard-fix.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
+import { code } from "./reply-style.ts"
 import { postServerNote } from "./install-note.ts"
 import { readAuthenticatedBotId, shareServerReads } from "./safety-permissions.ts"
 import { WelcomePermissionError } from "./welcome-permissions.ts"
@@ -45,14 +46,16 @@ function noteChannel(
             if (!fix) return
             noted.add(channelId)
             const name = candidate.route === "goodbye" ? "goodbye" : "welcome"
-            yield* postServerNote(
-                client,
-                serverId,
-                withPrefix(
-                    `NeonFlux cannot post the ${name} message. ${fix}, or choose another channel with \`!${name} set #channel <text>\``,
-                    replyPrefix(serverId, serverId),
-                ),
-            )
+            yield* postServerNote(client, serverId, {
+                title: `The ${name} message cannot be posted`,
+                description: fix,
+                fields: [
+                    [
+                        "Or choose another channel",
+                        code(`${replyPrefix(serverId, serverId)}${name} set #channel <text>`),
+                    ],
+                ],
+            })
         }),
         "A note about a greeting channel could not be posted",
     )

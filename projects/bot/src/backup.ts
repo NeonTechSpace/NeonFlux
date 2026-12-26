@@ -1,4 +1,4 @@
-import { serverOption, serverCommands, serverLabel, serverReply } from "./server-scope.ts"
+import { namedRoles, serverOption, serverCommands, serverLabel, serverReply } from "./server-scope.ts"
 import {
     BACKUP_RESTORE_LIMITS,
     backupChannelSemantic,
@@ -79,7 +79,7 @@ import {
     serverReplyStyle,
 } from "./general-settings.ts"
 import { reloadServerRuntime } from "./runtime-reload.ts"
-import { ago, at, code, notSetUp, renderCard, type Card, type RenderedReply } from "./reply-style.ts"
+import { ago, at, code, commandHelp, notSetUp, renderCard, type Card, type RenderedReply } from "./reply-style.ts"
 import { warnFailure } from "./contained.ts"
 
 /** version is an archive of an older format and parts an archive whose parts are not all attached, of partCount parts */
@@ -1553,7 +1553,7 @@ function postOutcome(
             yield* readBackupContext(client, config.serverId, job.ownerId, job.channelId)
             yield* client.messages.send(
                 job.channelId,
-                { ...(label ? serverReply(body, label) : body) },
+                { ...(yield* namedRoles(client, config.serverId, label ? serverReply(body, label) : body)) },
                 { timeoutMs: 5000 },
             )
         }
@@ -1572,7 +1572,7 @@ const attachmentName =
     "Attach every .nfb file to one message with its original filename (remove browser suffixes such as (1))"
 const previewFailureText: Record<BackupPreviewFailedRequest["failure"], string> = {
     owner: "Only the current server Owner can preview a restore, in a direct message with NeonFlux",
-    archive: `The backup file could not be read. Check that it belongs to this server and was made with the current backup key. ${attachmentName}`,
+    archive: `The backup file could not be read, so check that it belongs to this server and was made with the current backup key. ${attachmentName}`,
     key: keyMissing,
     refused: "This backup file is damaged or incomplete, so nothing was restored",
     error: "The preview could not be made right now. Try again shortly",
@@ -1775,7 +1775,7 @@ function failureText(error: unknown) {
             error.reason ??
             (error.status === 403
                 ? "NeonFlux refuses backups while the owner or NeonFlux itself is under a moderation action"
-                : "NeonFlux could not reach its own storage. Try again in a minute. !backup status shows where a restore stands")
+                : "NeonFlux could not reach its own storage. Try again in a minute, or see !backup status for a restore")
         )
     if (error instanceof BackupPermissionError) {
         if (error.reason === "owner") return "Only the server owner can back up or restore a server"
@@ -1785,8 +1785,8 @@ function failureText(error: unknown) {
             return `The channel ${format.channelMention(error.channelId)} holds something a backup cannot store, so no backup was made. Save it once in its Fluxer settings and try again, or leave channels out with !backup export config xp`
     }
     if (error instanceof BackupPermissionError || error instanceof BackupAttachmentError)
-        return "Fluxer did not answer as it should. Try again in a minute. !backup status shows where a restore stands"
-    return "NeonFlux could not finish this. Try again in a minute. !backup status shows where a restore stands"
+        return "Fluxer did not answer as it should. Try again in a minute, or see !backup status for a restore"
+    return "NeonFlux could not finish this. Try again in a minute, or see !backup status for a restore"
 }
 const reconcileWords: Record<NonNullable<BackupItem["resolution"]>, string> = {
     match: "found as planned",
@@ -1836,7 +1836,7 @@ export function handleBackupCommand(
                     yield* readBackupContext(client, config.serverId, message.author.id, message.channelId)
                     yield* client.messages.send(
                         message.channelId,
-                        { ...(label ? serverReply(body, label) : body) },
+                        { ...(yield* namedRoles(client, config.serverId, label ? serverReply(body, label) : body)) },
                         { timeoutMs: 5000 },
                     )
                 }
@@ -1844,8 +1844,12 @@ export function handleBackupCommand(
         const send = (content: string) =>
             deliver(text.split(content, { maxLength: 1900 }).map((piece) => ({ content: piece })))
         const card = (value: Card) => deliver(renderCard(value, serverReplyStyle(config.serverId)))
-        if ("error" in command || command.type === "help") {
-            yield* send(serverCommands("error" in command ? command.error : backupHelp, config))
+        if ("error" in command) {
+            yield* send(serverCommands(command.error, config))
+            return
+        }
+        if (command.type === "help") {
+            yield* card(commandHelp("!", "backup", serverCommands(backupHelp, config)))
             return
         }
         if (!config.backupKey && ["export", "inspect"].includes(command.type)) {
@@ -2259,8 +2263,8 @@ export function handleBackupCommand(
             yield* send(
                 serverCommands(
                     result.value.run === "running"
-                        ? "This restore is running. NeonFlux posts the outcome here when it ends. !backup status shows progress"
-                        : `Restore started: ${plural(result.value.plan.itemCount, "item")}. NeonFlux runs it to the end and posts the outcome here. !backup status shows progress`,
+                        ? "This restore is running, and its outcome is posted here. !backup status shows progress"
+                        : `Restore started with ${plural(result.value.plan.itemCount, "item")}, and its outcome is posted here. !backup status shows progress`,
                     config,
                 ),
             )
@@ -2269,7 +2273,7 @@ export function handleBackupCommand(
             Effect.tapError((error) => warnFailure(`The command !backup ${command.type} failed`, error)),
             Effect.catch((error) =>
                 error instanceof BackupAttachmentError && error.reason === "metadata"
-                    ? send(`NeonFlux cannot use the attached file. Check its name, size and type. ${attachmentName}`)
+                    ? send(`NeonFlux cannot use the attached file, so check its size and type. ${attachmentName}`)
                     : error instanceof BackupHandlingError && error.reason === "version"
                       ? send(serverCommands(olderArchive, config))
                       : error instanceof BackupHandlingError && error.reason === "parts"

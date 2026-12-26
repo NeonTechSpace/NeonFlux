@@ -19,7 +19,7 @@ import { Data, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { at, code, notSetUp, onOff, replyCard, replyText } from "./reply-style.ts"
+import { at, code, commandHelp, notSetUp, onOff, replyCard, replyText } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { readAuthenticatedBotId, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
@@ -161,7 +161,11 @@ export function handleAlertsCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(alertsHelp)
+            yield* replyCard(
+                context,
+                serverId,
+                commandHelp(replyPrefix(serverId, message.guildId), "alerts", alertsHelp),
+            )
             return
         }
         const { actor, manager, authority } = yield* readServerManager(client, serverId, message.author.id)
@@ -324,7 +328,11 @@ export function handleInvitesCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(invitesHelp)
+            yield* replyCard(
+                context,
+                serverId,
+                commandHelp(replyPrefix(serverId, message.guildId), "invites", invitesHelp),
+            )
             return
         }
         if (!(yield* readServerManager(client, serverId, message.author.id)).manager) {

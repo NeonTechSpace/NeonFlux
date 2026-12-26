@@ -264,7 +264,7 @@ export function eventsErrorMessage(error: EventsStoreError) {
         return "You can't do that with events right now. Your permissions, verification or the DEFCON level don't allow it"
     if (error.status === 404) return "That event or date was not found in this channel"
     if (error.status === 409)
-        return "The event changed or does not allow this right now. Check it with !event show <name> and send the command again if it still applies. A post that is not confirmed yet is never sent twice"
+        return "The event changed or does not allow this right now. Check it with !event show <name> before you send the command again"
     if (error.status === 400)
         return "That event change is not valid. Check !event help for names, dates, capacity and the confirm step"
     if (error.status === 429)

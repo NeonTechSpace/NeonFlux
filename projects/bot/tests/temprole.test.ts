@@ -767,7 +767,7 @@ test("A problem before a grant ends is listed without a retry promise, and a fai
                 yield* send(`!temprole add <@${p.targetId}> <@&${p.role.id}> 7d`)
                 assert.equal(
                     replies().at(-1),
-                    `Could not give <@&${p.role.id}>, so no temporary role was saved. NeonFlux could not read the member or the server's roles. Run the command again once it is fixed`,
+                    `Could not give <@&${p.role.id}>, so no temporary role was saved. NeonFlux could not read the member or the server's roles`,
                 )
                 assert.equal(bot.failures().length, 0)
             }),

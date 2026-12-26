@@ -13,7 +13,7 @@ import { CounterStoreError, type CounterStore } from "./counter-store.ts"
 import { counterChannel, counterProblemText, readRoleCount, type CounterRuntime } from "./counter-worker.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { SafetyPermissionError, channelPermissionInput } from "./safety-permissions.ts"
 
 const managers = "Only the server owner or members with Manage community can manage counters"
@@ -85,7 +85,7 @@ export function handleCounterCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(counterHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "counter", counterHelp))
             return
         }
         const target = command.type === "add" || command.type === "set" ? command.channelId : undefined

@@ -174,7 +174,7 @@ test("gateway cleanup namespace warns before explicit enable and preserves menti
                 yield* bot.idle()
                 assert.match(
                     (warning.body as { content: string }).content,
-                    /existing messages older[^]*\nConfirm: !cleanup enable <#\d+> confirm$/,
+                    /messages older[^]*\nConfirm: !cleanup enable <#\d+> confirm$/,
                 )
                 assert.equal(r.calls.length, 0)
                 assert.equal(r.queries.length, 0)

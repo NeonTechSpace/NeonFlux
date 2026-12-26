@@ -12,7 +12,7 @@ import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { moderationActor } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, at, code, duration, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, at, code, commandHelp, duration, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { readRoleAuthority, rolePermissionFix, RolePermissionError } from "./role-permissions.ts"
 import { backgroundRoleWork, reconcileRoleChange, roleSnapshots, RoleHandlingError, withRoleMember } from "./roles.ts"
 import type { RolesStore } from "./roles-store.ts"
@@ -86,7 +86,7 @@ export function handleTemporaryRoleCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(temporaryRoleHelp, prefix))
+            yield* card(commandHelp(prefix, "temprole", temporaryRoleHelp))
             return
         }
         const { client, message } = context,
@@ -357,7 +357,7 @@ export function handleTemporaryRoleCommand(
             settled.state !== "problem"
                 ? "The member left or the role was deleted, so the temporary role ended"
                 : command.type === "add"
-                  ? `Could not give ${mentionRole(roleId)}, so no temporary role was saved. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}. Run the command again once it is fixed`
+                  ? `Could not give ${mentionRole(roleId)}, so no temporary role was saved. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}`
                   : `Could not give ${mentionRole(roleId)}. ${temporaryRoleProblemText(settled.problem, roleId, prefix, settled.problem === "waiting")}`,
         )
     }).pipe(

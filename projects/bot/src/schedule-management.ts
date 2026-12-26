@@ -20,7 +20,7 @@ import { publishingMessageContent } from "./publishing-content.ts"
 import { checkedPost, unknownMessage } from "./publishing.ts"
 import { SchedulesHandlingError } from "./schedules.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, at, code, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
+import { ago, at, code, commandHelp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { civilEvery, civilRepeatText } from "@neonflux/contracts/civil"
@@ -107,7 +107,7 @@ export function handleScheduleCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(scheduleHelp, prefix))
+            yield* card(commandHelp(prefix, "publish schedule", scheduleHelp))
             return
         }
         const query = (operation: SchedulesQueryRequest["operation"]) =>

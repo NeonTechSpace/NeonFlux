@@ -675,11 +675,11 @@ function safetyText(problem: Safety) {
     if (problem.kind === "antinuke-rank")
         return `Anti-nuke cannot stop members holding ${sentenceList(problem.roles.map((role) => format.roleMention(role.id)))}, which rank at or above NeonFlux. Move NeonFlux's role above them`
     if (problem.kind === "rights-limits")
-        return `Bot-only staff rights are on with limits above the default for ${sentenceList([...problem.rights])}. A hacked staff account can do that much through NeonFlux before it is stopped. Lower them with \`!mod rights limit\``
+        return `Bot-only staff rights have limits above the default for ${sentenceList([...problem.rights])}, so a hacked staff account can do more harm. Lower them with \`!mod rights limit\``
     if (problem.kind === "staff-permissions")
         return `The ${problem.staffClass} staff role ${format.roleMention(problem.role.id)} lacks ${labelList(problem.permissions)}, which its ${staffCommands[problem.staffClass]} commands need. Grant ${them(problem.permissions)} to the role`
     if (problem.kind === "security-log-public" && problem.feature === "reports")
-        return `Members who are not staff can read ${format.channelMention(problem.channel.id)}, which is chosen for member reports, and a report names who sent it. While everyone can read it, NeonFlux posts none there. Restrict View channel to staff roles, or choose another channel with \`!report channel #channel\``
+        return `Members who are not staff can read ${format.channelMention(problem.channel.id)}, where member reports name who sent them. Restrict View channel to staff roles, or choose another channel with \`!report channel #channel\``
     if (problem.kind === "security-log-public")
         return `Security logs go to ${format.channelMention(problem.channel.id)}, which non-staff members can view. Restrict View channel on that channel to staff roles only or route security logs to a private staff channel`
     return (
@@ -690,7 +690,7 @@ function safetyText(problem: Safety) {
 /** One problem as a sentence that names its fix */
 export function problemText(problem: SetupProblem) {
     if (problem.kind === "gateway")
-        return `Connection: NeonFlux's connection to Fluxer is ${problem.state.toLowerCase()}. It reconnects on its own. If this lasts, tell the bot operator`
+        return `Connection: NeonFlux's connection to Fluxer is ${problem.state.toLowerCase()} and comes back on its own. If this lasts, tell the bot operator`
     if (isSafety(problem)) return `Safety: ${safetyText(problem)}`
     if (problem.kind === "deleted-roles") {
         const several = problem.roles.length > 1
@@ -799,7 +799,9 @@ export function handleHealthCommand(
             yield* replyCard(context, serverId, {
                 title: view === "permissions" ? "Missing permissions" : "Safety warnings",
                 description: withPrefix(
-                    lines.slice((page - 1) * DETAIL_PAGE, page * DETAIL_PAGE).join("\n") ||
+                    lines
+                        .slice((page - 1) * DETAIL_PAGE, page * DETAIL_PAGE)
+                        .join(view === "permissions" ? "\n" : "\n\n") ||
                         (view === "permissions"
                             ? status
                                 ? "NeonFlux has the permissions and role position the features that are on need"
@@ -935,7 +937,7 @@ export function handleSetupCommand(
                             ? "On, but NeonFlux lacks what it needs"
                             : "On",
                 ...(problems.length
-                    ? { fields: [["What is missing", problems.map(problemText).join("\n")] as const] }
+                    ? { fields: [["What is missing", problems.map(problemText).join("\n\n")] as const] }
                     : {}),
                 ...(note ? { note } : {}),
             })
@@ -1085,7 +1087,7 @@ export function handleRecoveryCommand(
             for (const entry of inbox.entries) counts.set(areaOf(entry), (counts.get(areaOf(entry)) ?? 0) + 1)
             yield* replyCard(context, serverId, {
                 title: "Recovery inbox",
-                description: `${total}${inbox.truncated || moreRemovals || inbox.cut ? " or more things need" : total === 1 ? " thing needs" : " things need"} attention: ${[...counts].map(([id, count]) => `${areas[id]} ${count}${id === "removals" && moreRemovals ? " or more" : ""}`).join(", ")}`,
+                description: `${total}${inbox.truncated || moreRemovals || inbox.cut ? " or more things need" : total === 1 ? " thing needs" : " things need"} attention\n\n${[...counts].map(([id, count]) => `${areas[id]}: ${count}${id === "removals" && moreRemovals ? " or more" : ""}`).join("\n")}\n`,
                 note: withPrefix(
                     `Send ${code("!recovery <area>")} to see one, for example ${code(`!recovery ${counts.keys().next().value}`)}`,
                     prefix,

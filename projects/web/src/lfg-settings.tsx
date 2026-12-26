@@ -124,13 +124,25 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                                             : undefined
                                     }
                                     message={{
-                                        content: [
-                                            "**Group #1: Deep Rock** 2 of 4",
-                                            "Host: @Rin",
-                                            "Members: @Rin, @Kai",
-                                            "Note: Newcomers welcome",
-                                            `Join with \`${props.prefix ?? "!"}lfg join 1\` or react with ✅. Open until ${shortTime(Date.now() + (Number(values.expiryMinutes) || 0) * 60000)}`,
-                                        ].join("\n"),
+                                        content: "",
+                                        embed: {
+                                            title: "Group #1: Deep Rock",
+                                            description: "Newcomers welcome",
+                                            fields: [
+                                                { name: "Host", value: "@Rin" },
+                                                { name: "Members, 2 of 4", value: "@Rin, @Kai" },
+                                                {
+                                                    name: "Open until",
+                                                    value: shortTime(
+                                                        Date.now() + (Number(values.expiryMinutes) || 0) * 60000,
+                                                    ),
+                                                },
+                                                {
+                                                    name: "Join",
+                                                    value: `React with ✅ or send \`${props.prefix ?? "!"}lfg join 1\``,
+                                                },
+                                            ],
+                                        },
                                     }}
                                     reactions={["✅"]}
                                 />

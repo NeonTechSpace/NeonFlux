@@ -4,6 +4,7 @@ import { ChannelType, format, Permissions, type Client } from "@neontechspace/fl
 import { Cause, Clock, Effect } from "effect"
 import { warnFailure } from "./contained.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { code } from "./reply-style.ts"
 import { postServerNote } from "./install-note.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -120,14 +121,14 @@ export function processAlert<Delivery extends { readonly channelId: string }>(
         if (problem || "problem" in destination) {
             const { note } = yield* alerts.block(delivery, problem ?? "channel")
             if (note)
-                yield* postServerNote(
-                    client,
-                    serverId,
-                    withPrefix(
-                        `${alerts.what} ${note.of} are off. ${alertProblemText(problem ?? "channel", channelId)}, then turn them back on with \`${note.again}\``,
-                        replyPrefix(serverId, serverId),
-                    ),
-                ).pipe(
+                yield* postServerNote(client, serverId, {
+                    title: `${alerts.what} stopped`,
+                    description: `${alerts.what} ${note.of} are off`,
+                    fields: [
+                        ["What to do", alertProblemText(problem ?? "channel", channelId)],
+                        ["Turn them back on", code(withPrefix(note.again, replyPrefix(serverId, serverId)))],
+                    ],
+                }).pipe(
                     Effect.catchCause((cause) =>
                         Cause.hasInterrupts(cause)
                             ? Effect.failCause(cause)

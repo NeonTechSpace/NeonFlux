@@ -5,7 +5,8 @@ import { CleanupHandlingError, cleanupBatchable, processCleanupBatch, processCle
 import { fetchCleanupHistory, nextCleanupThread } from "./cleanup-evidence.ts"
 import { readCleanupAutomationContext } from "./cleanup-permissions.ts"
 import { cleanupSweepBinding, type CleanupStore } from "./cleanup-store.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix } from "./general-settings.ts"
+import { code } from "./reply-style.ts"
 import { postServerNote } from "./install-note.ts"
 import { SafetyPermissionError } from "./safety-permissions.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
@@ -42,14 +43,17 @@ export function processCleanupPass(store: CleanupStore, serverId: string, client
                     },
                 })
                 if (gone && result.type === "progress" && result.recorded)
-                    yield* postServerNote(
-                        client,
-                        serverId,
-                        withPrefix(
-                            `Cleanup is turned off in ${format.channelMention(policy.channelId)} (${policy.channelId}), because the channel is gone or NeonFlux may not see it. Turn it on again once NeonFlux can, or remove it with !cleanup delete ${policy.channelId} confirm`,
-                            replyPrefix(serverId, serverId),
-                        ),
-                    )
+                    yield* postServerNote(client, serverId, {
+                        title: "Message cleanup stopped in one channel",
+                        description: `NeonFlux cannot see ${format.channelMention(policy.channelId)} (${policy.channelId}), or it was deleted`,
+                        fields: [
+                            ["If it still exists", "Give NeonFlux View channel there, then turn cleanup on again"],
+                            [
+                                "If it was deleted",
+                                code(`${replyPrefix(serverId, serverId)}cleanup delete ${policy.channelId} confirm`),
+                            ],
+                        ],
+                    })
             }).pipe(Effect.catch(() => Effect.void))
         let considered = 0,
             pages = 0,

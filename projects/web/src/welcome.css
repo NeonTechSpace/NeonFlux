@@ -644,6 +644,7 @@
 /* Its place is kept while it is empty, so the field never jumps */
 .gate-note[role="status"] {
     min-height: 1.5em;
+    color: var(--bright);
 }
 .gate-privacy {
     padding-top: 16px;
@@ -695,7 +696,7 @@
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    width: min(100%, 320px);
+    width: min(100%, 400px);
     padding-top: 14px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
@@ -735,7 +736,7 @@
 }
 @container gate (min-width: 700px) {
     .gate:has(> .gate-check) {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 390px);
+        grid-template-columns: minmax(0, 1fr) clamp(390px, 46cqi, 460px);
         align-items: center;
         gap: clamp(36px, 7cqi, 90px);
         width: min(100%, 1000px);
@@ -788,8 +789,9 @@
 
 /* The moving dots of the check. The field is never larger than its flicker was checked for, and always fits the screen as a whole */
 .spark-field {
+    --field: 400px;
     position: relative;
-    width: min(320px, 100dvh - var(--bar-h) - 16px);
+    width: min(var(--field), 100dvh - var(--bar-h) - 16px);
     max-width: 100%;
     scroll-margin: calc(var(--bar-h) + 8px) 0 8px;
     aspect-ratio: 1;
@@ -802,12 +804,33 @@
         position: static;
     }
     .spark-field {
-        width: min(320px, 100dvh - 16px);
+        width: min(var(--field), 100dvh - 16px);
         scroll-margin: 8px 0;
+    }
+}
+/* The flicker was checked for up to 1600 pixels of the screen, which a strongly zoomed page reaches with a narrower field */
+@media (min-resolution: 4.01dppx) {
+    .spark-field {
+        --field: 320px;
+    }
+}
+/* Below the fold of a standing phone, the clock and the note need their place beside the field */
+@media (vertical-viewport-segments: 2) {
+    .spark-field {
+        width: min(var(--field), env(viewport-segment-height 0 1, 420px) - 100px);
     }
 }
 .spark-field:has(.motion-canvas:focus-visible) {
     box-shadow: 0 0 0 3px var(--bright);
+}
+/* Contrast themes drop shadows, so the edge and the focus are outlines there */
+@media (forced-colors: active) {
+    .spark-field {
+        outline: 2px solid;
+    }
+    .spark-field:has(.motion-canvas:focus-visible) {
+        outline: 4px solid Highlight;
+    }
 }
 .motion-canvas {
     display: block;
@@ -825,10 +848,14 @@
 .spark-field[data-riding] .motion-canvas {
     cursor: none;
 }
-/* On a narrow phone the field takes the width the sheet's sides would */
+/* On a phone the field takes nearly the whole width of the screen */
 @container gate (max-width: 420px) {
+    .gate:has(.spark-field) {
+        gap: 14px;
+    }
     .gate-check:has(> .spark-field) {
-        padding-inline: 8px;
+        margin-inline: -16px;
+        padding: 14px 8px;
     }
 }
 

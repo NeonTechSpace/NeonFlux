@@ -25,7 +25,7 @@ import { Cause, Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { moderationActor } from "./moderation.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { roleHelp, rolePostExample, verifySetExample, type RoleCommand, type RoleCommandName } from "./role-command.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
@@ -520,7 +520,7 @@ export function handleRoleCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(withPrefix(roleHelp(name), prefix))
+            yield* card(commandHelp(prefix, name, roleHelp(name)))
             return
         }
         const { client, message } = context

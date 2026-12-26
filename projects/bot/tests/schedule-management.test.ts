@@ -529,7 +529,7 @@ test("DEFCON recovery keeps status/disable/cancel/forget while future activation
                     if (!content.endsWith("status"))
                         assert.match(
                             text(reply),
-                            /^The schedule changed while this command ran\. Send the command again/,
+                            /^The schedule changed while this command ran, .+ Send the command again$/,
                         )
                 }
                 assert(

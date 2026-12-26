@@ -5,7 +5,7 @@ import { parseStatsCommand, statsHelp } from "./analytics-command.ts"
 import type { AnalyticsStore } from "./analytics-store.ts"
 import type { AnalyticsRecorder } from "./analytics-worker.ts"
 import { managerReadFailed, readServerManagerAuthority, replyPrefix, withPrefix } from "./general-settings.ts"
-import { at, code, notSetUp, replyCard, type Card } from "./reply-style.ts"
+import { at, code, commandHelp, notSetUp, replyCard, type Card } from "./reply-style.ts"
 
 const number = (value: number) => value.toLocaleString("en-US")
 /** The seven-day summary. Counts are kept in UTC days and hours, and the period starts at a UTC midnight, so each busiest hour
@@ -62,7 +62,7 @@ export function handleStatsCommand(
             return
         }
         if (command.type === "help") {
-            yield* respond(withPrefix(statsHelp, prefix))
+            yield* replyCard(context, serverId, commandHelp(prefix, "stats", statsHelp))
             return
         }
         const manager = yield* readServerManagerAuthority(context.client, serverId, context.message.author.id)
@@ -94,7 +94,7 @@ export function handleStatsCommand(
             yield* respond(
                 saved.enabled
                     ? "Analytics is on. NeonFlux counts joins, leaves and messages for this server"
-                    : "Analytics is off. NeonFlux stopped counting for this server. Existing counts stay until they age out",
+                    : "Analytics is off, so NeonFlux counts nothing new. Existing counts stay until they age out",
             )
             return
         }

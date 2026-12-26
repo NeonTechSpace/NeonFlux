@@ -22,7 +22,7 @@ import {
     type Message,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, type Types } from "effect"
-import { scopePrivateHelp, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
+import { namedRoles, scopePrivateHelp, serverCommands, serverLabel, serverOption, serverReply } from "./server-scope.ts"
 import {
     actionPermission,
     executeAction,
@@ -70,10 +70,12 @@ import {
     at,
     code,
     codeBlock,
+    commandHelp,
     duration,
     NO_MENTIONS,
     renderCard,
     replyCard,
+    replyCardIds,
     replyText,
     replyTextIds,
     sendCard,
@@ -211,31 +213,33 @@ function sendNotice(
                 const name = yield* serverLabel(client, serverId)
                 const length =
                     notice.action === "timeout" && notice.timeoutUntil
-                        ? ` until ${at(Date.parse(notice.timeoutUntil))}`
+                        ? (["Until", at(Date.parse(notice.timeoutUntil))] as const)
                         : (notice.action === "ban" || notice.action === "jail") && notice.durationSeconds
-                          ? ` for ${duration(notice.durationSeconds)}`
-                          : ""
+                          ? (["Length", duration(notice.durationSeconds)] as const)
+                          : undefined
                 const card: Card = {
-                    title: `${noticeTitles[notice.action]} ${name}${length}, case #${notice.caseNo}`,
-                    description: reasonText(notice.reason),
-                    // Members are offered the appeal commands only while the server takes appeals
-                    ...(notice.appeals
-                        ? {
-                              fields: [
+                    title: `${noticeTitles[notice.action]} ${name}`,
+                    fields: [
+                        ["Reason", reasonText(notice.reason)],
+                        ...(length ? [length] : []),
+                        ["Case", `#${notice.caseNo}`],
+                        // Members are offered the appeal commands only while the server takes appeals
+                        ...(notice.appeals
+                            ? [
                                   [
                                       "Appeal",
                                       `Reply here with ${code(`!appeal${option} submit ${notice.caseNo} <your reason>`)}`,
-                                  ],
-                                  ["Your cases", `Reply here with ${code(`!appeal${option} cases`)}`],
-                              ],
-                          }
-                        : {}),
+                                  ] as const,
+                                  ["Your cases", `Reply here with ${code(`!appeal${option} cases`)}`] as const,
+                              ]
+                            : []),
+                    ],
                 }
                 const [body] = renderCard(card, serverReplyStyle(serverId))
                 return yield* sendOutcome(
                     client.directMessages.send(
                         notice.targetId,
-                        { ...(multi ? serverReply(body!, name) : body!) },
+                        { ...(yield* namedRoles(client, serverId, multi ? serverReply(body!, name) : body!)) },
                         { timeoutMs: 5000 },
                     ),
                 )
@@ -251,13 +255,20 @@ export function sendAppealDecision(client: Client, serverId: string, appeal: App
         const name = yield* serverLabel(client, serverId)
         const card: Card = {
             title: `Your appeal #${appeal.appealNo} in ${name} was ${appeal.status}`,
-            description: appeal.erased ? "The reason was erased" : reasonText(appeal.decisionReason ?? ""),
-            fields: [["Case", `Case #${appeal.caseNo}`]],
-            ...(appeal.status === "accepted" ? { footer: "Staff undo the action separately" } : {}),
+            // An accepted appeal lifts nothing by itself
+            ...(appeal.status === "accepted" ? { description: "Staff still have to undo the action" } : {}),
+            fields: [
+                ["Reason", appeal.erased ? "The reason was erased" : reasonText(appeal.decisionReason ?? "")],
+                ["Case", `#${appeal.caseNo}`],
+            ],
         }
         const [body] = renderCard(card, serverReplyStyle(serverId))
         const { outcome } = yield* sendOutcome(
-            client.directMessages.send(appeal.userId, multi ? serverReply(body!, name) : body!, { timeoutMs: 5000 }),
+            client.directMessages.send(
+                appeal.userId,
+                yield* namedRoles(client, serverId, multi ? serverReply(body!, name) : body!),
+                { timeoutMs: 5000 },
+            ),
         )
         return outcome
     }).pipe(Effect.catch(() => Effect.succeed("uncertain" as const)))
@@ -716,8 +727,11 @@ export function handleSafetyCommand(
     // The purge exchange of this command, so every reply of its path joins it
     let purgeExchange: PurgeExchange | undefined
     // Replies of the purge path, which join the exchange so a later purge does not count them
-    const answer = (context: BotEventContext<"messageCreate">, content: string) =>
-        replyTextIds(context, content).pipe(
+    const answer = (context: BotEventContext<"messageCreate">, content: string | Card) =>
+        (typeof content === "string"
+            ? replyTextIds(context, content)
+            : replyCardIds(context, config.serverId, content)
+        ).pipe(
             Effect.flatMap((ids) =>
                 purgeExchange
                     ? Effect.map(Clock.currentTimeMillis, (now) => rememberExchange(purgeExchange!, now, ...ids))
@@ -729,8 +743,16 @@ export function handleSafetyCommand(
         const respond = (content: string) => replyText(context, content)
         const prefix = replyPrefix(config.serverId, message.guildId)
         if (command.kind === "help") {
-            const help = withPrefix(safetyHelp(name), prefix)
-            yield* respond(privateInvocation ? serverCommands(help, config) : scopePrivateHelp(help, config))
+            const help = safetyHelp(name)
+            yield* replyCard(
+                context,
+                config.serverId,
+                commandHelp(
+                    prefix,
+                    name,
+                    privateInvocation ? serverCommands(help, config) : scopePrivateHelp(help, config),
+                ),
+            )
             return
         }
         if (command.kind === "rights") {
@@ -1048,7 +1070,7 @@ export function handleSafetyCommand(
                 ),
             )
             yield* respond(
-                `Appeal #${result.appeal.appealNo} ${result.appeal.status}. ${told === "sent" ? "The member was told by DM" : told === "failed" ? "The member takes no DMs, so tell them yourself" : "The member's DM may not have arrived"}${privateInvocation ? "" : shown ? ". Details sent by DM" : ". Allow DMs from this server to get the details too"}`,
+                `Appeal #${result.appeal.appealNo} ${result.appeal.status}${privateInvocation ? "" : shown ? ", details sent by DM" : ", but its details could not reach your DMs"}. ${told === "sent" ? "The member was told by DM" : told === "failed" ? "The member takes no DMs, so tell them yourself" : "The member's DM may not have arrived"}`,
             )
             return
         }
@@ -1101,8 +1123,7 @@ export function handleSafetyCommand(
                 return
             }
             yield* sendPrivately(dm, queryCard({ type: "case", case: result.case }, name, dmText, config.serverId))
-            if (!privateInvocation)
-                yield* respond(`Case #${result.case.caseNo} checked. Nothing was done again. ${sentByDm}`)
+            if (!privateInvocation) yield* respond(`Case #${result.case.caseNo} was only checked. ${sentByDm}`)
             return
         }
         let operation: ModerationManageOperation
@@ -1206,39 +1227,59 @@ export function handleSafetyCommand(
                 authorityReadAt,
             )
             const c = result.case,
-                linked = c.linkedCaseNo ? `. Linked to case #${c.linkedCaseNo}` : "",
-                about = c.message ? `. The case links the message you replied to` : ""
-            const done =
-                outcome.outcome === "uncertain"
-                    ? // A recovery check reads the member and needs the real permission, which a member acting through a right lacks
-                      result.grant.viaRight
-                        ? `is not confirmed yet. Someone with the real permission can check it with ${code(commandText("mod", `recover ${c.caseNo}`))}`
-                        : `is not confirmed yet. Run ${code(commandText("mod", `recover ${c.caseNo}`))} to check it`
-                    : outcome.outcome
+                uncertain = outcome.outcome === "uncertain",
+                recover = code(commandText("mod", `recover ${c.caseNo}`))
             const logged = outcome.logUncertain
-                ? ". The staff log may not have arrived, and NeonFlux does not send it again"
-                : ""
-            const notified =
-                outcome.notice === "sent"
-                    ? outcome.outcome === "succeeded"
-                        ? ". Member notified by DM"
-                        : ". The member was already sent the notice"
+                ? ["The staff log may not have arrived, and NeonFlux does not send it again"]
+                : []
+            // What staff need to know beside the result, one sentence each
+            const facts = [
+                ...(uncertain
+                    ? // A recovery check reads the member and needs the real permission, which a member acting through a right lacks
+                      [
+                          result.grant.viaRight
+                              ? `Someone with the real permission can check it with ${recover}`
+                              : `Run ${recover} to check it`,
+                      ]
+                    : []),
+                ...(c.linkedCaseNo ? [`Linked to case #${c.linkedCaseNo}`] : []),
+                ...(c.message ? ["The case links the message you replied to"] : []),
+                ...(outcome.expired
+                    ? ["Your permissions were checked too long before the action, so run the command again"]
+                    : []),
+                ...(outcome.notice === "sent"
+                    ? [
+                          outcome.outcome === "succeeded"
+                              ? "Member notified by DM"
+                              : "The member was already sent the notice",
+                      ]
                     : outcome.notice === "failed"
-                      ? ". The member's DM could not be delivered"
+                      ? ["The member's DM could not be delivered"]
                       : outcome.notice === "uncertain"
-                        ? ". The member's DM may not have arrived, and NeonFlux does not send it again"
-                        : ""
-            const expired = outcome.expired
-                ? ". Your permissions were checked too long before the action, so nothing was done. Run the command again"
-                : ""
-            const penalty = outcome.penaltyCaseNo ? `. Warning limit reached, see case #${outcome.penaltyCaseNo}` : ""
-            const leftOut = outcome.leftOut
-                ? `. Left out: ${[...outcome.leftOut.above.map((id) => format.roleMention(id)), ...outcome.leftOut.deleted.map((id) => `role ${id}`)].join(", ")}, ranked above NeonFlux or deleted`
-                : ""
-            const lock =
-                c.action === "lock"
-                    ? `. ${lockSummary(ownedPostingBits(result.grant))}. Other role or member permissions may still allow posting`
-                    : ""
+                        ? ["The member's DM may not have arrived, and NeonFlux does not send it again"]
+                        : []),
+                ...logged,
+                ...(outcome.penaltyCaseNo ? [`Warning limit reached, see case #${outcome.penaltyCaseNo}`] : []),
+                ...(c.action === "lock"
+                    ? [
+                          lockSummary(ownedPostingBits(result.grant)),
+                          "Other role or member permissions may still allow posting",
+                      ]
+                    : []),
+                ...(outcome.leftOut
+                    ? [
+                          `Left out: ${[...outcome.leftOut.above.map((id) => format.roleMention(id)), ...outcome.leftOut.deleted.map((id) => `role ${id}`)].join(", ")}, ranked above NeonFlux or deleted`,
+                      ]
+                    : []),
+            ]
+            // One fact fits behind the result. More of them stand below it, one a line
+            const tell = (title: string, main: string, facts: readonly string[]) =>
+                answer(
+                    context,
+                    facts.length > 1
+                        ? { title, description: main, note: facts.join("\n") }
+                        : [`${title}: ${main}`, ...facts].join(". "),
+                )
             // A ban, timeout or quarantine says how long it lasts, since a length that was not read would otherwise leave a permanent
             // ban unnoticed
             const lasting = result.grant.durationSeconds
@@ -1251,12 +1292,18 @@ export function handleSafetyCommand(
                       : ""
             // A void is saved with its log case, which only the log delivery can fail
             if (operation.type === "case-void") {
-                yield* answer(context, `Case #${c.linkedCaseNo} voided. Logged as case #${c.caseNo}${logged}`)
+                const voided = `Case #${c.linkedCaseNo} voided`,
+                    log = `Logged as case #${c.caseNo}`
+                yield* answer(
+                    context,
+                    logged.length ? { title: voided, description: [log, ...logged].join("\n") } : `${voided}. ${log}`,
+                )
                 return
             }
-            yield* answer(
-                context,
-                `Case #${c.caseNo}: ${name}${c.targetId ? ` of ${format.userMention(c.targetId)}` : c.channelId ? ` in ${format.channelMention(c.channelId)}` : ""}${length} ${done}${linked}${about}${expired}${notified}${logged}${penalty}${lock}${leftOut}`,
+            yield* tell(
+                `Case #${c.caseNo}`,
+                `${name}${c.targetId ? ` of ${format.userMention(c.targetId)}` : c.channelId ? ` in ${format.channelMention(c.channelId)}` : ""}${length} ${uncertain ? "is not confirmed yet" : outcome.outcome}`,
+                facts,
             )
         } else
             yield* respond(

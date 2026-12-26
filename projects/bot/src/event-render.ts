@@ -109,31 +109,60 @@ export function eventLine(event: Extract<EventsQueryResult, { type: "agenda" }>[
     return `**${event.name}** ${event.title}, ${when}`
 }
 /** The DM to a member whose ✅ put them on the waiting list */
-export const eventWaitingText = (title: string, server: string, startsAt: number) =>
-    `Event ${neutralMentions(title)} in ${server} on ${at(startsAt)} is full, so you are on the waiting list. NeonFlux tells you when you get a seat`
+export const eventWaitingCard = (title: string, startsAt: number): Card => ({
+    title: "You are on the waiting list",
+    description: `**${neutralMentions(title)}** is full. NeonFlux tells you when you get a seat`,
+    fields: [["Starts", at(startsAt)]],
+})
 /** The DM to a member from the waiting list who got a seat */
-export const eventSeatText = (title: string, server: string, startsAt: number) =>
-    `You have a seat at event ${neutralMentions(title)} in ${server} now. It starts ${at(startsAt)}`
+export const eventSeatCard = (title: string, startsAt: number): Card => ({
+    title: "You have a seat",
+    description: `A seat became free for you at **${neutralMentions(title)}**`,
+    fields: [["Starts", at(startsAt)]],
+})
 /** The DM that tells a member which dates they replied Going or Maybe to moved or were cancelled */
-export function eventNoticeText(
+export function eventNoticeCard(
     page: Pick<EventsNoticePage, "title" | "channelId" | "cancelled">,
     target: EventsNoticePage["targets"][number],
-    server: string,
     prefix: string,
-) {
+): Card {
+    const title = `**${neutralMentions(page.title)}**`
     if (page.cancelled) {
-        const more = target.dates.length - 1 + target.more
-        return `Event ${neutralMentions(page.title)} in ${server} was cancelled. You had replied ${theirs[target.dates[0]!.choice]} for ${at(target.dates[0]!.fromStartsAt)}${more ? ` and ${more} more date${more === 1 ? "" : "s"}` : ""}`
+        const [first] = target.dates,
+            more = target.dates.length - 1 + target.more
+        return {
+            title: "Event cancelled",
+            description: `${title} does not take place`,
+            fields: [
+                [
+                    "Was planned for",
+                    `${at(first!.fromStartsAt)}${more ? ` and ${more} more date${more === 1 ? "" : "s"}` : ""}`,
+                ],
+                ["Your answer", theirs[first!.choice]],
+            ],
+        }
     }
-    return [
-        `Event ${neutralMentions(page.title)} in ${server} changed`,
-        ...target.dates.map((date) =>
-            date.cancelled
-                ? `Date #${date.occurrenceNo} was cancelled`
-                : `Date #${date.occurrenceNo} now starts ${at(date.startsAt)}, it was ${at(date.fromStartsAt)}. Your reply stays ${theirs[date.choice]}`,
-        ),
-        ...(target.more
-            ? [`And ${target.more} more. See ${prefix}event mine in ${format.channelMention(page.channelId)}`]
-            : []),
-    ].join("\n")
+    return {
+        title: "Event changed",
+        description: title,
+        fields: [
+            ...target.dates.map(
+                (date) =>
+                    [
+                        `Date #${date.occurrenceNo}`,
+                        date.cancelled
+                            ? "Cancelled"
+                            : `Now starts ${at(date.startsAt)}, not ${at(date.fromStartsAt)}\nYour answer stays ${theirs[date.choice]}`,
+                    ] as const,
+            ),
+            ...(target.more
+                ? [
+                      [
+                          "More dates",
+                          `${target.more} more changed. ${code(`${prefix}event mine`)} in ${format.channelMention(page.channelId)} lists them`,
+                      ] as const,
+                  ]
+                : []),
+        ],
+    }
 }

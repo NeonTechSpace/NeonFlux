@@ -17,6 +17,7 @@ import { renderText } from "../src/reply-style.ts"
 import { reloadServerRuntime } from "../src/runtime-reload.ts"
 import { platform } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { shown } from "./shown.ts"
 
 type Bot = Effect.Success<ReturnType<typeof createTestBot>>
 const readable = Permissions.ViewChannel | Permissions.ReadMessageHistory
@@ -754,8 +755,8 @@ test("A board channel that is gone or a forum stops the board once and tells sta
             )
             assert.equal(boardRuntimes.get(SERVER)!.view().boards[0]!.problem, "channel")
             assert.match(
-                (stopped.p.replies.requests().at(-1)!.body as { content: string }).content,
-                /Board stars is stopped/,
+                shown(stopped.p.replies.requests().at(-1)!.body),
+                /^Board stars stopped\n[^]*`!board set stars channel #channel`$/,
             )
 
             // A read that fails for another reason defers the post, and nothing is posted
@@ -1047,7 +1048,7 @@ test("A deleted board channel stops that board through a reaction, with a note, 
                 { type: "blocked", name: "stars", channelId: BOARD_CHANNEL, reason: "channel" },
             )
             assert.equal(boardRuntimes.get(SERVER)!.view().boards[0]!.problem, "channel")
-            assert.match((p.replies.requests().at(-1)!.body as { content: string }).content, /Board stars is stopped/)
+            assert.match(shown(p.replies.requests().at(-1)!.body), /^Board stars stopped\n/)
             assert.equal((ops.find((op) => op.type === "observe") as { name: string }).name, "other")
             assert.equal(bot.failures().length, 0)
         }),

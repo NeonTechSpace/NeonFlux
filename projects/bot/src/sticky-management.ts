@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { clip, code, duration, notSetUp, replyCard, replyText } from "./reply-style.ts"
+import { clip, code, commandHelp, duration, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import { channelPermissionInput, SafetyPermissionError } from "./safety-permissions.ts"
 import { parseStickyCommand, stickyHelp } from "./sticky-command.ts"
 import { StickyStoreError, type StickyStore } from "./sticky-store.ts"
@@ -55,7 +55,7 @@ export function handleStickyCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(stickyHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "sticky", stickyHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(

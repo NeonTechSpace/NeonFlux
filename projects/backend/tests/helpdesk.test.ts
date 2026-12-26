@@ -92,8 +92,7 @@ test("Settings need a manager, answers accept staff, and both stay within their 
     const f = await fixture()
     assert.deepEqual(await f.settings(), {
         forumIds: [],
-        greeting:
-            "Thanks for posting. Members and staff reply in this post. Send !solved once your question is answered",
+        greeting: "Thanks for posting, answers follow here. Send !solved once the question is answered",
         solvedTag: "Solved",
         nudgeHours: 24,
         guardChannelId: null,

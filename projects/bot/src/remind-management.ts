@@ -14,7 +14,18 @@ import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts
 import { remindHelp, type RemindCommand } from "./remind-command.ts"
 import { ReminderStoreError, type ReminderStore } from "./remind-store.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { at, code, notSetUp, onOff, replyCard, replyText, sendCard, snippet, type Card } from "./reply-style.ts"
+import {
+    at,
+    code,
+    commandHelp,
+    notSetUp,
+    onOff,
+    replyCard,
+    replyText,
+    sendCard,
+    snippet,
+    type Card,
+} from "./reply-style.ts"
 import { SafetyPermissionError } from "./safety-permissions.ts"
 
 const managers = "the server owner or members with Manage community"
@@ -102,7 +113,7 @@ export function handleRemindCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(remindHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "remind", remindHelp))
             return
         }
         if (command.type === "settings") {

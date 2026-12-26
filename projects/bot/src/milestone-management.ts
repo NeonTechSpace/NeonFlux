@@ -31,7 +31,7 @@ import { readAuthenticatedBotId } from "./safety-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { checkedPost, unknownMessage } from "./publishing.ts"
-import { at, code, notSetUp, onOff, replyText, sendCard, usage, type Card } from "./reply-style.ts"
+import { at, code, commandHelp, notSetUp, onOff, replyText, sendCard, usage, type Card } from "./reply-style.ts"
 
 const kinds: Record<MilestonesKind, string> = {
     birthday: "Birthday celebrations",
@@ -100,12 +100,12 @@ export function handleMilestoneCommand(
                 return
             }
             if (command.type === "help") {
-                yield* reply(serverCommands(milestoneHelp, config))
+                yield* card(commandHelp("!", "milestone", serverCommands(milestoneHelp, config)))
                 return
             }
             if (milestonePersonal(command) && !privateInvocation) {
                 yield* reply(
-                    `Send your milestone commands here in this DM. Signing up asks you to confirm the public channel. Start with ${command$("me")} or ${command$("help")}`,
+                    `Send your milestone commands here in this DM. Start with ${command$("me")} or ${command$("help")}`,
                 )
                 return
             }
@@ -157,9 +157,15 @@ export function handleMilestoneCommand(
                 if (result.type === "removed")
                     yield* reply(`Removed ${result.removed} of your milestone sign-ups\n${retention}`)
                 else if (result.type === "enrollment")
-                    yield* reply(
-                        `${kinds[result.enrollment.kind]} are on for you in ${format.channelMention(result.enrollment.channelId)}. Check them with ${command$("me")}, or stop with ${command$(`remove ${result.enrollment.kind}`)}\n${retention}`,
-                    )
+                    yield* card({
+                        title: `${kinds[result.enrollment.kind]} are on for you`,
+                        fields: [
+                            ["Posted in", format.channelMention(result.enrollment.channelId)],
+                            ["Your sign-ups", command$("me")],
+                            ["Stop", command$(`remove ${result.enrollment.kind}`)],
+                            ["What stays afterwards", retention],
+                        ],
+                    })
                 else
                     yield* card({
                         title: "Your milestones",
@@ -456,11 +462,24 @@ export function handleMilestoneCommand(
                     kind === "birthday"
                         ? `!milestone${serverOption(config)} birthday set MM-DD confirm ${format.channelMention(where)}`
                         : `!milestone${serverOption(config)} anniversary on confirm ${format.channelMention(where)}`
-                yield* reply(
-                    paused
-                        ? `${label}: ${value}\n${paused === 1 ? "One member has" : `${paused} members have`} to sign up again, because they agreed to the old channel. Until then nobody congratulates them. Post this for them:\n${format.codeBlock(`${kinds[kind]} moved to ${format.channelMention(where)}. To stay in, send this to NeonFlux in a DM: ${signUp}`)}`
-                        : `${label}: ${value}${command.type === "configure" ? ". Time and template changes apply to later celebrations" : ""}`,
-                )
+                if (paused)
+                    yield* card({
+                        title: `${kinds[kind]} moved`,
+                        description: `${paused === 1 ? "One member has" : `${paused} members have`} to sign up again, because they agreed to the old channel`,
+                        fields: [
+                            [label, value],
+                            [
+                                "Post this for them",
+                                format.codeBlock(
+                                    `${kinds[kind]} moved to ${format.channelMention(where)}. To stay in, send this to NeonFlux in a DM: ${signUp}`,
+                                ),
+                            ],
+                        ],
+                    })
+                else
+                    yield* reply(
+                        `${label}: ${value}${command.type === "configure" ? ". Time and template changes apply to later celebrations" : ""}`,
+                    )
             } else if (result.type === "settings")
                 yield* reply(
                     result.settings.enabled

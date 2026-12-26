@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Id, Int, List, Millis, origin, hasText } from "./common.ts"
-import { PublishingGrant } from "./publishing-base.ts"
+import { PublishingGrant, type PublishingContent } from "./publishing-base.ts"
 import { ModerationActor } from "./shared.ts"
 
 // Giveaways, see docs/BOT.md#giveaways
@@ -248,21 +248,72 @@ export const noWinnersText = (giveaway: Giveaway) =>
           : "None"
 const seconds = (ms: number) => Math.floor(ms / 1000)
 const list = (ids: readonly string[]) => ids.map((id) => `<@${id}>`).join(", ")
+/** Rerolled winners one field of the card names, which keeps it within Fluxer's limit for a field */
+const REROLLED_PER_FIELD = 40
 /**
- * The one message that shows a giveaway, which the backend reserves and the bot edits, with mentions that never notify. Winners are
- * named per draw, so a reroll adds its line and the earlier winners stay on record
+ * The one message that shows a giveaway, which the backend reserves and the bot edits, with mentions that never notify. Winners of the
+ * first draw stand apart from rerolled ones, and earlier winners stay on record
  */
-export function giveawayCard(giveaway: Giveaway) {
+export function giveawayCard(giveaway: Giveaway): PublishingContent {
+    const { state } = giveaway,
+        time = `<t:${seconds(giveaway.endedAt ?? giveaway.endsAt)}:f>`,
+        draws = drawsOf(giveaway),
+        rerolled = draws.filter(({ first }) => !first).flatMap(({ ids }) => ids)
+    const winners = [
+        ...draws.filter(({ first }) => first).map(({ ids }) => ({ name: "Winners", value: list(ids) })),
+        ...Array.from({ length: Math.ceil(rerolled.length / REROLLED_PER_FIELD) }, (_, index) => ({
+            name: "Rerolled",
+            value: list(rerolled.slice(index * REROLLED_PER_FIELD, (index + 1) * REROLLED_PER_FIELD)),
+        })),
+    ]
+    return {
+        content: "",
+        embed: {
+            title: giveaway.prize,
+            description:
+                state === "running"
+                    ? `React with ${GIVEAWAY_EMOJI} to enter`
+                    : state === "ended"
+                      ? "This giveaway ended"
+                      : "This giveaway was cancelled",
+            fields: [
+                ...(state === "running"
+                    ? [
+                          { name: "Ends", value: `<t:${seconds(giveaway.endsAt)}:R>, ${time}` },
+                          { name: "Winners", value: String(giveaway.winnerCount) },
+                          ...(giveaway.requiredRoleId
+                              ? [{ name: "Who can win", value: `Members with <@&${giveaway.requiredRoleId}>` }]
+                              : []),
+                      ]
+                    : state === "ended"
+                      ? [
+                            ...(winners.length ? winners : [{ name: "Winners", value: "None, no valid entries" }]),
+                            { name: "Ended", value: time },
+                        ]
+                      : []),
+                ...(giveaway.hostId ? [{ name: "Hosted by", value: `<@${giveaway.hostId}>` }] : []),
+                ...(giveaway.capped && state === "ended"
+                    ? [{ name: "Entries", value: `Only the ${GIVEAWAY_ENTRANTS_TEXT} oldest accounts were counted` }]
+                    : []),
+            ],
+            footer: { text: `Giveaway #${giveaway.giveawayNo}` },
+        },
+    }
+}
+/** The winners of an ended giveaway by draw, the first one first */
+function drawsOf(giveaway: Giveaway): { first: boolean; ids: string[] }[] {
+    const draws = new Map<number, string[]>()
+    for (const winner of giveaway.winners)
+        draws.set(winner.drawNo, [...(draws.get(winner.drawNo) ?? []), winner.userId])
+    return [...draws].sort(([a], [b]) => a - b).map(([drawNo, ids]) => ({ first: drawNo === 1, ids }))
+}
+/** The same as message text, for a channel where NeonFlux may not post embeds. Cards posted before they were embeds hold it too */
+export function giveawayText(giveaway: Giveaway) {
     const title = `Giveaway #${giveaway.giveawayNo}`,
         host = giveaway.hostId ? [`Hosted by <@${giveaway.hostId}>`] : []
     if (giveaway.state === "cancelled") return [`**${title} cancelled: ${giveaway.prize}**`, ...host].join("\n")
     if (giveaway.state === "ended") {
-        const draws = new Map<number, string[]>()
-        for (const winner of giveaway.winners)
-            draws.set(winner.drawNo, [...(draws.get(winner.drawNo) ?? []), winner.userId])
-        const lines = [...draws]
-            .sort(([a], [b]) => a - b)
-            .map(([drawNo, ids]) => `${drawNo === 1 ? "Winners" : "Rerolled"}: ${list(ids)}`)
+        const lines = drawsOf(giveaway).map(({ first, ids }) => `${first ? "Winners" : "Rerolled"}: ${list(ids)}`)
         return [
             `**${title} ended: ${giveaway.prize}**`,
             `Ended <t:${seconds(giveaway.endedAt ?? giveaway.endsAt)}:f>`,

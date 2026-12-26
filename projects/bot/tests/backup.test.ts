@@ -811,7 +811,7 @@ test("in multi mode a syntax hint carries the server selector", async () => {
                 yield* bot.ready()
                 const say = ownerDm(bot, p)
                 const hint = yield* say(`!backup --server ${server} export nope`)
-                assert.match(hint, new RegExp(`Use !backup --server ${server} help in a DM`))
+                assert.match(hint, new RegExp(`with !backup --server ${server} help in a DM`))
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
@@ -847,8 +847,8 @@ test("the encrypted backup files name their server, and an archive of several pa
                 )
                 const bodies = sent.requests().map((request) => request.body as { content: string })
                 const [labelled, first, second] = bodies.map((body) => body.content)
-                assert.match(labelled!, /^\*\*NeonBotLab\*\*: Your encrypted backup\. Keep this file/)
-                assert.match(first!, /^Your encrypted backup, part 1 of 2\. Keep every part/)
+                assert.match(labelled!, /^\*\*NeonBotLab\*\*: Your encrypted backup\. Save this file/)
+                assert.match(first!, /^Your encrypted backup, part 1 of 2\. Save every part/)
                 assert.match(second!, /^Your encrypted backup, part 2 of 2\./)
                 // The Owner evidence is read again before each message
                 assert.equal(checks, 3)
@@ -1246,7 +1246,7 @@ test("a preview is the plan a confirmation runs: it shows what each item will do
                 assert.equal((yield* say("!backup preview")).split("\n")[0], "Restore preview")
                 assert.equal((yield* say("!backup plan", attached())).split("\n")[0], "Restore preview")
                 assert.equal(previews.length, 2)
-                assert.match(yield* say("!backup preview 2"), /^Invalid backup command/)
+                assert.match(yield* say("!backup preview 2"), /^Check the command with !backup help/)
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -1461,7 +1461,7 @@ test("confirm starts the restore plan shown last with its exact hashes in the ba
                 // A browser's renamed copy is refused with the name rule
                 assert.match(
                     yield* say("!backup preview", attached("neonflux-backup-archive (1).nfb")),
-                    /^NeonFlux cannot use the attached file\. Check its name, size and type\. .+ original filename \(remove browser suffixes such as \(1\)\)$/,
+                    /^NeonFlux cannot use the attached file, so check its size and type\. .+ original filename \(remove browser suffixes such as \(1\)\)$/,
                 )
                 // Each preview replaces the plan nobody confirmed, so the first plan is gone after the second
                 assert.match(yield* say("!backup preview", attached()), /^Restore preview\n/)
@@ -1481,7 +1481,7 @@ test("confirm starts the restore plan shown last with its exact hashes in the ba
                 // The command only starts the run, which goes on in the background and posts its outcome
                 assert.equal(
                     progress,
-                    "Restore started: 12 items. NeonFlux runs it to the end and posts the outcome here. !backup status shows progress",
+                    "Restore started with 12 items, and its outcome is posted here. !backup status shows progress",
                 )
                 assert.deepEqual(
                     items.get("synthetic-plan-2")!.map((row) => row.state),

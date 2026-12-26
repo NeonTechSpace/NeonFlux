@@ -33,8 +33,19 @@ import {
 import { Cause, Clock, Effect, Exit, type Types } from "effect"
 import type { BotConfig } from "./config.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { serverReplyStyle } from "./general-settings.ts"
-import { ago, code, onOff, renderCard, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import {
+    ago,
+    code,
+    commandHelp,
+    inPostableStyle,
+    onOff,
+    renderCard,
+    replyCard,
+    replyText,
+    snippet,
+    wholeBody,
+    type Card,
+} from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { serverCommands, serverLabel, serverOption, type DeploymentScope } from "./server-scope.ts"
 import { belowPost } from "./sticky-worker.ts"
@@ -46,7 +57,7 @@ import {
     verifyTicketPrivateAuthor,
 } from "./ticket-permissions.ts"
 import { fixSentence, hiddenChannel } from "./permission-fix.ts"
-import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { replyPrefix, serverReplyStyle, type ReplyStyle } from "./general-settings.ts"
 import { refusedReason } from "./backend-http.ts"
 import { TicketStoreError, type TicketStore } from "./ticket-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -352,15 +363,15 @@ const audience = (category: TicketIntakeCategory) =>
 
 /** The emoji members react with on a ticket panel */
 export const TICKET_PANEL_EMOJI = "🎫"
-const ticketPanel = (serverId: string, name: string, description: string) => {
+const ticketPanel = (style: ReplyStyle, name: string, description: string) => {
     const [body] = renderCard(
         {
             title: `${capital(name)} tickets`,
             description: `${description ? `${description}\n\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket\nThe questions come as a direct message, so allow those from this server`,
         },
-        serverReplyStyle(serverId),
+        style,
     )
-    return { content: "", embeds: [], ...body, allowedMentions: AllowedMentions.none }
+    return { ...wholeBody(body!), allowedMentions: AllowedMentions.none }
 }
 /**
  * Posts a ticket panel with its 🎫. takeBack deletes the message again, for a panel that could not be saved, since a click on it would do
@@ -373,7 +384,9 @@ export const postTicketPanel = (
     name: string,
     description: string,
 ) =>
-    client.messages.send(channelId, ticketPanel(serverId, name, description), { timeoutMs: 5000 }).pipe(
+    inPostableStyle(serverReplyStyle(serverId), (style) =>
+        client.messages.send(channelId, ticketPanel(style, name, description), { timeoutMs: 5000 }),
+    ).pipe(
         Effect.tap(() => belowPost(serverId, channelId)),
         Effect.tap((posted) =>
             client.messages.addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 }).pipe(Effect.ignore),
@@ -394,16 +407,18 @@ export const describeTicketPanel = (
     Effect.gen(function* () {
         const panel = panels && (yield* panels.ofCategory(name))
         if (!panel) return true
-        return yield* client.messages
-            .edit({ id: panel.messageId, channelId: panel.channelId }, ticketPanel(serverId, name, description), {
-                timeoutMs: 5000,
-            })
-            .pipe(
-                Effect.as(true),
-                Effect.catch((error) =>
-                    warnFailure("A ticket panel's new description could not be posted", error).pipe(Effect.as(false)),
-                ),
-            )
+        return yield* inPostableStyle(serverReplyStyle(serverId), (style) =>
+            client.messages.edit(
+                { id: panel.messageId, channelId: panel.channelId },
+                ticketPanel(style, name, description),
+                { timeoutMs: 5000 },
+            ),
+        ).pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+                warnFailure("A ticket panel's new description could not be posted", error).pipe(Effect.as(false)),
+            ),
+        )
     })
 
 // The members with an unfinished request and which one they were asked about last, so a plain DM still gets an answer while the backend
@@ -555,10 +570,9 @@ export function handleTicketCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(
-                privateInvocation
-                    ? serverCommands(ticketHelp, config)
-                    : withPrefix(ticketHelp, replyPrefix(serverId, message.guildId)),
+            const prefix = privateInvocation ? "!" : replyPrefix(serverId, message.guildId)
+            yield* card(
+                commandHelp(prefix, "ticket", privateInvocation ? serverCommands(ticketHelp, config) : ticketHelp),
             )
             return
         }
@@ -1625,8 +1639,7 @@ export const ticketRefusalText = (error: unknown, invoke: string) =>
           unknownTicketResult
 
 // A definite backend answer means nothing happened, so only an unknown result warns that the action may have run
-const unknownTicketResult =
-    "The ticket action could not be confirmed. Check the ticket's status before you try again. NeonFlux never repeats an action whose result is unknown"
+const unknownTicketResult = "NeonFlux does not know whether that worked. Check the ticket before you try again"
 const ticketRefusals = (invoke: string): Record<number, string> => ({
     400: `Some values in the command are not valid. Check them with ${code(`${invoke} help`)} and try again`,
     403: "You can't do that with this ticket. Check your roles, who can see this ticket and the server's DEFCON level",

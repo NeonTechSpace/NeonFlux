@@ -15,7 +15,7 @@ import { readServerManager, replyPrefix, withPrefix } from "./general-settings.t
 import { memberListHelp, parseMemberListCommand } from "./memberlist-command.ts"
 import type { MemberListStore } from "./memberlist-store.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { notSetUp, replyCard, replyText } from "./reply-style.ts"
+import { commandHelp, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import { SafetyPermissionError, type SafetyAuthority } from "./safety-permissions.ts"
 
 const int32 = (value: number) => value >= -2147483648 && value <= 2147483647
@@ -176,7 +176,7 @@ export function handleMemberListCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(memberListHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "memberlist", memberListHelp))
             return
         }
         const { authority, actor, manager } = yield* readServerManager(client, serverId, message.author.id)
@@ -242,7 +242,7 @@ export function handleMemberListCommand(
         yield* reply(
             `${
                 change.type === "reset"
-                    ? "Member list order reset. It follows the role hierarchy again"
+                    ? "The member list follows the role order again"
                     : command.type === "move"
                       ? `${format.roleMention(command.roleId)} is now number ${Math.min(command.position, order.length)} in the member list`
                       : "Member list order updated"

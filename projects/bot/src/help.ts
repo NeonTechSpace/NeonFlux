@@ -14,7 +14,7 @@ import { milestoneHelpAll } from "./milestone-command.ts"
 import { isModerationWord, safetyHelpAll, wordHelp, type SafetyParse } from "./moderation-command.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { publishingHelpAll } from "./publishing-command.ts"
-import { code, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, commandHelp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { managementHelpAll } from "./response-command.ts"
 import { roleHelpAll } from "./role-command.ts"
 import type { BotRight } from "@neonflux/contracts/rights"
@@ -830,17 +830,16 @@ export function handleHelpAll(
         const page = request.next ? nextPosition<number>(key) : 0
         const more = page !== undefined && (page + 1) * FORMS_PER_PAGE < forms.length
         if (page !== undefined) rememberPosition(key, more ? page + 1 : undefined)
-        const lines =
-            page === undefined
-                ? [noNextPage(start)]
-                : [
-                      ...forms.slice(page * FORMS_PER_PAGE, (page + 1) * FORMS_PER_PAGE),
-                      ...(more ? [`Send ${start} next for more`] : []),
-                  ]
-        const text = withPrefix(lines.join("\n"), prefix)
-        yield* replyText(
-            context,
-            context.message.guildId === config.serverId ? scopePrivateHelp(text, config) : serverCommands(text, config),
-        )
+        const scoped = (text: string) =>
+            context.message.guildId === config.serverId ? scopePrivateHelp(text, config) : serverCommands(text, config)
+        if (page === undefined) {
+            yield* replyText(context, scoped(withPrefix(noNextPage(start), prefix)))
+            return
+        }
+        const lines = [
+            ...forms.slice(page * FORMS_PER_PAGE, (page + 1) * FORMS_PER_PAGE),
+            ...(more ? [`Send ${start} next for more`] : []),
+        ]
+        yield* replyCard(context, config.serverId, commandHelp(prefix, request.path, scoped(lines.join("\n")), true))
     })
 }

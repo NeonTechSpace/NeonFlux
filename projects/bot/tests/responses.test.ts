@@ -519,7 +519,7 @@ test("permission lookup failures, missing roles and cross-server scopes fail clo
                 assert.equal(boundary.calls.length, 0)
                 assert.match(
                     (platform.replies.requests().at(-1)!.body as { content: string }).content,
-                    /channel must exist in this server/,
+                    /channel must exist here/,
                 )
                 // No message is ever in a category, so a command limited to one would never answer
                 const category = bot.fixtures.nextId()

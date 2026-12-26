@@ -13,7 +13,7 @@ import type { JailRuntime } from "./jail-worker.ts"
 import { moderationActor, privateChannel } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
-import { ago, at, code, notSetUp, replyCard, replyText, sendCard, type Card } from "./reply-style.ts"
+import { ago, at, code, commandHelp, notSetUp, replyCard, replyText, sendCard, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { channelViewerRoles, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
 
@@ -125,7 +125,7 @@ export function handleJailCommand(
             return
         }
         if (command.type === "help") {
-            yield* reply(jailHelp)
+            yield* replyCard(context, serverId, commandHelp(prefix, "jail", jailHelp))
             return
         }
         // Who is jailed follows the rule of private cases, so the list reads the channel it was asked in
@@ -235,7 +235,7 @@ export function handleJailCommand(
         )
         yield* runtime.changed(settings, true)
         yield* reply(
-            `Jail on with ${format.roleMention(made.roleId)} and ${format.channelMention(made.channelId)}. NeonFlux is denying the role every other channel, one at a time. Check ${code("!jail status")}`,
+            `Jail is on with ${format.roleMention(made.roleId)} and ${format.channelMention(made.channelId)}. The other channels are closed to the role one at a time, see ${code("!jail status")}`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),

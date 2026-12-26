@@ -40,21 +40,9 @@ import { performTicketChain, performTicketGrant } from "../src/tickets.ts"
 import { TicketStoreError } from "../src/ticket-store.ts"
 import { boundary, platform, token } from "./moderation-fixture.ts"
 import { ticketBoundary } from "./ticket-fixture.ts"
+import { shown } from "./shown.ts"
 
 type Bot = TestBot
-/** Everything a message says, whether it is text or a card */
-const said = ({ content, embeds }: Body) =>
-    [
-        content,
-        ...(embeds ?? []).flatMap((embed) => [
-            embed.title,
-            embed.description,
-            ...(embed.fields ?? []).map((field) => `${field.name}: ${field.value}`),
-            embed.footer?.text,
-        ]),
-    ]
-        .filter(Boolean)
-        .join("\n")
 type Body = {
     content?: string
     embeds?: {
@@ -675,7 +663,7 @@ test("a definite backend refusal gets its own reply, and only an unknown result 
                     "NeonFlux could not find that ticket, category or saved reply. Check the number or name",
                     "The ticket changed or does not allow that right now. Check it with `!ticket show <number>` before you try again",
                     "A ticket limit was reached. Wait a minute and try again",
-                    "The ticket action could not be confirmed. Check the ticket's status before you try again. NeonFlux never repeats an action whose result is unknown",
+                    "NeonFlux does not know whether that worked. Check the ticket before you try again",
                     "A ticket category with that name already exists. Choose another name",
                 ])
                 assert.deepEqual(bot.failures(), [])
@@ -1124,6 +1112,63 @@ test("close refuses widened private audience and nonstaff send grants without a 
             ),
         )
     }
+})
+
+test("a ticket gets its first message as text where NeonFlux may not post embeds", async () => {
+    const f = createFixtures(),
+        remote = ticketBoundary(),
+        { outcome } = remote.store
+    remote.store.outcome = (input) =>
+        outcome(input).pipe(
+            Effect.map((result) =>
+                result.grant?.action === "introduction"
+                    ? {
+                          ...result,
+                          grant: {
+                              ...result.grant,
+                              content: {
+                                  content: "<@&9000000000000001>",
+                                  embed: {
+                                      title: "Support ticket #1",
+                                      description: "Synthetic description",
+                                      footer: { text: "Synthetic footer" },
+                                  },
+                              },
+                          },
+                      }
+                    : result,
+            ),
+        )
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { tickets: remote.store }),
+                )
+                const p = native(bot),
+                    refused: unknown[] = []
+                bot.rest.respond(
+                    (request) =>
+                        request.method === "POST" &&
+                        request.path.endsWith("/messages") &&
+                        ((request.body as Body).embeds?.length ?? 0) > 0,
+                    (request) => {
+                        refused.push(request.body)
+                        return { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" } }
+                    },
+                )
+                const { grant: create } = yield* seed(remote, bot)
+                yield* performTicketChain(remote.store, f.ids.guild, bot.client, create)
+                assert.equal(refused.length, 1)
+                assert.equal(
+                    (p.send.requests().at(-1)!.body as Body).content,
+                    "<@&9000000000000001>\n**Support ticket #1**\nSynthetic description\nSynthetic footer",
+                )
+                const last = remote.tickets.get(1)!.currentAttempt!
+                assert.deepEqual([last.action, last.outcome], ["introduction", "succeeded"])
+            }),
+        ),
+    )
 })
 
 test("lost followup acknowledgement never repeats create or infers introduction delivery", async () => {
@@ -1911,9 +1956,9 @@ test("ticket hints in a server channel print the server's prefix, and those for 
                 yield* bot.ready()
                 const say = (content: string) =>
                     emit(bot, content).pipe(Effect.map(() => p.send.requests().at(-1)!.body as Body))
-                const help = (yield* say("?ticket help")).content!
-                assert.match(help, /^\?ticket show \[number\]: /m)
-                assert.match(help, /^\?ticket open \[category\]: /m)
+                const help = shown(yield* say("?ticket help"))
+                assert.match(help, /^`\?ticket show \[number\]`: /m)
+                assert.match(help, /^`\?ticket open \[category\]`: /m)
                 for (let index = 1; index <= 12; index++)
                     remote.categories.set(`c${index}`, { ...remote.categories.get("support")!, name: `c${index}` })
                 const categories = (yield* say("?ticket categories")).embeds![0]!
@@ -2448,7 +2493,7 @@ test("a ticket panel reaction opens an intake in the member's DM and removes the
                 assert.equal(panel.channelId, f.ids.channel)
                 const post = p.send.requests().find((r) => r.path === `/channels/${f.ids.channel}/messages`)!
                 assert.match(
-                    said(post.body as Body),
+                    shown(post.body),
                     /^Support tickets\nSynthetic support desk\n\nReact with 🎫 to open a ticket/,
                 )
                 assert.equal(react.requests().length, 1)
@@ -2652,7 +2697,7 @@ test("a description saved on the dashboard goes into the posted message, and a d
                     edits.requests().map((request) => request.path),
                     [`/channels/${panel.channelId}/messages/${panel.messageId}`],
                 )
-                assert.match(said(edits.requests()[0]!.body as Body), /Synthetic new text/)
+                assert.match(shown(edits.requests()[0]!.body), /Synthetic new text/)
                 yield* save({ type: "category-delete", name: "support", expectedRevision: 1 })
                 assert.deepEqual(
                     removed.requests().map((request) => request.path),
@@ -2681,7 +2726,7 @@ test("plain DM replies answer the one open intake, step back and send it without
                     p.send
                         .requests()
                         .filter((r) => r.path.includes(p.dmId))
-                        .map((r) => said(r.body as Body))
+                        .map((r) => shown(r.body))
                 // Without an open intake the first plain DM says where commands work, and the ones after it cost and answer nothing
                 for (let index = 0; index < 5; index++) yield* emit(bot, "Synthetic plain message", p.dmId)
                 assert.equal(dm().length, 1)
@@ -2703,9 +2748,9 @@ test("plain DM replies answer the one open intake, step back and send it without
                     supportRoleIds: [known.id, "9000000000000001"],
                 })
                 yield* emit(bot, "!ticket category show support", p.dmId)
-                const shown = (p.send.requests().at(-1)!.body as Body).embeds![0]!
+                const card = (p.send.requests().at(-1)!.body as Body).embeds![0]!
                 assert.equal(
-                    shown.fields!.find((field) => field.name === "Support roles")!.value,
+                    card.fields!.find((field) => field.name === "Support roles")!.value,
                     "**Night\\_crew**, a deleted role",
                 )
                 remote.categories.set("support", { ...remote.categories.get("support")!, supportRoleIds: [] })
@@ -2792,7 +2837,7 @@ test("plain DM replies reject attachments and long answers, cancel, and ask whic
                     p.send
                         .requests()
                         .filter((r) => r.path.includes(p.dmId))
-                        .map((r) => said(r.body as Body))
+                        .map((r) => shown(r.body))
                 yield* emit(bot, "!ticket category create support public none none", p.dmId)
                 yield* emit(bot, '!ticket question support add "Synthetic question"', p.dmId)
                 yield* emit(bot, "!ticket open support", p.dmId)
@@ -3169,7 +3214,7 @@ const ticketBot = (
                         p.send
                             .requests()
                             .filter((r) => r.path.includes(p.dmId))
-                            .map((r) => said(r.body as Body)),
+                            .map((r) => shown(r.body)),
                     last: () => bodies().at(-1)!,
                 })
                 assert.deepEqual(bot.failures(), [])
@@ -3427,7 +3472,7 @@ test("a new description goes into the posted ticket message, and a message that 
             yield* emit(bot, "!ticket category set support description Synthetic new text")
             assert.equal(edits.requests().length, 1)
             assert(edits.requests()[0]!.path.endsWith(`/messages/${panel.messageId}`))
-            assert.match(said(edits.requests()[0]!.body as Body), /Synthetic new text/)
+            assert.match(shown(edits.requests()[0]!.body), /Synthetic new text/)
             // Another setting leaves the message alone
             yield* emit(bot, "!ticket category set support mention on")
             assert.equal(edits.requests().length, 1)

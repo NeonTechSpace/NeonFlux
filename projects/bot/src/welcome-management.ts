@@ -15,7 +15,7 @@ import { readWelcomeDestination, readWelcomeMember, WelcomePermissionError } fro
 import { fixSentence } from "./permission-fix.ts"
 import { greetingsHelp, type GreetingsCommand } from "./welcome-command.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { ago, code, notSetUp, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import { ago, code, commandHelp, notSetUp, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { refusedReason } from "./backend-http.ts"
 import { GreetingsStoreError, type GreetingsStore } from "./welcome-store.ts"
 import { PublishingStoreError, publishingErrorMessage, type PublishingStore } from "./publishing-store.ts"
@@ -129,7 +129,13 @@ export function handleGreetingsCommand(
         }
         const actor = moderationActor(authority)
         if (command.type === "help") {
-            yield* reply(withPrefix(greetingsHelp(command.route), prefix))
+            yield* card(
+                commandHelp(
+                    prefix,
+                    command.route === "dm" ? "welcome dm" : command.route,
+                    greetingsHelp(command.route),
+                ),
+            )
             return
         }
         if (command.type === "query") {

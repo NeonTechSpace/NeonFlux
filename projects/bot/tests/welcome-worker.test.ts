@@ -14,6 +14,7 @@ import {
 import { GreetingsStoreError } from "../src/welcome-store.ts"
 import { greetingsBoundary } from "./welcome-fixture.ts"
 import { platform, token } from "./moderation-fixture.ts"
+import { shown } from "./shown.ts"
 
 test("due candidates retain the exact pacing wake despite another row's later eligibility deadline", async () => {
     const f = createFixtures(),
@@ -259,11 +260,11 @@ test("a greeting channel that refuses posts is named to the server once, with it
                 yield* processGreetingsPass(remote.store, f.ids.guild, bot.client, undefined, noted)
                 yield* processGreetingsPass(remote.store, f.ids.guild, bot.client, undefined, noted)
                 assert.deepEqual(
-                    p.replies.requests().map((row) => [row.path, (row.body as { content: string }).content]),
+                    p.replies.requests().map((row) => [row.path, shown(row.body)]),
                     [
                         [
                             `/channels/${system.id}/messages`,
-                            `NeonFlux cannot post the welcome message. Grant Send messages to the NeonFlux role and allow it in <#${welcome.id}>, or choose another channel with \`!welcome set #channel <text>\``,
+                            `The welcome message cannot be posted\nGrant Send messages to the NeonFlux role and allow it in <#${welcome.id}>\nOr choose another channel: \`!welcome set #channel <text>\``,
                         ],
                     ],
                 )

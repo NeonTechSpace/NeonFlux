@@ -19,6 +19,7 @@ import { createBotOptions } from "../src/bot.ts"
 import { SuggestionsStoreError, type SuggestionsStore } from "../src/suggestion-store.ts"
 import { boundary, platform, token } from "./moderation-fixture.ts"
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
+import { shown } from "./shown.ts"
 
 type Body = {
     content?: string
@@ -369,7 +370,8 @@ test("a staff status change tells the author by DM, the reply notifies nobody, a
                     [{ recipient_id: authorId }],
                 )
                 const [dm] = sends(p.dmId)
-                assert.match(dm?.content ?? "", /^Your suggestion #1 in .+ is now planned\. Reason: Ships next week$/)
+                // The footer names the server
+                assert.match(shown(dm), /^Your suggestion #1 is now planned\nReason: Ships next week\n.+$/)
                 assert.deepEqual(dm!.allowed_mentions, quiet)
                 // The author's own change and a duplicate send no DM
                 r.suggestion.authorId = f.ids.user

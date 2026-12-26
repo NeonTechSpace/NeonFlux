@@ -1,18 +1,24 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
+import { Effect } from "effect"
 import {
     ACCENT,
     ago,
     at,
     clip,
     code,
+    commandHelp,
     duration,
     notSetUp,
     onOff,
+    postCard,
     renderEmbeds,
     renderText,
+    sendMemberCard,
     type Card,
 } from "../src/reply-style.ts"
+import { shown } from "./shown.ts"
 
 const embedsOf = (card: Card) =>
     renderEmbeds(card).map((body) => {
@@ -174,4 +180,83 @@ test("clipped text ends with an ellipsis, never splits an emoji and replaces a l
     assert.equal(clip("ab🇩🇪cd", 5), "ab…")
     assert.equal(clip("ab😀", 4), "ab😀")
     assert.equal(clip("a\ud800b", 5), "a\ufffdb")
+})
+
+test("a command's help shows each form as code in the server's prefix, with closing lines apart from the forms", () => {
+    const help = [
+        "!lfg <activity> <size>: Post a group, such as !lfg Chess 2",
+        "Sizes: 2 to 25",
+        "!lfg list: The open groups",
+        "Members see them in the group channel",
+        "Send !lfg help all for the other commands",
+    ].join("\n")
+    assert.deepEqual(embedsOf(commandHelp("?", "lfg", help)), [
+        {
+            color: ACCENT,
+            title: "?lfg commands",
+            description: [
+                "`?lfg <activity> <size>`: Post a group, such as ?lfg Chess 2",
+                "Sizes: 2 to 25",
+                "`?lfg list`: The open groups",
+                "",
+                "Members see them in the group channel",
+                "Send ?lfg help all for the other commands",
+            ].join("\n"),
+        },
+    ])
+    assert.equal(commandHelp("!", "lfg", help, true).title, "More !lfg commands")
+})
+
+test("a card NeonFlux posts goes out as text where it may not post embeds, and calls one member in the message text", async () => {
+    const card: Card = { title: "No reply yet", note: "Send `!solved`" }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-token" }),
+                    { guild, channel, user } = bot.fixtures.ids
+                const posts = bot.rest.respond("POST /channels/:id/messages", (request) =>
+                    (request.body as { embeds?: unknown }).embeds
+                        ? { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" } }
+                        : { body: bot.fixtures.message({ channel_id: channel, author: bot.fixtures.botUser() }) },
+                )
+                yield* postCard(bot.client, guild, channel, card, user)
+                const [embed, text] = posts.requests().map((request) => request.body as Record<string, unknown>)
+                assert.equal(embed!["content"], `<@${user}>`)
+                assert.equal(shown(embed), `<@${user}>\nNo reply yet\nSend \`!solved\``)
+                assert.equal(text!["content"], `<@${user}>\n**No reply yet**\nSend \`!solved\``)
+                for (const body of [embed, text])
+                    assert.deepEqual((body!["allowed_mentions"] as { users: string[] }).users, [user])
+                assert.equal(posts.requests().length, 2)
+            }),
+        ),
+    )
+})
+
+test("a card sent to a member names its server and shows role names, since a DM knows no roles", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-token" }),
+                    f = bot.fixtures,
+                    role = f.role({ name: "Movie night" })
+                bot.rest.respond("GET /guilds/:id/roles", { body: [role] })
+                bot.rest.respond("POST /users/@me/channels", { body: f.dmChannel() })
+                const posts = bot.rest.respond("POST /channels/:id/messages", (request) => {
+                    const { guild_id: _guildId, ...sent } = f.message({
+                        channel_id: request.path.split("/")[2]!,
+                        author: f.botUser(),
+                    })
+                    return { body: sent }
+                })
+                yield* sendMemberCard(bot.client, f.ids.guild, f.ids.user, {
+                    title: "Your suggestion #1 is now planned",
+                    fields: [["Reason", `Ask <@&${role.id}>`]],
+                })
+                assert.equal(
+                    shown(posts.requests()[0]!.body),
+                    `Your suggestion #1 is now planned\nReason: Ask **Movie night**\nServer ${f.ids.guild}`,
+                )
+            }),
+        ),
+    )
 })

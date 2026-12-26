@@ -21,6 +21,7 @@ import type { MetadataLogsStore } from "../src/metadata-log-store.ts"
 import { reloadServerRuntime } from "../src/runtime-reload.ts"
 import type { StructureStore } from "../src/structure-store.ts"
 import { platform } from "./moderation-fixture.ts"
+import { shown } from "./shown.ts"
 
 const bot0 = createFixtures(),
     token = Redacted.make("synthetic-counter-token"),
@@ -374,7 +375,7 @@ for (const [status, reason] of [
                 yield* toNextCheck(bot, serverId, true)
                 assert.deepEqual(r.blocked, [{ channelId, reason }])
                 assert.equal(notes.requests().length, 1)
-                const noteText = (notes.requests()[0]!.body as { content: string }).content
+                const noteText = shown(notes.requests()[0]!.body)
                 assert.match(noteText, /A counter is off/)
                 if (reason === "permission") {
                     assert.ok(noteText.includes(`\`!counter set ${channelId} "${counter(channelId).template}"\``))

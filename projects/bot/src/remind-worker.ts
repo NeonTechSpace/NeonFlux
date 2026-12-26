@@ -5,7 +5,7 @@ import { readChannelParent } from "./channel-parents.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import type { ReminderStore } from "./remind-store.ts"
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
-import { serverLabel } from "./server-scope.ts"
+import { namedRoles, serverLabel } from "./server-scope.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 
 const posting = Permissions.ViewChannel | Permissions.SendMessages
@@ -88,10 +88,14 @@ export function deliverReminder(store: ReminderStore, client: Client, serverId: 
         else {
             const name = yield* serverLabel(client, serverId)
             const dm = yield* sendResult(
-                client.directMessages.send(
-                    reminder.userId,
-                    { content: `Reminder from ${name}: ${reminder.text}`, allowedMentions: AllowedMentions.none },
-                    { timeoutMs: 5000 },
+                namedRoles(client, serverId, { content: `Reminder from ${name}: ${reminder.text}` }).pipe(
+                    Effect.flatMap((body) =>
+                        client.directMessages.send(
+                            reminder.userId,
+                            { ...body, allowedMentions: AllowedMentions.none },
+                            { timeoutMs: 5000 },
+                        ),
+                    ),
                 ),
             )
             outcome =

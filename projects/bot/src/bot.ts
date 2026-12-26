@@ -24,7 +24,7 @@ import { createCacheSnapshotSync } from "./cache-snapshots.ts"
 import { parseManagement } from "./response-command.ts"
 import type { ResponseStore } from "./responses-store.ts"
 import { createTriggerMemory, handleManagement, handleResponse, responsesRechecks } from "./responses.ts"
-import { code, notSetUp, replyText } from "./reply-style.ts"
+import { code, commandHelp, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import {
     handleSafetyCommand,
@@ -3364,14 +3364,14 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 const parsed = command
                                                     ? usage(parseManagement(name, command.args))
                                                     : quotingError(`${name} help for examples`)
-                                                if ("error" in parsed || "help" in parsed) {
-                                                    yield* reply({
-                                                        content:
-                                                            "error" in parsed
-                                                                ? parsed.error
-                                                                : withPrefix(parsed.help, invocationPrefix!),
-                                                    })
-                                                } else if (responses) {
+                                                if ("error" in parsed) yield* reply({ content: parsed.error })
+                                                else if ("help" in parsed)
+                                                    yield* replyCard(
+                                                        context,
+                                                        config.serverId,
+                                                        commandHelp(invocationPrefix!, name, parsed.help),
+                                                    )
+                                                else if (responses) {
                                                     // Forgotten once the change is done, whatever became of it, so no answer from before it is kept
                                                     yield* handleManagement(
                                                         responses,

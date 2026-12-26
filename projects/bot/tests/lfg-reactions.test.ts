@@ -20,6 +20,7 @@ import type { LfgStore } from "../src/lfg-store.ts"
 import { startLfgWorker } from "../src/lfg-worker.ts"
 import type { VoiceStore } from "../src/voice-store.ts"
 import { voiceRuntimes } from "../src/voice-worker.ts"
+import { shown } from "./shown.ts"
 
 const token = Redacted.make("synthetic-lfg-reaction-token")
 const nowMs = Date.parse("2026-06-01T12:00:00.000Z")
@@ -330,7 +331,7 @@ test("LFG card seeds ✅, reaction join updates card, removing ✅ leaves, and l
             // Alice reacts ✅ -> joins & card updates to 2 of 3
             yield* react(cardId, lfgChannelId, aliceId, true)
             assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, aliceId])
-            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /2 of 3/)
+            assert.match(shown(native.edits.requests().at(-1)!.body), /2 of 3/)
             // Member context was supplied for backend verification/timeout checks
             const joinCall = memory.manageCalls.find((call) => call.operation.type === "join")!
             assert.equal(joinCall.member?.userId, aliceId)
@@ -340,7 +341,7 @@ test("LFG card seeds ✅, reaction join updates card, removing ✅ leaves, and l
             // Alice removes ✅ -> leaves & card updates back to 1 of 3
             yield* react(cardId, lfgChannelId, aliceId, false)
             assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId])
-            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /1 of 3/)
+            assert.match(shown(native.edits.requests().at(-1)!.body), /1 of 3/)
 
             // Alice and Bob react ✅ -> fills group (3 of 3) & triggers exact voice room start + mention flow
             yield* react(cardId, lfgChannelId, aliceId, true)
@@ -356,12 +357,12 @@ test("LFG card seeds ✅, reaction join updates card, removing ✅ leaves, and l
             assert.deepEqual(memory.rooms, [
                 { channelId: "7001", ownerId: hostId, generatorChannelId: generatorId, createdAt: nowMs },
             ])
-            const callout = native.sent(lfgChannelId).find((message) => message.content.includes("is ready"))
+            const callout = native.sent(lfgChannelId).find((message) => shown(message).includes("is ready"))
             assert.deepEqual(callout && [callout.content, callout.allowed_mentions], [
                 `<@${hostId}> <@${aliceId}> <@${bobId}> Your group for Deep Rock is ready in <#7001>`,
                 { parse: [], users: [hostId, aliceId, bobId], roles: [], replied_user: false },
             ])
-            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /Started in <#7001>$/)
+            assert.match(shown(native.edits.requests().at(-1)!.body), /Started in <#7001>$/)
 
             // Card was evicted from index when group started
             assert.equal(lfgCardIndex(bot.client as unknown as Client, bot.fixtures.ids.guild).get(cardId), undefined)
@@ -388,7 +389,7 @@ test("the card ends with everyone who joined at the same moment, even when an ea
                 concurrency: 2,
             })
             assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, aliceId, bobId])
-            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /3 of 5/)
+            assert.match(shown(native.edits.requests().at(-1)!.body), /3 of 5/)
         }),
     )
 })
@@ -574,7 +575,7 @@ test("a member who reacted while the bot was away is let in at the next start, b
             Effect.gen(function* () {
                 yield* bot.idle()
                 assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, bobId, aliceId])
-                assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /3 of 4/)
+                assert.match(shown(native.edits.requests().at(-1)!.body), /3 of 4/)
                 assert.deepEqual(
                     native.reactionRemovals.requests().map((request) => segment(request.path, 7)),
                     [timedOutId],
@@ -601,7 +602,7 @@ test("a group that fills by reaction but gets no room says why on its card and s
             yield* react(memory.groups.get(1)!.messageId!, lfgChannelId, aliceId, true)
             assert.equal(memory.groups.size, 1)
             assert.equal(native.create.requests().length, 0)
-            const text = (native.edits.requests().at(-1)!.body as { content: string }).content
+            const text = shown(native.edits.requests().at(-1)!.body)
             assert.match(text, /2 of 2/)
             assert.match(text, /!lfg config generator/)
             assert.match(text, /`!lfg start 1`/)
