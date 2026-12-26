@@ -182,7 +182,7 @@ Case, watchlist and recovery reads and recovery checks answer only a request tha
 
 ### Member reports
 
-`reportChannelId` and `reportHourlyLimit` in the moderation settings turn reports on and limit them. `reportSettings` reads an absent value as off or 5 per hour, so stored settings need no migration. Turning reports off counts as critical, so it works at DEFCON 1. Backups and templates keep both, with the channel as a checked reference, and restoring a backup without them turns reports off
+`reportChannelId` and `reportHourlyLimit` in the moderation settings turn reports on and limit them. `reportSettings` reads an absent value as off or 15 per hour, so stored settings need no migration. Turning reports off counts as critical, so it works at DEFCON 1. Backups and templates keep both, with the channel as a checked reference, and restoring a backup without them turns reports off
 
 - `/reports/submit` opens a handled report of the same message again, without its card. It takes the reporter, the message the bot just read and whether its author holds a staff permission. It answers `refused` with `off`, `unavailable` (DEFCON 1, a timeout or jail), `blocked`, `self`, `staff`, `repeated` or `limit`, or `recorded` with the report. Roles of every staff class in `staffRoleIds` protect their holders too
 - `/reports/query` answers the staff `channel` and whether a report waits for its card, up to 10 `waiting` reports from the oldest on, the report of a `card`, the `status` and the `blocks`. The last two need moderation staff

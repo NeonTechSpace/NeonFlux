@@ -332,12 +332,13 @@ export type ResponseEvaluateRequest = typeof ResponseEvaluateRequest.Type
 /**
  * What the bot sends. It omits roleIds until it has read the member, and the backend answers memberRequired when a
  * definition could reply, so every reply follows a fresh member read. triggers asks for autoTriggers with a plain refusal, which the
- * bot sends only while it holds no list, so later checks stay small
+ * bot sends only while it holds no list, so later checks stay small. waits asks for the time left when a command still cools down
  */
 export const ResponseEvaluateInput = Schema.Struct({
     ...message,
     roleIds: Schema.optionalKey(Ids(1000)),
     triggers: Schema.optionalKey(Schema.Literal(true)),
+    waits: Schema.optionalKey(Schema.Literal(true)),
 }).check(threaded)
 export type ResponseEvaluateInput = typeof ResponseEvaluateInput.Type
 /** An enabled autoresponder's trigger as it is matched: lowercase, which can make a 200-character text longer */
@@ -353,7 +354,11 @@ export const triggerMatches = (trigger: ResponseTrigger, content: string) => {
 export const ResponseEvaluateResult = Schema.Union([
     Schema.Struct({ send: Schema.Literal(false), memberRequired: Schema.Literal(true) }),
     /** A custom command of that name exists but did not reply, for example during its cooldown or while custom commands are off */
-    Schema.Struct({ send: Schema.Literal(false), defined: Schema.Literal(true) }),
+    Schema.Struct({
+        send: Schema.Literal(false),
+        defined: Schema.Literal(true),
+        waitSeconds: Schema.optionalKey(Int(1, 3600)),
+    }),
     /** No custom command has that name. These are the ones the member could use here, for a typo hint */
     Schema.Struct({ send: Schema.Literal(false), customNames: Schema.Array(name) }),
     /**

@@ -113,7 +113,8 @@ const MCP_CLEANUP_BATCH = 128
 const MCP_JOB_EXPIRY_MS = 120000
 const MCP_JOB_RETENTION_MS = DAY_MS
 const MCP_READ_JOB_RETENTION_MS = 5 * 60000
-const MCP_MAX_PENDING_READ_JOBS = 4
+/** An assistant often reads many channels side by side */
+const MCP_MAX_PENDING_READ_JOBS = 16
 // How long the last check of a key's creator counts while the key is used, and how soon a refused key may ask again
 const CREATOR_CHECK_MS = 15 * 60000
 const CREATOR_RECHECK_MS = 60000

@@ -309,10 +309,10 @@ export const warningLimit = (settings: Pick<ModerationSettings, keyof typeof war
     warningPenaltyDays: settings.warningPenaltyDays ?? 30,
     warningPenaltySeconds: settings.warningPenaltySeconds ?? 3600,
 })
-/** Member reports as they apply: Off, and 5 reports per member and hour, where a server stored no value */
+/** Member reports as they apply: Off, and 15 reports per member and hour, where a server stored no value */
 export const reportSettings = (settings: Pick<ModerationSettings, keyof typeof reportFields>) => ({
     reportChannelId: settings.reportChannelId ?? null,
-    reportHourlyLimit: settings.reportHourlyLimit ?? 5,
+    reportHourlyLimit: settings.reportHourlyLimit ?? 15,
 })
 /** Effective alt-account join guard settings with safe off defaults when omitted on older rows */
 export const altGuardSettings = (

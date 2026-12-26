@@ -62,10 +62,11 @@ const staffPermissions =
 class ReportHandlingError extends Data.TaggedError("ReportHandlingError")<{ readonly said: string }> {}
 const stop = (said: string) => Effect.fail(new ReportHandlingError({ said }))
 
-const refusals: Record<ReportRefusal, (limit: number) => string> = {
+const refusals: Record<ReportRefusal, (limit: number, nextAt?: number) => string> = {
     off: () => "This server takes no reports through NeonFlux",
     blocked: () => "Staff turned reports off for you. Ask them if you think that is a mistake",
-    limit: (limit) => `You can send ${limit} ${limit === 1 ? "report" : "reports"} per hour. Try again later`,
+    limit: (limit, nextAt) =>
+        `You can send ${limit} ${limit === 1 ? "report" : "reports"} per hour. ${nextAt ? `The next one works ${ago(nextAt)}` : "Try again later"}`,
     repeated: () => "You already reported that message, and staff have it",
     self: () => "That is your own message. You can delete it yourself",
     staff: () =>
@@ -427,7 +428,7 @@ export function createReportRuntime(store: ReportStore, moderation: ModerationSt
             })
             if (result.type === "refused") {
                 if (result.reason === "off") channelId = null
-                return yield* stop(refusals[result.reason](result.limit ?? 1))
+                return yield* stop(refusals[result.reason](result.limit ?? 1, result.nextAt))
             }
             const shown = yield* show(native, result.report, true).pipe(
                 Effect.catch((error) =>

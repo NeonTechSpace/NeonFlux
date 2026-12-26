@@ -127,7 +127,13 @@ export const submit = serviceMutation({
                     .gt("createdAt", now - HOUR),
             )
             .take(reportHourlyLimit)
-        if (recent.length >= reportHourlyLimit) return { type: "refused", reason: "limit", limit: reportHourlyLimit }
+        if (recent.length >= reportHourlyLimit)
+            return {
+                type: "refused",
+                reason: "limit",
+                limit: reportHourlyLimit,
+                nextAt: recent[0]!.createdAt + HOUR,
+            }
         const expiresAt = now + KEPT_MS
         let reportNo: number
         if (row) {

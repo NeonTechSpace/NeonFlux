@@ -841,6 +841,88 @@ test("bots, webhooks, DMs, other servers, system events and edits invoke neither
     )
 })
 
+test("a slow command of one member holds up nobody else, and the member's own messages keep their order", async () => {
+    const fixtures = createFixtures(),
+        slow = Deferred.makeUnsafe<void>(),
+        order: string[] = []
+    const store: ResponseStore = {
+        ...managementStore().store,
+        evaluate: (request) =>
+            Effect.gen(function* () {
+                order.push(`asked ${request.content}`)
+                if (request.content === "!slow") yield* Deferred.await(slow)
+                return {
+                    send: true,
+                    messageId: request.messageId,
+                    ruleName: "synthetic",
+                    reply: { type: "text", text: `Answer to ${request.content}` },
+                } as const
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: fixtures.ids.guild }, { responses: store }),
+                )
+                const platform = platformFixtures(bot),
+                    answers = () => platform.replies.requests().map((row) => (row.body as { content: string }).content)
+                yield* bot.ready()
+                const say = (content: string, id: string) =>
+                    bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content, author: bot.fixtures.user({ id }) }))
+                const [first, second] = [bot.fixtures.nextId(), bot.fixtures.nextId()]
+                yield* say("!slow", first)
+                yield* say("!after", first)
+                yield* say("!quick", second)
+                while (!answers().length) yield* Effect.sleep("1 millis")
+                assert.deepEqual(answers(), ["Answer to !quick"])
+                assert.deepEqual(order, ["asked !slow", "asked !quick"])
+                yield* Deferred.succeed(slow, undefined)
+                yield* bot.idle()
+                assert.deepEqual(answers(), ["Answer to !quick", "Answer to !slow", "Answer to !after"])
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("a command that still cools down says once when it answers again", async () => {
+    const fixtures = createFixtures(),
+        waits: unknown[] = []
+    const store: ResponseStore = {
+        ...managementStore().store,
+        evaluate: (request) =>
+            Effect.sync(() => {
+                waits.push(request.waits)
+                return request.content.startsWith("!")
+                    ? { send: false, defined: true, waitSeconds: 240 }
+                    : { send: false }
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: fixtures.ids.guild }, { responses: store }),
+                )
+                const platform = platformFixtures(bot)
+                yield* bot.ready()
+                for (const content of ["!Daily", "!daily again", "daily"]) {
+                    yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
+                    yield* bot.idle()
+                }
+                assert.deepEqual(
+                    platform.replies.requests().map((row) => (row.body as { content: string }).content),
+                    ["`!daily` answers you again in 4 minutes"],
+                )
+                // Ordinary text never asks for it, so an autoresponder stays quiet
+                assert.deepEqual(waits, [true, true, undefined])
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
 test("serialized configuration writes finish before a queued custom invocation evaluates", async () => {
     const fixtures = createFixtures()
     const boundary = managementStore()

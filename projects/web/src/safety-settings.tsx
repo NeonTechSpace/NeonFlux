@@ -177,7 +177,8 @@ const filters: Record<
     AutomodRule["type"],
     { label: string; start?: Partial<Pick<AutomodRule, "threshold" | "windowSeconds" | "patterns">> }
 > = {
-    spam: { label: "Too many messages", start: { threshold: 5, windowSeconds: 10 } },
+    // Five short messages in a row are ordinary chat
+    spam: { label: "Too many messages", start: { threshold: 8, windowSeconds: 10 } },
     repeat: {
         label: "Repeated messages",
         start: { threshold: 3, windowSeconds: 30 },

@@ -172,20 +172,25 @@ async function firstReady(
     winner?: Candidate
     previous?: Doc<"responseCooldowns">
     cooling?: Candidate
+    /** When the skipped one answers this user again */
+    coolingUntil?: number
 }> {
-    let cooling: Candidate | undefined
+    let cooling: Candidate | undefined, coolingUntil: number | undefined
     for (const row of candidates) {
         const previous = await ctx.db
             .query("responseCooldowns")
             .withIndex("by_definition_user", (q) => q.eq("definitionId", row._id).eq("userId", userId))
             .unique()
         if (previous && row.cooldownSeconds > 0 && previous.nextEligibleAt > now) {
-            cooling ??= row
+            if (!cooling) {
+                cooling = row
+                coolingUntil = previous.nextEligibleAt
+            }
             continue
         }
         return { winner: row, ...(previous ? { previous } : {}), ...(cooling ? { cooling } : {}) }
     }
-    return cooling ? { cooling } : {}
+    return cooling ? { cooling, coolingUntil: coolingUntil! } : {}
 }
 
 // Most messages match nothing, so settings and the prefix decide which definitions could match before any is read, and
@@ -225,12 +230,11 @@ export const evaluate = serviceMutation({
                   )
                   .take(MAX_DEFINITIONS)
             : await autoRules(ctx, input.serverId, input.content, true)
-        const { winner: row, previous } = await firstReady(
-            ctx,
-            candidatesFor(rows, input, rolesKnown, prefix),
-            input.userId,
-            now,
-        )
+        const {
+            winner: row,
+            previous,
+            coolingUntil,
+        } = await firstReady(ctx, candidatesFor(rows, input, rolesKnown, prefix), input.userId, now)
         if (row) {
             if (!rolesKnown) return { send: false, memberRequired: true }
             const full = "reply" in row ? row : (await ctx.db.get(row._id))!
@@ -264,7 +268,14 @@ export const evaluate = serviceMutation({
                 : { send: false }
         }
         // A custom command that exists but cannot reply still counts as known for typo suggestions
-        if (rows.length) return { send: false, defined: true }
+        if (rows.length)
+            return {
+                send: false,
+                defined: true,
+                ...(message.waits && coolingUntil
+                    ? { waitSeconds: Math.max(1, Math.ceil((coolingUntil - now) / 1000)) }
+                    : {}),
+            }
         // A role-limited command is left out, since this check has not read the member's roles
         const customNames = (
             await ctx.db

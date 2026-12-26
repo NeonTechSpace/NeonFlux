@@ -32,7 +32,7 @@ export const reportHelp = [
 export const reportHelpAll = [
     "!report status: The staff channel, the limit, open reports and blocked members",
     "!report channel #channel|off: Where reports go, which turns them on, or off",
-    "!report limit <1-20>: Reports one member may send per hour, 5 by default",
+    "!report limit <1-20>: Reports one member may send per hour, 15 by default",
     "!report block @member: Ignore a member who sends false reports",
     "!report unblock @member: Let a member report again",
     "!report blocks [next]: Members who may not report",

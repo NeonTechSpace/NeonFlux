@@ -77,7 +77,13 @@ export type ReportSubmitRequest = typeof ReportSubmitRequest.Type
 export const ReportRefusal = Schema.Literals(["off", "blocked", "limit", "repeated", "self", "staff", "unavailable"])
 export type ReportRefusal = typeof ReportRefusal.Type
 export const ReportSubmitResult = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("refused"), reason: ReportRefusal, limit: Schema.optionalKey(Int(1)) }),
+    Schema.Struct({
+        type: Schema.Literal("refused"),
+        reason: ReportRefusal,
+        limit: Schema.optionalKey(Int(1)),
+        /** When a member at the limit can report again */
+        nextAt: Schema.optionalKey(Millis),
+    }),
     Schema.Struct({ type: Schema.Literal("recorded"), report: Report }),
 ])
 export type ReportSubmitResult = typeof ReportSubmitResult.Type

@@ -101,19 +101,21 @@ const word = (value: string | undefined) => value?.toLowerCase()
 const bool = (value: string | undefined) => (word(value) === "on" ? true : word(value) === "off" ? false : undefined)
 // A new rule's threshold and window: Counts of messages, mentions or links within the window, or one mention count per message
 function ruleDefaults(type: AutomodRuleType) {
-    return type === "spam" || type === "mentions"
-        ? { threshold: 5, windowSeconds: 10 }
-        : type === "repeat"
-          ? { threshold: 3, windowSeconds: 30 }
-          : type === "mention-rate"
-            ? { threshold: 10, windowSeconds: 30 }
-            : type === "link-rate"
-              ? { threshold: 6, windowSeconds: 30 }
-              : type === "channel-burst"
-                ? { threshold: 4, windowSeconds: 15 }
-                : type === "raid-wave"
-                  ? { threshold: 4, windowSeconds: 20 }
-                  : { threshold: 1, windowSeconds: 10 }
+    return type === "spam"
+        ? { threshold: 8, windowSeconds: 10 }
+        : type === "mentions"
+          ? { threshold: 5, windowSeconds: 10 }
+          : type === "repeat"
+            ? { threshold: 3, windowSeconds: 30 }
+            : type === "mention-rate"
+              ? { threshold: 10, windowSeconds: 30 }
+              : type === "link-rate"
+                ? { threshold: 6, windowSeconds: 30 }
+                : type === "channel-burst"
+                  ? { threshold: 4, windowSeconds: 15 }
+                  : type === "raid-wave"
+                    ? { threshold: 4, windowSeconds: 20 }
+                    : { threshold: 1, windowSeconds: 10 }
 }
 
 // What each moderation word runs, and what to type for it, which its help and a mistake in it show

@@ -44,7 +44,7 @@ A rule has a name, a type and an action. The dashboard calls rules filters
 
 | Type              | Name on the dashboard, and what it catches                                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `spam`            | **Too many messages**: Many messages by one member, 5 in 10 seconds by default                                            |
+| `spam`            | **Too many messages**: Many messages by one member, 8 in 10 seconds by default                                            |
 | `repeat`          | **Repeated messages**: The same text, files or stickers again, 3 in 30 seconds by default                                 |
 | `channel-burst`   | **Many channels at once**: One member writing in many channels, 4 in 15 seconds by default                                |
 | `raid-wave`       | **Many accounts, one message**: The same text or file from several accounts. By default 4 accounts in 20 seconds          |

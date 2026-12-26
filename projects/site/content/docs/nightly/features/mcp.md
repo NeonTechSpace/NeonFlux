@@ -124,4 +124,4 @@ There is no handshake and no session. A client calls `server/discover`, `tools/l
 
 - Up to 10 working keys per server, for 90 days at most
 - Up to 100 channels and categories in a key's list
-- 60 requests a minute per address, or per home network with IPv6, and 120 per key, with up to 128 KiB each
+- 300 requests a minute per address, or per home network with IPv6, and 120 per key, with up to 128 KiB each

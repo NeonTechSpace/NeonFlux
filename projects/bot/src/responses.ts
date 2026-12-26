@@ -5,7 +5,7 @@ import {
     type ResponseReply,
 } from "@neonflux/contracts/responses"
 import { permissionBits, type BotEventContext, type GuildRole, type Message } from "@neontechspace/fluxerly/effect"
-import { Data, Effect } from "effect"
+import { Clock, Data, Effect } from "effect"
 import {
     managementResultMessage,
     testResultCard,
@@ -17,7 +17,7 @@ import { channelsExist, readChannelParent } from "./channel-parents.ts"
 import { readNativeMember, shownName } from "./member-evidence.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { replyPrefix } from "./general-settings.ts"
-import { replyCard, replyText } from "./reply-style.ts"
+import { clip, code, duration, replyCard, replyText } from "./reply-style.ts"
 
 class ResponseHandlingError extends Data.TaggedError("ResponseHandlingError")<{
     readonly stage: "authorization" | "membership" | "channel" | "timestamp" | "send"
@@ -202,6 +202,9 @@ export function createTriggerMemory() {
 }
 type TriggerMemory = ReturnType<typeof createTriggerMemory>
 
+/** When each wait that a member was told about ends, so repeating a command says it once and never fills the channel */
+const toldWaits = new Map<string, number>()
+const TOLD_WAITS = 1000
 /** Pass triggers for ordinary text, whose answer can teach the server's triggers, and none for a command */
 export function handleResponse(
     store: ResponseStore,
@@ -226,6 +229,7 @@ export function handleResponse(
             userName: shownName(message.author, message.member ?? undefined),
             content: message.content,
             ...(triggers && !triggers.known() ? { triggers: true as const } : {}),
+            ...(triggers ? {} : { waits: true as const }),
         }
         const asked = triggers?.asked() ?? 0
         // Most messages match nothing. The member is needed only when a definition could reply, and the author's member from the message event or a member event keeps the cached copy current
@@ -247,6 +251,19 @@ export function handleResponse(
         if (!result.send) {
             if ("autoIdle" in result && result.autoIdle) triggers?.learn([], asked)
             else if ("autoTriggers" in result && result.autoTriggers) triggers?.learn(result.autoTriggers, asked)
+            else if ("waitSeconds" in result && result.waitSeconds) {
+                const command = message.content.trimStart().split(/\s/, 1)[0]!.toLowerCase(),
+                    key = `${serverId}:${message.author.id}:${command}`,
+                    now = yield* Clock.currentTimeMillis
+                if ((toldWaits.get(key) ?? 0) <= now) {
+                    toldWaits.delete(key)
+                    if (toldWaits.size >= TOLD_WAITS) toldWaits.delete(toldWaits.keys().next().value!)
+                    toldWaits.set(key, now + result.waitSeconds * 1000)
+                    yield* reply({
+                        content: `${code(clip(command, 40))} answers you again in ${duration(result.waitSeconds < 90 ? result.waitSeconds : Math.ceil(result.waitSeconds / 60) * 60)}`,
+                    }).pipe(Effect.mapError(() => new ResponseHandlingError({ stage: "send" })))
+                }
+            }
             return {
                 known: "defined" in result,
                 customNames: "customNames" in result ? result.customNames : [],

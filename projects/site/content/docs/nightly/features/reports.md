@@ -83,7 +83,7 @@ On the dashboard, Manage community is enough to choose the channel and the limit
 
 ## Limits
 
-- A member can send 5 reports per hour unless the limit is changed, and reports each message once
+- A member can send 15 reports per hour unless the limit is changed, and reports each message once
 - A reason has up to 300 characters, and a card quotes up to 1,000 characters of the message
 - Up to 500 members can be blocked
 - A report is deleted 30 days after its last one, and its card's reactions stop working then

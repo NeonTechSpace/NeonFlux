@@ -94,13 +94,13 @@ async function queueMessageJob(
     const pending = await ctx.db
         .query("dashboardMessageJobs")
         .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "queued"))
-        .take(4)
+        .take(MESSAGES_WAITING)
     const reserved = await ctx.db
         .query("dashboardMessageJobs")
         .withIndex("by_work", (q) => q.eq("serverId", input.serverId).eq("state", "reserved"))
-        .take(4)
-    if (pending.length + reserved.length >= 4)
-        fail(429, "Four messages are already waiting to send. Try again when they finish")
+        .take(MESSAGES_WAITING)
+    if (pending.length + reserved.length >= MESSAGES_WAITING)
+        fail(429, `${MESSAGES_WAITING} messages are already waiting to send. Try again when they finish`)
     const now = Date.now(),
         expiresAt = Math.min(now + 120000, grant.expiresAt)
     const id = await ctx.db.insert("dashboardMessageJobs", {
@@ -161,6 +161,8 @@ export const enqueue = internalMutation({
         )
     },
 })
+/** Messages of one server that may wait for the bot at once */
+const MESSAGES_WAITING = 10
 async function policy(ctx: MutationCtx, serverId: string) {
     const moderation = await ctx.db
         .query("moderationSettings")

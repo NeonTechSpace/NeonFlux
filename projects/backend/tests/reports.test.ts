@@ -190,7 +190,13 @@ test("Reports stop at the hourly limit, for blocked members, about staff and one
     await f.submit("21", "900")
     f.advance(30 * minute)
     await f.submit("21", "901")
-    assert.deepEqual(await f.submit("21", "902"), { type: "refused", reason: "limit", limit: 2 })
+    // The answer names when the first report of the hour stops counting
+    assert.deepEqual(await f.submit("21", "902"), {
+        type: "refused",
+        reason: "limit",
+        limit: 2,
+        nextAt: f.now() + 30 * minute,
+    })
     // Another member is not held back, and the first report leaves the hour
     assert.equal((await f.submit("22", "902")).type, "recorded")
     f.advance(31 * minute)
@@ -239,7 +245,7 @@ test("Only moderation staff handle reports and block members, and a case must ma
     assert.deepEqual(await read(await f.query({ type: "status", actor: staff })), {
         type: "status",
         channelId: "50",
-        hourlyLimit: 5,
+        hourlyLimit: 15,
         open: 1,
         waiting: 1,
         blocked: 0,

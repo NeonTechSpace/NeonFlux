@@ -69,7 +69,7 @@ An answer can also be an embed, which is a card with a title, a text and a color
 
 ## Where, for whom and how often
 
-A command or reply works everywhere and for everyone, and the same member has to wait 5 seconds before it answers them again
+A command or reply works everywhere and for everyone, and the same member has to wait 5 seconds before it answers them again. Someone who sends a command too early reads once when it works again
 
 - `!custom update rules channels #general #help` limits it to channels, and `!custom update rules channels all` removes the limit
 - `!custom update rules roles @Member` limits it to roles. With both limits, the channel and the role have to fit

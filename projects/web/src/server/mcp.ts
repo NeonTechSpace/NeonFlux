@@ -78,7 +78,8 @@ const STRUCTURE_CHANNEL_TYPES = new Set<StructureChannelType>([
     "link",
 ])
 
-const ipLimiter = createSlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 })
+// Several people or assistants can share one address, and each key has its own lower limit
+const ipLimiter = createSlidingWindowRateLimiter({ limit: 300, windowMs: 60_000 })
 const tokenLimiter = createSlidingWindowRateLimiter({ limit: 120, windowMs: 60_000 })
 // When each key in use asks for the next check of its creator, as the backend last said. The backend keeps the real time, so losing
 // this map costs one more call per key
@@ -1331,7 +1332,9 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 const check = limiters.ip.check(ip, now())
                 if (!check.allowed) {
                     return Response.json(
-                        { error: "Too many MCP requests" },
+                        {
+                            error: `Too many requests from this address. Try again in ${check.retryAfterSeconds} seconds`,
+                        },
                         { status: 429, headers: { ...headers, "Retry-After": String(check.retryAfterSeconds) } },
                     )
                 }
@@ -1349,7 +1352,9 @@ export function createMcpHandler(deps: McpHandlerDeps) {
             const tokenCheck = limiters.token.check(tokenKey, now())
             if (!tokenCheck.allowed) {
                 return Response.json(
-                    { error: "Too many requests with this key. Try again shortly" },
+                    {
+                        error: `Too many requests with this key. Try again in ${tokenCheck.retryAfterSeconds} seconds`,
+                    },
                     { status: 429, headers: { ...headers, "Retry-After": String(tokenCheck.retryAfterSeconds) } },
                 )
             }
