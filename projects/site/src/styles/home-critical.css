@@ -56,8 +56,10 @@
 /* The first picture is the box the canvas draws a moment later, in the same place and size. The picture is 6.4 halves of a box
    wide and 4.9 high, with the middle of the box 2.25 below its top, and half a box is as large as fieldFor in things.js says. On a
    phone its ring runs past both sides of the screen */
-.shut {
+:is(.shut, .open-it) {
     --half: min(23.5cqh, 25cqw);
+}
+.shut {
     position: absolute;
     left: 50%;
     top: 53%;
@@ -74,15 +76,20 @@
     /* The canvas fades in first, so the box never dims in between */
     transition: visibility 0s 300ms;
 }
+/* As large as the closed box is drawn while it sways, whose middle on the screen lies a little below its own */
 .nf .open-it {
     position: absolute;
     left: 50%;
-    top: 56%;
+    top: calc(53% + var(--half) * 0.25);
     z-index: 21;
-    width: min(38cqh, 36cqw, 380px);
+    width: calc(var(--half) * 3.2);
     aspect-ratio: 1;
     translate: -50% -50%;
-    border-radius: 20px;
+    border-radius: 14%;
+}
+/* The things around the open box can be behind it, and must stay in reach */
+.nf .open-it[data-open] {
+    pointer-events: none;
 }
 .wide-open {
     display: none;

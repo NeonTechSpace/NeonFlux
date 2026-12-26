@@ -161,6 +161,7 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
     // live box, and whoever arrives further down finds everything out already
     const ready = Boolean(made.front),
         wanted = !locked && gone > (come > 0 ? 6 : 24) ? 1 : 0
+    $("box").toggleAttribute("data-open", wanted > 0)
     if (come < 0) come = wanted
     else if (ready && come !== wanted) {
         // Whoever is already on the way down gets to see it open too
