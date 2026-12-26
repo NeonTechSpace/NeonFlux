@@ -522,6 +522,13 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
     const [dating, setDating] = useState<{ eventNo: number; error?: string }>()
     const requestedPages = useRef(new Set<string>())
     const createdTitle = useRef<HTMLSpanElement>(null)
+    const open = useRef(true)
+    useEffect(() => {
+        open.current = true
+        return () => {
+            open.current = false
+        }
+    }, [])
     const createdDraft =
         fresh && created
             ? data.events.find((event) => event.name === created.name && event.state === "draft")
@@ -698,6 +705,21 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                         if ("saved" in result && result.saved) {
                             requestedPages.current.clear()
                             setCreated({ name, calendar })
+                            // Once the page is left, nothing on it gives the new event its date. A refusal is listed on the page
+                            if (!open.current)
+                                await run([
+                                    ({ events }) => {
+                                        const made = events.find((row) => row.name === name && row.state === "draft")
+                                        return made && !made.calendar
+                                            ? {
+                                                  type: "calendar",
+                                                  eventNo: made.eventNo,
+                                                  expectedRevision: made.revision,
+                                                  calendar,
+                                              }
+                                            : undefined
+                                    },
+                                ]).catch(() => undefined)
                         }
                         return result
                     }}

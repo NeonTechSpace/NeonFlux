@@ -1,4 +1,3 @@
-import { useRef } from "react"
 import {
     TICKET_QUESTIONS,
     TICKET_SUPPORT_ROLES,
@@ -29,6 +28,7 @@ import {
     PowerForm,
     snapshotOf,
     Split,
+    useMade,
     useSteps,
     DraftFold,
     Gone,
@@ -280,8 +280,7 @@ function CategoryFields({
 function NewCategory({ props }: { props: Props }) {
     const { categories } = props.remote.data,
         run = useSteps<"tickets">(props),
-        made = useRef<string>(undefined),
-        first = !categories.length
+        made = useMade("Create ticket category")
     return (
         <SettingsForm
             connected={props.connected}
@@ -296,15 +295,17 @@ function NewCategory({ props }: { props: Props }) {
                 const name = nameValue(values.name, "category name"),
                     { questions, ...category } = categoryPatch(values),
                     channelId = values.panelChannelId ? idValue(values.panelChannelId, "channel") : undefined
+                // One made by an earlier try is still the first
+                const first = categories.every((row) => row.name === name)
                 const result = await run(
                     [
                         // A second try after a refused step finds the category the first one made
                         (current) =>
-                            made.current === name && findCategory(current.categories, name)
+                            made.name() === name && findCategory(current.categories, name)
                                 ? undefined
                                 : { type: "category-create", name, ...category },
                         (current) => {
-                            made.current = name
+                            made.keep(name)
                             const row = findCategory(current.categories, name)
                             return row && JSON.stringify(row.questions) !== JSON.stringify(questions)
                                 ? {
@@ -323,7 +324,7 @@ function NewCategory({ props }: { props: Props }) {
                     ],
                     expectedRevision,
                 )
-                if (!("conflict" in result) || !result.conflict) made.current = undefined
+                if (!("conflict" in result) || !result.conflict) made.done()
                 return result
             }}
             fields={(values, edit, disabled) => (

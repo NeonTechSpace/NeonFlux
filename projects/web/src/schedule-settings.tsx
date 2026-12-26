@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { SCHEDULES_BATCH } from "@neonflux/contracts/schedules"
 import type {
     SchedulesDefinition,
@@ -21,6 +21,7 @@ import {
     shortTime,
     snapshotOf,
     Split,
+    useMade,
     useSteps,
     viewerZone,
     DraftFold,
@@ -345,8 +346,7 @@ function WhenFields({ values, edit, disabled }: { values: FormValues; edit: Edit
 function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] }) {
     const { settings, schedules } = props.remote.data,
         run = useSteps<"schedules">(props),
-        made = useRef<string>(undefined)
-    const paused = !settings.enabled && schedules.some((row) => row.enabled)
+        made = useMade("Create schedule")
     return (
         <SettingsForm
             connected={props.connected}
@@ -363,16 +363,18 @@ function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] 
                 const source = templateValue(values.source),
                     channelId = idValue(values.channelId, "channel"),
                     calendar = calendarAhead(values),
-                    name = nameValue(values.name || freeName(source.name, taken, made.current), "name")
+                    name = nameValue(values.name || freeName(source.name, taken, made.name()), "name"),
+                    // Others that wait while scheduling is off would start with it
+                    paused = !settings.enabled && schedules.some((row) => row.enabled && row.name !== name)
                 const result = await run(
                     [
                         // A second try after a refused start finds the schedule the first one made
                         (current) =>
-                            made.current === name && current.schedules.some((row) => row.name === name)
+                            made.name() === name && current.schedules.some((row) => row.name === name)
                                 ? undefined
                                 : { type: "create", name, source, channelId, calendar },
                         (current) => {
-                            made.current = name
+                            made.keep(name)
                             const row = current.schedules.find((value) => value.name === name)
                             return row && !row.enabled
                                 ? { type: "enable", scheduleNo: row.scheduleNo, expectedRevision: row.revision }
@@ -385,7 +387,7 @@ function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] 
                     ],
                     expectedRevision,
                 )
-                if (!("conflict" in result) || !result.conflict) made.current = undefined
+                if (!("conflict" in result) || !result.conflict) made.done()
                 return result
             }}
             fields={(values, edit, disabled) => (

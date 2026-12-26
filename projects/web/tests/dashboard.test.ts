@@ -1997,16 +1997,17 @@ test("Multi-select stays open, reopens on click, removes by keyboard and announc
     assert.match(ui.container.querySelector("[aria-live]")!.textContent!, /2 selected/)
 })
 
-test("One click that flips several switches saves them one after the other, and a refused one asks for a look", async () => {
+test("One click that flips several switches saves them one after the other, and a refused one goes back alone with its reason", async () => {
     const { ui, saves } = harness("single", servers.slice(0, 1))
     await visit(ui, "alerts")
     // Every switch of the ready-made set changes at once, and the harness refuses the one for bots
     await click(ui.getByText("Active defense"))
-    const refused = await ui.findByText("One form needs a look")
-    assert.ok(refused)
-    assert.ok(saves.open <= 1, "never two saves at a time")
-    assert.equal(saves.most, 1)
-    assert.ok(saves.sent.includes("bots"))
+    await waitFor(() => assert.equal(saves.sent.length, 8, "the ones after the refused one are sent too"))
+    assert.equal(saves.most, 1, "never two saves at a time")
+    const bots = within(ui.getByRole("region", { name: "An unknown bot joins", hidden: true }))
+    assert.match((await bots.findByRole("alert", { hidden: true })).textContent!, /Save failed/)
+    assert.equal(bots.getByRole<HTMLInputElement>("checkbox", { hidden: true }).checked, false)
+    assert.equal(ui.queryByRole("complementary", { name: "Unsaved changes" }), null, "nothing is left to save")
 })
 
 test("A storage failure leaves edits reviewable and temporary until they fit again", async () => {

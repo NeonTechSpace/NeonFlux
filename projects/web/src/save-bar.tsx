@@ -1,8 +1,13 @@
+import type { DashboardConfigurationFamily } from "@neonflux/backend/dashboard-contracts"
+import type { ConvexReactClient } from "convex/react"
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
+import { dashboardApi } from "./dashboard-api"
 import { isSectionId, sectionNames, type SectionId } from "./dashboard-location"
 import type { DraftForm } from "./drafts"
+import { useMemberSearch, type MemberSearch } from "./member-search"
 import { useAnimatedMount } from "./neonflux-art"
+import type { FormValues, SettingsJob } from "./settings-form"
 
 export interface SaveChange {
     label: string
@@ -13,13 +18,11 @@ export interface SaveChange {
 export interface SaveEntry {
     title: string
     changes: readonly SaveChange[]
-    /** A flipped switch, which the bar saves by itself without showing up */
+    /** A flipped switch, which saves by itself without showing up */
     auto: boolean
-    /** The revision of the settings the form knows */
-    revision: number
     /** The form can be submitted now */
     ready: boolean
-    /** A save is running, or the bot has not applied it yet */
+    /** Everything in the form is on its way */
     busy: boolean
     /** The last save failed or the settings changed elsewhere, so the form itself needs a look */
     stuck: boolean
@@ -28,14 +31,120 @@ export interface SaveEntry {
     discard: () => void
     reveal: () => void
 }
+
+/** What a save wrote, by field, and what stood there before */
+export interface SentChange {
+    sent: FormValues
+    before: FormValues
+}
+export interface PendingSave {
+    /** The form it came from, by the storageKey of its draft */
+    form: string
+    /** Saves of one section go one after the other, because each moves the revision the next one builds on */
+    lane: string
+    values: FormValues
+    keys: readonly string[]
+    /** A flipped switch, which goes back when it is refused */
+    auto: boolean
+    state: "next" | "sending" | "queued"
+    /** Its form cannot send now, such as one of an item that was removed, so the ones after it go first */
+    held?: boolean
+    jobId?: string
+    change?: SentChange
+    /** The revision it was sent with */
+    base?: number
+}
+export type SaveEnd =
+    | {
+          saved: true
+          message: string
+          /** The section's revision after it, and how many changes it made to get there */
+          revision?: number
+          changes?: number
+          /** What went wrong although the settings are saved */
+          problem?: string | undefined
+      }
+    | {
+          saved: false
+          error?: string
+          /** What to do with the draft the form keeps. A switch keeps none */
+          kept?: string
+          message?: ReactNode
+      }
+type Ended = (save: PendingSave, end: SaveEnd) => void
+
+/** How long a save waits for the page to hear about the one before it */
+const CATCH_UP_MS = 1500
+/** The saves on their way. They are kept above the pages, so they go on when their page is left */
+function createSaveLine() {
+    let saves: readonly PendingSave[] = []
+    const listeners = new Set<() => void>(),
+        /** The open forms, which hear how their saves end */
+        forms = new Map<string, Ended>(),
+        /** The revision after the last save of a lane, and the one since which nobody else changed anything */
+        known = new Map<string, { since: number; revision: number; at: number }>()
+    const set = (next: readonly PendingSave[]) => {
+        saves = next
+        for (const listener of [...listeners]) listener()
+    }
+    return {
+        read: () => saves,
+        listen: (listener: () => void) => {
+            listeners.add(listener)
+            return () => {
+                listeners.delete(listener)
+            }
+        },
+        forms,
+        /** Ends the way a save goes on without its form */
+        carriers: new Map<string, () => void>(),
+        /** A refusal that came while the form was not open */
+        missed: new Map<string, { save: PendingSave; end: SaveEnd }>(),
+        add: (save: PendingSave) => set([...saves, save]),
+        update: (save: PendingSave, change: Partial<PendingSave>) => {
+            Object.assign(save, change)
+            set([...saves])
+        },
+        /** The save of a lane whose turn it is */
+        first: (lane: string) => saves.find((save) => save.lane === lane && !save.held),
+        drop: (which: (save: PendingSave) => boolean) => {
+            if (saves.some(which)) set(saves.filter((save) => !which(save)))
+        },
+        /** Ends a save. Its form hears of it when it is open, and settle takes care of the stored draft when it is not */
+        end: (save: PendingSave, end: SaveEnd, settle: Ended) => {
+            if (end.saved && end.revision !== undefined && save.base !== undefined) {
+                const last = known.get(save.lane),
+                    alone = end.revision === save.base + (end.changes ?? 1)
+                known.set(save.lane, {
+                    since: !alone ? end.revision : last?.revision === save.base ? last.since : save.base,
+                    revision: end.revision,
+                    at: Date.now(),
+                })
+            }
+            const hear = forms.get(save.form) ?? settle
+            hear(save, end)
+            set(saves.filter((other) => other !== save))
+        },
+        /** How long to wait until a page at this revision has heard of the last save */
+        behind: (lane: string, revision: number) => {
+            const last = known.get(lane)
+            return last && revision < last.revision ? Math.max(0, last.at + CATCH_UP_MS - Date.now()) : 0
+        },
+        /** Whether only saves from here moved the settings from one revision to the other */
+        onlyOwn: (lane: string, from: number, to: number) => {
+            const last = known.get(lane)
+            return from === to || (last !== undefined && last.revision === to && from >= last.since)
+        },
+    }
+}
+
 interface SaveStore {
     set: (key: string, entry: SaveEntry | undefined) => void
     subscribe: (listener: () => void) => () => void
     read: () => ReadonlyMap<string, SaveEntry>
-    /** The newest revision a save on this page produced */
-    saved: { revision: number; at: number }
+    line: ReturnType<typeof createSaveLine>
 }
-function createSaveStore(): SaveStore {
+export function createSaveStore(): SaveStore {
     let entries: ReadonlyMap<string, SaveEntry> = new Map()
     const listeners = new Set<() => void>()
     return {
@@ -54,21 +163,93 @@ function createSaveStore(): SaveStore {
             }
         },
         read: () => entries,
-        saved: { revision: 0, at: 0 },
+        line: createSaveLine(),
     }
 }
 const SaveContext = createContext<SaveStore | undefined>(undefined)
 /** Where a form reports its unsaved edits. Without a bar around it, a form shows its own Save button */
 export const useSaveStore = () => useContext(SaveContext)
+// Going through the list of servers takes the whole frame away, and saves on their way must still be there afterwards
+const stores = new WeakMap<ConvexReactClient, SaveStore>()
+function storeOf(client: ConvexReactClient | undefined): SaveStore {
+    const store = (client && stores.get(client)) ?? createSaveStore()
+    if (client) stores.set(client, store)
+    return store
+}
 export function SaveBarProvider({ children }: { children: ReactNode }) {
-    const [store] = useState(createSaveStore)
+    const client = useMemberSearch()?.client,
+        store = useMemo(() => storeOf(client), [client])
+    // Closing the tab would cut off a save whose page was left
+    useEffect(() => {
+        const listener = (event: BeforeUnloadEvent) => {
+            if (!store.line.read().length) return
+            event.preventDefault()
+            event.returnValue = ""
+        }
+        window.addEventListener("beforeunload", listener)
+        return () => window.removeEventListener("beforeunload", listener)
+    }, [store])
     return <SaveContext.Provider value={store}>{children}</SaveContext.Provider>
 }
 const nothing: ReadonlyMap<string, SaveEntry> = new Map()
+const none: readonly PendingSave[] = []
+
+/** A section as a save sees it: The revision of its settings and the changes the bot still works on */
+export interface LiveSettings {
+    configRevision: number
+    jobs: readonly SettingsJob[]
+}
+/** Hears a family's live settings without its page, for a save that goes on after the page was left */
+export function followFamily<Remote = LiveSettings>(
+    { client, sessionToken, serverId }: MemberSearch,
+    family: DashboardConfigurationFamily,
+    hear: (remote: Remote) => void,
+) {
+    return follow(client.watchQuery(dashboardApi.configurationSnapshot, { sessionToken, serverId, family }), (remote) =>
+        hear(remote as Remote),
+    )
+}
+function follow<T>(
+    watch: { localQueryResult: () => T | undefined; onUpdate: (listener: () => void) => () => void },
+    hear: (view: T) => void,
+) {
+    const look = () => {
+        let view: T | undefined
+        try {
+            view = watch.localQueryResult()
+        } catch {
+            // Without an answer the save ends by its own time limit
+            return
+        }
+        if (view) hear(view)
+    }
+    const stop = watch.onUpdate(look)
+    look()
+    return stop
+}
+/** The family of a section that has another name */
+const families: Partial<Record<string, DashboardConfigurationFamily>> = {
+    general: "nickname",
+    custom: "responses",
+    auto: "responses",
+    freegames: "feeds",
+    reports: "moderation",
+}
+export function followSection(connection: MemberSearch, section: string, hear: (live: LiveSettings) => void) {
+    const { client, sessionToken, serverId } = connection
+    if (section === "reaction" || section === "autorole" || section === "verification")
+        return follow(client.watchQuery(dashboardApi.roles, { sessionToken, serverId }), ({ roles }) =>
+            hear({ configRevision: roles.revision, jobs: roles.jobs }),
+        )
+    if (section === "logs")
+        return follow(
+            client.watchQuery(dashboardApi.metadataSnapshot, { sessionToken, serverId }),
+            ({ settings, jobs }) => hear({ configRevision: settings.configRevision, jobs }),
+        )
+    return followFamily(connection, families[section] ?? (section as DashboardConfigurationFamily), hear)
+}
 
 const SAVED_MS = 1800
-/** How long a save waits for the page to hear about the one before it */
-const CATCH_UP_MS = 1500
 export function SaveBar({
     section,
     drafts,
@@ -84,50 +265,25 @@ export function SaveBar({
     discardAll: () => void
 }) {
     const store = useSaveStore()!
-    const entries = useSyncExternalStore(store.subscribe, store.read, () => nothing)
+    const entries = useSyncExternalStore(store.subscribe, store.read, () => nothing),
+        line = useSyncExternalStore(store.line.listen, store.line.read, () => none)
     const list = [...entries].filter(([, entry]) => !entry.auto || entry.stuck)
-    const [queue, setQueue] = useState<readonly string[]>([])
-    const submitted = useRef<string | undefined>(undefined)
     const [review, setReview] = useState(false)
     const [asking, setAsking] = useState<"page" | "all">()
     const [saved, setSaved] = useState(false)
     const bar = useRef<HTMLElement>(null)
 
-    // Flipped switches join the queue on their own. One click on a ready-made set can flip several at once
+    // Says when everything that was on its way is saved, and leads to a form whose save was refused
+    const sent = useRef<readonly string[]>([])
     useEffect(() => {
-        const flipped = [...entries].filter(([, entry]) => entry.auto && !entry.stuck).map(([key]) => key)
-        if (flipped.some((key) => !queue.includes(key))) setQueue([...new Set([...queue, ...flipped])])
-    }, [queue, entries])
-    // Saves one form after the other, because each save moves the settings' revision the next one builds on
-    const [, setTick] = useState(0)
-    const announced = useRef(false)
-    useEffect(() => {
-        const key = queue[0]
-        if (key === undefined) return
-        const entry = entries.get(key)
-        if (!entry) {
-            submitted.current = undefined
-            if (queue.length === 1 && announced.current) setSaved(true)
-            setQueue(queue.slice(1))
-        } else if (entry.stuck && submitted.current === key) {
-            submitted.current = undefined
-            setQueue([])
-            entry.reveal()
-        } else if (submitted.current !== key && entry.ready && !entry.busy) {
-            const wait = entry.revision < store.saved.revision ? store.saved.at + CATCH_UP_MS - Date.now() : 0
-            if (wait > 0) {
-                const timer = setTimeout(() => setTick((tick) => tick + 1), wait)
-                return () => clearTimeout(timer)
-            }
-            announced.current = !entry.auto
-            submitted.current = key
-            if (!entry.submit()) {
-                submitted.current = undefined
-                setQueue([])
-            }
-        }
-        return undefined
-    })
+        const before = sent.current
+        // The page can show the result a moment before the save ends
+        if (before.length && !list.length && line.length) return
+        sent.current = list.filter(([, entry]) => entry.busy).map(([key]) => key)
+        const refused = before.find((key) => entries.get(key)?.stuck)
+        if (refused) entries.get(refused)!.reveal()
+        else if (before.length && !list.length && !store.line.missed.size) setSaved(true)
+    }, [entries, line])
     useEffect(() => {
         if (!saved) return
         const timer = setTimeout(() => setSaved(false), SAVED_MS)
@@ -140,20 +296,20 @@ export function SaveBar({
     }, [asking])
     useEffect(() => {
         setReview(false)
-        setQueue([])
-        submitted.current = undefined
-        store.saved = { revision: 0, at: 0 }
+        sent.current = []
     }, [section, store])
 
-    const saving = list.some(([key, entry]) => entry.busy || queue.includes(key))
-    const savable = list.filter(([, entry]) => entry.ready)
+    const open = list.filter(([, entry]) => !entry.busy)
+    const savable = open.filter(([, entry]) => entry.ready)
     // A started create form on this page has a button of its own and needs no word here
-    const elsewhere = drafts.filter((draft) => draft.section !== section)
+    const away = drafts.filter((draft) => draft.section !== section),
+        elsewhere = away.filter((draft) => !line.some((save) => save.form === draft.id))
+    const saving = open.length < list.length || elsewhere.length < away.length
     const save = () => {
         setAsking(undefined)
         setSaved(false)
-        if (saving || !savable.length) return
-        setQueue([...new Set([...queue, ...savable.map(([key]) => key)])])
+        // The first form with a missing or wrong field shows it, and keeps the ones after it from being sent
+        savable.every(([, entry]) => entry.submit())
     }
     const saveRef = useRef(save)
     saveRef.current = save
@@ -168,19 +324,23 @@ export function SaveBar({
         return () => window.removeEventListener("keydown", onKeyDown)
     }, [blocked])
 
-    const show = list.length > 0 || elsewhere.length > 0 || saved
+    const show = list.length > 0 || away.length > 0 || saved
     const presence = useAnimatedMount(show, 220)
     // The list names every changed field, so the headline counts them too. A form that only conflicts still counts
-    const count = list.reduce((sum, [, entry]) => sum + Math.max(1, entry.changes.length), 0),
+    const count = open.reduce((sum, [, entry]) => sum + Math.max(1, entry.changes.length), 0),
         pages = new Set(elsewhere.map((draft) => draft.section)).size
     const temporary = drafts.some((draft) => draft.temporary)
     const stuck = list.some(([, entry]) => entry.stuck)
     const headline = useMemo(() => {
-        if (saving) return "Saving…"
         if (count) return count === 1 ? "1 unsaved change" : `${count} unsaved changes`
+        if (saving) return "Saving…"
         if (saved) return "Saved"
         return `Unsaved changes on ${pages} other page${pages === 1 ? "" : "s"}`
     }, [saving, count, saved, pages])
+    // The words stay as they were while the bar goes away
+    const said = useRef(headline)
+    if (show) said.current = headline
+    const listed = list.length > 0 || elsewhere.length > 0
     if (!presence.mounted) return null
     return (
         <aside
@@ -200,7 +360,7 @@ export function SaveBar({
                 bar.current?.querySelector<HTMLElement>(".save-bar-text")?.focus()
             }}
         >
-            {review && (list.length > 0 || elsewhere.length > 0) && (
+            {review && listed && (
                 <div className="save-review">
                     {list.map(([key, entry]) => (
                         <section key={key}>
@@ -248,6 +408,7 @@ export function SaveBar({
                                 if (asking !== "all") return setAsking("all")
                                 setAsking(undefined)
                                 setReview(false)
+                                store.line.drop((save) => save.state === "next")
                                 discardAll()
                             }}
                         >
@@ -261,18 +422,18 @@ export function SaveBar({
                     type="button"
                     className="save-bar-text"
                     aria-expanded={review}
-                    disabled={!count && !elsewhere.length}
+                    disabled={!listed}
                     onClick={() => setReview(!review)}
                 >
                     <span className="save-bar-dot" aria-hidden="true" />
                     <span className="save-bar-lines">
-                        <strong role="status">{headline}</strong>
+                        <strong role="status">{said.current}</strong>
                         <small>
                             {temporary
                                 ? "Some edits are lost if you leave this page"
                                 : stuck
                                   ? "One form needs a look"
-                                  : count || elsewhere.length
+                                  : listed
                                     ? review
                                         ? "Hide what changed"
                                         : "Show what changed"
@@ -280,16 +441,16 @@ export function SaveBar({
                         </small>
                     </span>
                 </button>
-                {count > 0 && (
+                {list.length > 0 && (
                     <>
                         <button
                             type="button"
                             className={asking === "page" ? "danger-button" : "quiet"}
-                            disabled={saving}
+                            disabled={!count}
                             onClick={() => {
                                 if (asking !== "page") return setAsking("page")
                                 setAsking(undefined)
-                                for (const [, entry] of list) entry.discard()
+                                for (const [, entry] of open) entry.discard()
                             }}
                         >
                             {asking === "page" ? "Really discard?" : "Discard"}
@@ -298,7 +459,7 @@ export function SaveBar({
                             type="button"
                             className="save-bar-save"
                             data-saving={saving ? "true" : undefined}
-                            disabled={saving || !savable.length}
+                            disabled={!savable.length}
                             onClick={save}
                         >
                             {count > 1 ? `Save ${count}` : "Save"}

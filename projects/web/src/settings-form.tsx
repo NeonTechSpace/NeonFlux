@@ -1,28 +1,38 @@
-import { createContext, useContext, useEffect, useReducer, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useId, useReducer, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { createPortal } from "react-dom"
-import type {
-    DashboardSaveResult,
-    FieldChangeSource,
-    FieldConflictDetail,
-    FieldRevisionMeta,
-} from "@neonflux/backend/dashboard-contracts"
-import { clearDraft, readDraft, rowForm, useDraftRegistration, useDraftScope, writeDraft } from "./drafts"
+import type { DashboardSaveResult, FieldChangeSource, FieldRevisionMeta } from "@neonflux/backend/dashboard-contracts"
+import {
+    clearDraft,
+    readDraft,
+    rowForm,
+    storageKey,
+    updateDraft,
+    useDraftRegistration,
+    useDraftScope,
+    writeDraft,
+} from "./drafts"
 import { dashboardHref, isSectionId, sectionNames } from "./dashboard-location"
 import { useEditingPresenceReporter } from "./editing-presence"
 import { jobWording } from "./job-status"
+import { useMemberSearch } from "./member-search"
 import { NamesContext, useNamed } from "./mentions"
 import { canAnimateUi, useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
-import { useSaveStore } from "./save-bar"
+import { createSaveStore, followSection, useSaveStore } from "./save-bar"
+import type { LiveSettings, PendingSave, SaveEnd, SentChange } from "./save-bar"
 
 export { NamesContext }
 export type { FieldChangeSource, FieldRevisionMeta }
 export type FormValues = Record<string, string | boolean>
 type Values = FormValues
 export class FormInputError extends Error {}
-export type FormSaveResult = DashboardSaveResult | { queued: true; jobId: string; revision: number }
+export type FormSaveResult =
+    | DashboardSaveResult
+    /** Several changes that were made one after the other */
+    | { saved: true; revision: number; changes: number }
+    | { queued: true; jobId: string; revision: number }
 export interface FieldConflict {
     key: string
     base: string | boolean | undefined
@@ -37,7 +47,7 @@ export interface FormSaveMeta {
     dirtyKeys: ReadonlySet<string>
     baseFieldRevs: Readonly<Record<string, number>>
 }
-interface SettingsJob {
+export interface SettingsJob {
     id: string
     state: "queued" | "configured" | "applied" | "failed" | "conflict"
     error?: string
@@ -71,6 +81,8 @@ interface Draft {
     contextConflict: boolean
     /** Subtle notice listing untouched keys that auto-merged from remote changes */
     autoMergedKeys: string[]
+    /** The save on its way, whose own result is no change made elsewhere. revision is set once it is known to be applied */
+    own?: (SentChange & { revision?: number }) | undefined
 }
 interface StoredDraft {
     base: Snapshot
@@ -81,15 +93,20 @@ interface StoredDraft {
 }
 type Event =
     | { type: "remote"; snapshot: Snapshot }
-    | { type: "sync-stale"; snapshot: Snapshot; stored?: StoredDraft | undefined }
-    | { type: "hydrate"; snapshot: Snapshot; stored?: StoredDraft | undefined }
+    | { type: "sync-stale"; snapshot: Snapshot; stored?: StoredDraft | undefined; own?: SentChange | undefined }
+    | { type: "hydrate"; snapshot: Snapshot; stored?: StoredDraft | undefined; own?: SentChange | undefined }
     | { type: "edit"; key: string; value: string | boolean }
     | { type: "resolve"; key: string; choice: "local" | "remote" }
     | { type: "dismiss-merged" }
     | { type: "reload" }
     | { type: "review" }
-    | { type: "saved"; snapshot: Snapshot }
+    | { type: "sent"; change: SentChange }
+    | { type: "saved"; revision: number }
+    /** back are the values of a switch that returns to what is saved */
+    | { type: "refused"; back?: Values | undefined }
 
+const pick = (values: Values, keys: Iterable<string>): Values =>
+    Object.fromEntries([...keys].flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
 function equal(a: Values, b: Values): boolean {
     return JSON.stringify(a) === JSON.stringify(b)
 }
@@ -143,7 +160,7 @@ function stripConfirmRevs(revs?: Record<string, number>): Record<string, number>
     }
     return stripped
 }
-function draftFromStored(stored: StoredDraft, live: Snapshot, hydrated = true): Draft {
+function draftFromStored(stored: StoredDraft, live: Snapshot, hydrated: boolean, own: SentChange | undefined): Draft {
     const derivedDirty = (
         stored.dirtyKeys ?? Object.keys(stored.values).filter((key) => stored.values[key] !== stored.base.values[key])
     ).filter((key) => !VOLATILE_CONFIRM_KEYS.has(key))
@@ -157,20 +174,59 @@ function draftFromStored(stored: StoredDraft, live: Snapshot, hydrated = true): 
         conflicts: {},
         contextConflict: false,
         autoMergedKeys: [],
+        own,
     }
     const merged = reducer(baseState, { type: "remote", snapshot: live })
     return { ...merged, hydrated }
 }
+/** Whether anything was typed after the click that sent own */
+const typedSince = (state: Draft, own: SentChange) =>
+    [...state.dirtyKeys].some((key) => !(key in own.sent) || state.values[key] !== own.sent[key])
+/** The page shows what the form saved by now. What was typed after the click stays as a new change */
+function landed(state: Draft): Draft {
+    const { own, current } = state,
+        clean = cleanDraft(current)
+    if (!own) return state.dirtyKeys.size ? state : clean
+    if (!typedSince(state, own)) return clean
+    const kept = [...state.dirtyKeys].filter((key) => {
+        const value = state.values[key],
+            now = current.values[key]
+        // A form that adds starts empty again, and what it shows then is the next item as a whole
+        return value !== now && (value !== own.sent[key] || now === own.before[key])
+    })
+    const conflicts = Object.fromEntries(Object.entries(state.conflicts).filter(([key]) => kept.includes(key))),
+        disputed = Object.keys(conflicts)
+    return {
+        ...clean,
+        base: { ...current, values: { ...current.values, ...pick(state.base.values, disputed) } },
+        values: { ...current.values, ...pick(state.values, kept) },
+        dirtyKeys: new Set(kept),
+        baseFieldRevs: {
+            ...clean.baseFieldRevs,
+            ...Object.fromEntries(disputed.map((key) => [key, state.baseFieldRevs[key] ?? state.base.revision])),
+        },
+        conflicts,
+    }
+}
 function reducer(state: Draft, event: Event): Draft {
-    if (event.type === "sync-stale")
-        return event.stored ? draftFromStored(event.stored, event.snapshot, false) : cleanDraft(event.snapshot, false)
-    if (event.type === "hydrate")
-        return event.stored ? draftFromStored(event.stored, event.snapshot, true) : cleanDraft(event.snapshot, true)
+    const next = reduce(state, event)
+    return next.own?.revision !== undefined && next.current.revision >= next.own.revision ? landed(next) : next
+}
+function reduce(state: Draft, event: Event): Draft {
+    if (event.type === "sync-stale" || event.type === "hydrate") {
+        const hydrated = event.type === "hydrate"
+        return event.stored
+            ? draftFromStored(event.stored, event.snapshot, hydrated, event.own)
+            : cleanDraft(event.snapshot, hydrated)
+    }
     if (event.type === "dismiss-merged") return { ...state, autoMergedKeys: [] }
     if (event.type === "edit") {
         const nextValues = { ...state.values, [event.key]: event.value }
-        const nextDirty = new Set(state.dirtyKeys)
-        if (event.value === state.base.values[event.key] && !state.conflicts[event.key]) nextDirty.delete(event.key)
+        const nextDirty = new Set(state.dirtyKeys),
+            // Going back to the earlier value is a change too while another one is being saved
+            sent = state.own?.sent[event.key] ?? event.value
+        if (event.value === state.base.values[event.key] && event.value === sent && !state.conflicts[event.key])
+            nextDirty.delete(event.key)
         else nextDirty.add(event.key)
         const nextConflicts = { ...state.conflicts }
         const existingConflict = nextConflicts[event.key]
@@ -214,7 +270,7 @@ function reducer(state: Draft, event: Event): Draft {
             conflicts: nextConflicts,
         }
     }
-    if (event.type === "reload") return cleanDraft(state.current)
+    if (event.type === "reload") return { ...cleanDraft(state.current), own: state.own }
     if (event.type === "review") {
         const nextValues: Values = { ...state.current.values }
         const nextDirty = new Set<string>()
@@ -237,9 +293,35 @@ function reducer(state: Draft, event: Event): Draft {
             autoMergedKeys: [],
         }
     }
+    if (event.type === "sent") {
+        const changed = Object.keys(event.change.sent).filter((key) => state.values[key] !== event.change.sent[key])
+        return { ...state, own: event.change, dirtyKeys: new Set([...state.dirtyKeys, ...changed]) }
+    }
     if (event.type === "saved") {
-        const latest = state.current.revision > event.snapshot.revision ? state.current : event.snapshot
-        return cleanDraft(latest)
+        const { own, current } = state
+        if (current.revision >= event.revision) return landed(state)
+        // The answer came before the page heard of the change
+        if (own ? typedSince(state, own) : state.dirtyKeys.size)
+            return { ...state, own: own && { ...own, revision: event.revision } }
+        return cleanDraft({
+            revision: event.revision,
+            values: { ...current.values, ...own?.sent },
+            context: current.context,
+        })
+    }
+    if (event.type === "refused") {
+        const { back = {} } = event,
+            values = { ...state.values },
+            returned = Object.keys(back).filter((key) => values[key] === back[key])
+        for (const key of returned) values[key] = state.current.values[key] ?? values[key]!
+        const dirtyKeys = new Set(
+            [...state.dirtyKeys].filter(
+                (key) => !returned.includes(key) && (values[key] !== state.base.values[key] || state.conflicts[key]),
+            ),
+        )
+        if (!dirtyKeys.size) return cleanDraft(state.current)
+        const conflicts = Object.fromEntries(Object.entries(state.conflicts).filter(([key]) => dirtyKeys.has(key)))
+        return { ...state, values, dirtyKeys, conflicts, own: undefined }
     }
     const next = event.snapshot
     if (next.revision < state.current.revision) return state
@@ -248,7 +330,7 @@ function reducer(state: Draft, event: Event): Draft {
             return state
         // A clean form adopts same-revision enrichment, while a dirty form flags context changes so stale confirmations never pass
         if (state.dirtyKeys.size === 0 && Object.keys(state.conflicts).length === 0 && !state.contextConflict)
-            return cleanDraft(next)
+            return { ...cleanDraft(next), own: state.own }
         if (JSON.stringify(next.context) !== JSON.stringify(state.base.context)) {
             return {
                 ...state,
@@ -260,7 +342,7 @@ function reducer(state: Draft, event: Event): Draft {
     }
     // A clean draft follows the server
     if (state.dirtyKeys.size === 0 && Object.keys(state.conflicts).length === 0 && !state.contextConflict)
-        return cleanDraft(next)
+        return { ...cleanDraft(next), own: state.own }
 
     const contextChanged = state.contextConflict || JSON.stringify(next.context) !== JSON.stringify(state.base.context)
     const mergedValues: Values = {}
@@ -309,6 +391,15 @@ function reducer(state: Draft, event: Event): Draft {
             continue
         }
 
+        // What this form sent itself arrived, and something else was typed since
+        if (state.own && remoteVal === state.own.sent[key]) {
+            mergedValues[key] = localVal ?? remoteVal
+            mergedBaseValues[key] = remoteVal
+            nextBaseFieldRevs[key] = fieldMeta?.rev ?? next.revision
+            nextDirty.add(key)
+            continue
+        }
+
         // Same-field collision or ABA toggle
         mergedValues[key] = localVal ?? remoteVal
         mergedBaseValues[key] = baseVal ?? remoteVal
@@ -325,7 +416,8 @@ function reducer(state: Draft, event: Event): Draft {
     }
 
     // Converged cleanly onto the latest server snapshot
-    if (nextDirty.size === 0 && !contextChanged && Object.keys(nextConflicts).length === 0) return cleanDraft(next)
+    if (nextDirty.size === 0 && !contextChanged && Object.keys(nextConflicts).length === 0)
+        return { ...cleanDraft(next), own: state.own }
 
     const hasConflicts = Object.keys(nextConflicts).length > 0 || contextChanged
     if (!hasConflicts) {
@@ -339,6 +431,7 @@ function reducer(state: Draft, event: Event): Draft {
             conflicts: {},
             contextConflict: false,
             autoMergedKeys: autoMerged,
+            own: state.own,
         }
     }
     return {
@@ -351,6 +444,7 @@ function reducer(state: Draft, event: Event): Draft {
         conflicts: nextConflicts,
         contextConflict: contextChanged,
         autoMergedKeys: autoMerged,
+        own: state.own,
     }
 }
 
@@ -539,11 +633,52 @@ function formatAttribution(conflict: FieldConflict): string | undefined {
     const via = SOURCE_LABELS[conflict.meta.source]
     return conflict.aba ? `Changed and reverted by ${who} via ${via}` : `Changed by ${who} via ${via}`
 }
-function formatServerConflicts(conflicts: readonly FieldConflictDetail[], labels?: Record<string, string>): string {
-    if (!conflicts.length)
-        return "Settings changed before your save. Wait for the current settings, then review your draft"
-    const names = conflicts.map((item) => fieldLabel(item.key, labels)).join(", ")
-    return `Settings changed before your save (${names}). Wait for the current settings, then review your draft`
+const namedFields = (keys: readonly string[] | undefined, labels?: Record<string, string>) =>
+    keys?.length ? ` (${keys.map((key) => fieldLabel(key, labels)).join(", ")})` : ""
+const waitsForBot = (job: SettingsJob) => job.state === "queued" || job.state === "configured"
+/** What became of a change the bot is done with */
+function jobEnd(job: SettingsJob, revision: number, labels?: Record<string, string>): SaveEnd {
+    if (job.state === "applied") return { saved: true, message: "Change applied", revision }
+    if (job.saved)
+        return {
+            saved: true,
+            message: "",
+            revision,
+            problem: `Saved, but not finished: ${job.error ?? "the bot could not finish the change"}`,
+        }
+    if (job.state === "conflict")
+        return {
+            saved: false,
+            error: `Not applied: The settings changed elsewhere before the bot applied this change${namedFields(job.conflictKeys, labels)}`,
+            kept: "Your draft has been kept. Review the current settings, then save again",
+        }
+    return {
+        saved: false,
+        error: `Not applied: ${job.error ?? "The bot could not apply this change"}`,
+        kept: "Your draft has been kept. Fix the cause, then save again",
+    }
+}
+/** What is left of a stored draft after a save of its form went through while the form was not open */
+function leftOver(
+    { queued: _, ...stored }: StoredDraft,
+    { sent }: SentChange,
+    adds: boolean,
+    revision: number | undefined,
+): StoredDraft | undefined {
+    const { base, values } = stored,
+        typed = (stored.dirtyKeys ?? Object.keys(values).filter((key) => values[key] !== base.values[key])).filter(
+            (key) => values[key] !== sent[key],
+        )
+    if (!typed.length) return undefined
+    // A form that adds starts empty again, so what it holds is the next item as a whole
+    if (adds) return stored
+    const revs = Object.fromEntries(Object.keys(sent).map((key) => [key, revision ?? base.revision]))
+    return {
+        base: { ...base, values: { ...base.values, ...stripConfirmKeys(sent) } },
+        values,
+        dirtyKeys: typed,
+        baseFieldRevs: { ...stored.baseFieldRevs, ...stripConfirmRevs(revs) },
+    }
 }
 
 export function SettingsForm({
@@ -588,6 +723,9 @@ export function SettingsForm({
         named = useNamed(),
         wordsFor = (field: string) => fieldWords?.[field] ?? usualWords[field]
     const bar = useSaveStore(),
+        [ownStore] = useState(createSaveStore),
+        { line } = bar ?? ownStore,
+        connection = useMemberSearch(),
         powerSlot = useContext(PowerSlotContext),
         // Creating, confirming and sending keep a button of their own. A plain change to settings is saved from the page's bar
         inBar = Boolean(bar) && !destructiveAction && !hasConfirmField && !isCreateAction && !submitUnchanged,
@@ -597,18 +735,28 @@ export function SettingsForm({
         formRef = useRef<HTMLFormElement>(null),
         [flipped, setFlipped] = useState(false)
     useDraftRegistration(scope, key)
+    const unplaced = useId(),
+        formId = scope ? storageKey(scope, key) : unplaced,
+        lane = scope ? storageKey(scope, "") : ""
+    // The line changes in the same step as the form's own state, so a save never goes out with what stood here before the last one
+    const [, look] = useReducer((times: number) => times + 1, 0)
+    useEffect(() => line.listen(look), [line])
+    const mine = line.read().filter((save) => save.form === formId),
+        running = mine.find((save) => save.state !== "next"),
+        queued = running?.state === "queued" ? running : undefined,
+        latest = mine.at(-1)
     const [stored] = useState(() => (scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined))
     const [restored, setRestored] = useState(Boolean(stored))
     const [draft, dispatch] = useReducer(reducer, undefined, () =>
-        stored ? draftFromStored(stored, snapshot, effectiveFresh) : cleanDraft(snapshot, effectiveFresh),
+        stored
+            ? draftFromStored(stored, snapshot, effectiveFresh, running?.change)
+            : cleanDraft(snapshot, effectiveFresh),
     )
-    const [saving, setSaving] = useState(false),
-        [focused, setFocused] = useState(false),
+    const [focused, setFocused] = useState(false),
         [message, setMessage] = useState<ReactNode>(""),
         [error, setError] = useState(""),
         [feedback, setFeedback] = useState<"idle" | "saved" | "error" | "discarded">("idle"),
         [errorTick, setErrorTick] = useState(0)
-    const savingRef = useRef(false)
     const mountedRef = useRef(true)
     const seenQueuedJobRef = useRef<string | undefined>(undefined)
     const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -629,36 +777,202 @@ export function SettingsForm({
             if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
         }
     }, [])
-    // A change sent before the form was left keeps waiting for its result while the bot still lists it
-    const [queued, setQueued] = useState<{ id: string; values: Values } | undefined>(() =>
-        effectiveFresh && stored?.queued && jobs?.some((job) => job.id === stored.queued!.id)
-            ? stored.queued
-            : undefined,
-    )
+    const receive = (save: PendingSave, end: SaveEnd) => {
+        if (end.saved) {
+            dispatch({ type: "saved", revision: end.revision ?? 0 })
+            setMessage(inBar ? "" : end.message)
+            if (end.problem) setError(end.problem)
+        } else {
+            dispatch({ type: "refused", back: save.auto ? pick(save.values, save.keys) : undefined })
+            setMessage(end.message ?? "")
+            if (end.error) setError(end.kept && !save.auto ? `${end.error}. ${end.kept}` : end.error)
+        }
+        triggerFeedback(end.saved && !end.problem ? "saved" : "error")
+    }
+    // What a save still needs once its form is gone, which is how the form was when it was last shown
+    const self = useRef({ draft, save, receive })
+    self.current = { draft, save, receive }
+    const settle = (save: PendingSave, end: SaveEnd) => {
+        if (!end.saved || end.problem) line.missed.set(formId, { save, end })
+        if (!end.saved) {
+            if (scope && keepsDraft)
+                updateDraft<StoredDraft>(scope, key, ({ queued: _, ...rest }) => rest, "Save failed")
+            return
+        }
+        const change = save.change ?? { sent: {}, before: {} },
+            { draft: last } = self.current
+        if (!isCreateAction)
+            self.current.draft = { ...last, base: { ...last.base, values: { ...last.base.values, ...change.sent } } }
+        if (scope && keepsDraft)
+            updateDraft<StoredDraft>(scope, key, (left) => leftOver(left, change, isCreateAction, end.revision))
+    }
+    /** Sends a save whose turn it is, built on what the form knows of the current settings. revision is newer when only saves from
+     *  here changed anything since */
+    const send = async (save: PendingSave, revision = self.current.draft.base.revision) => {
+        const { base, baseFieldRevs } = self.current.draft,
+            keys = save.keys.filter((field) => save.values[field] !== base.values[field]),
+            finish = (end: SaveEnd) => line.end(save, end, settle)
+        if (!keys.length && !submitUnchanged) return finish({ saved: true, message: "" })
+        const change = { sent: pick(save.values, keys), before: pick(base.values, keys) },
+            values = { ...base.values, ...change.sent }
+        dispatch({ type: "sent", change })
+        line.update(save, { state: "sending", values, keys, change, base: revision })
+        try {
+            const result = await self.current.save(values, revision, {
+                baseRevision: revision,
+                baseValues: base.values,
+                dirtyKeys: new Set(keys),
+                baseFieldRevs,
+            })
+            if ("queued" in result) line.update(save, { state: "queued", jobId: result.jobId })
+            else if (result.saved)
+                finish({
+                    saved: true,
+                    message: "Settings saved",
+                    revision: result.revision,
+                    ...("changes" in result ? { changes: result.changes } : {}),
+                })
+            else
+                finish({
+                    saved: false,
+                    error: `Settings changed before your save${namedFields(
+                        result.conflicts?.map((item) => item.key),
+                        fieldLabels,
+                    )}`,
+                    kept: "Wait for the current settings, then review your draft",
+                })
+        } catch (saveError) {
+            const reason = saveError instanceof FormInputError ? saveError.message : requestError(saveError, "")
+            finish(
+                reason
+                    ? { saved: false, error: reason }
+                    : {
+                          saved: false,
+                          error: "Save failed",
+                          kept: "Your draft has been kept. Check your connection and permission, then try again",
+                      },
+            )
+        }
+    }
+    const unknownEnd: SaveEnd = {
+        saved: false,
+        message: (
+            <>
+                It is not known whether this was applied. Look under{" "}
+                <a href={dashboardHref({ server: scope?.serverId, section: "audit" })}>{sectionNames.audit}</a> before
+                saving again
+            </>
+        ),
+    }
+    /** Brings the form's saves to their end when its page is left, or the part of the page that holds it is folded away */
+    const carryOn = () => {
+        const isMine = (save: PendingSave) => save.form === formId
+        if (!line.read().some(isMine)) return
+        if (!connection || !scope) return line.drop(isMine)
+        for (const save of line.read()) if (isMine(save)) save.held = false
+        let live: LiveSettings | undefined,
+            unfollow: (() => void) | undefined,
+            overdue: ReturnType<typeof setTimeout> | undefined
+        const go = () => {
+            clearTimeout(overdue)
+            if (!line.read().some(isMine)) return stop()
+            const save = line.first(lane)
+            if (!live || !save || !isMine(save)) return
+            const { configRevision, jobs: listed } = live,
+                from = self.current.draft.base.revision,
+                job = listed.find((value) => value.id === save.jobId)
+            if (save.state === "queued") {
+                if (!job) overdue = setTimeout(() => line.end(save, unknownEnd, settle), QUEUED_JOB_SAFETY_TIMEOUT_MS)
+                else if (!waitsForBot(job)) line.end(save, jobEnd(job, configRevision, fieldLabels), settle)
+            } else if (
+                save.state === "next" &&
+                !listed.some((value) => !value.background && waitsForBot(value)) &&
+                !line.behind(lane, configRevision)
+            )
+                void send(save, line.onlyOwn(lane, from, configRevision) ? configRevision : from)
+        }
+        const unlisten = line.listen(go)
+        const stop = () => {
+            unlisten()
+            unfollow?.()
+            clearTimeout(overdue)
+            line.carriers.delete(formId)
+        }
+        line.carriers.set(formId, stop)
+        unfollow = followSection(connection, scope.section, (settings) => {
+            live = settings
+            go()
+        })
+        // The first look can have ended everything already
+        if (!line.read().some(isMine)) stop()
+    }
+    const carryOnRef = useRef(carryOn)
+    carryOnRef.current = carryOn
+    useEffect(() => {
+        line.carriers.get(formId)?.()
+        line.forms.set(formId, (save, end) => self.current.receive(save, end))
+        return () => {
+            line.forms.delete(formId)
+            carryOnRef.current()
+        }
+    }, [line, formId])
+    /** After a reload the bot may still work on a change sent before it */
+    const resume = (left: StoredDraft | undefined) => {
+        const before = left?.queued
+        if (!left || !before || line.read().some((save) => save.form === formId)) return
+        if (!jobs?.some((value) => value.id === before.id)) return
+        const keys = Object.keys(before.values).filter((field) => before.values[field] !== left.base.values[field]),
+            change = { sent: pick(before.values, keys), before: pick(left.base.values, keys) }
+        dispatch({ type: "sent", change })
+        line.add({
+            form: formId,
+            lane,
+            values: before.values,
+            keys,
+            auto: false,
+            state: "queued",
+            jobId: before.id,
+            change,
+        })
+    }
+    useEffect(() => {
+        if (effectiveFresh) resume(stored)
+    }, [])
     const snapshotKey = JSON.stringify(snapshot)
     const conflictList = Object.values(draft.conflicts)
     const persistableDirtyKeys = [...draft.dirtyKeys].filter((fieldKey) => !VOLATILE_CONFIRM_KEYS.has(fieldKey))
     const dirty = !equal(draft.values, draft.base.values) || draft.dirtyKeys.size > 0,
-        submittable = dirty || submitUnchanged
+        // What was typed after the last click is not on its way yet
+        unsent =
+            !latest ||
+            ((dirty || latest.state === "next") &&
+                (latest.keys.some((field) => draft.values[field] !== latest.values[field]) ||
+                    [...draft.dirtyKeys].some((field) => !latest.keys.includes(field)))),
+        busy = !unsent,
+        submittable = latest ? unsent : dirty || submitUnchanged
     useEffect(() => {
         if (!effectiveFresh) {
             if (draft.hydrated || sameSnapshot(draft.current, snapshot)) return
             const restoredDraft = scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined
             setRestored(Boolean(restoredDraft))
-            dispatch({ type: "sync-stale", snapshot, stored: restoredDraft })
+            dispatch({ type: "sync-stale", snapshot, stored: restoredDraft, own: running?.change })
             return
         }
         if (!draft.hydrated) {
             const restoredDraft = scope && keepsDraft ? storedDraft(readDraft(scope, key), snapshot) : undefined
             setRestored(Boolean(restoredDraft))
-            if (restoredDraft?.queued && jobs?.some((job) => job.id === restoredDraft.queued!.id)) {
-                setQueued(restoredDraft.queued)
-            }
-            dispatch({ type: "hydrate", snapshot, stored: restoredDraft })
+            dispatch({ type: "hydrate", snapshot, stored: restoredDraft, own: running?.change })
+            resume(restoredDraft)
             return
         }
         dispatch({ type: "remote", snapshot })
     }, [snapshotKey, effectiveFresh, draft.hydrated])
+    useEffect(() => {
+        const missed = effectiveFresh && draft.hydrated ? line.missed.get(formId) : undefined
+        if (!missed) return
+        line.missed.delete(formId)
+        receive(missed.save, missed.end)
+    }, [line, formId, effectiveFresh, draft.hydrated])
     useEffect(() => {
         if (!scope || !effectiveFresh || !draft.hydrated) return
         const persistableValues = stripConfirmKeys(draft.values)
@@ -674,7 +988,7 @@ export function SettingsForm({
                     values: persistableValues,
                     dirtyKeys: persistableDirtyKeys,
                     ...(persistableFieldRevs ? { baseFieldRevs: persistableFieldRevs } : {}),
-                    ...(queued ? { queued } : {}),
+                    ...(queued?.jobId ? { queued: { id: queued.jobId, values: queued.values } } : {}),
                 } satisfies StoredDraft,
                 {
                     title: row || title.includes(":") ? "" : title,
@@ -719,74 +1033,45 @@ export function SettingsForm({
         }
     }, [onActivityChange, reportPresence, key, title, effectiveFresh, dirty, focused])
     useEffect(() => () => reportPresence?.(key, null), [reportPresence, key])
-    const job = jobs?.find((value) => value.id === queued?.id)
+    const job = queued && jobs?.find((value) => value.id === queued.jobId)
     useEffect(() => {
         if (!queued) {
             seenQueuedJobRef.current = undefined
             return
         }
+        const { revision } = snapshot,
+            current = equal(snapshot.values, queued.values)
         if (job) {
-            seenQueuedJobRef.current = queued.id
-            if (job.state === "queued" || job.state === "configured") return
-            setMessage("")
-            if (job.state === "applied") {
-                if (resetAfterApplied || equal(snapshot.values, queued.values)) {
-                    dispatch({ type: "saved", snapshot })
-                    setMessage(inBar ? "" : "Change applied")
-                } else setMessage("Change applied. Review the current settings and your draft")
-                triggerFeedback("saved")
-            } else if (job.saved) {
-                dispatch({ type: "saved", snapshot })
-                setError(`Saved, but not finished: ${job.error ?? "the bot could not finish the change"}`)
-                triggerFeedback("error")
-            } else if (job.state === "conflict") {
-                const fieldsText = job.conflictKeys?.length
-                    ? ` (${job.conflictKeys.map((item) => fieldLabel(item, fieldLabels)).join(", ")})`
-                    : ""
-                setError(
-                    `Not applied: The settings changed elsewhere before the bot applied this change${fieldsText}. Your draft has been kept. Review the current settings, then save again`,
-                )
-                triggerFeedback("error")
-            } else {
-                setError(
-                    `Not applied: ${job.error ?? "The bot could not apply this change"}. Your draft has been kept. Fix the cause, then save again`,
-                )
-                triggerFeedback("error")
-            }
-            seenQueuedJobRef.current = undefined
-            setQueued(undefined)
-            return
-        }
-        // If the job was previously listed in jobs and got evicted before a terminal state, unlock the form cleanly
-        if (jobs !== undefined && seenQueuedJobRef.current === queued.id) {
-            seenQueuedJobRef.current = undefined
-            if (equal(snapshot.values, queued.values)) {
-                dispatch({ type: "saved", snapshot })
-                setMessage("Change applied")
-            } else {
-                setMessage("The queued change is no longer listed. Check the current settings before saving again")
-            }
-            setQueued(undefined)
-        }
+            seenQueuedJobRef.current = queued.jobId
+            if (waitsForBot(job)) return
+            line.end(
+                queued,
+                job.state === "applied" && !resetAfterApplied && !current
+                    ? { saved: false, message: "Change applied. Review the current settings and your draft" }
+                    : jobEnd(job, revision, fieldLabels),
+                settle,
+            )
+        } else if (jobs !== undefined && seenQueuedJobRef.current === queued.jobId)
+            // It was listed before and left the list without an end
+            line.end(
+                queued,
+                current
+                    ? { saved: true, message: "Change applied", revision }
+                    : {
+                          saved: false,
+                          message:
+                              "The queued change is no longer listed. Check the current settings before saving again",
+                      },
+                settle,
+            )
     }, [job, jobs, queued, snapshotKey, resetAfterApplied])
     // A listed request always ends by itself, however long the bot works on it. This is for one that never shows up
     const listed = Boolean(job)
     useEffect(() => {
         if (!queued || listed) return
-        const timer = setTimeout(() => {
-            if (!mountedRef.current) return
-            seenQueuedJobRef.current = undefined
-            setQueued(undefined)
-            setMessage(
-                <>
-                    It is not known whether this was applied. Look under{" "}
-                    <a href={dashboardHref({ server: scope?.serverId, section: "audit" })}>{sectionNames.audit}</a>{" "}
-                    before saving again
-                </>,
-            )
-        }, QUEUED_JOB_SAFETY_TIMEOUT_MS)
+        const timer = setTimeout(() => line.end(queued, unknownEnd, settle), QUEUED_JOB_SAFETY_TIMEOUT_MS)
         return () => clearTimeout(timer)
-    }, [queued?.id, listed])
+    }, [queued?.jobId, listed])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
             if (effectiveFresh && dirty) {
@@ -797,10 +1082,25 @@ export function SettingsForm({
         window.addEventListener("beforeunload", listener)
         return () => window.removeEventListener("beforeunload", listener)
     }, [effectiveFresh, dirty])
-    const changed = effectiveFresh && (conflictList.length > 0 || draft.contextConflict) && !queued
-    const awaitingBot =
-        Boolean(queued) ||
-        Boolean(jobs?.some((value) => !value.background && (value.state === "queued" || value.state === "configured")))
+    const changed = effectiveFresh && (conflictList.length > 0 || draft.contextConflict) && !running
+    const ready = submittable && !changed && connected && effectiveFresh
+    const awaitingBot = Boolean(jobs?.some((value) => !value.background && waitsForBot(value)))
+    // The first save of the section goes out once the bot is done with whatever came before it, from here or from someone else
+    const next = mine.find((save) => save.state === "next"),
+        turn = next !== undefined && line.first(lane) === next
+    useEffect(() => {
+        if (!next || running) return
+        // The form shows what changed elsewhere, and asks before anything is written over
+        if (changed) return line.drop((save) => save.form === formId)
+        if (Boolean(next.held) === connected) return line.update(next, { held: !connected })
+        if (!turn || awaitingBot || !connected || !effectiveFresh || !draft.hydrated) return
+        // The end of the change before it can show a moment before the draft took over what that change left
+        if (draft.current.revision < snapshot.revision) return
+        const wait = line.behind(lane, draft.current.revision)
+        if (!wait) return void send(next)
+        const timer = setTimeout(look, wait)
+        return () => clearTimeout(timer)
+    })
     const edit = (fieldKey: string, value: string | boolean) => {
         if (!effectiveFresh) return
         dispatch({ type: "edit", key: fieldKey, value })
@@ -812,13 +1112,33 @@ export function SettingsForm({
         )
             setFlipped(true)
     }
-    const ready = submittable && !changed && !saving && !awaitingBot && connected && effectiveFresh
-    // A flipped switch saves by itself. The bar sends it, so several flipped at once go one after the other
+    /** Submits the form as its button would. False when a field is missing or wrong, which the form then shows */
+    const submitForm = () => {
+        const form = formRef.current
+        if (!form) return false
+        if (!form.checkValidity()) {
+            reveal(sectionRef.current)
+            form.reportValidity()
+            return false
+        }
+        form.requestSubmit()
+        return true
+    }
+    const discard = (said: string) => {
+        line.drop((save) => save.form === formId && save.state === "next")
+        dispatch({ type: "reload" })
+        setRestored(false)
+        setError("")
+        setMessage(said)
+        triggerFeedback("discarded")
+    }
+    // A flipped switch saves by itself
     useEffect(() => {
-        if (flipped && (!dirty || error)) setFlipped(false)
-    }, [flipped, dirty, error])
-    const busy = saving || Boolean(queued),
-        auto = flipped && connected && !changed,
+        if (!flipped || (submittable && !ready)) return
+        if (submittable) submitForm()
+        setFlipped(false)
+    }, [flipped, submittable, ready])
+    const auto = (flipped && connected && !changed) || (busy && Boolean(latest?.auto)),
         inBarNow = inBar && dirty
     const changes = inBarNow
         ? persistableDirtyKeys.map((field) => ({
@@ -829,50 +1149,29 @@ export function SettingsForm({
               ),
           }))
         : []
-    const barEntryKey = JSON.stringify([
-        inBarNow,
-        title,
-        changes,
-        ready,
-        busy,
-        Boolean(error),
-        changed,
-        auto,
-        draft.current.revision,
-    ])
+    const barEntryKey = JSON.stringify([inBarNow, title, changes, ready, busy, Boolean(error), changed, auto])
     useEffect(() => {
         if (!bar || !inBarNow) return
         bar.set(key, {
             title,
             changes,
             auto,
-            revision: draft.current.revision,
             ready,
             busy,
             stuck: Boolean(error) || changed,
-            submit: () => {
-                const form = formRef.current
-                if (!form) return false
-                if (!form.checkValidity()) {
+            submit: submitForm,
+            discard: () => discard(""),
+            reveal: () => {
+                // Nobody who types in another form is taken away from it
+                const at = document.activeElement
+                if (sectionRef.current?.contains(at) || !at?.matches("input, textarea, select, [contenteditable]"))
                     reveal(sectionRef.current)
-                    form.reportValidity()
-                    return false
-                }
-                form.requestSubmit()
-                return true
             },
-            discard: () => {
-                dispatch({ type: "reload" })
-                setRestored(false)
-                setError("")
-                triggerFeedback("discarded")
-            },
-            reveal: () => reveal(sectionRef.current),
         })
         return () => bar.set(key, undefined)
     }, [bar, key, barEntryKey])
     const autoMergedLabels = draft.autoMergedKeys.map((fieldKey) => fieldLabel(fieldKey, fieldLabels).toLowerCase())
-    const showDraftNote = restored && dirty
+    const showDraftNote = restored && dirty && !busy
     const showAutoMerge = effectiveFresh && !changed && autoMergedLabels.length > 0
     const lastAutoMergedRef = useRef<string[]>(autoMergedLabels)
     if (showAutoMerge) lastAutoMergedRef.current = autoMergedLabels
@@ -895,7 +1194,7 @@ export function SettingsForm({
                 type="checkbox"
                 aria-label={title}
                 checked={on}
-                disabled={saving || Boolean(queued) || !effectiveFresh || !connected}
+                disabled={busy || !effectiveFresh || !connected}
                 onChange={(event) => edit(powerKey, event.target.checked)}
             />
         </label>
@@ -942,7 +1241,7 @@ export function SettingsForm({
                         <button
                             type="button"
                             className="secondary"
-                            disabled={saving || Boolean(queued) || !effectiveFresh || !connected}
+                            disabled={busy || !effectiveFresh || !connected}
                             onClick={() => edit(powerKey, true)}
                         >
                             Turn on
@@ -966,14 +1265,8 @@ export function SettingsForm({
                                 <button
                                     type="button"
                                     className="secondary"
-                                    disabled={saving || Boolean(queued) || !effectiveFresh}
-                                    onClick={() => {
-                                        dispatch({ type: "reload" })
-                                        setRestored(false)
-                                        setError("")
-                                        setMessage("Draft discarded. Current settings loaded")
-                                        triggerFeedback("discarded")
-                                    }}
+                                    disabled={!effectiveFresh}
+                                    onClick={() => discard("Draft discarded. Current settings loaded")}
                                 >
                                     Discard draft
                                 </button>
@@ -1104,12 +1397,7 @@ export function SettingsForm({
                                     <button
                                         className="secondary"
                                         type="button"
-                                        onClick={() => {
-                                            dispatch({ type: "reload" })
-                                            setError("")
-                                            setMessage("Current settings loaded")
-                                            triggerFeedback("discarded")
-                                        }}
+                                        onClick={() => discard("Current settings loaded")}
                                     >
                                         Reload current settings
                                     </button>
@@ -1132,76 +1420,38 @@ export function SettingsForm({
                 <form
                     ref={formRef}
                     data-syncing={!effectiveFresh ? "true" : undefined}
-                    onSubmit={async (event) => {
+                    onSubmit={(event) => {
                         event.preventDefault()
-                        if (
-                            savingRef.current ||
-                            !submittable ||
-                            changed ||
-                            saving ||
-                            awaitingBot ||
-                            !connected ||
-                            !effectiveFresh
-                        )
-                            return
-                        savingRef.current = true
-                        setSaving(true)
+                        if (!ready) return
                         setError("")
                         setMessage("")
-                        try {
-                            const result = await save(draft.values, draft.base.revision, {
-                                baseRevision: draft.base.revision,
-                                baseValues: draft.base.values,
-                                dirtyKeys: draft.dirtyKeys,
-                                baseFieldRevs: draft.baseFieldRevs,
-                            })
-                            if (!mountedRef.current) return
-                            if ("queued" in result) {
-                                seenQueuedJobRef.current = undefined
-                                setQueued({ id: result.jobId, values: draft.values })
-                                setMessage("Waiting for the bot to apply this change")
-                            } else if (result.saved) {
-                                dispatch({
-                                    type: "saved",
-                                    snapshot: {
-                                        revision: result.revision,
-                                        values: draft.values,
-                                        context: draft.base.context,
-                                    },
-                                })
-                                if (bar) bar.saved = { revision: result.revision, at: Date.now() }
-                                setMessage(inBar ? "" : "Settings saved")
-                                triggerFeedback("saved")
-                            } else {
-                                setError(formatServerConflicts(result.conflicts ?? [], fieldLabels))
-                                triggerFeedback("error")
-                            }
-                        } catch (saveError) {
-                            if (!mountedRef.current) return
-                            setError(
-                                saveError instanceof FormInputError
-                                    ? saveError.message
-                                    : requestError(
-                                          saveError,
-                                          "Save failed. Your draft has been kept. Check your connection and permission, then try again",
-                                      ),
-                            )
-                            triggerFeedback("error")
-                        } finally {
-                            savingRef.current = false
-                            if (mountedRef.current) setSaving(false)
-                        }
+                        // An adding form sends every click as an item of its own. Any other sends what it shows now
+                        if (!isCreateAction) line.drop((save) => save.form === formId && save.state === "next")
+                        line.add({
+                            form: formId,
+                            lane,
+                            values: draft.values,
+                            keys: [...draft.dirtyKeys],
+                            auto: flipped,
+                            state: "next",
+                        })
                     }}
                 >
-                    {!powerKey && fields(draft.values, edit, saving || Boolean(queued) || !effectiveFresh)}
+                    {!powerKey && fields(draft.values, edit, !effectiveFresh)}
                     <div className={inBar ? "actions in-bar" : "actions"}>
                         <button
                             type="submit"
                             className={destructiveAction ? "danger-button" : undefined}
-                            data-saving={saving || awaitingBot ? "true" : undefined}
-                            disabled={!submittable || changed || saving || awaitingBot || !connected || !effectiveFresh}
+                            data-saving={busy ? "true" : undefined}
+                            disabled={!ready}
                         >
-                            {saving ? "Saving…" : awaitingBot ? "Waiting for bot…" : submitLabel}
+                            {!busy
+                                ? submitLabel
+                                : latest?.state === "next"
+                                  ? "Next in line…"
+                                  : latest?.state === "queued"
+                                    ? "Waiting for bot…"
+                                    : "Saving…"}
                         </button>
                         {/* Says why the button waits. Any other state shows in the form itself */}
                         {!effectiveFresh && <span className="muted">Syncing latest settings…</span>}
@@ -1212,9 +1462,13 @@ export function SettingsForm({
                         {named(error)}
                     </p>
                 )}
-                {message && (
-                    <p className={queued ? "muted" : "success"} role="status">
-                        {message}
+                {(queued ?? next ?? message) && (
+                    <p className={queued || next ? "muted" : "success"} role="status">
+                        {queued
+                            ? "Waiting for the bot to apply this change"
+                            : next
+                              ? "This is saved as soon as the change before it is done"
+                              : message}
                     </p>
                 )}
                 {queued && (

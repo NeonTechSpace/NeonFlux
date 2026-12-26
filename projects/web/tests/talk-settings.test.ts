@@ -747,6 +747,24 @@ test("A new schedule is made from the chosen message, starts by itself, and the 
     await settle(scheduleData([{ ...made, enabled: true, revision: 2 }], false))
     assert.deepEqual(calls[2]?.operation, { type: "settings", expectedRevision: 1, enabled: true })
 })
+test("A first schedule that runs before scheduling could be turned on is finished by another try", async () => {
+    const { ui, calls, settle } = setup(ScheduleSettings, "schedules", scheduleData([], false))
+    const form = section(ui, "Create schedule")
+    pick(form, "Message", "welcome")
+    pick(form, "Channel", "wel")
+    type(form, /^When/, "2030-01-10T20:00")
+    await submit(form)
+    const made = { ...weekly, scheduleNo: 1, name: "welcome", revision: 1, enabled: false },
+        started = { ...made, enabled: true, revision: 2 }
+    await settle(scheduleData([made], false))
+    await settle(scheduleData([started], false))
+    await settle(scheduleData([started], false), "failed", "The bot was offline")
+    await submit(form)
+    assert.deepEqual(
+        calls.map(({ operation }) => operation.type),
+        ["create", "enable", "settings", "settings"],
+    )
+})
 test("While scheduling is off on purpose, a new schedule says so and does not start the others", async () => {
     const { ui, calls, settle } = setup(ScheduleSettings, "schedules", scheduleData([weekly], false))
     const form = section(ui, "Create schedule")

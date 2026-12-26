@@ -89,7 +89,6 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
         return name ? `#${name}` : `channel ${id}`
     }
     const fresh = useContext(ConfigurationFreshContext),
-        waiting = Boolean(jobs?.some((job) => job.state === "queued")),
         group = useFeaturePresetGroup<Switches>(
             Object.fromEntries([...kinds, ...acts].map((key) => [key, settings[key]])) as Switches,
         )
@@ -152,7 +151,7 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                         presets={sets}
                         values={group.values}
                         apply={group.apply}
-                        disabled={!props.connected || !fresh || waiting}
+                        disabled={!props.connected || !fresh}
                     />
                 </div>
                 {alerts.map(({ kind, name, act, fine }) => (

@@ -361,15 +361,15 @@ test("Uncertain enqueue responses reuse the same request ID for an identical ret
     assert.equal(calls.length, 2)
     assert.equal(calls[0], calls[1])
 })
-test("Applied bot receipts update route settings and release the pending form", async () => {
+test("Applied bot receipts update route settings and end the pending save, whose fields stay open meanwhile", async () => {
     const remote = snapshot()
     remote.settings.eventRoutes = [joined]
     const { ui, calls, props } = setup(remote)
     const event = openEvent(ui, "Member joined")
     chooseHidden(event, "Not logged")
     await submit(event)
-    const locked = () => (event.getByRole("radio", own("Not logged")) as HTMLInputElement).disabled
-    assert.equal(locked(), true)
+    assert.equal((event.getByRole("radio", own("Not logged")) as HTMLInputElement).disabled, false)
+    assert.ok(event.getByRole("button", own("Waiting for bot…")))
     const done = structuredClone(props.remote) as DeepMutable<typeof props.remote>
     done.settings.configRevision = 9
     done.settings.eventRoutes = [{ eventType: "member-add", revision: 9, enabled: false }]
@@ -386,7 +386,7 @@ test("Applied bot receipts update route settings and release the pending form", 
     ]
     ui.rerender(createElement(LogSettings, { ...props, remote: done }))
     assert.ok(event.getByText("Change applied"))
-    assert.equal(locked(), false)
+    assert.equal(event.queryByRole("button", own("Waiting for bot…")), null)
 })
 test("An event route with no explicit admin takes the server owner, also when the owner is known only later", async () => {
     const { ui, calls, props } = setup()

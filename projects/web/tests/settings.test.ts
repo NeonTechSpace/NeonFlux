@@ -711,3 +711,63 @@ test("Transient fresh=true -> false -> true blip preserves in-memory unsaved edi
     })
     assert.deepEqual(saves, [{ values: { prefix: "$", replyStyle: "text" }, revision: 2 }])
 })
+
+test("Fields stay open while a save runs, and what is typed meanwhile is a new change", async () => {
+    const saves: Array<{ prefix: unknown; revision: number; before: unknown }> = []
+    let answer: (result: { saved: true; revision: number }) => void = () => {}
+    const initial = props({
+        save: (values, revision, meta) => {
+            saves.push({ prefix: values.prefix, revision, before: meta.baseValues.prefix })
+            return new Promise((resolve) => {
+                answer = resolve
+            })
+        },
+    })
+    const page = (revision: number, prefix: string) =>
+        createElement(SettingsForm, { ...initial, snapshot: { revision, values: { prefix } } })
+    const ui = render(page(0, "!")),
+        field = () => ui.getByLabelText("Prefix") as HTMLInputElement,
+        write = (value: string) => fireEvent.change(field(), { target: { value } }),
+        save = () => act(async () => void fireEvent.submit(ui.container.querySelector("form")!))
+    write("$")
+    await save()
+    assert.equal(field().disabled, false)
+    // The page hears of the save before its answer comes
+    write("$$")
+    ui.rerender(page(1, "$"))
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    await act(async () => answer({ saved: true, revision: 1 }))
+    assert.equal(field().value, "$$")
+    await save()
+    // The answer comes first, and the text goes back to what it was before
+    write("$")
+    await act(async () => answer({ saved: true, revision: 2 }))
+    ui.rerender(page(2, "$$"))
+    assert.equal(field().value, "$")
+    assert.equal(ui.queryByText("Changed elsewhere"), null)
+    await save()
+    await act(async () => answer({ saved: true, revision: 3 }))
+    assert.deepEqual(saves, [
+        { prefix: "$", revision: 0, before: "!" },
+        { prefix: "$$", revision: 1, before: "$" },
+        { prefix: "$", revision: 2, before: "$$" },
+    ])
+    assert.equal(ui.container.querySelector("[data-dirty]"), null, "nothing is left to save")
+})
+test("Someone else's change to the same field still asks when it lands during a save", async () => {
+    let refuse: () => void = () => {}
+    const initial = props({
+        save: () =>
+            new Promise((resolve) => {
+                refuse = () => resolve({ saved: false, conflict: true, revision: 1 })
+            }),
+    })
+    const ui = render(createElement(SettingsForm, initial))
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "$" } })
+    await act(async () => void fireEvent.submit(ui.container.querySelector("form")!))
+    ui.rerender(createElement(SettingsForm, { ...initial, snapshot: { revision: 1, values: { prefix: "?" } } }))
+    await act(async () => refuse())
+    assert.ok(ui.getByText("Changed elsewhere"))
+    assert.ok(ui.getByRole("button", { name: /^Keep mine/ }))
+    assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "$")
+})

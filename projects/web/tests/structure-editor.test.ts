@@ -18,7 +18,7 @@ import {
     type FluxerChannelGlyphKind,
 } from "../src/fluxer-glyphs.tsx"
 import { StructureSection } from "../src/structure-editor.tsx"
-import { DraftScopeProvider, readDraft } from "../src/drafts.ts"
+import { DraftScopeProvider, clearDraft, readDraft } from "../src/drafts.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -583,19 +583,19 @@ test("Quick search filters channels while expanding matching categories, and Col
     assert.deepEqual(treeNames(ui), ["Chat", "general", "lounge", "Info", "rules", "welcome"])
 })
 
+const renamed: DashboardStructurePreview = {
+    readAt: 1,
+    items: [
+        {
+            itemNo: 1,
+            disposition: "apply",
+            reason: null,
+            change: { type: "rename", channelId: "201", from: "general", to: "chat" },
+        },
+    ],
+}
 test("A save the bot never took keeps the draft so it can be saved again", async () => {
-    const preview: DashboardStructurePreview = {
-        readAt: 1,
-        items: [
-            {
-                itemNo: 1,
-                disposition: "apply",
-                reason: null,
-                change: { type: "rename", channelId: "201", from: "general", to: "chat" },
-            },
-        ],
-    }
-    const { calls, convex, update } = client(view(), preview)
+    const { calls, convex, update } = client(view(), renamed)
     const scope = { userId: "20", serverId: "2", section: "structure" }
     const ui = render(
         createElement(DraftScopeProvider, { value: scope }, createElement(StructureSection, props(convex))),
@@ -612,7 +612,7 @@ test("A save the bot never took keeps the draft so it can be saved again", async
         fireEvent.click(ui.getByRole("button", { name: "Save changes" }))
     })
     assert.equal((ui.getByRole("textbox", { name: "Name of text general" }) as HTMLInputElement).disabled, true)
-    assert.equal(readDraft(scope, "draft"), undefined)
+    assert.ok(readDraft(scope, "draft"), "the draft stays until the result is known")
 
     await act(async () => {
         update(view({ state: "failed", work: "save", requestedAt: 7, failure: "unanswered" }))
@@ -799,6 +799,42 @@ test("A review that answers after an edit is ignored", async () => {
     assert.deepEqual(stagedNotes(ui), [["talk", "was general"]])
     assert.equal(ui.queryByRole("button", { name: "Save changes" }), null)
     assert.equal((ui.getByRole("button", { name: "Review changes" }) as HTMLButtonElement).disabled, false)
+})
+
+test("A save goes on when its page is left: The draft ends with its result, and stays when the bot never took it", async () => {
+    const scope = { userId: "22", serverId: "2", section: "structure" }
+    const page = (convex: ConvexReactClient) =>
+        createElement(DraftScopeProvider, { value: scope }, createElement(StructureSection, props(convex)))
+    /** Renames a channel, saves and opens another page before the bot answers */
+    async function saveAndLeave() {
+        const server = client(view(), renamed)
+        const ui = render(page(server.convex))
+        await act(async () => {})
+        await selectRow(ui, "201")
+        await act(async () => {
+            fireEvent.change(ui.getByRole("textbox", { name: "Name of text general" }), { target: { value: "chat" } })
+        })
+        for (const name of ["Review changes", "Save changes"])
+            await act(async () => {
+                fireEvent.click(ui.getByRole("button", { name }))
+            })
+        ui.unmount()
+        assert.ok(readDraft(scope, "draft"), "nothing is lost while the result is open")
+        return server
+    }
+    const done = await saveAndLeave()
+    done.update(view({ requestedAt: 7, work: "save", save: { requestedAt: 7, results: [] } }))
+    assert.equal(readDraft(scope, "draft"), undefined)
+    assert.equal(readDraft(scope, "base"), undefined)
+
+    const refused = await saveAndLeave()
+    refused.update(view({ state: "failed", work: "save", requestedAt: 7, failure: "unanswered" }))
+    const back = render(page(refused.convex))
+    await act(async () => {})
+    assert.deepEqual(stagedNotes(back), [["chat", "was general"]])
+    assert.equal((back.getByRole("button", { name: "Review changes" }) as HTMLButtonElement).disabled, false)
+    clearDraft(scope, "draft")
+    clearDraft(scope, "base")
 })
 
 test("Leaving the section keeps the draft with its start, and Discard draft clears both", async () => {

@@ -6,6 +6,7 @@ import {
     threadParents,
 } from "@neonflux/contracts/structure"
 import type {
+    DashboardStructure,
     DashboardStructurePreview,
     StructureChange,
     StructureChannelType,
@@ -22,7 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { DragEvent, KeyboardEvent } from "react"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
-import { useStoredDraft } from "./drafts"
+import { clearDraft, storageKey, updateDraft, useDraftScope, useStoredDraft } from "./drafts"
 import { AskFirst } from "./form-parts"
 import { FluxerChannelGlyph, FluxerDragGrip, FluxerLockIcon } from "./fluxer-glyphs"
 import type { ConnectionStatus } from "./live-client"
@@ -31,6 +32,7 @@ import { LoadProblem } from "./load-problem"
 import { mentionText } from "./mentions"
 import { canAnimateUi, useAnimatedMount, useFlipOrder } from "./neonflux-art"
 import { requestError } from "./request-error"
+import { useSaveStore } from "./save-bar"
 import { SectionSkeleton } from "./section-skeleton"
 import { changeText, diffRows } from "./structure-diff"
 import { localTime } from "./time"
@@ -47,6 +49,20 @@ const lastAutoReadByClient = new WeakMap<ConvexReactClient, Map<string, number>>
 registerLiveCacheCleaner((client) => {
     lastAutoReadByClient.delete(client)
 })
+
+/** The structure an edit started from. sent names the save of it that the bot has not answered yet */
+interface Start {
+    readAt: number
+    entries: StructureEntry[]
+    sent?: number
+}
+/** Whether the bot worked on a save, or whether it never will and the changes are still to be saved */
+function saveEnd(data: DashboardStructure, sent: number): "done" | "kept" | undefined {
+    if (data.save?.requestedAt === sent) return "done"
+    if ((data.save?.requestedAt ?? 0) > sent) return "kept"
+    if (data.state === "failed") return data.requestedAt >= sent ? "kept" : undefined
+    return data.state === "done" && data.requestedAt > sent ? "kept" : undefined
+}
 
 const kinds: Record<StructureChannelType, string> = {
     category: "Category",
@@ -276,13 +292,15 @@ export function StructureSection({
     const { data, error, fresh } = useLiveQuery(client, dashboardApi.structure, { sessionToken, serverId })
     const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
     const isConnecting = status === "connecting" || status === "reconnecting"
-    const base = useStoredDraft<{ readAt: number; entries: StructureEntry[] } | null>("base", null)
+    const scope = useDraftScope(),
+        line = useSaveStore()?.line
+    const base = useStoredDraft<Start | null>("base", null)
     const draft = useStoredDraft<StructureEntry[] | null>("draft", null)
 
     const [preview, setPreview] = useState<DashboardStructurePreview | "loading">()
     const [problem, setProblem] = useState("")
     const [announcement, setAnnouncement] = useState("")
-    const [sent, setSent] = useState<number>()
+    const [sent, setSent] = useState<number | undefined>(base.value?.sent)
     const [kept, setKept] = useState<ReadonlySet<string>>()
 
     // Optimistic 0ms refresh & closed-threads states
@@ -578,38 +596,58 @@ export function StructureSection({
 
     // A sent draft ends once its results arrive, and stays to send again when the save failed before it was claimed
     const { clear: clearBase, set: storeBase, value: started } = base
-    const { clear: clearDraft, set: storeDraft, value: drafted } = draft
+    const { clear: clearDrafted, value: drafted } = draft
     useEffect(() => {
-        if (sent === undefined) return
-        if (data?.save && data.save.requestedAt >= sent) {
+        const end = sent !== undefined && data ? saveEnd(data, sent) : undefined
+        if (!end) return
+        setSent(undefined)
+        if (end === "done") {
             clearBase()
-            clearDraft()
-            setSent(undefined)
+            clearDrafted()
             setUndoStack([])
             setKept(undefined)
-        } else if (data && data.requestedAt >= sent && data.state === "failed") {
-            if (started && drafted) {
-                storeBase(started)
-                storeDraft(drafted)
+        } else if (started) storeBase({ readAt: started.readAt, entries: started.entries })
+    }, [sent, data, clearBase, clearDrafted, storeBase, started])
+
+    // Once the page is left, the stored draft still ends or stays by what the bot answers
+    const followSave = (request: number) => {
+        if (!scope) return
+        const form = storageKey(scope, "draft"),
+            watch = client.watchQuery(dashboardApi.structure, { sessionToken: sessionTokenRef.current, serverId })
+        let stop: (() => void) | undefined,
+            over = false
+        const look = () => {
+            let view: DashboardStructure | null | undefined
+            try {
+                view = watch.localQueryResult()
+            } catch {
+                return
             }
-            setSent(undefined)
-        } else if (!busy && data && data.requestedAt > sent) {
-            setSent(undefined)
+            const end = view ? saveEnd(view, request) : undefined
+            if (!end || over) return
+            over = true
+            stop?.()
+            line?.drop((save) => save.form === form)
+            if (end === "done") {
+                clearDraft(scope, "base")
+                clearDraft(scope, "draft")
+            } else updateDraft<Start>(scope, "base", ({ sent: _, ...start }) => start)
         }
-    }, [
-        sent,
-        busy,
-        data,
-        data?.save?.requestedAt,
-        data?.requestedAt,
-        data?.state,
-        clearBase,
-        clearDraft,
-        storeBase,
-        storeDraft,
-        started,
-        drafted,
-    ])
+        line?.add({ form, lane: form, values: {}, keys: [], auto: false, state: "queued" })
+        stop = watch.onUpdate(look)
+        look()
+        if (over) stop()
+    }
+    const followSaveRef = useRef(followSave)
+    followSaveRef.current = followSave
+    const sentRef = useRef(sent)
+    sentRef.current = sent
+    useEffect(
+        () => () => {
+            if (sentRef.current !== undefined) followSaveRef.current(sentRef.current)
+        },
+        [],
+    )
 
     const layout = useMemo(() => draft.value ?? (read ? entriesOf(read) : []), [draft.value, read])
     const byId = useMemo(() => new Map(layout.map((entry) => [entry.id, entry])), [layout])
@@ -930,7 +968,8 @@ export function StructureSection({
         saveInFlightRef.current = true
         setSaving(true)
         setProblem("")
-        const seq = ++saveSeqRef.current
+        const seq = ++saveSeqRef.current,
+            start = base.value
         client
             .mutation(dashboardApi.saveStructure, {
                 sessionToken: sessionTokenRef.current,
@@ -940,18 +979,22 @@ export function StructureSection({
             })
             .then(
                 (result) => {
+                    const request = result.queued ? result.requestedAt : undefined
+                    if (!mountedRef.current && scope && request !== undefined) {
+                        updateDraft<Start>(scope, "base", (start) => ({ ...start, sent: request }))
+                        followSaveRef.current(request)
+                    }
                     if (!mountedRef.current || saveSeqRef.current !== seq) return
                     saveInFlightRef.current = false
                     setSaving(false)
-                    if (!result.queued) {
+                    if (request === undefined) {
                         setProblem("NeonFlux is still working on your last request. Save again when it finishes")
                         return
                     }
-                    // The draft leaves this tab's storage, and stays on screen until its results arrive
-                    base.forget()
-                    draft.forget()
+                    // The draft stays until its results arrive, here or on another page
+                    base.set({ ...start, sent: request })
                     setPreview(undefined)
-                    setSent(result.requestedAt)
+                    setSent(request)
                 },
                 (cause: unknown) => {
                     if (!mountedRef.current || saveSeqRef.current !== seq) return
@@ -962,7 +1005,7 @@ export function StructureSection({
                     )
                 },
             )
-    }, [base, draft, named, connected, busy, saving, sent, client, serverId])
+    }, [base, scope, named, connected, busy, saving, sent, client, serverId])
 
     const requestClosedThreads = useCallback(
         (channelId: string) => {

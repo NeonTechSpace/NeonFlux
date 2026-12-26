@@ -13,9 +13,11 @@ import type { PublishingContent, PublishingKind } from "@neonflux/contracts/publ
 import { ConfigForm, ConfigurationFreshContext } from "./configuration-form"
 import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
-import { hasDraft, useDraftScope, useDraftVersion, hasRowDraft, rowForm } from "./drafts"
+import { hasDraft, storageKey, useDraftScope, useDraftVersion, hasRowDraft, rowForm } from "./drafts"
 import { FluxerMessagePreview } from "./fluxer-preview"
+import { useMemberSearch } from "./member-search"
 import { NewItem } from "./page-parts"
+import { followFamily } from "./save-bar"
 import { FormInputError } from "./settings-form"
 import type { FormSaveResult, FormValues } from "./settings-form"
 import type { SectionProps } from "./dashboard-sections"
@@ -91,19 +93,43 @@ type Step<F extends DashboardConfigurationFamily> = (
     data: DashboardConfigurationDataMap[F],
 ) => DashboardConfigurationOperationMap[F] | undefined
 /** Sends several changes one after the other from a single save. Each is built from what the previous one left behind, and a change the
- *  bot has to apply is waited for. A refused change stops the ones after it and its reason shows in the form */
+ *  bot has to apply is waited for. A refused change stops the ones after it and its reason shows in the form. Leaving the page stops
+ *  nothing: The run then reads the section's settings by itself */
 export function useSteps<F extends DashboardConfigurationFamily>(section: ConfigSectionProps<F>) {
-    const fresh = useContext(ConfigurationFreshContext)
-    const latest = useRef({ section, fresh })
-    latest.current = { section, fresh }
+    const fresh = useContext(ConfigurationFreshContext),
+        connection = useMemberSearch()
+    const latest = useRef({ section, fresh, connection })
+    latest.current = { section, fresh, connection }
     const waiting = useRef(new Map<() => void, ReturnType<typeof setTimeout>>())
     const requests = useRef(new Map<string, string>())
-    useEffect(() => {
+    const open = useRef(true),
+        runs = useRef(0),
+        unfollow = useRef<(() => void) | undefined>(undefined)
+    const checkAll = () => {
         for (const check of [...waiting.current.keys()]) check()
-    })
+    }
+    useEffect(checkAll)
+    const goOnAlone = () => {
+        const { connection: from, section: last } = latest.current
+        if (open.current || unfollow.current || !runs.current || !from) return
+        latest.current = { ...latest.current, fresh: false }
+        unfollow.current = followFamily<typeof last.remote>(from, last.remote.family, (remote) => {
+            latest.current = { ...latest.current, section: { ...last, remote }, fresh: true }
+            checkAll()
+        })
+    }
+    const stopFollowing = () => {
+        unfollow.current?.()
+        unfollow.current = undefined
+    }
     useEffect(() => {
         const checks = waiting.current
+        open.current = true
+        stopFollowing()
         return () => {
+            open.current = false
+            goOnAlone()
+            if (unfollow.current) return
             for (const timer of checks.values()) clearTimeout(timer)
             checks.clear()
         }
@@ -119,7 +145,7 @@ export function useSteps<F extends DashboardConfigurationFamily>(section: Config
             }
             const check = () => {
                 try {
-                    if (done()) settle(resolve)
+                    if (latest.current.fresh && done()) settle(resolve)
                 } catch (error) {
                     settle(() => reject(error instanceof Error ? error : new Error("Change failed")))
                 }
@@ -140,9 +166,12 @@ export function useSteps<F extends DashboardConfigurationFamily>(section: Config
             )
             check()
         })
-    return async function run(steps: readonly Step<F>[], firstRevision?: number): Promise<FormSaveResult> {
-        let first = firstRevision
+    async function runSteps(steps: readonly Step<F>[], firstRevision?: number): Promise<FormSaveResult> {
+        let first = firstRevision,
+            changes = 0
         for (const step of steps) {
+            // The page was left and its settings are not read again yet
+            if (!open.current && !latest.current.fresh) await until(() => true)
             const operation = step(remote().data)
             if (!operation) continue
             const expected = first ?? remote().configRevision,
@@ -162,7 +191,6 @@ export function useSteps<F extends DashboardConfigurationFamily>(section: Config
                 }
             if (!result.applied && (!result.queued || !result.jobId)) throw new Error("Change was not queued")
             await until(() => {
-                if (!latest.current.fresh) return false
                 if (result.applied) return remote().configRevision >= result.revision
                 const job = remote().jobs.find((value) => value.id === result.jobId)
                 if (!job || job.state === "queued") return false
@@ -173,9 +201,37 @@ export function useSteps<F extends DashboardConfigurationFamily>(section: Config
                         : (job.error ?? "The bot could not apply this change"),
                 )
             })
+            changes++
         }
-        // Everything is applied and on the page already, so the form takes the current settings over
-        return { saved: true, revision: 0 }
+        return { saved: true, revision: remote().configRevision, changes }
+    }
+    return async function run(steps: readonly Step<F>[], firstRevision?: number): Promise<FormSaveResult> {
+        runs.current++
+        goOnAlone()
+        try {
+            return await runSteps(steps, firstRevision)
+        } finally {
+            runs.current--
+            if (!runs.current) stopFollowing()
+        }
+    }
+}
+
+const madeEarlier = new Map<string, string>()
+/** The name of what a form made before one of its later steps was refused. Trying again goes on with it, also after the page was left,
+ *  for as long as the form keeps its draft */
+export function useMade(form: string) {
+    const scope = useDraftScope(),
+        unplaced = useId(),
+        key = scope ? storageKey(scope, form) : unplaced
+    useDraftVersion()
+    useEffect(() => {
+        if (scope && !hasDraft(scope, form)) madeEarlier.delete(key)
+    })
+    return {
+        name: () => madeEarlier.get(key),
+        keep: (name: string) => void madeEarlier.set(key, name),
+        done: () => void madeEarlier.delete(key),
     }
 }
 
