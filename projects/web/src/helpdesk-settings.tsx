@@ -3,7 +3,8 @@ import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { ChannelType } from "@neontechspace/fluxerly/core"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { numberValue } from "./configuration-values"
+import { NameField } from "./configuration-fields"
+import { nameFrom, numberValue } from "./configuration-values"
 import { MessageBuilder } from "./message-builder"
 import { Item, Items } from "./page-parts"
 import { Adder, channelName, NumberAmount, DraftFold, Gone } from "./form-parts"
@@ -12,8 +13,8 @@ import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
 
-const EXAMPLE_GREETING =
-    "Thanks for posting. Share what you tried, a screenshot or the error, so others can help faster. Send !solved once you have your answer"
+const exampleGreeting = (prefix: string) =>
+    `Thanks for posting. Share what you tried, a screenshot or the error, so others can help faster. Send ${prefix}solved once you have your answer`
 
 /** Forum and media channels, which hold posts */
 const forumChannels = (catalog?: DashboardCatalog) =>
@@ -25,11 +26,10 @@ const bounded = (value: string | boolean | undefined, max: number, label: string
     return text
 }
 function answerName(value: string | boolean | undefined) {
-    const name = typeof value === "string" ? value.trim() : ""
+    const name = nameFrom(value)
+    if (!name) throw new FormInputError("Write a name with letters from a to z or digits")
     if (!isHelpDeskAnswerName(name))
-        throw new FormInputError(
-            "Use a name of 1 to 32 lowercase letters, digits, - or _, other than list, set, remove or help",
-        )
+        throw new FormInputError(`${name} is a word the command uses itself. Choose another name`)
     return name
 }
 type Edit = (key: string, value: string | boolean) => void
@@ -73,6 +73,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
         { settings, answers } = data,
+        prefix = props.prefix ?? "!",
         saved = savedRows(answers, props.removedDefinitions, (answer) => `answer:${answer.name}`)
     const forums = forumChannels(props.catalog).filter((channel) => !settings.forumIds.includes(channel.id))
     const answerFields = (name: string) => (values: FormValues, edit: Edit, disabled: boolean) => (
@@ -96,7 +97,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                 onChange={(value) => edit("content", value)}
                 names={props.catalog}
                 lead={values.title ? `**${String(values.title).trim()}**` : undefined}
-                preview={{ ...(name ? { prompt: { name: "Robin", text: `!answer ${name}` } } : {}) }}
+                preview={{ ...(name ? { prompt: { name: "Robin", text: `${prefix}answer ${name}` } } : {}) }}
             />
         </>
     )
@@ -167,11 +168,12 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                     description=""
                     fieldLabels={{
                         greeting: "First answer",
-                        solvedTag: "Tag !solved puts on a post",
+                        solvedTag: `Tag ${prefix}solved puts on a post`,
                         nudgeHours: "Reminder",
                         guardChannelId: "Warn the team in",
                         autoArchive: "Archive quiet threads",
                     }}
+                    fieldWords={{ nudgeHours: (value) => (value ? `After ${value} hours` : "Never") }}
                     snapshot={{
                         revision,
                         values: {
@@ -219,7 +221,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                                     type="button"
                                     className="secondary"
                                     disabled={disabled}
-                                    onClick={() => edit("greeting", EXAMPLE_GREETING)}
+                                    onClick={() => edit("greeting", exampleGreeting(prefix))}
                                 >
                                     Start with an example
                                 </button>
@@ -243,7 +245,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                                 <summary>More options</summary>
                                 <div className="talk-fields">
                                     <label>
-                                        Tag !solved puts on a post
+                                        Tag {prefix}solved puts on a post
                                         <input
                                             required
                                             maxLength={50}
@@ -285,7 +287,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                             const row = `answer:${answer.name}`,
                                 { missing, card } = rowCard(common, props.removedDefinitions, row)
                             return (
-                                <Item key={answer.name} row={row} name={`!answer ${answer.name}`}>
+                                <Item key={answer.name} row={row} name={`${prefix}answer ${answer.name}`}>
                                     {() => (
                                         <>
                                             <Gone missing={missing} />
@@ -295,6 +297,7 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                                                 draftKey={`helpdesk-answer:${answer.name}`}
                                                 title={`Answer ${answer.name}`}
                                                 description=""
+                                                fieldLabels={{ content: "Answer text" }}
                                                 snapshot={{
                                                     revision,
                                                     values: { title: answer.title, content: answer.content },
@@ -352,21 +355,16 @@ export function HelpDeskSettings(props: ConfigSectionProps<"helpdesk">) {
                             }}
                             fields={(values, edit, disabled) => (
                                 <>
-                                    <label>
-                                        Command
-                                        <span className="prefixed">
-                                            <span aria-hidden="true">!answer</span>
-                                            <input
-                                                required
-                                                maxLength={32}
-                                                placeholder="logs"
-                                                value={String(values.name)}
-                                                disabled={disabled}
-                                                onChange={(event) => edit("name", event.target.value)}
-                                            />
-                                        </span>
-                                    </label>
-                                    {answerFields(String(values.name).trim())(values, edit, disabled)}
+                                    <NameField
+                                        label="Command"
+                                        command={`${prefix}answer`}
+                                        required
+                                        placeholder="logs"
+                                        value={String(values.name)}
+                                        disabled={disabled}
+                                        onChange={(value) => edit("name", value)}
+                                    />
+                                    {answerFields(nameFrom(values.name))(values, edit, disabled)}
                                 </>
                             )}
                         />

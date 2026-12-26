@@ -9,7 +9,8 @@ import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
-import { Mine, Posted, Split } from "./form-parts"
+import { AskFirst, Mine, Posted, Split } from "./form-parts"
+import { useStoredDraft } from "./drafts"
 
 const REQUEST_SAFETY_MS = 10_000
 const hex = (color: number | null) => (color === null ? "" : colors.toHex(color))
@@ -20,12 +21,22 @@ function ProfileForm({
 }: {
     profile: Profile | null
     disabled: boolean
-    onSubmit: (operation: ProfileMemberOperation) => void
+    /** Resolves to whether the bot has it now, so the written text need not be kept anymore */
+    onSubmit: (operation: ProfileMemberOperation) => Promise<boolean>
 }) {
-    const [bio, setBio] = useState(profile?.bio ?? ""),
-        [links, setLinks] = useState(profile?.links.join("\n") ?? ""),
-        [accent, setAccent] = useState(profile ? profile.color !== null : false),
-        [color, setColor] = useState(hex(profile?.color ?? 0x3d66b8))
+    const [start] = useState({
+        bio: profile?.bio ?? "",
+        links: profile?.links.join("\n") ?? "",
+        accent: profile ? profile.color !== null : false,
+        color: hex(profile?.color ?? 0x3d66b8),
+    })
+    const draft = useStoredDraft("profile", start, "Profile"),
+        { bio, links, accent, color } = draft.value
+    const change = (patch: Partial<typeof start>) => {
+        const next = { ...draft.value, ...patch }
+        if (JSON.stringify(next) === JSON.stringify(start)) draft.clear()
+        else draft.set(next)
+    }
     const parsedLinks = linkLines(links)
     const nextColor = accent ? colors.parse(color) : null
     const unchanged =
@@ -40,11 +51,8 @@ function ProfileForm({
             onSubmit={(event) => {
                 event.preventDefault()
                 if (disabled || unchanged) return
-                onSubmit({
-                    type: "save",
-                    bio: bio.trim(),
-                    links: parsedLinks,
-                    color: nextColor,
+                void onSubmit({ type: "save", bio: bio.trim(), links: parsedLinks, color: nextColor }).then((sent) => {
+                    if (sent) draft.forget()
                 })
             }}
         >
@@ -69,7 +77,7 @@ function ProfileForm({
                         rows={4}
                         value={bio}
                         disabled={disabled}
-                        onChange={(event) => setBio(event.target.value)}
+                        onChange={(event) => change({ bio: event.target.value })}
                     />
                 </label>
                 <label>
@@ -78,7 +86,7 @@ function ProfileForm({
                         rows={3}
                         value={links}
                         disabled={disabled}
-                        onChange={(event) => setLinks(event.target.value)}
+                        onChange={(event) => change({ links: event.target.value })}
                     />
                     {parsedLinks.length > 3 && <span className="field-help error-text">Three links fit</span>}
                 </label>
@@ -87,7 +95,7 @@ function ProfileForm({
                         type="checkbox"
                         checked={accent}
                         disabled={disabled}
-                        onChange={(event) => setAccent(event.target.checked)}
+                        onChange={(event) => change({ accent: event.target.checked })}
                     />
                     Use an accent color
                 </label>
@@ -98,7 +106,7 @@ function ProfileForm({
                             type="color"
                             value={color}
                             disabled={disabled}
-                            onChange={(event) => setColor(event.target.value)}
+                            onChange={(event) => change({ color: event.target.value })}
                         />
                     </label>
                 )}
@@ -233,8 +241,8 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
                     profile={remote.profile}
                     disabled={disabled}
                     onSubmit={(operation) => {
-                        if (disabled) return
-                        void run(() =>
+                        if (disabled) return Promise.resolve(false)
+                        return run(() =>
                             client.mutation(dashboardApi.profileRequest, {
                                 sessionToken,
                                 serverId,
@@ -242,12 +250,13 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
                                 operation,
                             }),
                         ).then((outcome) => {
-                            if (!mountedRef.current || !outcome.ok) return
+                            if (!mountedRef.current || !outcome.ok) return outcome.ok
                             const jobId =
                                 outcome.result && typeof outcome.result === "object" && "jobId" in outcome.result
                                     ? (outcome.result as { jobId?: unknown }).jobId
                                     : undefined
                             if (typeof jobId === "string" && jobId) setPendingJobId(jobId)
+                            return true
                         })
                     }}
                 />
@@ -267,17 +276,18 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
                 />
                 {remote.profile && (
                     <div className="actions">
-                        <button
-                            type="button"
+                        <AskFirst
                             className="danger-secondary"
                             disabled={disabled}
-                            onClick={() => {
+                            question="Your bio, links and color for this server go away for good"
+                            confirm="Delete it"
+                            onConfirm={() => {
                                 if (disabled) return
                                 void run(() => client.mutation(dashboardApi.profileRemove, { sessionToken, serverId }))
                             }}
                         >
                             Delete profile
-                        </button>
+                        </AskFirst>
                     </div>
                 )}
                 {notice && (

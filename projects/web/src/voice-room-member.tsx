@@ -1,5 +1,5 @@
 import type { ConvexReactClient } from "convex/react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 import { isVoiceChannelName, isVoiceRegion, type VoiceMemberOperation, type VoiceRoom } from "@neonflux/contracts/voice"
 import { format, snowflakes } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
@@ -8,7 +8,8 @@ import { requestError } from "./request-error"
 import { MemberRequests } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
-import { Fold } from "./form-parts"
+import { AskFirst, Fold } from "./form-parts"
+import { MemberField, MemberHelp, RegionField } from "./configuration-fields"
 
 /** A room's state is read again when the page opens after this long */
 const STALE_MS = 600000
@@ -23,6 +24,33 @@ const validMember = (value: string) => {
     return id !== "0" && snowflakes.isValid(id)
 }
 
+/** What happened to the room, once the bot did it */
+const done = (operation: VoiceMemberOperation, person: string) => {
+    switch (operation.type) {
+        case "allow":
+            return `${person} can join and see the room`
+        case "block":
+            return `${person} is blocked from the room`
+        case "transfer":
+            return `The room belongs to ${person} now`
+        case "rename":
+            return `The room is called ${operation.name}`
+        case "limit":
+            return operation.limit ? `${operation.limit} people fit in the room` : "Everyone fits in the room"
+        case "region":
+            return "The voice region is set"
+        case "lock":
+            return "The room is locked"
+        case "unlock":
+            return "The room is open"
+        case "hide":
+            return "The room is hidden"
+        case "show":
+            return "Everyone can see the room"
+        case "lookup":
+            return ""
+    }
+}
 const label = (operation: VoiceMemberOperation) => {
     switch (operation.type) {
         case "lookup":
@@ -57,9 +85,11 @@ function RoomControls({
 }: {
     room: VoiceRoom
     disabled: boolean
-    send: (operation: VoiceMemberOperation) => void
+    /** Resolves to whether the bot has the request */
+    send: (operation: VoiceMemberOperation) => Promise<boolean>
 }) {
-    const view = room.view,
+    const helpId = useId(),
+        view = room.view,
         roomId = room.channelId
     const remoteName = view?.name ?? "",
         remoteLimit = String(view?.userLimit ?? 0),
@@ -87,6 +117,18 @@ function RoomControls({
         limitValid = /^\d{1,2}$/.test(limit.trim()),
         regionValid = !region.trim() || isVoiceRegion(region.trim()),
         memberValid = validMember(member)
+    const about = (type: "allow" | "block" | "transfer") =>
+        void send({ type, roomId, userId: memberId(member) }).then((sent) => {
+            if (sent) setMember("")
+        })
+    /** One field with its button, which Enter presses too */
+    const submit = (ready: boolean, operation: () => void) => (event: FormEvent) => {
+        event.preventDefault()
+        if (ready && !disabled) operation()
+    }
+    const canRename = nameValid && name.trim() !== remoteName,
+        canLimit = limitValid && limit.trim() !== remoteLimit,
+        canMove = regionValid && region.trim() !== remoteRegion
     return (
         <div className="play-room" role="group" aria-label={view?.name ?? `Room ${roomId}`}>
             <h3>{view?.name ?? `Room ${roomId}`}</h3>
@@ -101,7 +143,7 @@ function RoomControls({
                         type="checkbox"
                         checked={Boolean(view?.locked)}
                         disabled={disabled || !view}
-                        onChange={() => send({ type: view?.locked ? "unlock" : "lock", roomId })}
+                        onChange={() => void send({ type: view?.locked ? "unlock" : "lock", roomId })}
                     />
                     Locked: Only people you allow can join
                 </label>
@@ -110,12 +152,15 @@ function RoomControls({
                         type="checkbox"
                         checked={Boolean(view?.hidden)}
                         disabled={disabled || !view}
-                        onChange={() => send({ type: view?.hidden ? "show" : "hide", roomId })}
+                        onChange={() => void send({ type: view?.hidden ? "show" : "hide", roomId })}
                     />
                     Hidden: Only people you allow can see it
                 </label>
             </div>
-            <div className="play-inline-fields">
+            <form
+                className="play-inline-fields"
+                onSubmit={submit(canRename, () => void send({ type: "rename", roomId, name: name.trim() }))}
+            >
                 <label>
                     Room name
                     <input
@@ -125,18 +170,16 @@ function RoomControls({
                         onChange={(event) => setName(event.target.value)}
                     />
                 </label>
-                <button
-                    type="button"
-                    className="secondary"
-                    disabled={disabled || !nameValid || name.trim() === remoteName}
-                    onClick={() => send({ type: "rename", roomId, name: name.trim() })}
-                >
+                <button type="submit" className="secondary" disabled={disabled || !canRename}>
                     Rename
                 </button>
-            </div>
-            <div className="play-inline-fields">
+            </form>
+            <form
+                className="play-inline-fields"
+                onSubmit={submit(canLimit, () => void send({ type: "limit", roomId, limit: limitNumber }))}
+            >
                 <label>
-                    Room for, 0 for everyone
+                    How many people fit, 0 for no limit
                     <input
                         inputMode="numeric"
                         maxLength={2}
@@ -145,52 +188,52 @@ function RoomControls({
                         onChange={(event) => setLimit(event.target.value)}
                     />
                 </label>
+                <button type="submit" className="secondary" disabled={disabled || !canLimit}>
+                    Set limit
+                </button>
+            </form>
+            <form className="play-inline-fields" onSubmit={submit(memberValid, () => about("allow"))}>
+                <MemberField
+                    label="Member ID or mention"
+                    helpId={helpId}
+                    value={member}
+                    disabled={disabled}
+                    onChange={setMember}
+                />
+                <button type="submit" className="secondary" disabled={disabled || !memberValid}>
+                    Allow
+                </button>
                 <button
                     type="button"
                     className="secondary"
-                    disabled={disabled || !limitValid || limit.trim() === remoteLimit}
-                    onClick={() => send({ type: "limit", roomId, limit: limitNumber })}
+                    disabled={disabled || !memberValid}
+                    onClick={() => about("block")}
                 >
-                    Set limit
+                    Block
                 </button>
-            </div>
-            <div className="play-inline-fields">
-                <label>
-                    Member ID or mention
-                    <input value={member} disabled={disabled} onChange={(event) => setMember(event.target.value)} />
-                </label>
-                {(["allow", "block", "transfer"] as const).map((type) => (
-                    <button
-                        key={type}
-                        type="button"
-                        className="secondary"
-                        disabled={disabled || !memberValid}
-                        onClick={() => send({ type, roomId, userId: memberId(member) })}
-                    >
-                        {type === "allow" ? "Allow" : type === "block" ? "Block" : "Give room"}
-                    </button>
-                ))}
-            </div>
+                <AskFirst
+                    disabled={disabled || !memberValid}
+                    question="The room belongs to that member then, and only they or staff can give it back"
+                    confirm="Give it away"
+                    onConfirm={() => about("transfer")}
+                >
+                    Give room
+                </AskFirst>
+                <MemberHelp id={helpId} />
+            </form>
             <Fold summary="Voice region">
-                <div className="play-inline-fields">
-                    <label>
-                        Region, empty for automatic
-                        <input
-                            maxLength={64}
-                            value={region}
-                            disabled={disabled}
-                            onChange={(event) => setRegion(event.target.value)}
-                        />
-                    </label>
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={disabled || !regionValid || region.trim() === remoteRegion}
-                        onClick={() => send({ type: "region", roomId, region: region.trim() || null })}
-                    >
+                <form
+                    className="play-inline-fields"
+                    onSubmit={submit(
+                        canMove,
+                        () => void send({ type: "region", roomId, region: region.trim() || null }),
+                    )}
+                >
+                    <RegionField value={region} disabled={disabled} regions={view?.regions} onChange={setRegion} />
+                    <button type="submit" className="secondary" disabled={disabled || !canMove}>
                         Set region
                     </button>
-                </div>
+                </form>
             </Fold>
         </div>
     )
@@ -211,7 +254,8 @@ export function VoiceRoomMember({
     const { data: remote, error } = useLiveQuery(client, dashboardApi.voiceMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),
-        [pendingJobId, setPendingJobId] = useState<string | null>(null)
+        [pendingJobId, setPendingJobId] = useState<string | null>(null),
+        [sent, setSent] = useState<{ jobId: string; operation: VoiceMemberOperation }>()
     const looked = useRef<string | undefined>(undefined)
     const sendingRef = useRef(false)
     const mountedRef = useRef(true)
@@ -237,10 +281,11 @@ export function VoiceRoomMember({
         return () => clearTimeout(timer)
     }, [pendingJobId])
     async function send(operation: VoiceMemberOperation) {
-        if (!connected || sendingRef.current || pending) return
+        if (!connected || sendingRef.current || pending) return false
         sendingRef.current = true
         setSending(true)
         setNotice("")
+        setSent(undefined)
         try {
             const result = await client.mutation(dashboardApi.voiceRequest, {
                 sessionToken,
@@ -252,9 +297,14 @@ export function VoiceRoomMember({
                 result && typeof result === "object" && "jobId" in result
                     ? (result as { jobId?: unknown }).jobId
                     : undefined
-            if (mountedRef.current && typeof jobId === "string" && jobId) setPendingJobId(jobId)
+            if (mountedRef.current && typeof jobId === "string" && jobId) {
+                setPendingJobId(jobId)
+                setSent({ jobId, operation })
+            }
+            return true
         } catch (cause) {
             if (mountedRef.current) setNotice(requestError(cause))
+            return false
         } finally {
             sendingRef.current = false
             if (mountedRef.current) setSending(false)
@@ -276,6 +326,10 @@ export function VoiceRoomMember({
         )
     if (!remote) return <SectionSkeleton label="Loading your voice room…" />
     const disabled = !connected || sending || pending
+    const worked =
+        sent && remote.requests.some((row) => row.id === sent.jobId && row.state === "applied")
+            ? done(sent.operation, "userId" in sent.operation ? `Member ${sent.operation.userId}` : "")
+            : ""
     return (
         <>
             <section className="panel" aria-label="Your voice room">
@@ -285,13 +339,14 @@ export function VoiceRoomMember({
                     </p>
                 )}
                 {remote.rooms.map((row) => (
-                    <RoomControls
-                        key={row.channelId}
-                        room={row}
-                        disabled={disabled}
-                        send={(operation) => void send(operation)}
-                    />
+                    <RoomControls key={row.channelId} room={row} disabled={disabled} send={send} />
                 ))}
+                {/* A room that was given away is gone from this page */}
+                {!room && worked && (
+                    <p className="success" role="status">
+                        {worked}
+                    </p>
+                )}
                 {room && (
                     <div className="actions">
                         <button
@@ -305,9 +360,11 @@ export function VoiceRoomMember({
                         <span className="muted" role="status">
                             {sending || pending
                                 ? "Working on it…"
-                                : room.view
-                                  ? `Checked ${localTime(room.view.observedAt)}`
-                                  : ""}
+                                : worked
+                                  ? worked
+                                  : room.view
+                                    ? `Checked ${localTime(room.view.observedAt)}`
+                                    : ""}
                         </span>
                     </div>
                 )}

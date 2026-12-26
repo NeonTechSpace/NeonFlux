@@ -461,6 +461,8 @@ kbd {
     overflow-x: auto;
     scrollbar-width: none;
 }
+/* The title has its line for itself, and the tabs follow below it */
+.shell-member .feature-head h1,
 .shell-member .feature-tabs {
     flex-basis: 100%;
 }
@@ -825,8 +827,17 @@ kbd {
     padding: 32px 14px;
     text-align: center;
 }
-.palette-footer {
+.palette-close-word {
     display: none;
+}
+/* A touch screen has no Esc key to name */
+@media (hover: none) {
+    .palette-close-key {
+        display: none;
+    }
+    .palette-close-word {
+        display: inline;
+    }
 }
 
 /* A very wide screen shows everything larger instead of leaving most of it empty */

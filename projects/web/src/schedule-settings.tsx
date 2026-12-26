@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { SCHEDULES_BATCH } from "@neonflux/contracts/schedules"
-import type { SchedulesDefinition, SchedulesDeliveryState } from "@neonflux/contracts/schedules"
-import type { PublishingContent } from "@neonflux/contracts/publishing-base"
+import type {
+    SchedulesDefinition,
+    SchedulesDeliveryReason,
+    SchedulesDeliveryState,
+} from "@neonflux/contracts/schedules"
 import { NEW_END } from "./calendar-settings"
 import { ConfigForm, ConfigurationPages, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { NumberField } from "./configuration-fields"
+import { NameField, NumberField } from "./configuration-fields"
 import { calendarValue, confirmValue, idValue, nameValue, templateValue } from "./configuration-values"
-import { dashboardApi } from "./dashboard-api"
 import { Item, Items } from "./page-parts"
 import {
     Adder,
@@ -25,12 +27,14 @@ import {
     Gone,
     Named,
     SavedPicker,
+    wordsOf,
 } from "./form-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
-import type { FormSaveMeta, FormValues } from "./settings-form"
+import type { FieldWords, FormSaveMeta, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
 import { sampleDates, SchedulePreview } from "./schedule-preview"
+import { useSavedContent } from "./saved-message"
 
 type Props = ConfigSectionProps<"schedules">
 type Edit = (key: string, value: string | boolean) => void
@@ -73,6 +77,24 @@ const scheduleCalendar = (values: FormValues) =>
                       },
         }),
     )
+/** A schedule's calendar to save, whose first date is still ahead */
+function calendarAhead(values: FormValues) {
+    const calendar = scheduleCalendar(values),
+        first = sampleDates(calendar)[0]
+    if (first && first.dueAt <= Date.now()) throw new FormInputError(PAST)
+    return calendar
+}
+const PAST = "That time is over. Choose a day and time that is still ahead"
+const clocks = [
+        { value: "earlier", label: "The first one" },
+        { value: "later", label: "The second one" },
+        { value: "reject", label: "Skip that post" },
+    ],
+    endings = [
+        { value: "never", label: "No end" },
+        { value: "count", label: "After some posts" },
+        { value: "until", label: "A last day" },
+    ]
 const labels = {
     source: "Message",
     channelId: "Channel",
@@ -84,6 +106,13 @@ const labels = {
     ends: "Until when",
     count: "Number of posts",
     until: "Last day",
+}
+const fieldWords: FieldWords = {
+    at: (value) => value.replace("T", " "),
+    zone: (value) => value.replaceAll("_", " "),
+    fold: wordsOf(clocks),
+    repeat: { none: "Once", daily: "By days", weekly: "By weeks" },
+    ends: wordsOf(endings),
 }
 
 export function ScheduleSettings(props: Props) {
@@ -101,6 +130,7 @@ export function ScheduleSettings(props: Props) {
                 title="Schedules"
                 on={data.settings.enabled}
                 operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
+                waiting={saved.some((row) => row.enabled) && "Scheduling is off, so nothing is posted"}
             />
             {rows.length > 0 && (
                 <Items label="Scheduled messages">
@@ -124,38 +154,13 @@ export function ScheduleSettings(props: Props) {
 const upcoming = (schedule: SchedulesDefinition) =>
     (schedule.upcoming ?? schedule.calendar.dates).filter((date) => date.dueAt > Date.now())
 
-/** A saved message's text, read once each time another one is chosen */
-function useSavedContent(props: Props, source: string) {
-    const connection = props.previewConnection,
-        [read, setRead] = useState<{ source: string; content: PublishingContent | undefined }>()
-    useEffect(() => {
-        if (!connection || !source) return
-        const { kind, name, revision } = JSON.parse(source) as { kind: string; name: string; revision: number }
-        if (kind !== "template") return
-        let left = false
-        connection.client
-            .query(dashboardApi.greetingPreview, {
-                sessionToken: connection.sessionToken,
-                serverId: props.remote.serverId,
-                name,
-                revision,
-            })
-            .then((content) => {
-                if (!left) setRead({ source, content: content ?? undefined })
-            })
-            // The preview stays empty, and the schedule can be saved all the same
-            .catch(() => {})
-        return () => {
-            left = true
-        }
-    }, [connection?.client, connection?.sessionToken, props.remote.serverId, source])
-    return read?.source === source ? read.content : undefined
-}
-
 function Preview({ props, values, schedule }: { props: Props; values: FormValues; schedule?: SchedulesDefinition }) {
     const source = String(values.source),
         own = schedule && source === JSON.stringify(schedule.source),
-        read = useSavedContent(props, own ? "" : source),
+        read = useSavedContent(
+            { previewConnection: props.previewConnection, serverId: props.remote.serverId },
+            own ? "" : source,
+        ),
         start = scheduleValues(schedule),
         kept = schedule && calendarKeys.every((key) => values[key] === start[key])
     let dates = kept ? upcoming(schedule) : [],
@@ -164,6 +169,10 @@ function Preview({ props, values, schedule }: { props: Props; values: FormValues
         try {
             dates = sampleDates(scheduleCalendar(values))
             if (!dates.length) problem = "The clocks skip that time. Choose another one"
+            else if (dates[0]!.dueAt <= Date.now()) {
+                dates = []
+                problem = PAST
+            }
         } catch (error) {
             problem = error instanceof FormInputError ? error.message : undefined
         }
@@ -226,11 +235,7 @@ function ScheduleFields({
                     <Choices
                         label="If the clocks change and the time comes twice"
                         value={String(values.fold)}
-                        options={[
-                            { value: "earlier", label: "The first one" },
-                            { value: "later", label: "The second one" },
-                            { value: "reject", label: "Skip that post" },
-                        ]}
+                        options={clocks}
                         disabled={disabled}
                         onChange={(fold) => edit("fold", fold)}
                     />
@@ -302,11 +307,7 @@ function WhenFields({ values, edit, disabled }: { values: FormValues; edit: Edit
                 <Choices
                     label="Until when"
                     value={String(values.ends)}
-                    options={[
-                        { value: "never", label: "No end" },
-                        { value: "count", label: "After some posts" },
-                        { value: "until", label: "A last day" },
-                    ]}
+                    options={endings}
                     disabled={disabled}
                     onChange={(ends) => {
                         edit("ends", ends)
@@ -355,12 +356,13 @@ function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] 
             description=""
             submitLabel="Create schedule"
             fieldLabels={{ ...labels, name: "Name" }}
+            fieldWords={fieldWords}
             snapshot={{ ...snapshotOf(props.remote), values: { ...scheduleValues(), name: "" } }}
             save={async (values, expectedRevision) => {
                 if (!values.source) throw new FormInputError("Choose a message")
                 const source = templateValue(values.source),
                     channelId = idValue(values.channelId, "channel"),
-                    calendar = scheduleCalendar(values),
+                    calendar = calendarAhead(values),
                     name = nameValue(values.name || freeName(source.name, taken, made.current), "name")
                 const result = await run(
                     [
@@ -389,18 +391,14 @@ function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] 
             fields={(values, edit, disabled) => (
                 <Split preview={<Preview props={props} values={values} />}>
                     <ScheduleFields props={props} values={values} edit={edit} disabled={disabled}>
-                        <label>
-                            Name for chat commands
-                            <input
-                                maxLength={32}
-                                placeholder="Same as the message"
-                                value={String(values.name)}
-                                disabled={disabled}
-                                onChange={(event) => edit("name", event.target.value)}
-                            />
-                        </label>
+                        <NameField
+                            label="Name for chat commands"
+                            placeholder="Same as the message"
+                            value={String(values.name)}
+                            disabled={disabled}
+                            onChange={(value) => edit("name", value)}
+                        />
                     </ScheduleFields>
-                    {paused && <p className="notice">Scheduling is off, so nothing is posted</p>}
                 </Split>
             )}
         />
@@ -418,13 +416,23 @@ interface Common {
     connected: boolean
     jobs: Props["remote"]["jobs"]
 }
-function Schedule({ props, common, schedule }: { props: Props; common: Common; schedule: SchedulesDefinition }) {
+function Schedule({
+    props,
+    common,
+    schedule,
+}: {
+    props: Props
+    common: Common
+    schedule: Props["remote"]["data"]["schedules"][number]
+}) {
     const { settings } = props.remote.data,
         row = String(schedule.scheduleNo),
         { missing, card } = rowCard(common, props.removedDefinitions, row),
         run = useSteps<"schedules">(props),
         next = upcoming(schedule)[0],
-        over = schedule.cancelled || !next
+        over = schedule.cancelled || !next,
+        last = (schedule.deliveries ?? []).find((delivery) => delivery.state in results),
+        bad = last && last.state !== "sent"
     const save = (values: FormValues, expectedRevision: number, meta: FormSaveMeta) => {
         const changed = (keys: readonly string[]) => keys.some((key) => values[key] !== meta.baseValues[key])
         /** The schedule as it is now, unless someone changed the part this step would write over */
@@ -445,7 +453,7 @@ function Schedule({ props, common, schedule }: { props: Props; common: Common; s
             steps.push(({ schedules }) => ({ type: "destination", ...current(schedules, ["channelId"]), channelId }))
         }
         if (changed(calendarKeys)) {
-            const calendar = scheduleCalendar(values)
+            const calendar = calendarAhead(values)
             steps.push(({ schedules }) => ({ type: "calendar", ...current(schedules, calendarKeys), calendar }))
         }
         return run(steps, expectedRevision)
@@ -460,12 +468,32 @@ function Schedule({ props, common, schedule }: { props: Props; common: Common; s
                     {schedule.name}
                 </Named>
             }
-            mark={over ? <Mark tone="off">{schedule.cancelled ? "Stopped for good" : "All sent"}</Mark> : undefined}
+            about={
+                last &&
+                `Last post ${last.dueAt ? shortTime(last.dueAt) : last.localMinute.replace("T", " ")}, ${stateNames[last.state]}`
+            }
+            mark={
+                bad && !schedule.cancelled ? (
+                    <Mark tone="setup">
+                        {last.state === "uncertain" ? "Look at the last post" : "Last post not sent"}
+                    </Mark>
+                ) : over ? (
+                    <Mark tone="off">
+                        {schedule.cancelled ? "Stopped for good" : last ? "All sent" : "No date left"}
+                    </Mark>
+                ) : undefined
+            }
             state={schedule.enabled && settings.enabled ? "on" : "off"}
         >
             {() => (
                 <>
                     <Gone missing={missing} />
+                    {bad && (
+                        <p className="notice" role="status">
+                            {results[last.state]}
+                            {last.reason && reasons[last.reason] ? `. ${reasons[last.reason]}` : ""}
+                        </p>
+                    )}
                     {!schedule.cancelled && (
                         <ConfigForm<"schedules">
                             {...card}
@@ -500,6 +528,7 @@ function Schedule({ props, common, schedule }: { props: Props; common: Common; s
                         title={`Schedule ${schedule.name}`}
                         description=""
                         fieldLabels={labels}
+                        fieldWords={fieldWords}
                         snapshot={{ ...snapshotOf(props.remote), values: scheduleValues(schedule) }}
                         save={async (values, expectedRevision, meta) => save(values, expectedRevision, meta)}
                         fields={(values, edit, disabled) => (
@@ -522,6 +551,19 @@ function Schedule({ props, common, schedule }: { props: Props; common: Common; s
     )
 }
 
+/** What became of a post whose time has come. The other states are of posts that are still planned or no longer wanted */
+const results: Partial<Record<SchedulesDeliveryState, string>> = {
+    sent: "The last post was sent",
+    failed: "The last post was not sent",
+    skipped: "The last post was skipped",
+    uncertain: "It is not known whether the last post arrived. Look in the channel",
+}
+const reasons: Partial<Record<SchedulesDeliveryReason, string>> = {
+    "activation-cutoff": "The schedule was off at that time",
+    "late-window": "NeonFlux could not post it in time",
+    permission: "NeonFlux may not post in that channel",
+    "dispatch-expired": "Fluxer did not answer in time",
+}
 const SETTLED = new Set<SchedulesDeliveryState>(["sent", "failed", "skipped", "cancelled", "superseded"])
 const stateNames: Record<SchedulesDeliveryState, string> = {
     queued: "planned",

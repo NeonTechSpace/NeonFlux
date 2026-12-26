@@ -11,11 +11,12 @@ import {
     type Giveaway,
     type GiveawayProblem,
 } from "@neonflux/contracts/giveaways"
+import type { ReactNode } from "react"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NumberField } from "./configuration-fields"
-import { durationValue, numberValue } from "./configuration-values"
+import { confirmValue, durationValue, numberValue } from "./configuration-values"
 import { Item, Items } from "./page-parts"
 import {
     Adder,
@@ -36,19 +37,19 @@ import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 
-const problems: Record<GiveawayProblem, string> = {
+const problems = (prefix: string): Record<GiveawayProblem, string> => ({
     channel: "Its channel is gone or cannot hold it, so it ended",
     card: "Its post was deleted, so it ended",
     permission: "NeonFlux needs View channel, Add reactions and Read message history there. It tries again on its own",
+    role: "The role needed to win was deleted, so nobody can win. End it to draw without the role, or cancel it",
     "post-failed": "Fluxer refused its post, so it never started",
     "post-late": "Its end passed before it could be posted, so it ended with no entries. Start it again",
     "post-uncertain":
         "NeonFlux does not know whether it was posted. Check it under Problems, and it is never posted twice",
     "result-failed": "Fluxer refused the update of its post, so the post does not show this",
-    "result-uncertain":
-        "NeonFlux does not know whether its post was updated, and never updates it twice. !giveaway show reads the post",
+    "result-uncertain": `NeonFlux does not know whether its post was updated, and never updates it twice. ${prefix}giveaway show reads the post`,
     reaction: "NeonFlux could not add the entry emoji. Members can add it themselves, or give NeonFlux Add reactions",
-}
+})
 const lengths = [
     { value: "1h", label: "1 hour" },
     { value: "24h", label: "1 day" },
@@ -64,11 +65,11 @@ function stateMark(row: Giveaway) {
     if (row.phase === "post" || row.phase === "sending") return <Mark tone="setup">Being posted</Mark>
     return row.phase === "blocked" ? <Mark tone="setup">Needs a look</Mark> : <Mark tone="on">Running</Mark>
 }
-function Winners({ row }: { row: Giveaway }) {
+function Winners({ row, prefix }: { row: Giveaway; prefix: string }) {
     const missed = row.winners.filter((winner) => winner.dm === "failed" || winner.dm === "uncertain")
     return (
         <section aria-label={`Status of giveaway ${row.giveawayNo}`} className="play-facts">
-            {row.problem && <p className="notice">{problems[row.problem]}</p>}
+            {row.problem && <p className="notice">{problems(prefix)[row.problem]}</p>}
             <dl>
                 <div>
                     <dt>{row.state === "running" ? "Winners" : "Won by"}</dt>
@@ -122,6 +123,30 @@ function draftCard(values: FormValues, giveawayNo: number, requiredRoleId: strin
     })
 }
 
+/** The tick without which nothing that members notice and nobody can take back happens */
+function Confirm({
+    values,
+    edit,
+    disabled,
+    children,
+}: {
+    values: FormValues
+    edit: (key: string, value: boolean) => void
+    disabled: boolean
+    children: ReactNode
+}) {
+    return (
+        <label className="confirm-check">
+            <input
+                type="checkbox"
+                checked={Boolean(values.confirm)}
+                disabled={disabled}
+                onChange={(event) => edit("confirm", event.target.checked)}
+            />
+            {children}
+        </label>
+    )
+}
 export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) {
     const { data, jobs } = props.remote,
         snapshot = snapshotOf(props.remote),
@@ -152,7 +177,7 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
             >
                 {() => (
                     <>
-                        <Winners row={row} />
+                        <Winners row={row} prefix={props.prefix ?? "!"} />
                         {row.state === "ended" && row.phase === "done" && row.messageId && (
                             <ConfigForm<"giveaways">
                                 {...card}
@@ -162,12 +187,22 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                 description=""
                                 submitLabel="Draw new winners"
                                 submitUnchanged
-                                snapshot={{ ...snapshot, values: { count: String(row.winnerCount) } }}
-                                operation={(values) => ({
-                                    type: "reroll",
-                                    giveawayNo: row.giveawayNo,
-                                    count: numberValue(values.count, ...GIVEAWAY_WINNERS, "the number of new winners"),
-                                })}
+                                snapshot={{
+                                    ...snapshot,
+                                    values: { count: String(row.winnerCount), confirm: false },
+                                }}
+                                operation={(values) => {
+                                    confirmValue(values.confirm, "drawing again")
+                                    return {
+                                        type: "reroll",
+                                        giveawayNo: row.giveawayNo,
+                                        count: numberValue(
+                                            values.count,
+                                            ...GIVEAWAY_WINNERS,
+                                            "the number of new winners",
+                                        ),
+                                    }
+                                }}
                                 fields={(values, edit, disabled) => (
                                     <>
                                         <NumberField
@@ -179,6 +214,9 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                             required={false}
                                             onChange={(value) => edit("count", value)}
                                         />
+                                        <Confirm values={values} edit={edit} disabled={disabled}>
+                                            Others win in place of the ones above. This cannot be undone
+                                        </Confirm>
                                     </>
                                 )}
                             />
@@ -194,9 +232,16 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                         description=""
                                         submitLabel="Draw winners now"
                                         submitUnchanged
-                                        snapshot={{ ...snapshot, values: {} }}
-                                        operation={() => ({ type: "end", giveawayNo: row.giveawayNo })}
-                                        fields={() => null}
+                                        snapshot={{ ...snapshot, values: { confirm: false } }}
+                                        operation={(values) => {
+                                            confirmValue(values.confirm, "ending it now")
+                                            return { type: "end", giveawayNo: row.giveawayNo }
+                                        }}
+                                        fields={(values, edit, disabled) => (
+                                            <Confirm values={values} edit={edit} disabled={disabled}>
+                                                It ends now for everyone, and nobody can enter anymore
+                                            </Confirm>
+                                        )}
                                     />
                                 )}
                                 <ConfigForm<"giveaways">
@@ -207,9 +252,16 @@ export function GiveawaySettingsSection(props: ConfigSectionProps<"giveaways">) 
                                     description=""
                                     submitLabel="Cancel giveaway"
                                     submitUnchanged
-                                    snapshot={{ ...snapshot, values: {} }}
-                                    operation={() => ({ type: "cancel", giveawayNo: row.giveawayNo })}
-                                    fields={() => null}
+                                    snapshot={{ ...snapshot, values: { confirm: false } }}
+                                    operation={(values) => {
+                                        confirmValue(values.confirm, "cancelling it")
+                                        return { type: "cancel", giveawayNo: row.giveawayNo }
+                                    }}
+                                    fields={(values, edit, disabled) => (
+                                        <Confirm values={values} edit={edit} disabled={disabled}>
+                                            Nobody wins, and all entries are lost
+                                        </Confirm>
+                                    )}
                                 />
                             </div>
                         )}

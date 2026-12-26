@@ -203,7 +203,7 @@ test("PermissionCheck handles query errors, disables Check again while loading, 
     assert.deepEqual(staleFailed.mutations, ["setupCheck:request"])
 })
 
-test("PermissionCheck gives synchronous Frame-0 optimistic feedback before setupCheck:request resolves, blocks double clicks, and handles errors", async () => {
+test("The permission check shows at once that it runs, takes no second click and says when it could not start", async () => {
     const now = 500_000
     mock.method(Date, "now", () => now)
     let resolveRequest: ((value: unknown) => void) | undefined

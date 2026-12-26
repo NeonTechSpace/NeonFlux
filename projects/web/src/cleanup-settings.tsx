@@ -2,22 +2,23 @@ import { CLEANUP_EXCLUSIONS_PER_LIST } from "@neonflux/contracts/cleanup"
 import { publicationChannels } from "./catalog-options"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { IdList } from "./configuration-fields"
+import { IdList, MemberField } from "./configuration-fields"
 import { confirmValue, idValue, numberValue } from "./configuration-values"
 import { NewItem } from "./page-parts"
-import { DurationField, Guard, Guards, LeftPages, spell, switchField } from "./protect-parts"
+import { DurationField, Guard, Guards, LeftPages, lengthWords, spell, switchField } from "./protect-parts"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 
 const HOUR = 3600000,
     DAY = 24 * HOUR
-/** Why the bot stopped on a channel. It tries the channel again within a minute */
+/** Why the bot stopped on a channel, which it tries again, or turned its cleanup off */
 const stopped: Record<string, string> = {
     authority: "Stopped, because its permissions could not be confirmed",
     history: "Stopped, because the messages could not be read",
     malformed: "Stopped, because the messages could not be saved",
     target: "Stopped, because a message could not be deleted",
+    channel: "Turned off, because the channel is gone or NeonFlux may not see it",
 }
 const ageValue = (values: FormValues) => {
     try {
@@ -62,28 +63,26 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
             />
             <details>
                 <summary>More options</summary>
-                <label>
-                    Responsible admin
-                    <input
-                        required={!defaultOwnerId}
-                        inputMode="numeric"
-                        maxLength={19}
-                        placeholder={defaultOwnerId ? "The server owner" : "Member ID"}
-                        value={String(values.ownerId)}
-                        disabled={disabled}
-                        onChange={(event) => edit("ownerId", event.target.value)}
-                    />
-                </label>
+                <MemberField
+                    label="Responsible admin"
+                    required={!defaultOwnerId}
+                    placeholder={defaultOwnerId ? "The server owner" : "Member ID"}
+                    value={String(values.ownerId)}
+                    disabled={disabled}
+                    onChange={(value) => edit("ownerId", value)}
+                />
             </details>
         </>
     )
-    const labels = { ageMs: "Older than (milliseconds)", ownerId: "Responsible admin" }
+    const labels = { ageMs: "Older than", ownerId: "Responsible admin" },
+        words = { ageMs: lengthWords(0.001) }
     return (
         <div className="role-section">
             <ConfigForm<"cleanup">
                 {...common}
                 power
                 title="Cleanup"
+                powerWaiting={data.policies.some((policy) => policy.enabled) && "Cleanup is off, so nothing is deleted"}
                 snapshot={{ revision, values: { enabled: data.settings.enabled } }}
                 operation={(values) => ({
                     type: "module",
@@ -97,16 +96,21 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                     const { missing, card } = rowCard(common, props.removedDefinitions, policy.channelId),
                         name = channelName(policy.channelId),
                         age = spell(policy.ageMs / 1000),
-                        problem =
-                            policy.enabled && policy.blockedReason
-                                ? (stopped[policy.blockedReason] ?? "Stopped because of an error")
-                                : undefined
+                        problem = policy.blockedReason
+                            ? (stopped[policy.blockedReason] ?? "Stopped because of an error")
+                            : undefined
                     return (
                         <Guard
                             key={policy.channelId}
                             row={policy.channelId}
                             name={name}
-                            state={policy.enabled ? (policy.blockedReason ? "setup" : "on") : "off"}
+                            state={
+                                !data.settings.enabled || !policy.enabled
+                                    ? "off"
+                                    : policy.blockedReason
+                                      ? "setup"
+                                      : "on"
+                            }
                             value={`Older than ${age}`}
                         >
                             {() => (
@@ -163,6 +167,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                                         title={`How old in ${name}`}
                                         draftKey="age"
                                         fieldLabels={labels}
+                                        fieldWords={words}
                                         snapshot={{
                                             revision,
                                             values: { ageMs: String(policy.ageMs), ownerId: policy.ownerId },
@@ -206,6 +211,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                                                 />
                                                 <IdList
                                                     label="Never delete these messages"
+                                                    help={null}
                                                     value={String(values.messages)}
                                                     onChange={(value) => edit("messages", value)}
                                                     disabled={disabled}

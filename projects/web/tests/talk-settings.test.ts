@@ -371,6 +371,22 @@ test("A sent post is replaced, an unclear one is settled and a finished one forg
     await openAll(last.ui)
     await clickOnce(section(last.ui, "Forget post #10"), "Forget it, keep the message")
     assert.deepEqual(last.calls[0]?.operation, { type: "forget", postNo: 10, expectedGeneration: 1 })
+    cleanup()
+    // A check found the message of a post whose send got no answer, so nothing is left to answer
+    const found = post(11, 2, "uncertain", "Maybe", { messageId: "999" }),
+        checked = setup(PublishingSettings, "publishing", {
+            settings: { enabled: true },
+            drafts: [{ ...saved, kind: "draft", name: "announcement", revision: 2 }],
+            posts: [
+                { ...found, attempt: { ...found.attempt, resolution: { matched: "intended" } } },
+            ] as unknown as NonNullable<Data["publishing"]["posts"]>,
+        })
+    await openAll(checked.ui)
+    assert.equal(checked.ui.queryByText(/to check$/), null)
+    assert.ok(checked.ui.getByText("Sent"))
+    assert.equal(checked.ui.queryByRole("region", { name: "Resolve outcome for post #11", hidden: true }), null)
+    assert.ok(section(checked.ui, "Edit post #11"))
+    assert.ok(section(checked.ui, "Forget post #11"))
 })
 
 const withCategory = {
@@ -410,7 +426,7 @@ test("The ticket switch keeps how long closed tickets are stored, and that is sa
     await submit(closed)
     assert.deepEqual(again.calls[0]?.operation, { type: "settings", enabled: true, retentionDays: 90 })
 })
-test("Editing a ticket category sends only what changed, and its posted message follows a new text", async () => {
+test("Editing a ticket category sends only what changed, and leaves its posted message to the bot", async () => {
     const { ui, calls, settle } = setup(TicketSettings, "tickets", ticketData([help], { panels: [helpPanel] }), {
         catalog: withCategory,
     })
@@ -420,17 +436,19 @@ test("Editing a ticket category sends only what changed, and its posted message 
     pick(form, "Team roles", "sup")
     pick(form, "Where new tickets open", "tckt")
     type(form, "What it is for", "Ask the team")
+    // A category from before the setting mentions nobody until someone turns it on
+    fireEvent.click(form.getByRole("checkbox", { name: "Mention the team in a new ticket", hidden: true }))
     await submit(form)
     const patch = {
         description: "Ask the team",
         supportRoleIds: ["55"],
+        mentionSupport: true,
         questions: ["What do you need?"],
         parentId: "789",
     }
     assert.deepEqual(calls[0]?.operation, { type: "category-update", name: "help", expectedRevision: 3, patch })
-    assert.equal(calls.length, 1, "the message waits until the bot has saved the category")
     await settle(ticketData([{ ...help, ...patch, revision: 4 }], { panels: [helpPanel] }))
-    assert.deepEqual(calls[1]?.operation, { type: "panel-post", categoryName: "help", channelId: "123" })
+    assert.equal(calls.length, 1, "the bot writes the new text into the message it posted")
 })
 test("A ticket category someone else changed in the meantime is not written over", async () => {
     const { ui, calls, show } = setup(TicketSettings, "tickets", ticketData())
@@ -460,6 +478,7 @@ test("A new ticket category gets its questions and its message from the same for
         description: "Help",
         visibility: "private",
         supportRoleIds: [],
+        mentionSupport: true,
         parentId: null,
     })
     await settle(ticketData([{ ...help, revision: 1, questions: [] }], off))
@@ -722,7 +741,7 @@ test("A new schedule is made from the chosen message, starts by itself, and the 
 test("While scheduling is off on purpose, a new schedule says so and does not start the others", async () => {
     const { ui, calls, settle } = setup(ScheduleSettings, "schedules", scheduleData([weekly], false))
     const form = section(ui, "Create schedule")
-    assert.ok(form.getByText(/Scheduling is off/))
+    assert.ok(ui.getByText(/Scheduling is off/))
     pick(form, "Message", "wel")
     pick(form, "Channel", "cal")
     type(form, /^When/, "2030-01-10T09:00")
@@ -760,6 +779,50 @@ test("Changing a schedule's message, channel and time saves each part on the ver
             recurrence: { type: "weekly", interval: 1 },
         },
     })
+})
+test("A time that is over is refused before it is sent, and shows no next post", async () => {
+    const { ui, calls } = setup(ScheduleSettings, "schedules", scheduleData([], true))
+    const form = section(ui, "Create schedule")
+    pick(form, "Message", "wel")
+    pick(form, "Channel", "cal")
+    type(form, /^When/, "2020-01-10T09:00")
+    pick(form, "Time zone", "UTC")
+    assert.equal(form.queryByRole("list", { name: "Next posts", hidden: true }), null)
+    await submit(form)
+    assert.equal(calls.length, 0)
+    assert.match(alertOf(form), /That time is over/)
+})
+test("A finished schedule says what became of its last post", async () => {
+    const done = (state: "sent" | "failed"): Schedule =>
+        ({
+            ...weekly,
+            calendar: { ...weekly.calendar, recurrence: { type: "none" }, dates: [planned("2026-01-10T09:00")] },
+            deliveries: [
+                {
+                    localMinute: "2026-01-10T09:00",
+                    dueAt: at("2026-01-10T09:00"),
+                    state,
+                    ...(state === "failed" ? { reason: "permission" } : {}),
+                },
+            ],
+        }) as Schedule
+    const failed = setup(ScheduleSettings, "schedules", scheduleData([done("failed")]))
+    await openAll(failed.ui)
+    assert.equal(failed.ui.queryByText("All sent"), null)
+    assert.ok(failed.ui.getByText(/The last post was not sent\. NeonFlux may not post in that channel/))
+    cleanup()
+    const sent = setup(ScheduleSettings, "schedules", scheduleData([done("sent")]))
+    assert.ok(sent.ui.getByText("All sent"))
+})
+test("Commands of a feature that is off read as off, and the feature can be turned on beside them", async () => {
+    const off = { ...responseData(hello), settings: { customEnabled: false, autoEnabled: true } }
+    const { ui, calls } = setup(ResponseSettings, "responses", off, {}, true)
+    const summary = ui.getByText("!hello").closest("summary")!
+    assert.match(summary.textContent!, /Off/)
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Turn on" }))
+    })
+    assert.deepEqual(calls[0]?.operation, { kind: "custom", operation: { type: "module", enabled: true } })
 })
 test("A repeat that started goes on from its next date, and one with no post left asks for a new end", async () => {
     const counted = {

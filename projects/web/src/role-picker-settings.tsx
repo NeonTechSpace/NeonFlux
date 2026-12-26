@@ -1,3 +1,4 @@
+import { TITLE_LENGTH } from "@neonflux/contracts/common"
 import {
     ROLE_PICKER_MENU_ROLES,
     ROLE_PICKER_MENUS,
@@ -8,15 +9,21 @@ import { selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { AccessForm } from "./configuration-fields"
-import { idsValue } from "./configuration-values"
+import { freeName, idsValue, nameFrom } from "./configuration-values"
 import { Item, Items } from "./page-parts"
-import { Adder, Choices, PowerForm, plainName } from "./form-parts"
+import { Adder, Choices, Gone, PowerForm, titleOf, wordsOf } from "./form-parts"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
-import { nameFrom, RoleTag } from "./welcome-parts"
+import { RoleTag } from "./welcome-parts"
 
 const ids = (value: string | boolean | undefined) => JSON.parse(String(value)) as string[]
+const modes = [
+    { value: "multi", label: "Any of them" },
+    { value: "single", label: "Only one" },
+]
+const fieldLabels = { title: "Name", description: "Line for members", mode: "Members may take", roleIds: "Roles" },
+    fieldWords = { mode: wordsOf(modes) }
 function description(values: FormValues) {
     const text = String(values.description).trim()
     if (text.length > 200 || /[\r\n]/.test(text))
@@ -32,26 +39,23 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
     const roles = selectableRoles(props.catalog),
         roleOf = (id: string) => roles.find((role) => role.id === id) ?? { id, name: `Role ${id}` }
     const menuFields = (
-        name: string,
         values: FormValues,
         edit: (key: string, value: string | boolean) => void,
         disabled: boolean,
     ) => (
         <div className="with-preview">
             <div>
-                {name === "" && (
-                    <label>
-                        Name
-                        <input
-                            required
-                            maxLength={32}
-                            placeholder="colors"
-                            value={String(values.name)}
-                            disabled={disabled}
-                            onChange={(event) => edit("name", event.target.value)}
-                        />
-                    </label>
-                )}
+                <label>
+                    Name
+                    <input
+                        required
+                        maxLength={TITLE_LENGTH}
+                        placeholder="Colors"
+                        value={String(values.title)}
+                        disabled={disabled}
+                        onChange={(event) => edit("title", event.target.value)}
+                    />
+                </label>
                 <SearchPicker
                     catalog
                     label="Roles"
@@ -68,10 +72,7 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
                     value={String(values.mode)}
                     onChange={(value) => edit("mode", value)}
                     disabled={disabled}
-                    options={[
-                        { value: "multi", label: "Any of them" },
-                        { value: "single", label: "Only one" },
-                    ]}
+                    options={modes}
                 />
                 <label>
                     Description, optional
@@ -84,7 +85,7 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
                 </label>
             </div>
             <div className="menu-preview" role="group" aria-label="What members see">
-                <h3>{plainName(name || nameFrom(values.name)) || "New menu"}</h3>
+                <h3>{String(values.title).trim() || "New menu"}</h3>
                 {values.description && <p>{String(values.description)}</p>}
                 {ids(values.roleIds).length > 0 && (
                     <ul>
@@ -98,21 +99,33 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
             </div>
         </div>
     )
-    const menuOperation = (name: string) => (values: FormValues) => {
+    const menuOperation = (name: string, values: FormValues, before?: string) => {
+        const title = String(values.title).trim()
+        if (!title) throw new FormInputError("Give the menu a name")
+        if (saved.some((menu) => menu.name !== name && titleOf(menu).toLowerCase() === title.toLowerCase()))
+            throw new FormInputError(`There is already a menu named ${title}`)
         const roleIds = idsValue(values.roleIds, ROLE_PICKER_MENU_ROLES, "roles")
         const elsewhere = saved.find((menu) => menu.name !== name && menu.roleIds.some((id) => roleIds.includes(id)))
         if (elsewhere) {
             const id = elsewhere.roleIds.find((roleId) => roleIds.includes(roleId))!
-            throw new FormInputError(`${roleOf(id).name} is already in ${elsewhere.name}. A role belongs to one menu`)
+            throw new FormInputError(
+                `${roleOf(id).name} is already in ${titleOf(elsewhere)}. A role belongs to one menu`,
+            )
         }
         if (
             saved.reduce((sum, menu) => sum + (menu.name === name ? 0 : menu.roleIds.length), roleIds.length) >
             ROLE_PICKER_ROLES
         )
             throw new FormInputError(`The menus hold up to ${ROLE_PICKER_ROLES} roles together`)
-        return { type: "menu-set" as const, name, mode: values.mode as RolePickerMode, roleIds, ...description(values) }
+        return {
+            type: "menu-set" as const,
+            name,
+            ...(title === before ? {} : { title }),
+            mode: values.mode as RolePickerMode,
+            roleIds,
+            ...description(values),
+        }
     }
-    const fieldLabels = { name: "Name", description: "Line for members", mode: "Members may take", roleIds: "Roles" }
     return (
         <div className="role-section">
             <PowerForm
@@ -125,40 +138,44 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
                 <Items label="Menus">
                     {settings.menus.map((menu) => {
                         const row = `menu:${menu.name}`,
-                            { card } = rowCard(common, props.removedDefinitions, row)
+                            { missing, card } = rowCard(common, props.removedDefinitions, row),
+                            title = titleOf(menu)
                         return (
                             <Item
                                 key={menu.name}
                                 row={row}
-                                name={plainName(menu.name)}
+                                name={title}
                                 state={!settings.enabled ? "off" : menu.roleIds.length ? "on" : "setup"}
                             >
                                 {() => (
                                     <>
+                                        <Gone missing={missing} />
                                         <div className="own-heads">
                                             <ConfigForm<"rolepicker">
                                                 {...card}
-                                                title={`Menu ${menu.name}`}
+                                                title={`Menu ${title}`}
+                                                draftKey={`Menu ${menu.name}`}
                                                 description=""
                                                 fieldLabels={fieldLabels}
+                                                fieldWords={fieldWords}
                                                 snapshot={{
                                                     revision,
                                                     values: {
+                                                        title,
                                                         description: menu.description ?? "",
                                                         mode: menu.mode,
                                                         roleIds: JSON.stringify(menu.roleIds),
                                                     },
                                                 }}
-                                                operation={menuOperation(menu.name)}
-                                                fields={(values, edit, disabled) =>
-                                                    menuFields(menu.name, values, edit, disabled)
-                                                }
+                                                operation={(values) => menuOperation(menu.name, values, title)}
+                                                fields={menuFields}
                                             />
                                         </div>
                                         <div className="own-heads">
                                             <ConfigForm<"rolepicker">
                                                 {...card}
-                                                title={`Remove ${menu.name}`}
+                                                title={`Remove ${title}`}
+                                                draftKey={`Remove ${menu.name}`}
                                                 description=""
                                                 submitLabel="Remove menu"
                                                 submitUnchanged
@@ -182,15 +199,13 @@ export function RolePickerSettings(props: ConfigSectionProps<"rolepicker">) {
                         description=""
                         submitLabel="Create menu"
                         fieldLabels={fieldLabels}
-                        snapshot={{ revision, values: { name: "", description: "", mode: "multi", roleIds: "[]" } }}
+                        snapshot={{ revision, values: { title: "", description: "", mode: "multi", roleIds: "[]" } }}
                         operation={(values) => {
-                            const name = nameFrom(values.name)
-                            if (!name) throw new FormInputError("Give the menu a name with letters or numbers")
-                            if (saved.some((menu) => menu.name === name))
-                                throw new FormInputError(`There is already a menu named ${name}`)
-                            return menuOperation(name)(values)
+                            // Commands need a name of their own, which a title in another script cannot give
+                            const taken = saved.map((menu) => menu.name)
+                            return menuOperation(freeName(nameFrom(values.title) || "menu", taken), values)
                         }}
-                        fields={(values, edit, disabled) => menuFields("", values, edit, disabled)}
+                        fields={menuFields}
                     />
                 </Adder>
             ) : (

@@ -633,7 +633,7 @@ test("stats sends the counts in memory, then replies with a counts-only summary 
     )
 })
 
-test("Bug 5: chat !stats on/off passes expectedRevision and reports conflict instead of overwriting concurrent edits", async () => {
+test("Switching statistics in chat says so when someone else changed them at that moment, instead of overwriting it", async () => {
     const b = analyticsBoundary({ enabled: true })
     b.state.revision = 5
     const seenRevs: Array<number | undefined> = []

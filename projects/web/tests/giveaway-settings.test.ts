@@ -198,9 +198,19 @@ test("A running giveaway can be ended or cancelled, an ended one rerolled, and e
         ],
     })
     await openAll(ui)
-    await submit(section(ui, "End now"), "Draw winners now")
-    await submit(section(ui, "Cancel"), "Cancel giveaway")
-    await submit(section(ui, "Draw again"), "Draw new winners")
+    // Each of them cannot be undone, so none is sent before the box beside it is ticked
+    for (const [name, button] of [
+        ["End now", "Draw winners now"],
+        ["Cancel", "Cancel giveaway"],
+        ["Draw again", "Draw new winners"],
+    ] as const) {
+        const form = section(ui, name),
+            before = calls.length
+        await submit(form, button)
+        assert.equal(calls.length, before, name)
+        fireEvent.click(form.getByRole("checkbox", { hidden: true }))
+        await submit(form, button)
+    }
     assert.deepEqual(calls, [
         { type: "end", giveawayNo: 3 },
         { type: "cancel", giveawayNo: 3 },

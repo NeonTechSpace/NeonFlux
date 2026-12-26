@@ -309,6 +309,12 @@ export function DurationField({
     )
 }
 
+/** Says a stored number of seconds, or of another unit whose seconds are per, for the list of unsaved changes */
+export const lengthWords =
+    (per = 1) =>
+    (value: string) =>
+        Number(value) > 0 ? spell(Number(value) * per) : undefined
+
 /** Shown while a listed thing left the loaded pages and only its unsaved draft keeps it */
 export function LeftPages() {
     return (

@@ -89,8 +89,28 @@ export function CommandRulesSettings(props: ConfigSectionProps<"commandrules">) 
                                                     roleIds: rule.roleIds.join(","),
                                                 },
                                             }}
+                                            fieldLabels={{
+                                                channelIds: "Only in these channels",
+                                                roleIds: "Only these roles",
+                                            }}
+                                            fieldWords={{
+                                                channelIds: (value, name) =>
+                                                    value ? value.split(",").map(name).join(", ") : "Everywhere",
+                                                roleIds: (value, name) =>
+                                                    value ? value.split(",").map(name).join(", ") : "Everyone",
+                                            }}
                                             operation={(values) => save(rule.command, values)}
-                                            fields={fields}
+                                            fields={(values, edit, disabled) => (
+                                                <>
+                                                    {fields(values, edit, disabled)}
+                                                    {!values.channelIds && !values.roleIds && (
+                                                        <p className="notice" role="status">
+                                                            Without a channel and a role, saving removes this rule, and
+                                                            everyone can use the command everywhere
+                                                        </p>
+                                                    )}
+                                                </>
+                                            )}
                                         />
                                         <DraftFold summary="Remove">
                                             {() => (

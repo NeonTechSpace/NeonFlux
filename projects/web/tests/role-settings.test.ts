@@ -28,10 +28,13 @@ async function openPanel(ui: ReturnType<typeof render>, name: string) {
         item.open = true
         fireEvent(item, new window.Event("toggle"))
     })
-    return within(ui.getByRole("region", { name }))
+    return within(ui.getByRole("region", { name: new RegExp(`^${name}$`, "i") }))
 }
-const choose = (ui: Pick<ReturnType<typeof within>, "getByRole">, name: string, value: string) =>
-    fireEvent.change(ui.getByRole("combobox", { name }), { target: { value } })
+function choose(ui: Pick<ReturnType<typeof within>, "getByRole">, name: string, query: string) {
+    const input = ui.getByRole("combobox", { name })
+    fireEvent.change(input, { target: { value: query } })
+    fireEvent.keyDown(input, { key: "Enter" })
+}
 /** The ID field of a person with roles of their own */
 const person = (ui: ReturnType<typeof render>, number: number) =>
     within(ui.getByRole("group", { name: `Person ${number}`, hidden: true })).getByLabelText("Member ID")
@@ -137,7 +140,7 @@ test("A removed role panel without a draft leaves at once, and a kept one leaves
         ui.rerender(tree(changed))
     })
     assert.ok(ui.queryByText("Clean") === null)
-    assert.ok(ui.getByRole("region", { name: "edited" }))
+    assert.ok(ui.getByRole("region", { name: "Edited" }))
     await act(async () => {
         fireEvent.change(edited.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "✅" } })
     })
@@ -584,15 +587,15 @@ test("Dynamic role mappings and JSON embed publication queue exact structured na
     )
     // A name a person would write becomes the short name chat uses
     fireEvent.change(ui.getByLabelText("Name"), { target: { value: "Our Members!" } })
-    choose(ui, "Role 1", "123")
+    choose(ui, "Role 1", "Member")
     const required = ui.getByRole("combobox", { name: "Needs all of these roles", hidden: true })
     fireEvent.change(required, { target: { value: "cntr" } })
     fireEvent.keyDown(required, { key: "Enter" })
     fireEvent.click(ui.getByRole("button", { name: "Add another role" }))
-    choose(ui, "Role 2", "456")
+    choose(ui, "Role 2", "Contributor")
     fireEvent.change(ui.getByRole("textbox", { name: "Emoji 2" }), { target: { value: "⭐" } })
     // The channel whose name fits is already chosen, and the message goes out with the first save
-    assert.equal((ui.getByRole("combobox", { name: "Post it in" }) as HTMLSelectElement).value, "999")
+    assert.equal((ui.getByRole("combobox", { name: "Post it in" }) as HTMLInputElement).value, "Roles")
     fireEvent.click(ui.getByRole("button", { name: "Import / export JSON" }))
     fireEvent.change(ui.getByRole("textbox", { name: "Message JSON" }), {
         target: {
@@ -607,6 +610,7 @@ test("Dynamic role mappings and JSON embed publication queue exact structured na
     assert.deepEqual(requests[0]?.operation, {
         type: "panel-create",
         name: "our-members",
+        title: "Our Members!",
         kind: "reaction",
         exclusive: false,
         mappings: [
@@ -653,9 +657,9 @@ test("Role mappings reject a repeated emoji or role before a request is queued",
         act(async () => {
             fireEvent.submit(ui.getByRole("button", { name: "Create without posting" }).closest("form")!)
         })
-    choose(ui, "Role 1", "123")
+    choose(ui, "Role 1", "Member")
     fireEvent.click(ui.getByRole("button", { name: "Add another role" }))
-    choose(ui, "Role 2", "456")
+    choose(ui, "Role 2", "Contributor")
     // A new row starts with an emoji of its own
     const second = ui.getByRole("textbox", { name: "Emoji 2" }) as HTMLInputElement
     assert.ok(second.value && second.value !== "✅")
@@ -663,7 +667,7 @@ test("Role mappings reject a repeated emoji or role before a request is queued",
     await submit()
     assert.ok(ui.getByRole("alert").textContent?.includes("Each emoji can appear once"))
     fireEvent.change(ui.getByRole("textbox", { name: "Emoji 2" }), { target: { value: "⭐" } })
-    choose(ui, "Role 2", "123")
+    choose(ui, "Role 2", "Member")
     await submit()
     assert.ok(ui.getByRole("alert").textContent?.includes("Each role can come from one emoji"))
     assert.equal(requests.length, 0)
@@ -762,7 +766,7 @@ test("A posted reaction panel keeps, edits or replaces its posted message", asyn
     // Allowing one role only cannot happen under the posted message, so it posts a new one unless that is switched off again
     const fresh = await open()
     fireEvent.click(fresh.form.getByRole("button", { name: "Add another role" }))
-    choose(fresh.form, "Role 2", "124")
+    choose(fresh.form, "Role 2", "Green")
     fireEvent.click(fresh.form.getByRole("radio", { name: "Only one" }))
     assert.ok(fresh.form.getByText(/old message stops giving roles/))
     fresh.postAgain()
@@ -837,7 +841,7 @@ test("A posted rules message that is changed is posted again with the change", a
     assert.ok(stale.getByText(/older than the last change and gives no roles/))
     assert.match(stale.getByRole("list", { name: "Still to do" }).textContent!, /Post the changed message again/)
 })
-test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects panel publication/revision changes via context", async () => {
+test("Saving again after a lost connection is the same request, and a role message posted elsewhere meanwhile is noticed", async () => {
     const seenIds: string[] = []
     let attempt = 0
     const client = {
@@ -863,7 +867,7 @@ test("Bug 8 & Bug 9: RoleSettings reuses one UUID requestId on retry and detects
     assert.equal(seenIds.length, 2)
     assert.equal(seenIds[0], seenIds[1])
 
-    // Bug 9: Changing panel.revision / published while panelValues stay identical flags Changed elsewhere via context
+    // Changing panel.revision / published while panelValues stay identical flags Changed elsewhere via context
     cleanup()
     const baseRemote = snapshot()
     baseRemote.roles.panels.push({
@@ -961,7 +965,7 @@ test("Open role withdrawals can be continued and panels or autorole can be retir
     )
     // Open withdrawal banner filters to reaction panel withdrawals and queues panel-retire on Continue
     const banner = within(ui.getByRole("status", { name: "Roles being taken back" }))
-    assert.ok(banner.getByText(/Roles from colors were not all taken back/))
+    assert.ok(banner.getByText(/Roles from Colors were not all taken back/))
     assert.equal(banner.queryByText(/on joining/), null)
     await act(async () => {
         fireEvent.click(banner.getByRole("button", { name: "Continue" }))
@@ -970,7 +974,7 @@ test("Open role withdrawals can be continued and panels or autorole can be retir
 
     // Retire roles and Delete panel forms under panel details require confirmation
     await openPanel(ui, "colors")
-    const retireRegion = within(ui.getByRole("region", { name: "Take back roles: colors", hidden: true }))
+    const retireRegion = within(ui.getByRole("region", { name: "Take back roles: Colors", hidden: true }))
     fireEvent.click(retireRegion.getByLabelText("Take these roles from everyone and stop the message"))
     await act(async () => {
         fireEvent.submit(
@@ -979,7 +983,7 @@ test("Open role withdrawals can be continued and panels or autorole can be retir
     })
     assert.deepEqual(requests[1], { section: "reaction", operation: { type: "panel-retire", name: "colors" } })
 
-    const deleteRegion = within(ui.getByRole("region", { name: "Delete: colors", hidden: true }))
+    const deleteRegion = within(ui.getByRole("region", { name: "Delete: Colors", hidden: true }))
     fireEvent.click(deleteRegion.getByLabelText("Take these roles from everyone and delete it"))
     await act(async () => {
         fireEvent.submit(deleteRegion.getByRole("button", { name: "Delete", hidden: true }).closest("form")!)

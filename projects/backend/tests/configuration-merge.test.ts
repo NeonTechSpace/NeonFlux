@@ -87,7 +87,7 @@ async function admit(backend: ReturnType<typeof convexBackend>) {
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const nextMsg = () => String(++msgSeq)
 
-test("Bug 2: claim acquires a 45s lease and claimToken, skips leased jobs in ready, enforces claimToken in execute, and re-offers after lease expiry", async () => {
+test("A change is held by one worker for 45 seconds, nobody else can finish it, and it is offered again after that", async () => {
     const backend = convexBackend(modules)
     const session = await admit(backend)
 
@@ -187,7 +187,7 @@ test("Bug 2: claim acquires a 45s lease and claimToken, skips leased jobs in rea
     assert.equal(applied.job.state, "applied")
 })
 
-test("Bug 3: chat writes never fail from wall-clock skew and only overlapping active dashboard scopes block chat", async () => {
+test("A chat command never fails because clocks differ, and waits only for a website change of the same settings", async () => {
     const backend = convexBackend(modules)
     const session = await admit(backend)
 

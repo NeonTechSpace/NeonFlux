@@ -13,11 +13,15 @@ import {
     levelingRewardMode,
 } from "@neonflux/contracts/leveling"
 import type { LevelingMapping, LevelingSettingsPatch } from "@neonflux/contracts/leveling"
-import type { MilestonesRoute } from "@neonflux/contracts/milestones"
+import { milestoneLabel, type MilestonesRoute } from "@neonflux/contracts/milestones"
 import type { MilestonesKind } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { NumberField, TemplatePicker } from "./configuration-fields"
+import { MemberField, NumberField } from "./configuration-fields"
+import { MessageBuilder } from "./message-builder"
+import { validateMessage } from "./message-content"
+import { useSavedContent, useSaveMessage } from "./saved-message"
+import { mapMessage } from "./welcome-parts"
 import { idValue, idsValue, numberValue, templateValue } from "./configuration-values"
 import { Item, Items } from "./page-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
@@ -30,15 +34,18 @@ import {
     channelName,
     Choices,
     Fold,
+    Gone,
     plural,
     Posted,
     PowerForm,
+    SavedPicker,
     settingsBefore,
     Sheet,
     snapshotOf,
     Split,
     useSteps,
     viewerZone,
+    wordsOf,
     zoneName,
 } from "./form-parts"
 
@@ -114,6 +121,12 @@ const reasonValue = (value: string | boolean | undefined) => {
     return reason
 }
 
+const levelUps = [
+    { value: "off", label: "Nowhere" },
+    { value: "here", label: "Where they wrote" },
+    { value: "channel", label: "In one channel" },
+]
+const emptiesXp = (values: FormValues) => values.mode === "zero" || /^0+$/.test(String(values.xp).trim())
 export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
     const { settings } = props.remote.data,
         snapshot = snapshotOf(props.remote),
@@ -135,11 +148,12 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                 description=""
                 fieldLabels={{
                     xpPerMessage: "XP for a message",
-                    cooldownSeconds: "Seconds between messages that count",
+                    cooldownSeconds: "Between messages that count",
                     voice: "Time in calls earns XP",
                     voiceXp: "XP for 5 minutes in a call",
                     voiceDailyXp: "Most call XP a day",
                 }}
+                fieldWords={{ cooldownSeconds: (value) => plural(Number(value), "second") }}
                 snapshot={{
                     ...snapshot,
                     values: {
@@ -257,6 +271,12 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                     title="Level rewards"
                     description=""
                     fieldLabels={{ mappings: "Rewards" }}
+                    fieldWords={{
+                        mappings: (value, name) =>
+                            (JSON.parse(value) as RewardRow[])
+                                .map((row) => `Level ${row.level}: ${name(row.roleId)}`)
+                                .join(", ") || "None",
+                    }}
                     snapshot={{
                         ...snapshot,
                         values: {
@@ -401,6 +421,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                     levelUpChannelId: "Channel",
                     levelUpRewardsOnly: "Only for levels with a reward",
                 }}
+                fieldWords={{ levelUp: wordsOf(levelUps) }}
                 snapshot={{
                     ...snapshot,
                     values: {
@@ -422,11 +443,7 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                             value={String(values.levelUp)}
                             onChange={(value) => edit("levelUp", value)}
                             disabled={disabled}
-                            options={[
-                                { value: "off", label: "Nowhere" },
-                                { value: "here", label: "Where they wrote" },
-                                { value: "channel", label: "In one channel" },
-                            ]}
+                            options={levelUps}
                         />
                         {values.levelUp === "here" && settings.voice && (
                             <p className="notice">Levels reached in a call are only said when one channel is chosen</p>
@@ -475,12 +492,13 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                     resetAfterApplied
                     snapshot={{
                         ...snapshot,
-                        values: { userId: "", mode: "set", xp: "0", reason: "", confirm: false },
+                        values: { userId: "", mode: "set", xp: "", reason: "", confirm: false },
                     }}
                     operation={(values) => {
                         const reason = reasonValue(values.reason),
                             userId = idValue(values.userId, "member ID")
-                        if (values.mode !== "zero")
+                        // Zero typed in is the same as Back to zero, so it needs the same tick
+                        if (!emptiesXp(values))
                             return {
                                 type: "adjust",
                                 userId,
@@ -493,17 +511,12 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                     fields={(values, edit, disabled) => (
                         <>
                             <div className="field-pair">
-                                <label>
-                                    Member ID
-                                    <input
-                                        required
-                                        inputMode="numeric"
-                                        maxLength={19}
-                                        value={String(values.userId)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("userId", event.target.value)}
-                                    />
-                                </label>
+                                <MemberField
+                                    required
+                                    value={String(values.userId)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("userId", value)}
+                                />
                                 <label>
                                     Reason
                                     <input
@@ -525,7 +538,17 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                                 disabled={disabled}
                                 onChange={(value) => edit("mode", value)}
                             />
-                            {values.mode === "zero" ? (
+                            {values.mode !== "zero" && (
+                                <NumberField
+                                    label="Total XP"
+                                    value={String(values.xp)}
+                                    onChange={(value) => edit("xp", value)}
+                                    disabled={disabled}
+                                    min={0}
+                                    max={LEVELING_XP_CAP}
+                                />
+                            )}
+                            {emptiesXp(values) && (
                                 <label className="confirm-check">
                                     <input
                                         type="checkbox"
@@ -535,15 +558,6 @@ export function LevelingSettings(props: ConfigSectionProps<"leveling">) {
                                     />
                                     Yes, set this member's XP to zero
                                 </label>
-                            ) : (
-                                <NumberField
-                                    label="Total XP"
-                                    value={String(values.xp)}
-                                    onChange={(value) => edit("xp", value)}
-                                    disabled={disabled}
-                                    min={0}
-                                    max={LEVELING_XP_CAP}
-                                />
                             )}
                         </>
                     )}
@@ -695,41 +709,19 @@ function RewardLadder({
                                     />
                                 </label>
                                 <div className="play-ladder-role">
-                                    {roles.length > 0 ? (
-                                        <select
-                                            required
-                                            aria-label={`Reward role ${index + 1}`}
-                                            value={row.roleId}
-                                            disabled={disabled}
-                                            onChange={(event) => set(index, { roleId: event.target.value })}
-                                        >
-                                            <option value="">Choose a role</option>
-                                            {row.roleId && !roles.some((role) => role.id === row.roleId) && (
-                                                <option value={row.roleId}>Unavailable role ({row.roleId})</option>
-                                            )}
-                                            {roles.map((role) => (
-                                                <option
-                                                    key={role.id}
-                                                    value={role.id}
-                                                    disabled={
-                                                        role.id !== row.roleId &&
-                                                        rows.some((other) => other.roleId === role.id)
-                                                    }
-                                                >
-                                                    {role.name}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    ) : (
-                                        <SearchPicker
-                                            {...picks}
-                                            label={`Reward role ${index + 1}`}
-                                            options={roles}
-                                            value={row.roleId ? [row.roleId] : []}
-                                            disabled={disabled}
-                                            onChange={(ids) => set(index, { roleId: ids[0] ?? "" })}
-                                        />
-                                    )}
+                                    <SearchPicker
+                                        {...picks}
+                                        hideLabel
+                                        label={`Reward role ${index + 1}`}
+                                        options={roles.filter(
+                                            (role) =>
+                                                role.id === row.roleId ||
+                                                !rows.some((other) => other.roleId === role.id),
+                                        )}
+                                        value={row.roleId ? [row.roleId] : []}
+                                        disabled={disabled}
+                                        onChange={(ids) => set(index, { roleId: ids[0] ?? "" })}
+                                    />
                                     {level >= 1 && level <= limits.level && (
                                         <small>{plural(messagesTo(level, xp), "message")}</small>
                                     )}
@@ -892,16 +884,39 @@ const milestoneKinds = {
     birthday: "Birthdays",
     anniversary: "Join anniversaries",
 } as const
+/** What a celebration says before anyone wrote a text for it */
+const milestoneTexts: Record<MilestonesKind, string> = {
+    birthday: "Happy birthday, {user.mention}! 🎂",
+    anniversary: "{user.mention} has been here for {years} years. Thanks for staying!",
+}
+const milestonePlaceholders = (kind: MilestonesKind) => [
+    { token: "user.mention", label: "Mention", sample: "@Rin" },
+    { token: "user", label: "Member name", sample: "Rin" },
+    { token: "server", label: "Server name", sample: "this server" },
+    ...(kind === "anniversary" ? [{ token: "years", label: "Years", sample: "3" }] : []),
+]
+/** Checks a celebration's own text, whose names are the only ones filled in */
+function milestoneText(value: string | boolean | undefined, kind: MilestonesKind) {
+    const message = validateMessage(JSON.parse(String(value))),
+        known = milestonePlaceholders(kind).map(({ token }) => `{${token}}`)
+    mapMessage(message, (text) => {
+        const unknown = text.match(/\{[A-Za-z][\w.-]*\}/g)?.find((part) => !known.includes(part))
+        if (unknown) throw new FormInputError(`${unknown} cannot be filled in here. These can: ${known.join(", ")}`)
+        return text
+    })
+    return message
+}
+const twice = [
+    { value: "earlier", label: "The first one" },
+    { value: "later", label: "The second one" },
+    { value: "reject", label: "Skip that day" },
+]
 export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
     const { data, jobs } = props.remote,
         snapshot = snapshotOf(props.remote),
         common = { queue: props.queue, connected: props.connected, jobs },
+        openSaved = useSaveMessage(props.previewConnection, props.remote.serverId),
         run = useSteps(props)
-    const noTemplates =
-        !props.templates?.some((row) => row.kind === "template") &&
-        !props.templatesLoading &&
-        !props.templatesError &&
-        !props.templatesHasMore
     return (
         <div className="role-section">
             <PowerForm<"milestones">
@@ -909,6 +924,10 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                 title="Birthdays and anniversaries"
                 on={data.settings.enabled}
                 operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
+                waiting={
+                    data.routes.some((row) => row.enabled) &&
+                    "Birthdays and anniversaries are off, so nothing is posted"
+                }
             />
             <Items label="Celebrations">
                 {(["birthday", "anniversary"] as MilestonesKind[]).map((kind) => {
@@ -929,12 +948,7 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                         >
                             {() => (
                                 <>
-                                    {missing && (
-                                        <p className="notice" role="status">
-                                            Not in loaded pages. This draft is kept for copying. Load remaining pages to
-                                            check whether it moved
-                                        </p>
-                                    )}
+                                    <Gone missing={missing} />
                                     {route && !missing && (
                                         <MilestoneInvite
                                             kind={kind}
@@ -942,154 +956,161 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                             serverId={props.remote.serverId}
                                         />
                                     )}
-                                    {noTemplates && !route ? (
-                                        <div className="play-callout">
-                                            <p>
-                                                No saved message with{" "}
-                                                {kind === "birthday" ? "{user}" : "{user} and {years}"} in it yet
-                                            </p>
-                                            {props.openSection && (
-                                                <button
-                                                    type="button"
-                                                    className="button"
-                                                    onClick={() => props.openSection?.("publishing")}
-                                                >
-                                                    Write the message
-                                                </button>
-                                            )}
-                                        </div>
-                                    ) : (
-                                        <SettingsForm
-                                            {...card}
-                                            embedded
-                                            draftKey={`milestone:${kind}`}
-                                            title={name}
-                                            description=""
-                                            submitLabel={route ? "Save changes" : `Start posting ${name.toLowerCase()}`}
-                                            fieldLabels={{
-                                                channelId: "Channel",
-                                                time: "Time of day",
-                                                zone: "Time zone",
-                                                fold: "If the time comes twice",
-                                                source: "Message",
-                                            }}
-                                            snapshot={{
-                                                ...snapshot,
-                                                values: {
-                                                    channelId: route?.channelId ?? "",
-                                                    zone: route?.zone ?? viewerZone(),
-                                                    time: route?.time ?? "09:00",
-                                                    fold: route?.fold ?? "earlier",
-                                                    source: route
-                                                        ? JSON.stringify({ kind: "template", ...route.template })
-                                                        : "",
-                                                },
-                                            }}
-                                            save={async (values, expectedRevision) => {
-                                                const source = templateValue(values.source),
-                                                    settings = {
-                                                        channelId: idValue(values.channelId, "channel for the posts"),
-                                                        zone: String(values.zone),
-                                                        time: String(values.time),
-                                                        fold: values.fold as "reject" | "earlier" | "later",
-                                                        template: { name: source.name, revision: source.revision },
-                                                    }
-                                                const revision = (rows: typeof data.routes) =>
-                                                    rows.find((row) => row.kind === kind)?.revision ?? 0
-                                                return run(
-                                                    [
-                                                        ({ routes }) => ({
-                                                            type: "configure",
-                                                            kind,
-                                                            expectedRevision: revision(routes),
-                                                            ...settings,
-                                                        }),
-                                                        // A first setup starts at once, as its button says
-                                                        ({ routes }) =>
-                                                            route || routes.find((row) => row.kind === kind)?.enabled
-                                                                ? undefined
-                                                                : {
-                                                                      type: "enable",
-                                                                      kind,
-                                                                      expectedRevision: revision(routes),
-                                                                  },
-                                                    ],
-                                                    expectedRevision,
-                                                )
-                                            }}
-                                            fields={(values, edit, disabled) => (
-                                                <Split
-                                                    preview={
+                                    <SettingsForm
+                                        {...card}
+                                        embedded
+                                        draftKey={`milestone:${kind}`}
+                                        title={name}
+                                        description=""
+                                        submitLabel={route ? "Save changes" : `Start posting ${name.toLowerCase()}`}
+                                        fieldLabels={{
+                                            channelId: "Channel",
+                                            time: "Time of day",
+                                            zone: "Time zone",
+                                            fold: "If the time comes twice",
+                                            source: "Message",
+                                            content: "Text",
+                                        }}
+                                        fieldWords={{
+                                            zone: (value) => zoneName(value),
+                                            fold: wordsOf(twice),
+                                            source: { "": "A text of its own" },
+                                        }}
+                                        snapshot={{
+                                            ...snapshot,
+                                            values: {
+                                                channelId: route?.channelId ?? "",
+                                                zone: route?.zone ?? viewerZone(),
+                                                time: route?.time ?? "09:00",
+                                                fold: route?.fold ?? "earlier",
+                                                source: route
+                                                    ? JSON.stringify({ kind: "template", ...route.template })
+                                                    : "",
+                                                content: JSON.stringify({ content: milestoneTexts[kind] }),
+                                            },
+                                        }}
+                                        save={async (values, expectedRevision) => {
+                                            // A text written here is saved under the celebration's name, like the one of a greeting
+                                            const content = values.source
+                                                    ? undefined
+                                                    : milestoneText(values.content, kind),
+                                                channelId = idValue(values.channelId, "channel for the posts")
+                                            const source = content
+                                                    ? await (await openSaved()).add(kind, content, props.templates)
+                                                    : templateValue(values.source),
+                                                settings = {
+                                                    channelId,
+                                                    zone: String(values.zone),
+                                                    time: String(values.time),
+                                                    fold: values.fold as "reject" | "earlier" | "later",
+                                                    template: { name: source.name, revision: source.revision },
+                                                }
+                                            const revision = (rows: typeof data.routes) =>
+                                                rows.find((row) => row.kind === kind)?.revision ?? 0
+                                            return run(
+                                                [
+                                                    ({ routes }) => ({
+                                                        type: "configure",
+                                                        kind,
+                                                        expectedRevision: revision(routes),
+                                                        ...settings,
+                                                    }),
+                                                    // A first setup starts at once, as its button says
+                                                    ({ routes }) =>
+                                                        route || routes.find((row) => row.kind === kind)?.enabled
+                                                            ? undefined
+                                                            : {
+                                                                  type: "enable",
+                                                                  kind,
+                                                                  expectedRevision: revision(routes),
+                                                              },
+                                                ],
+                                                expectedRevision,
+                                            )
+                                        }}
+                                        fields={(values, edit, disabled) => (
+                                            <MilestoneLayout
+                                                preview={
+                                                    values.source ? (
                                                         <MilestonePost
+                                                            section={props}
                                                             route={route}
                                                             values={values}
-                                                            catalog={props.catalog}
                                                             kind={kind}
                                                         />
-                                                    }
-                                                >
-                                                    <SearchPicker
-                                                        catalog
-                                                        label="Channel"
-                                                        options={publicationChannels(props.catalog)}
-                                                        loading={props.catalogLoading}
-                                                        allowManual={props.catalogError}
-                                                        value={values.channelId ? [String(values.channelId)] : []}
-                                                        onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                                    ) : undefined
+                                                }
+                                            >
+                                                <SearchPicker
+                                                    catalog
+                                                    label="Channel"
+                                                    options={publicationChannels(props.catalog)}
+                                                    loading={props.catalogLoading}
+                                                    allowManual={props.catalogError}
+                                                    value={values.channelId ? [String(values.channelId)] : []}
+                                                    onChange={(ids) => edit("channelId", ids[0] ?? "")}
+                                                    disabled={disabled}
+                                                />
+                                                {route && values.channelId !== route.channelId && (
+                                                    <p className="field-help">
+                                                        Everyone has to sign up again after a move
+                                                    </p>
+                                                )}
+                                                <label>
+                                                    Time of day, {zoneName(values.zone)}
+                                                    <input
+                                                        required
+                                                        type="time"
+                                                        step={60}
+                                                        value={String(values.time)}
                                                         disabled={disabled}
+                                                        onChange={(event) => edit("time", event.target.value)}
                                                     />
-                                                    {route && values.channelId !== route.channelId && (
-                                                        <p className="field-help">
-                                                            Everyone has to sign up again after a move
-                                                        </p>
-                                                    )}
-                                                    <label>
-                                                        Time of day, {zoneName(values.zone)}
-                                                        <input
-                                                            required
-                                                            type="time"
-                                                            step={60}
-                                                            value={String(values.time)}
-                                                            disabled={disabled}
-                                                            onChange={(event) => edit("time", event.target.value)}
-                                                        />
-                                                    </label>
-                                                    <TemplatePicker
-                                                        templates={props.templates}
-                                                        loading={props.templatesLoading}
-                                                        error={props.templatesError}
-                                                        loadMore={props.loadTemplatesPage}
-                                                        hasMore={props.templatesHasMore}
+                                                </label>
+                                                {!values.source && (
+                                                    <MessageBuilder
+                                                        value={String(values.content)}
+                                                        onChange={(value) => edit("content", value)}
+                                                        disabled={disabled}
+                                                        placeholders={milestonePlaceholders(kind)}
+                                                        names={props.catalog}
+                                                        channelLabel={
+                                                            values.channelId
+                                                                ? channelName(props.catalog, String(values.channelId))
+                                                                : undefined
+                                                        }
+                                                        lead={milestoneLabel(kind, 3)}
+                                                    />
+                                                )}
+                                                <MilestoneSaved folded={!values.source}>
+                                                    <SavedPicker
+                                                        section={props}
                                                         follows
                                                         label="Message"
                                                         value={String(values.source)}
                                                         onChange={(value) => edit("source", value)}
                                                         disabled={disabled}
                                                     />
-                                                    <Fold summary="More options">
-                                                        <SearchPicker
-                                                            label="Time zone"
-                                                            options={zones}
-                                                            value={values.zone ? [String(values.zone)] : []}
-                                                            disabled={disabled}
-                                                            onChange={(ids) => edit("zone", ids[0] ?? "")}
-                                                        />
-                                                        <Choices
-                                                            label="If the clocks change and the time comes twice"
-                                                            value={String(values.fold)}
-                                                            onChange={(value) => edit("fold", value)}
-                                                            disabled={disabled}
-                                                            options={[
-                                                                { value: "earlier", label: "The first one" },
-                                                                { value: "later", label: "The second one" },
-                                                                { value: "reject", label: "Skip that day" },
-                                                            ]}
-                                                        />
-                                                    </Fold>
-                                                </Split>
-                                            )}
-                                        />
-                                    )}
+                                                </MilestoneSaved>
+                                                <Fold summary="More options">
+                                                    <SearchPicker
+                                                        label="Time zone"
+                                                        options={zones}
+                                                        value={values.zone ? [String(values.zone)] : []}
+                                                        disabled={disabled}
+                                                        onChange={(ids) => edit("zone", ids[0] ?? "")}
+                                                    />
+                                                    <Choices
+                                                        label="If the clocks change and the time comes twice"
+                                                        value={String(values.fold)}
+                                                        onChange={(value) => edit("fold", value)}
+                                                        disabled={disabled}
+                                                        options={twice}
+                                                    />
+                                                </Fold>
+                                            </MilestoneLayout>
+                                        )}
+                                    />
                                     {route && (
                                         <div className="play-acts">
                                             <ConfigForm<"milestones">
@@ -1144,35 +1165,44 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
         </div>
     )
 }
-/** The saved message with a made-up member in it. Another choice shows only after saving, since the page never loads its text */
+/** The fields beside the post. A text of its own is written in an editor that shows the post itself */
+const MilestoneLayout = ({ preview, children }: { preview: ReactNode; children: ReactNode }) =>
+    preview ? <Split preview={preview}>{children}</Split> : <div className="talk-fields">{children}</div>
+/** Next to a text of its own, the saved messages stay folded away */
+const MilestoneSaved = ({ folded, children }: { folded: boolean; children: ReactNode }) =>
+    folded ? <Fold summary="Use a saved message">{children}</Fold> : children
+/** The post with a made-up member in it, from the saved message that is chosen right now */
 function MilestonePost({
+    section,
     route,
     values,
-    catalog,
     kind,
 }: {
+    section: ConfigSectionProps<"milestones">
     route: MilestonesRoute | undefined
     values: FormValues
-    catalog: ConfigSectionProps<"milestones">["catalog"]
     kind: MilestonesKind
 }) {
-    const channel = values.channelId ? channelName(catalog, String(values.channelId)) : undefined,
-        same = route && values.source && templateValue(values.source).name === route.template.name
-    const fill = <T,>(value: T): T =>
-        JSON.parse(
-            JSON.stringify(value)
-                .replaceAll("{user}", "@Rin")
-                .replaceAll("{server}", "this server")
-                .replaceAll("{years}", "3"),
-        ) as T
+    const channel = values.channelId ? channelName(section.catalog, String(values.channelId)) : undefined,
+        picked = values.source ? templateValue(values.source) : undefined,
+        latest = section.templates?.find((row) => row.kind === "template" && row.name === picked?.name) ?? picked,
+        own = route && latest?.name === route.template.name && latest.revision === route.template.revision
+    const read = useSavedContent(
+        { previewConnection: section.previewConnection, serverId: section.remote.serverId },
+        latest && !own ? JSON.stringify({ kind: "template", name: latest.name, revision: latest.revision }) : "",
+    )
+    const content = own ? route.content : read
+    if (!content) return null
+    const filled = mapMessage(content, (text) =>
+        milestonePlaceholders("anniversary").reduce(
+            (filled, { token, sample }) => filled.replaceAll(`{${token}}`, sample),
+            text,
+        ),
+    )
     return (
         <Posted
             channel={channel}
-            message={
-                same
-                    ? fill(route.content)
-                    : { content: kind === "birthday" ? "Happy birthday, @Rin!" : "@Rin joined 3 years ago today!" }
-            }
+            message={{ ...filled, content: [milestoneLabel(kind, 3), filled.content].filter(Boolean).join("\n") }}
         />
     )
 }

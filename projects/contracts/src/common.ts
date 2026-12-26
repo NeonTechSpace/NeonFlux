@@ -49,6 +49,25 @@ export const Ids = (max: number) => List(Id, max)
 export const Str = (max: number) => Schema.String.check(Schema.isMaxLength(max))
 /** 1 to max characters with something besides space and invisible formatting */
 export const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max), Schema.makeFilter(hasText))
+// Control characters, text direction marks and the byte order mark, which nobody sees
+const hidden = (code: number) =>
+    code < 32 ||
+    code === 127 ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069) ||
+    code === 0xfeff
+/** One line of 1 to max characters without surrounding space and without control or text direction characters */
+export const PlainLine = (max: number) =>
+    Str(max).check(
+        Schema.isMinLength(1),
+        Schema.makeFilter(
+            // oxlint-disable-next-line typescript/no-misused-spread -- Each hidden character is one code point
+            (value: string) => value === value.trim() && ![...value].some((char) => hidden(char.codePointAt(0)!)),
+        ),
+    )
+/** The most characters of a title, the name a person typed for something whose stored name is only for commands */
+export const TITLE_LENGTH = 64
+export const Title = PlainLine(TITLE_LENGTH)
 /** An opaque page cursor. Convex cursors can be several hundred characters long */
 export const Cursor = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16384))
 /** A bot-generated token, see isToken */

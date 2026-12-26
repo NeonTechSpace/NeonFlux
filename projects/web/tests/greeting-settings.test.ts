@@ -7,6 +7,7 @@ import type { DashboardConfigurationDataMap } from "@neonflux/backend/dashboard-
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
 import { GreetingSettings } from "../src/greeting-settings.tsx"
+import { SaveBar, SaveBarProvider } from "../src/save-bar.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -48,13 +49,34 @@ const catalog = {
 type Call = { family: string; operation: { type: string } & Record<string, unknown>; revision: number }
 
 /** The section over a small stand-in for the backend. Changes to a greeting wait for the bot until the test applies them */
-function setup(routes: Partial<Routes>, stored: Saved[] = [], fetchText?: (name: string) => Promise<unknown>) {
+function setup(
+    routes: Partial<Routes>,
+    stored: Saved[] = [],
+    fetchText?: (name: string) => Promise<unknown>,
+    verification: { on: boolean; posted: boolean } = { on: true, posted: true },
+    /** With the bar that saves, as the page around the section has it */
+    bar = false,
+) {
     const calls: Call[] = []
     let refresh = () => {},
         revision = 4,
         jobs: Array<{ id: string; state: string; error?: string }> = [],
         refuse: string | undefined
+    const roles = {
+        roles: {
+            settings: { verificationEnabled: verification.on },
+            panels: [
+                {
+                    kind: "verification",
+                    enabled: true,
+                    withdrawing: false,
+                    ...(verification.posted ? { published: {} } : {}),
+                },
+            ],
+        },
+    }
     const client = {
+        watchQuery: () => ({ localQueryResult: () => roles, onUpdate: () => () => {} }),
         query: async (ref: unknown, args: { name: string; revision: number }) => {
             if (getFunctionName(ref as never) === "dashboardViews:templatePreview")
                 return fetchText
@@ -98,7 +120,21 @@ function setup(routes: Partial<Routes>, stored: Saved[] = [], fetchText?: (name:
         } as unknown as ConfigSectionProps<"greetings">
         return createElement(GreetingSettings, props)
     }
-    const ui = render(createElement(Live))
+    const ui = render(
+        bar
+            ? createElement(
+                  SaveBarProvider,
+                  null,
+                  createElement(Live),
+                  createElement(SaveBar, {
+                      section: "greetings",
+                      drafts: [],
+                      openDraft: () => {},
+                      discardAll: () => {},
+                  }),
+              )
+            : createElement(Live),
+    )
     const form = (name: string) => within(ui.getByRole("region", { name }))
     return {
         calls,
@@ -286,4 +322,32 @@ test("Turning a greeting off while its text changes stops it first, and it stays
             ["configure", "welcome"],
         ],
     )
+})
+
+test("A greeting after the verification says why nobody gets it while nobody can verify", () => {
+    const waiting = { welcome: following(own, { enabled: true, timing: "verified" }) }
+    const notice = (page: ReturnType<typeof setup>) =>
+        page.form("Welcome in a channel").queryByText(/nobody gets this greeting/) !== null
+    assert.equal(notice(setup(waiting, [own], undefined, { on: false, posted: true })), true)
+    cleanup()
+    assert.equal(notice(setup(waiting, [own], undefined, { on: true, posted: false })), true)
+    cleanup()
+    assert.equal(notice(setup(waiting, [own])), false)
+    cleanup()
+    const joining = { welcome: following(own, { enabled: true }) }
+    assert.equal(notice(setup(joining, [own], undefined, { on: false, posted: false })), false)
+})
+
+test("The switch of a greeting that is set up saves at once, and waits for the button beside other changes", async () => {
+    const page = setup({ welcome: following(own) }, [own], undefined, undefined, true)
+    await act(async () => page.flip("Welcome in a channel"))
+    assert.deepEqual(
+        page.calls.map(({ operation }) => operation),
+        [{ type: "module", route: "welcome", enabled: true }],
+    )
+    cleanup()
+    const edited = setup({ welcome: following(own) }, [own], undefined, undefined, true)
+    edited.write("Welcome in a channel", "A better text")
+    await act(async () => edited.flip("Welcome in a channel"))
+    assert.equal(edited.calls.length, 0)
 })

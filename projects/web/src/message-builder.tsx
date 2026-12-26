@@ -84,8 +84,12 @@ function TextBox({
         <>
             {rows ? <textarea rows={rows} {...props} /> : <input {...props} />}
             {left <= max / 10 && (
-                <span className="field-help" role="status">
-                    {left === 0 ? `All ${max} characters used` : `${left} characters left`}
+                <span className={left < 0 ? "field-help error-text" : "field-help"} role="status">
+                    {left < 0
+                        ? `${-left} characters too many`
+                        : left === 0
+                          ? `All ${max} characters used`
+                          : `${left} characters left`}
                 </span>
             )}
         </>
@@ -215,7 +219,9 @@ export function MessageBuilder({
     lead?: string | undefined
 }) {
     const id = useId(),
-        [json, setJson] = useState(""),
+        // What someone wrote into the JSON box. Until then it follows the message
+        [json, setJson] = useState<string>(),
+        [copied, setCopied] = useState(false),
         [jsonOpen, setJsonOpen] = useState(false),
         [error, setError] = useState(""),
         [colorsOpen, setColorsOpen] = useState(false),
@@ -245,6 +251,12 @@ export function MessageBuilder({
             focusNext.current = undefined
         }
     })
+    const jsonText = json ?? JSON.stringify(message, null, 2)
+    useEffect(() => {
+        if (!copied) return
+        const timer = setTimeout(() => setCopied(false), 2000)
+        return () => clearTimeout(timer)
+    }, [copied])
     const change = (next: PublishingContent) => {
         onChange(JSON.stringify(next))
         setError("")
@@ -278,8 +290,13 @@ export function MessageBuilder({
         if (!element || disabled) return
         const text = element.value,
             start = at ? (element.selectionStart ?? text.length) : text.length,
-            end = at ? (element.selectionEnd ?? start) : text.length,
-            wrapped = after && text.slice(0, start).endsWith(before) && text.slice(end).startsWith(after)
+            end = at ? (element.selectionEnd ?? start) : text.length
+        // One star is italic, two are bold and three are both, so the stars around the selection tell which of them is there
+        const stars = Math.min(/\**$/.exec(text.slice(0, start))![0].length, /^\**/.exec(text.slice(end))![0].length)
+        const wrapped =
+            before === "*"
+                ? stars % 2 === 1
+                : after && text.slice(0, start).endsWith(before) && text.slice(end).startsWith(after)
         const next = wrapped
             ? text.slice(0, start - before.length) + text.slice(start, end) + text.slice(end + after.length)
             : text.slice(0, start) + before + text.slice(start, end) + after + text.slice(end)
@@ -795,7 +812,7 @@ export function MessageBuilder({
                                 disabled={disabled}
                                 aria-expanded={jsonOpen}
                                 onClick={() => {
-                                    setJson(JSON.stringify(message, null, 2))
+                                    setJson(undefined)
                                     setJsonOpen(!jsonOpen)
                                 }}
                             >
@@ -809,7 +826,7 @@ export function MessageBuilder({
                                     id={`${id}-json`}
                                     rows={8}
                                     spellCheck={false}
-                                    value={json}
+                                    value={jsonText}
                                     disabled={disabled}
                                     onChange={(event) => setJson(event.target.value)}
                                 />
@@ -817,12 +834,13 @@ export function MessageBuilder({
                                     <button
                                         type="button"
                                         className="secondary"
-                                        disabled={disabled}
+                                        disabled={disabled || json === undefined}
                                         onClick={() => {
                                             try {
-                                                const next = importMessage(json)
+                                                const next = importMessage(jsonText)
                                                 if (response) validateResponseMessage(next, false)
                                                 setOpened(new Set())
+                                                setJson(undefined)
                                                 change(next)
                                             } catch (cause) {
                                                 setError(
@@ -838,10 +856,18 @@ export function MessageBuilder({
                                     <button
                                         type="button"
                                         className="secondary"
-                                        disabled={disabled}
-                                        onClick={() => setJson(JSON.stringify(message, null, 2))}
+                                        onClick={() => {
+                                            const text = JSON.stringify(message, null, 2)
+                                            navigator.clipboard.writeText(text).then(
+                                                () => setCopied(true),
+                                                () => {
+                                                    setJson(undefined)
+                                                    setError("Copying did not work. Select the text above to copy it")
+                                                },
+                                            )
+                                        }}
                                     >
-                                        Export JSON
+                                        {copied ? "Copied" : "Copy JSON"}
                                     </button>
                                 </div>
                             </div>

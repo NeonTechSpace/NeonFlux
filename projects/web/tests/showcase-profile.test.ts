@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { DraftScopeProvider } from "../src/drafts.ts"
+import { DraftScopeProvider, MemberDraftScopeProvider } from "../src/drafts.ts"
 import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
@@ -198,6 +198,10 @@ test("Members post, edit and delete their showcases, each as a request for the b
     await act(async () => {
         fireEvent.click(deleteButton())
     })
+    assert.equal(live.requests.length, 2, "it asks once more first")
+    await act(async () => {
+        fireEvent.click(mine.getByRole("button", { name: "Delete both" }))
+    })
     assert.deepEqual(
         live.requests.map((row) => row.operation),
         [
@@ -268,6 +272,44 @@ test("Members save and delete their profile, with the accent color optional", as
             operation: { type: "save", bio: "Hi", links: [], color: 0xff0000 },
         },
     ])
+})
+
+test("A profile that is typed but not saved is there again after leaving the page, and deleting one asks first", async () => {
+    const live = liveClient({
+        ...profile,
+        profile: { bio: "Old", links: [], color: null, updatedAt: 1 },
+    } as unknown as DashboardProfileMember)
+    const scope = { userId: "1", serverId: "5", section: "profile" }
+    const open = () =>
+        render(
+            createElement(
+                MemberDraftScopeProvider,
+                { value: scope },
+                createElement(ProfileMember, {
+                    client: live.client,
+                    sessionToken: "synthetic-session",
+                    serverId: "5",
+                    connected: true,
+                }),
+            ),
+        )
+    const first = open()
+    fireEvent.change(first.getByLabelText("Bio"), { target: { value: "A long text about me" } })
+    cleanup()
+    const again = open()
+    assert.equal((again.getByLabelText("Bio") as HTMLTextAreaElement).value, "A long text about me")
+    await act(async () => {
+        fireEvent.click(again.getByRole("button", { name: "Delete profile" }))
+    })
+    assert.equal(live.requests.length, 0)
+    await act(async () => {
+        fireEvent.click(again.getByRole("button", { name: "Delete it" }))
+    })
+    assert.deepEqual(
+        live.requests.map((row) => row.name),
+        ["profiles:remove"],
+    )
+    window.sessionStorage.clear()
 })
 
 test("The birthday choice shows only with a birthday sign-up, follows its saved state and saves on its own", async () => {

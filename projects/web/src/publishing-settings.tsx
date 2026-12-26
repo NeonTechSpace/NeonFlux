@@ -4,7 +4,7 @@ import type { PublishingDraft } from "@neonflux/contracts/publishing"
 import type { PublishingKind, PublishingPost } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { ChoiceField } from "./configuration-fields"
+import { ChoiceField, NameField } from "./configuration-fields"
 import { idValue, nameValue } from "./configuration-values"
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { MessageBuilder } from "./message-builder"
@@ -63,7 +63,7 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
     const route = task?.route === "welcome" ? "channel welcome" : task?.route === "dm" ? "DM welcome" : "goodbye"
     // Posts of schedules, panels and feeds belong to those pages, so only the ones sent by hand are listed
     const posts = (data.posts ?? []).filter((post) => !post.consumer),
-        unsure = posts.filter((post) => post.outcome === "uncertain").length
+        unsure = posts.filter((post) => knownOutcome(post) === "uncertain").length
     return (
         <div className="role-section">
             {task && (
@@ -147,6 +147,8 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                     fields={(values, edit, disabled) => (
                         <>
                             <NameField
+                                required
+                                placeholder="movie-night"
                                 label="Name"
                                 value={String(values.name)}
                                 disabled={disabled}
@@ -210,32 +212,6 @@ export function PublishingSettings(props: ConfigSectionProps<"publishing">) {
                 loading={props.loadingPage}
             />
         </div>
-    )
-}
-
-function NameField({
-    label,
-    value,
-    onChange,
-    disabled,
-}: {
-    label: string
-    value: string
-    onChange: (value: string) => void
-    disabled: boolean
-}) {
-    return (
-        <label>
-            {label}
-            <input
-                required
-                maxLength={32}
-                value={value}
-                placeholder="movie-night"
-                disabled={disabled}
-                onChange={(event) => onChange(event.target.value)}
-            />
-        </label>
     )
 }
 
@@ -321,6 +297,8 @@ function SavedMessage({ props, common, draft, revision }: RowProps & { draft: Pu
                                     fields={(values, edit, disabled) => (
                                         <div className="field-pair">
                                             <NameField
+                                                required
+                                                placeholder="movie-night"
                                                 label="Name of the copy"
                                                 value={String(values.name)}
                                                 disabled={disabled}
@@ -367,11 +345,15 @@ const outcomes: Record<PublishingPost["outcome"], string> = {
     failed: "Not sent",
     uncertain: "Not sure whether it was sent",
 }
+/** What is known of a post. A send without an answer whose message a later check found was sent */
+const knownOutcome = (post: PublishingPost) =>
+    post.outcome === "uncertain" && post.attempt.resolution ? "sent" : post.outcome
 function SentPost({ props, common, post, revision }: RowProps & { post: PublishingPost }) {
     const { missing, card } = rowCard(common, props.removedDefinitions, `post:${post.postNo}`),
         channel = channelName(props.catalog, post.channelId),
         content = post.confirmedContent ?? post.attempt.content,
-        settled = post.outcome === "sent" || post.outcome === "failed"
+        outcome = knownOutcome(post),
+        settled = outcome === "sent" || outcome === "failed"
     const options = props.remote.data.drafts.map((draft) => ({
         value: JSON.stringify({ kind: draft.kind, name: draft.name, revision: draft.revision }),
         label: draft.name,
@@ -380,7 +362,7 @@ function SentPost({ props, common, post, revision }: RowProps & { post: Publishi
         <Item
             row={`post:${post.postNo}`}
             name={<Named fact={`in #${channel}`}>{excerpt(content)}</Named>}
-            mark={<Mark tone={post.outcome === "sent" ? "on" : "setup"}>{outcomes[post.outcome]}</Mark>}
+            mark={<Mark tone={outcome === "sent" ? "on" : "setup"}>{outcomes[outcome]}</Mark>}
         >
             {() => (
                 <>
@@ -392,7 +374,7 @@ function SentPost({ props, common, post, revision }: RowProps & { post: Publishi
                         names={props.catalog}
                         warning=""
                     />
-                    {post.outcome === "sent" && post.messageId && options.length > 0 && (
+                    {outcome === "sent" && post.messageId && options.length > 0 && (
                         <ConfigForm<"publishing">
                             {...card}
                             embedded
@@ -438,7 +420,7 @@ function SentPost({ props, common, post, revision }: RowProps & { post: Publishi
                             }}
                         />
                     )}
-                    {post.outcome === "uncertain" && (
+                    {outcome === "uncertain" && (
                         <ConfigForm<"publishing">
                             {...card}
                             embedded
@@ -449,10 +431,12 @@ function SentPost({ props, common, post, revision }: RowProps & { post: Publishi
                             submitUnchanged
                             snapshot={{
                                 revision,
-                                values: { outcome: "failed", messageId: post.messageId ?? "" },
+                                values: { outcome: "", messageId: post.messageId ?? "" },
                                 context: post.generation,
                             }}
                             operation={(values) => {
+                                if (!values.outcome)
+                                    throw new FormInputError("Look in the channel first, then choose an answer")
                                 const outcome = values.outcome === "sent" ? "sent" : "failed"
                                 const messageId = String(values.messageId ?? "").trim()
                                 if (outcome === "sent" && !post.messageId && !messageId)
@@ -475,6 +459,7 @@ function SentPost({ props, common, post, revision }: RowProps & { post: Publishi
                                         onChange={(value) => edit("outcome", value)}
                                         disabled={disabled}
                                         options={[
+                                            ...(values.outcome ? [] : [{ value: "", label: "Choose an answer" }]),
                                             { value: "failed", label: "No, it is not there" },
                                             { value: "sent", label: "Yes, it is there" },
                                         ]}

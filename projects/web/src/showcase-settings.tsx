@@ -5,7 +5,7 @@ import { AccessForm } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
 import { SearchPicker } from "./search-picker"
 import { postChannels } from "./catalog-options"
-import { channelName, NumberAmount, Plain, Posted, PowerForm, roleName, snapshotOf, Split } from "./form-parts"
+import { channelName, NumberAmount, Plain, Posted, PowerForm, roleName, snapshotOf, Split, wordsOf } from "./form-parts"
 
 const optionalNumber = (value: string | boolean | undefined, min: number, max: number, label: string) =>
     typeof value === "string" && value.trim() ? numberValue(value.trim(), min, max, label) : null
@@ -68,6 +68,7 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                         maxPerMember: "Showcases per member",
                         intervalMinutes: "Minutes between two showcases",
                     }}
+                    fieldWords={{ maxPerMember: wordsOf(counts), intervalMinutes: wordsOf(waits) }}
                     snapshot={{
                         ...snapshot,
                         values: {
@@ -168,7 +169,8 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
             data: { settings, access },
             jobs,
         } = props.remote,
-        snapshot = snapshotOf(props.remote)
+        snapshot = snapshotOf(props.remote),
+        command = `${props.prefix ?? "!"}profile`
     return (
         <div className="role-section">
             <PowerForm<"profile">
@@ -186,7 +188,8 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                     embedded
                     title="In chat"
                     description=""
-                    fieldLabels={{ cooldownSeconds: "Seconds between two !profile commands" }}
+                    fieldLabels={{ cooldownSeconds: `Seconds between two ${command} commands` }}
+                    fieldWords={{ cooldownSeconds: wordsOf(cooldowns) }}
                     snapshot={{
                         ...snapshot,
                         values: {
@@ -225,7 +228,7 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                             }
                         >
                             <NumberAmount
-                                label="Wait between two !profile commands"
+                                label={`Wait between two ${command} commands`}
                                 field="Seconds to wait"
                                 value={String(values.cooldownSeconds)}
                                 options={cooldowns}

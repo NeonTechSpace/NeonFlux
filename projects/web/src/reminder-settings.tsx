@@ -42,7 +42,7 @@ export function ReminderSettingsSection(props: ConfigSectionProps<"reminders">) 
                                         channel="general"
                                         author="Rin"
                                         time="Today at 12:00"
-                                        message={{ content: "!remind 2h water the plants" }}
+                                        message={{ content: `${props.prefix ?? "!"}remind 2h water the plants` }}
                                     />
                                     <Posted
                                         channel="NeonFlux"

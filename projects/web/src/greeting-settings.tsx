@@ -6,14 +6,14 @@ import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { publicationChannels } from "./catalog-options"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
-import { TemplatePicker } from "./configuration-fields"
 import { numberValue } from "./configuration-values"
 import { dashboardApi } from "./dashboard-api"
 import { useDraftScope } from "./drafts"
 import { MessageBuilder } from "./message-builder"
 import { validateMessage } from "./message-content"
-import { Choices, Fold, NumberAmount, useSteps } from "./form-parts"
-import { requestError } from "./request-error"
+import { Choices, Fold, NumberAmount, SavedPicker, useSteps, wordsOf } from "./form-parts"
+import { useLiveQuery } from "./live-query"
+import { useSaveMessage } from "./saved-message"
 import { SearchPicker } from "./search-picker"
 import { FormInputError, SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
@@ -50,9 +50,29 @@ const placeholders = (route: GreetingsRoute, serverName: string, serverId: strin
     { token: "server.id", label: "Server ID", sample: serverId },
     ...(route === "dm" ? [] : [{ token: "channel.id", label: "Channel ID", sample: channelId || "Channel ID" }]),
 ]
+const moments = [
+    { value: "join", label: "On joining" },
+    { value: "verified", label: "After verification" },
+]
+/** Why a greeting that waits for the verification never comes, or an empty text while it works or is not known */
+function useVerificationProblem(props: Props, waits: boolean) {
+    const { client, sessionToken } = props.previewConnection ?? {}
+    const { data } = useLiveQuery(
+        client!,
+        dashboardApi.roles,
+        waits && client && sessionToken ? { sessionToken, serverId: props.remote.serverId } : undefined,
+    )
+    if (!waits || !data) return ""
+    const { settings, panels } = data.roles,
+        panel = panels.find((row) => row.kind === "verification")
+    return !settings.verificationEnabled
+        ? "Verification is off, so nobody gets this greeting"
+        : !panel?.enabled || panel.withdrawing || !panel.published
+          ? "The verification message is not posted yet, so nobody gets this greeting"
+          : ""
+}
 /** The name a greeting's own text is saved under, with a number behind it when that name is taken. The backend uses the same names */
 const ownNames: Record<GreetingsRoute, string> = { welcome: "welcome", dm: "welcome-dm", goodbye: "goodbye" }
-const OWN_NAME_TRIES = 20
 const empty = JSON.stringify({ content: "" })
 
 const keyOf = (row: Saved) => JSON.stringify({ kind: row.kind, name: row.name, revision: row.revision })
@@ -98,28 +118,11 @@ function useSavedText(
 
 function useGreetingSave(props: Props) {
     const { settings } = props.remote.data,
-        requests = useRef(new Map<string, string>()),
+        openSaved = useSaveMessage(props.previewConnection, props.remote.serverId),
         run = useSteps(props)
     /** Saves a text under the greeting's own name and returns where it is. Nobody else's saved message ever changes */
     async function saveText(route: GreetingsRoute, content: PublishingContent): Promise<Saved> {
-        const connection = props.previewConnection
-        if (!connection) throw new FormInputError("The text could not be saved. Reload the page and try again")
-        const { client, sessionToken } = connection,
-            scope = { sessionToken, serverId: props.remote.serverId, family: "publishing" as const }
-        const view = await client.query(dashboardApi.configurationSnapshot, scope)
-        const stored = view.family === "publishing" ? view.data.drafts.filter((row) => row.kind === "template") : []
-        const publish = async (operation: DashboardConfigurationOperationMap["publishing"], saved: Saved) => {
-            const change = { ...scope, operation, expectedConfigRevision: view.configRevision },
-                key = JSON.stringify(change),
-                requestId = requests.current.get(key) ?? crypto.randomUUID()
-            // The same change keeps its request ID when it is tried again, so it never runs twice
-            requests.current.set(key, requestId)
-            const result = await client.action(dashboardApi.queueConfiguration, { ...change, requestId })
-            requests.current.delete(key)
-            if (result.conflict) throw new FormInputError("Saved messages changed at the same moment. Save again")
-            if (!result.applied) throw new FormInputError("The text could not be saved. Try again")
-            return saved
-        }
+        const { stored, publish, add } = await openSaved()
         const text = { kind: "template" as const, content },
             name = settings.routes[route].templateName
         const followed = ownsText(route, settings.routes)
@@ -131,26 +134,12 @@ function useGreetingSave(props: Props) {
                 { ...text, type: "draft-set", name: followed.name, expectedRevision: followed.revision },
                 { kind: "template", name: followed.name, revision: followed.revision + 1 },
             )
-        const used = new Set(routes.map((other) => settings.routes[other].templateName)),
-            taken = new Set([...(props.templates ?? []), ...stored].map((row) => row.kind === "template" && row.name))
-        for (let at = 1; at <= OWN_NAME_TRIES; at++) {
-            const candidate = at === 1 ? ownNames[route] : `${ownNames[route]}-${at}`
-            // An earlier try may have saved this very text before it failed
-            const same = stored.find((row) => row.name === candidate && !used.has(candidate))
-            if (same && JSON.stringify(same.content) === JSON.stringify(content))
-                return { kind: "template", name: same.name, revision: same.revision }
-            if (taken.has(candidate)) continue
-            try {
-                return await publish(
-                    { ...text, type: "draft-create", name: candidate },
-                    { kind: "template", name: candidate, revision: 1 },
-                )
-            } catch (error) {
-                // Only the first pages of names are loaded, so a name can still turn out to be taken
-                if (!/already exists/.test(requestError(error, ""))) throw error
-            }
-        }
-        throw new FormInputError(`Too many saved messages are named ${ownNames[route]}. Delete one, then save again`)
+        return add(
+            ownNames[route],
+            content,
+            props.templates,
+            new Set(routes.map((other) => settings.routes[other].templateName)),
+        )
     }
     return async (
         route: GreetingsRoute,
@@ -275,6 +264,11 @@ function GreetingFields({
         ready = Boolean(current.templateName),
         channelId = String(values.channelId),
         channelName = channels.find((channel) => channel.id === channelId)?.name
+    const verificationProblem = useVerificationProblem(props, route !== "goodbye" && values.timing === "verified")
+    // A greeting that is set up turns on and off at once. With other changes in the form, the switch waits for them
+    const word = on ? "On" : "Off",
+        waits = on !== current.enabled,
+        alone = ready && Object.keys(base).every((key) => key === "enabled" || values[key] === base[key])
     const unsent = useRef<FormValues>(undefined)
     const flip = (enabled: boolean) => {
         edit("enabled", enabled)
@@ -300,7 +294,9 @@ function GreetingFields({
             <div className="switch-head">
                 <h2>{title}</h2>
                 <label>
-                    <span aria-hidden="true">{on ? "On" : "Off"}</span>
+                    <span aria-hidden="true">
+                        {!waits ? word : alone ? `Turning ${word.toLowerCase()}…` : `${word} after saving`}
+                    </span>
                     <input
                         type="checkbox"
                         aria-label={title}
@@ -362,24 +358,31 @@ function GreetingFields({
                             value={String(values.timing)}
                             onChange={(value) => edit("timing", value)}
                             disabled={disabled}
-                            options={[
-                                { value: "join", label: "On joining" },
-                                { value: "verified", label: "After verification" },
-                            ]}
+                            options={moments}
                         />
+                    )}
+                    {verificationProblem && (
+                        <p className="notice" role="status">
+                            <span>{verificationProblem}</span>
+                            {props.openSection && (
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() => props.openSection?.("verification")}
+                                >
+                                    Open Verification
+                                </button>
+                            )}
+                        </p>
                     )}
                     <Fold
                         summary={picked ? `Saved message: ${picked.name}` : "Use a saved message"}
                         open={Boolean(task)}
                     >
-                        <TemplatePicker
-                            templates={props.templates}
-                            loading={props.templatesLoading}
-                            error={props.templatesError}
-                            loadMore={props.loadTemplatesPage}
-                            hasMore={props.templatesHasMore}
+                        <SavedPicker
+                            section={props}
                             follows
-                            createTemplate={
+                            onWrite={
                                 props.openGreetingTask
                                     ? () => props.openGreetingTask?.("publishing", { route })
                                     : undefined
@@ -440,6 +443,8 @@ function Greeting({
                 channelId: "Channel",
                 timing: "When",
             }}
+            fieldWords={{ timing: wordsOf(moments), template: { "": "A text of its own" } }}
+            instantField={current.templateName ? "enabled" : undefined}
             snapshot={{ revision, values }}
             save={(draft, expectedRevision, meta) => save(route, draft, expectedRevision, meta)}
             fields={(draft, edit, disabled) => (
@@ -481,6 +486,7 @@ export function GreetingSettings(props: Props) {
                 key={route}
                 {...common}
                 title={`Clear: ${words[route].title}`}
+                embedded
                 description=""
                 submitUnchanged
                 snapshot={{ revision, values: {}, context: current }}
@@ -502,7 +508,11 @@ export function GreetingSettings(props: Props) {
                         {...common}
                         title="Pace and history"
                         description=""
-                        fieldLabels={{ claimsPerMinute: "Greetings", retentionDays: "History" }}
+                        fieldLabels={{ claimsPerMinute: "Greetings at most", retentionDays: "Keep the list for" }}
+                        fieldWords={{
+                            claimsPerMinute: (value) => `${value} a minute`,
+                            retentionDays: (value) => `${value} days`,
+                        }}
                         snapshot={{
                             revision,
                             values: {

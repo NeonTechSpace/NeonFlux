@@ -8,17 +8,18 @@ import {
     isBoardEmoji,
     type Board,
 } from "@neonflux/contracts/boards"
-import { isName } from "@neonflux/contracts/common"
 import { publicationChannels } from "./catalog-options"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { idsValue } from "./configuration-values"
+import { NameField } from "./configuration-fields"
+import { idsValue, nameValue } from "./configuration-values"
 import { Item, Items } from "./page-parts"
 import {
     Adder,
     Amount,
     channelName,
     Fold,
+    Gone,
     Mark,
     NumberAmount,
     plural,
@@ -150,34 +151,19 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
         run = useSteps(props)
     const saved = savedRows(data.boards, props.removedDefinitions, (row: Board) => `board:${row.name}`),
         names = saved.map((row) => row.name)
-    /** Sends what changed about a board, then each channel left out or taken back in */
+    /** Sends what changed about a board as one change */
     const save = (row: Board, values: FormValues, expectedRevision: number, meta: FormSaveMeta) => {
         const changed = (key: string) => values[key] !== meta.baseValues[key],
-            left = idsValue(values.ignored, BOARD_IGNORE_LIMIT, "channels to leave out"),
-            before = JSON.parse(String(meta.baseValues.ignored)) as string[]
+            left = idsValue(values.ignored, BOARD_IGNORE_LIMIT, "channels to leave out")
         const patch = {
             ...(changed("emoji") ? { emoji: emojiValue(values) } : {}),
             ...(changed("threshold") ? { threshold: thresholdValue(values) } : {}),
             ...(changed("channelId") || row.problem ? { channelId: channelValue(values) } : {}),
             ...(changed("selfReactions") ? { selfReactions: Boolean(values.selfReactions) } : {}),
             ...(changed("bots") ? { bots: Boolean(values.bots) } : {}),
+            ...(changed("ignored") ? { ignoredChannelIds: left } : {}),
         }
-        const ignore = (ids: string[], ignored: boolean) =>
-            ids.map((channelId) => () => ({ type: "ignore" as const, name: row.name, channelId, ignored }))
-        return run(
-            [
-                ...(Object.keys(patch).length ? [() => ({ type: "set" as const, name: row.name, ...patch })] : []),
-                ...ignore(
-                    before.filter((id) => !left.includes(id)),
-                    false,
-                ),
-                ...ignore(
-                    left.filter((id) => !before.includes(id)),
-                    true,
-                ),
-            ],
-            expectedRevision,
-        )
+        return run([() => ({ type: "set" as const, name: row.name, ...patch })], expectedRevision)
     }
     return (
         <div className="role-section">
@@ -191,7 +177,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                 <Items label="Boards">
                     {data.boards.map((row) => {
                         const key = `board:${row.name}`,
-                            { card } = rowCard(common, props.removedDefinitions, key)
+                            { missing, card } = rowCard(common, props.removedDefinitions, key)
                         return (
                             <Item
                                 key={row.name}
@@ -204,6 +190,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                             >
                                 {() => (
                                     <>
+                                        <Gone missing={missing} />
                                         {row.problem && <p className="notice">{problems[row.problem]}</p>}
                                         <SettingsForm
                                             {...card}
@@ -323,14 +310,7 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                         }}
                         operation={(values) => {
                             const emoji = emojiValue(values),
-                                name =
-                                    String(values.name ?? "")
-                                        .trim()
-                                        .toLowerCase() || boardName(emoji, names)
-                            if (!isName(name))
-                                throw new FormInputError(
-                                    "Name the board with up to 32 letters, digits, _ or -, such as stars",
-                                )
+                                name = nameValue(String(values.name).trim() || boardName(emoji, names), "name")
                             return {
                                 type: "add",
                                 name,
@@ -342,16 +322,13 @@ export function BoardSettings(props: ConfigSectionProps<"boards">) {
                         fields={(values, edit, disabled) => (
                             <Split preview={<BoardPost values={values} catalog={props.catalog} />}>
                                 <BoardFields values={values} edit={edit} disabled={disabled} section={props} />
-                                <label>
-                                    Name
-                                    <input
-                                        value={String(values.name)}
-                                        maxLength={32}
-                                        placeholder={boardName(String(values.emoji).trim(), names)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("name", event.target.value)}
-                                    />
-                                </label>
+                                <NameField
+                                    label="Name"
+                                    value={String(values.name)}
+                                    placeholder={boardName(String(values.emoji).trim(), names)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("name", value)}
+                                />
                             </Split>
                         )}
                     />

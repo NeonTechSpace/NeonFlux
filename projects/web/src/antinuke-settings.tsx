@@ -14,7 +14,8 @@ import { IdList, NumberField } from "./configuration-fields"
 import { idsValue, numberValue } from "./configuration-values"
 import { FeaturePresetsBar, FeaturePresetSync, useFeaturePresetGroup } from "./feature-presets"
 import type { FeaturePreset } from "./feature-presets"
-import { Choices, DurationField, Guard, Guards, switchField } from "./protect-parts"
+import { OwnerNote, wordsOf } from "./form-parts"
+import { Choices, DurationField, Guard, Guards, lengthWords, switchField } from "./protect-parts"
 
 const limitNames: ReadonlyArray<readonly [AntiNukeLimitName, string, string]> = [
     ["bans", "Bans", "bans"],
@@ -30,6 +31,11 @@ const limitValues = (limits: Record<AntiNukeLimitName, { count: number; seconds:
             [`${limit}Seconds`, String(limits[limit].seconds)],
         ]),
     ) as LimitValues
+const responses = [
+    { value: "strip", label: "Take away its dangerous roles" },
+    { value: "kick", label: "Kick it" },
+    { value: "ban", label: "Ban it" },
+]
 const strict = { bans: 5, kicks: 5, channels: 3, roles: 3 }
 /** Eight numbers in one press. They only fill the fields, and nothing changes before saving */
 const paces: readonly FeaturePreset<LimitValues>[] = [
@@ -69,6 +75,7 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                 operation={(values) => ({ type: "module", enabled: Boolean(values.enabled) })}
                 fields={switchField("enabled", "Anti-nuke")}
             />
+            <OwnerNote section={props} />
             <Guards
                 name="When one account goes wild"
 
@@ -78,7 +85,7 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                         draftKey="mode"
                         title="What anti-nuke may do"
                         fieldLabels={{ mode: "What anti-nuke may do" }}
-                        snapshot={{ revision, values: { mode: acts ? "Act" : "Only watch" } }}
+                        snapshot={{ revision, values: { mode: acts ? "Act" : "Watch only" } }}
                         operation={(values) => ({ type: "mode", mode: values.mode === "Act" ? "enforce" : "dry-run" })}
                         fields={(values, edit, disabled) => (
                             <Choices
@@ -87,7 +94,7 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                                 label="What anti-nuke may do"
                                 value={String(values.mode)}
                                 options={[
-                                    { value: "Only watch", label: "Only watch" },
+                                    { value: "Watch only", label: "Watch only" },
                                     { value: "Act", label: "Act" },
                                 ]}
                                 disabled={disabled}
@@ -103,6 +110,7 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                         draftKey="response"
                         title="How it acts"
                         fieldLabels={{ response: "How it acts" }}
+                        fieldWords={{ response: wordsOf(responses) }}
                         snapshot={{ revision, values: { response: settings.response } }}
                         operation={(values) => ({
                             type: "response",
@@ -112,14 +120,7 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                             <Choices
                                 label="How it acts"
                                 value={String(values.response)}
-                                options={[
-                                    {
-                                        value: "strip",
-                                        label: "Take away its dangerous roles",
-                                    },
-                                    { value: "kick", label: "Kick it" },
-                                    { value: "ban", label: "Ban it" },
-                                ]}
+                                options={responses}
                                 disabled={disabled}
                                 onChange={(value) => edit("response", value)}
                             />
@@ -180,7 +181,8 @@ export function AntiNukeSettings(props: ConfigSectionProps<"antinuke">) {
                                 key={limit}
                                 draftKey={`limit-${limit}`}
                                 title={title}
-                                fieldLabels={{ count: "At most", seconds: "Within (seconds)" }}
+                                fieldLabels={{ count: "At most", seconds: "Within" }}
+                                fieldWords={{ seconds: lengthWords() }}
                                 snapshot={{
                                     revision,
                                     values: {

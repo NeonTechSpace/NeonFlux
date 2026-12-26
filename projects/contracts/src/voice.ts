@@ -35,6 +35,9 @@ export const VoiceGenerator = Schema.Struct({
 export type VoiceGenerator = typeof VoiceGenerator.Type
 const LOCK_GRANT_LIMIT = 1000
 const HeldAllow = Schema.String.check(Schema.isPattern(/^\d{1,20}$/))
+/** The voice regions Fluxer offers, as the website lists them */
+export const VoiceRegions = List(Schema.Struct({ id: Str(64), name: Str(100) }), 50)
+export type VoiceRegions = typeof VoiceRegions.Type
 /** What the bot last read of a room in Fluxer, for the room's website page. Fluxer's overwrites stay the truth for every decision */
 export const VoiceRoomView = Schema.Struct({
     name: Str(100),
@@ -42,6 +45,8 @@ export const VoiceRoomView = Schema.Struct({
     hidden: Schema.Boolean,
     locked: Schema.Boolean,
     region: VoiceRegion,
+    /** The regions Fluxer offers for it. Absent while Fluxer named none */
+    regions: Schema.optionalKey(VoiceRegions),
     observedAt: Millis,
 })
 export type VoiceRoomView = typeof VoiceRoomView.Type

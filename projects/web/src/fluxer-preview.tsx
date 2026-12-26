@@ -72,6 +72,7 @@ export function safeHttpsUrl(raw: string | undefined): string | undefined {
 }
 
 /** True when an embed contains at least one visible element to render in the Fluxer preview */
+const isWebLink = (url: string | undefined) => /^https?:\/\//i.test(url?.trim() ?? "")
 export function hasVisibleEmbed(embed: PublishingContent["embed"]): boolean {
     if (!embed) return false
     return Boolean(
@@ -82,8 +83,8 @@ export function hasVisibleEmbed(embed: PublishingContent["embed"]): boolean {
         embed.footer?.text ||
         safeHttpsUrl(embed.footer?.iconUrl) ||
         embed.timestamp?.trim() ||
-        safeHttpsUrl(embed.thumbnail?.url) ||
-        safeHttpsUrl(embed.image?.url) ||
+        isWebLink(embed.thumbnail?.url) ||
+        isWebLink(embed.image?.url) ||
         (embed.fields && embed.fields.length > 0),
     )
 }
@@ -95,7 +96,30 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
     return day <= days[month - 1]!
 }
 
-/** Deterministic, SSR-safe UTC formatter for ISO embed timestamps with raw fallback for non-ISO input */
+const two = (value: number) => String(value).padStart(2, "0")
+/** The day, the time and the full moment in the viewer's own time zone, as every reader sees them in Fluxer */
+function localParts(date: Date) {
+    const day = `${SHORT_MONTHS[date.getMonth()]!} ${date.getDate()}, ${date.getFullYear()}`,
+        time = `${two(date.getHours())}:${two(date.getMinutes())}`
+    return { day, time, seconds: `${time}:${two(date.getSeconds())}` }
+}
+const relativeUnits = [
+    ["year", 365 * 86400000],
+    ["month", 30 * 86400000],
+    ["week", 7 * 86400000],
+    ["day", 86400000],
+    ["hour", 3600000],
+    ["minute", 60000],
+    ["second", 1000],
+] as const
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+/** How far away a moment is, with whole units only, as Fluxer counts it */
+function relativeText(at: number, now: number) {
+    const away = Math.abs(at - now),
+        [unit, size] = relativeUnits.find(([, length]) => away >= length) ?? relativeUnits.at(-1)!
+    return relative.format(Math.floor(away / size) * (at < now ? -1 : 1), unit)
+}
+/** An embed's date, or its raw text while it is no date */
 function formatEmbedTimestamp(raw: string | undefined): { label: string; iso?: string | undefined } | undefined {
     const trimmed = raw?.trim()
     if (!trimmed) return undefined
@@ -111,15 +135,8 @@ function formatEmbedTimestamp(raw: string | undefined): { label: string; iso?: s
     const millis = Date.parse(trimmed)
     if (!Number.isFinite(millis)) return { label: trimmed }
     const date = new Date(millis)
-    const utcMonth = SHORT_MONTHS[date.getUTCMonth()]!
-    const utcDay = date.getUTCDate()
-    const utcYear = date.getUTCFullYear()
-    const utcHours = String(date.getUTCHours()).padStart(2, "0")
-    const utcMinutes = String(date.getUTCMinutes()).padStart(2, "0")
-    return {
-        label: `${utcMonth} ${utcDay}, ${utcYear}, ${utcHours}:${utcMinutes} UTC`,
-        iso: date.toISOString(),
-    }
+    const local = localParts(date)
+    return { label: `${local.day}, ${local.time}`, iso: date.toISOString() }
 }
 
 function FluxerSpoiler({ children }: { children: ReactNode }): JSX.Element {
@@ -144,34 +161,30 @@ function FluxerSpoiler({ children }: { children: ReactNode }): JSX.Element {
     )
 }
 
-function formatUtcTimestamp(
+function formatTimestamp(
     unixSeconds: number,
     style: FluxerMarkdownTimestampNode["style"],
 ): { label: string; iso: string } {
     const date = new Date(unixSeconds * 1000)
-    const month = SHORT_MONTHS[date.getUTCMonth()]!
-    const day = date.getUTCDate()
-    const year = date.getUTCFullYear()
-    const hours = String(date.getUTCHours()).padStart(2, "0")
-    const minutes = String(date.getUTCMinutes()).padStart(2, "0")
-    const seconds = String(date.getUTCSeconds()).padStart(2, "0")
+    const { day, time, seconds } = localParts(date)
     const iso = date.toISOString()
     switch (style) {
         case "t":
-            return { label: `${hours}:${minutes} UTC`, iso }
+            return { label: time, iso }
         case "T":
-            return { label: `${hours}:${minutes}:${seconds} UTC`, iso }
+            return { label: seconds, iso }
         case "d":
         case "D":
-            return { label: `${month} ${day}, ${year}`, iso }
+            return { label: day, iso }
         case "s":
-            return { label: `${month} ${day}, ${year} ${hours}:${minutes} UTC`, iso }
+            return { label: `${day} ${time}`, iso }
         case "S":
-            return { label: `${month} ${day}, ${year} ${hours}:${minutes}:${seconds} UTC`, iso }
+            return { label: `${day} ${seconds}`, iso }
         case "f":
         case "F":
+            return { label: `${day}, ${time}`, iso }
         case "R":
-            return { label: `${month} ${day}, ${year}, ${hours}:${minutes} UTC`, iso }
+            return { label: relativeText(date.getTime(), Date.now()), iso }
     }
 }
 
@@ -296,7 +309,7 @@ function renderAstNodes(nodes: readonly FluxerMarkdownNode[], keyPrefix: string,
                 )
                 break
             case "timestamp": {
-                const formatted = formatUtcTimestamp(node.unixSeconds, node.style)
+                const formatted = formatTimestamp(node.unixSeconds, node.style)
                 out.push(
                     <time key={key} className="fx-timestamp" dateTime={formatted.iso} title={formatted.iso}>
                         {formatted.label}
@@ -502,21 +515,35 @@ function ChannelHashIcon(): JSX.Element {
     )
 }
 
+/** Why a picture is not in the preview, in its place */
+const PictureNote = ({ children }: { children: string }) => (
+    <span className="fx-picture-note" role="status">
+        {children}
+    </span>
+)
+/** What stands in place of a picture whose link is no https link. Nothing does while no link is there */
+function unshown(url: string | undefined) {
+    if (!url?.trim()) return undefined
+    return /^http:/i.test(url.trim()) ? "Pictures with http links are not shown here" : "This is no link to a picture"
+}
 function PreviewImage({
     src,
     alt,
     className,
     width,
     height,
+    missing,
 }: {
     src: string
     alt: string
     className: string
     width?: number | undefined
     height?: number | undefined
+    /** Said in its place when it cannot be loaded */
+    missing?: string | undefined
 }): JSX.Element | null {
     const [failedSrc, setFailedSrc] = useState<string | null>(null)
-    if (failedSrc === src) return null
+    if (failedSrc === src) return missing ? <PictureNote>{missing}</PictureNote> : null
     return (
         <img
             className={className}
@@ -582,6 +609,8 @@ export function FluxerMessagePreview({
     const embed = message.embed
     const thumbnailUrl = safeHttpsUrl(embed?.thumbnail?.url)
     const imageUrl = safeHttpsUrl(embed?.image?.url)
+    const thumbnailNote = thumbnailUrl ? undefined : unshown(embed?.thumbnail?.url),
+        imageNote = imageUrl ? undefined : unshown(embed?.image?.url)
     const authorIconUrl = safeHttpsUrl(embed?.author?.iconUrl)
     const authorUrl = safeHttpsUrl(embed?.author?.url)
     const titleUrl = safeHttpsUrl(embed?.url)
@@ -760,8 +789,10 @@ export function FluxerMessagePreview({
                                                 alt={embed.thumbnail?.description ?? "Embed thumbnail"}
                                                 width={80}
                                                 height={80}
+                                                missing="This picture does not load"
                                             />
                                         )}
+                                        {!thumbnailUrl && thumbnailNote && <PictureNote>{thumbnailNote}</PictureNote>}
                                         {hasFields && embed.fields && (
                                             <div className="preview-fields">
                                                 {embed.fields.map((field, index) => (
@@ -789,10 +820,16 @@ export function FluxerMessagePreview({
                                                     className="preview-image fx-embed-image"
                                                     src={imageUrl}
                                                     alt={embed.image?.description ?? "Embed image"}
+                                                    missing="This picture does not load"
                                                 />
                                             </div>
                                         )}
-                                        {picture && !imageUrl && (
+                                        {!imageUrl && imageNote && (
+                                            <div className="fx-embed-media" data-part="image">
+                                                <PictureNote>{imageNote}</PictureNote>
+                                            </div>
+                                        )}
+                                        {picture && !imageUrl && !imageNote && (
                                             <div className="fx-embed-media fx-picture">{picture}</div>
                                         )}
                                         {hasFooterRow && (

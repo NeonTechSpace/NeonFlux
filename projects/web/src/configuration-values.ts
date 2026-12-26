@@ -113,13 +113,43 @@ export function stringsValue(
         throw new FormInputError(`Enter up to ${max} ${label}, each with one to ${maxLength} characters`)
     return parsed as string[]
 }
+// Letters that have no accent to take off, such as ß
+const plainLetters: Record<string, string> = {
+    ß: "ss",
+    æ: "ae",
+    œ: "oe",
+    ø: "o",
+    ł: "l",
+    đ: "d",
+    ð: "d",
+    þ: "th",
+    ı: "i",
+}
+/** The name chat commands use, made from a person's own wording, such as movie-night from Movie Night. It is empty when the wording has no
+ *  letter from a to z and no digit */
+export function nameFrom(value: string | boolean | undefined): string {
+    const name = String(value ?? "")
+        .normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .toLowerCase()
+        .replace(/[ßæœøłđðþı]/g, (letter) => plainLetters[letter]!)
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^[-_]+|-+$/g, "")
+        .slice(0, 32)
+        .replace(/-+$/, "")
+    return isName(name) ? name : ""
+}
+/** The first name nothing else has yet: The base itself, or the base with a number */
+export function freeName(base: string, taken: ReadonlySet<string> | readonly string[]) {
+    const names = new Set(taken)
+    let name = base
+    for (let no = 2; names.has(name); no++) name = `${base.slice(0, 31 - String(no).length)}-${no}`
+    return name
+}
 export function nameValue(value: string | boolean | undefined, label: string): string {
-    const parsed = typeof value === "string" ? value.trim().toLowerCase() : ""
-    if (!isName(parsed))
-        throw new FormInputError(
-            `Use a ${label} with up to thirty-two lowercase letters, digits, underscores or hyphens`,
-        )
-    return parsed
+    const name = nameFrom(value)
+    if (!name) throw new FormInputError(`Write a ${label} with letters from a to z or digits`)
+    return name
 }
 export function templateValue(value: string | boolean | undefined): {
     kind: PublishingKind

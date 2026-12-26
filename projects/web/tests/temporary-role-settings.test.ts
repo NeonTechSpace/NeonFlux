@@ -70,8 +70,11 @@ async function open(ui: ReturnType<typeof render>, list: string, name: string) {
     })
     return item
 }
-const choose = (form: ReturnType<typeof within>, value: string) =>
-    fireEvent.change(form.getByRole("combobox", { name: "Role", hidden: true }), { target: { value } })
+const choose = (form: ReturnType<typeof within>, name: string) => {
+    const role = form.getByRole("combobox", { name: "Role", hidden: true })
+    fireEvent.change(role, { target: { value: name } })
+    fireEvent.keyDown(role, { key: "Enter" })
+}
 async function submit(form: ReturnType<typeof within>) {
     await act(async () => {
         fireEvent.submit(
@@ -143,7 +146,7 @@ test("Role defaults queue both durations with the shared configuration revision,
     })
     assert.ok(ui.getByText("1w"))
     const form = section(ui, "Usual length of a role")
-    choose(form, "42")
+    choose(form, "Helper")
     fireEvent.change(form.getByLabelText("Usually lasts"), { target: { value: "forever" } })
     await submit(form)
     assert.ok(form.getByRole("alert").textContent?.includes("s, m, h, d or w"))
@@ -183,7 +186,7 @@ test("Temporary role member grants queue add, set and remove operations", async 
     })
     const addForm = section(ui, "Grant temporary role")
     fireEvent.change(addForm.getByLabelText("Member ID"), { target: { value: "88" } })
-    choose(addForm, "41")
+    choose(addForm, "Event winner")
     // Without a length of its own, the role's usual one counts and says when it ends
     assert.ok(addForm.getByText(/The usual 1h/).textContent?.includes(localTime(now + 3600000)))
     await submit(addForm)

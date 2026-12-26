@@ -1,6 +1,7 @@
 import type { SuggestionsDefinition, SuggestionsState } from "@neonflux/contracts/suggestions"
 import { ConfigForm, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import { MemberField } from "./configuration-fields"
 import { idValue } from "./configuration-values"
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { excerpt } from "./message-content"
@@ -99,7 +100,7 @@ export function SuggestionSettings(props: Props) {
                     title="Suggestion destination"
                     embedded
                     description=""
-                    fieldLabels={{ channelId: "Channel", ownerId: "ID of an admin who can post there" }}
+                    fieldLabels={{ channelId: "Channel", ownerId: "Admin who can post there" }}
                     snapshot={{
                         ...snapshotOf(props.remote),
                         values: { channelId: settings.channelId ?? "", ownerId: "" },
@@ -150,20 +151,16 @@ export function SuggestionSettings(props: Props) {
                             <details>
                                 <summary>More options</summary>
                                 <div className="talk-fields">
-                                    <label>
-                                        ID of an admin who can post there
-                                        <input
-                                            required={!props.defaultOwnerId && Boolean(values.channelId)}
-                                            inputMode="numeric"
-                                            maxLength={19}
-                                            placeholder={
-                                                props.defaultOwnerId ? "The server owner" : "ID of the server owner"
-                                            }
-                                            value={String(values.ownerId)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("ownerId", event.target.value)}
-                                        />
-                                    </label>
+                                    <MemberField
+                                        label="ID of an admin who can post there"
+                                        required={!props.defaultOwnerId && Boolean(values.channelId)}
+                                        placeholder={
+                                            props.defaultOwnerId ? "The server owner" : "ID of the server owner"
+                                        }
+                                        value={String(values.ownerId)}
+                                        disabled={disabled}
+                                        onChange={(value) => edit("ownerId", value)}
+                                    />
                                 </div>
                             </details>
                         </Split>

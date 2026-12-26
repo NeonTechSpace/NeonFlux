@@ -4,6 +4,7 @@ import type { CSSProperties, DragEvent } from "react"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { FluxerDragGrip, readableRoleColor } from "./fluxer-glyphs"
+import { useHeldChanges } from "./held-changes"
 import { canAnimateUi, useFlipOrder } from "./neonflux-art"
 import { Empty } from "./page-parts"
 import { SectionSkeleton } from "./section-skeleton"
@@ -272,81 +273,27 @@ export function MemberListSettings(
         common = { queue: props.queue, connected: props.connected, jobs }
     const order = memberListOrder(props.catalog),
         catalogOrderIds = order.map((role) => role.id),
-        catalogIdSet = new Set(catalogOrderIds),
         roleOf = (id: string) =>
             props.catalog?.roles.find((role) => role.id === id) as RoleWithOptionalColor | undefined,
         nameOf = (id: string) => roleOf(id)?.name ?? `Role ${id}`
-    // The order lives in Fluxer, so an applied change reloads the role list once and holds the applied order until refresh finishes
-    const latestApplied = jobs.find((job) => job.state === "applied"),
-        applied = latestApplied?.id,
-        seen = useRef(applied),
-        initialAppliedIdsRef = useRef<Set<string> | null>(null)
-    if (initialAppliedIdsRef.current === null) {
-        initialAppliedIdsRef.current = new Set(jobs.filter((job) => job.state === "applied").map((job) => job.id))
-    }
-    const clearedJobIdsRef = useRef(new Set<string>())
-    const [heldOrder, setHeldOrder] = useState<{
-        jobId: string
-        roleIds: string[]
-        baseCatalog: DashboardCatalog | undefined
-    } | null>(null)
     const refreshCatalog = props.refreshCatalog
-    const appliedRoleIdsFor = (job: (typeof jobs)[number]): string[] | undefined => {
-        if (job.family !== "memberlist") return undefined
-        const op = job.operation as DashboardConfigurationOperationMap["memberlist"]
-        if (op.type === "set") {
-            const ids = op.roleIds
-            if (ids.length === catalogOrderIds.length && ids.every((id) => catalogIdSet.has(id))) return [...ids]
-            return undefined
-        }
-        if (op.type === "reset") return resetHierarchyOrder(order)
-        return undefined
-    }
-    const newlyApplied =
-        latestApplied &&
-        !initialAppliedIdsRef.current.has(latestApplied.id) &&
-        !clearedJobIdsRef.current.has(latestApplied.id)
-            ? latestApplied
-            : undefined
-    const candidateHeld =
-        heldOrder ??
-        (newlyApplied
-            ? (() => {
-                  const roleIds = appliedRoleIdsFor(newlyApplied)
-                  return roleIds ? { jobId: newlyApplied.id, roleIds, baseCatalog: props.catalog } : null
-              })()
-            : null)
-    const heldStillValid = Boolean(
-        candidateHeld &&
-        candidateHeld.roleIds.length === catalogOrderIds.length &&
-        candidateHeld.roleIds.every((id) => catalogIdSet.has(id)) &&
-        !sameOrder(catalogOrderIds, candidateHeld.roleIds) &&
-        (props.catalog === candidateHeld.baseCatalog || props.catalogLoading),
-    )
-    useEffect(() => {
-        if (applied && applied !== seen.current) {
-            seen.current = applied
-            refreshCatalog?.()
-            if (latestApplied) {
-                const roleIds = appliedRoleIdsFor(latestApplied)
-                if (roleIds && !sameOrder(catalogOrderIds, roleIds)) {
-                    setHeldOrder({ jobId: latestApplied.id, roleIds, baseCatalog: props.catalog })
-                }
-            }
-        }
-    }, [applied, latestApplied, refreshCatalog, props.catalog])
-    useEffect(() => {
-        if (!heldOrder) return
-        if (
-            sameOrder(catalogOrderIds, heldOrder.roleIds) ||
-            (props.catalog !== heldOrder.baseCatalog && !props.catalogLoading) ||
-            heldOrder.roleIds.length !== catalogOrderIds.length
-        ) {
-            clearedJobIdsRef.current.add(heldOrder.jobId)
-            setHeldOrder(null)
-        }
-    }, [heldOrder, catalogOrderIds.join(","), props.catalog, props.catalogLoading])
-    const displayedOrderIds = heldStillValid && candidateHeld ? candidateHeld.roleIds : catalogOrderIds
+    // The order lives in Fluxer, so an applied change loads the roles again, and its own order stays until they are there
+    const [applied] = useHeldChanges({
+        jobs,
+        catalog: props.catalog,
+        catalogLoading: props.catalogLoading,
+        refresh: refreshCatalog,
+        made: (job) => {
+            if (job.family !== "memberlist" || !job.operation) return undefined
+            const operation = job.operation as DashboardConfigurationOperationMap["memberlist"]
+            return operation.type === "reset" ? resetHierarchyOrder(order) : [...operation.roleIds]
+        },
+        arrived: (roleIds) =>
+            sameOrder(catalogOrderIds, roleIds) ||
+            roleIds.length !== catalogOrderIds.length ||
+            !roleIds.every((id) => catalogOrderIds.includes(id)),
+    })
+    const displayedOrderIds = applied ?? catalogOrderIds
     const snapshot = JSON.stringify(displayedOrderIds)
     return (
         <div className="role-section own-heads">
@@ -381,11 +328,16 @@ export function MemberListSettings(
                     description=""
                     submitLabel="Save order"
                     fieldLabels={{ order: "Order" }}
+                    fieldWords={{ order: (value) => ids(value).map(nameOf).join(", ") }}
                     snapshot={{ revision, values: { order: snapshot } }}
                     operation={(values) => {
                         const roleIds = ids(values.order)
-                        if (roleIds.length !== order.length)
-                            throw new FormInputError("The role list changed. Refresh it and try again")
+                        if (roleIds.length !== order.length) {
+                            refreshCatalog?.()
+                            throw new FormInputError(
+                                "The roles changed in the meantime and are being loaded again. Look at the order, then save it",
+                            )
+                        }
                         return { type: "set", roleIds }
                     }}
                     fields={(values, edit, disabled) => (

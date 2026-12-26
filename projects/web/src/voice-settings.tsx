@@ -12,12 +12,14 @@ import { useEffect, useRef, useState } from "react"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { selectGenerator, useGeneratorSelection } from "./group-generator"
+import { useHeldChanges } from "./held-changes"
+import { RegionField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
 import { FluxerChannelGlyph } from "./fluxer-glyphs"
 import { Item, Items } from "./page-parts"
-import { Adder, Choices, Fold, NumberAmount, plural, snapshotOf, Split } from "./form-parts"
+import { Adder, Choices, Fold, NumberAmount, plural, snapshotOf, Split, wordsOf } from "./form-parts"
 import { FormInputError } from "./settings-form"
-import type { FormValues } from "./settings-form"
+import type { FieldWords, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
 const categories = (catalog?: DashboardCatalog) =>
@@ -123,75 +125,22 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
         saved = savedRows(data.generators, props.removedDefinitions, (generator) => `generator:${generator.channelId}`)
     const group = useGeneratorSelection(props, "voice")
     const catalogNameOf = (id: string) => props.catalog?.channels.find((channel) => channel.id === id)?.name
-    const initialAppliedIdsRef = useRef<Set<string> | null>(null)
-    if (initialAppliedIdsRef.current === null) {
-        initialAppliedIdsRef.current = new Set(jobs.filter((job) => job.state === "applied").map((job) => job.id))
-    }
-    const clearedJobIdsRef = useRef(new Set<string>())
-    const [heldNames, setHeldNames] = useState<
-        Record<string, { jobId: string; name: string; baseCatalog: DashboardCatalog | undefined }>
-    >({})
-    const latestApplied = jobs.find((job) => job.state === "applied")
-    const latestAppliedOp =
-        latestApplied?.family === "voice"
-            ? (latestApplied.operation as DashboardConfigurationOperationMap["voice"])
-            : undefined
-    const newlyAppliedRename =
-        latestApplied &&
-        latestAppliedOp &&
-        !initialAppliedIdsRef.current.has(latestApplied.id) &&
-        !clearedJobIdsRef.current.has(latestApplied.id) &&
-        latestAppliedOp.type === "generator-set" &&
-        latestAppliedOp.patch.channelName
-            ? {
-                  jobId: latestApplied.id,
-                  channelId: latestAppliedOp.channelId,
-                  name: latestAppliedOp.patch.channelName,
-              }
-            : undefined
-    useEffect(() => {
-        if (!newlyAppliedRename) return
-        setHeldNames((current) => {
-            if (current[newlyAppliedRename.channelId]?.jobId === newlyAppliedRename.jobId) return current
-            return {
-                ...current,
-                [newlyAppliedRename.channelId]: {
-                    jobId: newlyAppliedRename.jobId,
-                    name: newlyAppliedRename.name,
-                    baseCatalog: props.catalog,
-                },
-            }
-        })
-    }, [newlyAppliedRename?.jobId, newlyAppliedRename?.channelId, newlyAppliedRename?.name, props.catalog])
-    useEffect(() => {
-        const entries = Object.entries(heldNames)
-        if (!entries.length) return
-        let changed = false
-        const next: typeof heldNames = {}
-        for (const [channelId, entry] of entries) {
-            const liveName = catalogNameOf(channelId)
-            const catalogUpdated = props.catalog !== entry.baseCatalog && !props.catalogLoading
-            const generatorExists = data.generators.some((generator) => generator.channelId === channelId)
-            if (!generatorExists || liveName === entry.name || catalogUpdated) {
-                clearedJobIdsRef.current.add(entry.jobId)
-                changed = true
-            } else {
-                next[channelId] = entry
-            }
-        }
-        if (changed) setHeldNames(next)
-    }, [heldNames, props.catalog, props.catalogLoading, data.generators])
-    const nameOf = (id: string) => {
-        const liveName = catalogNameOf(id)
-        const held = heldNames[id]
-        if (held && liveName !== held.name && (props.catalog === held.baseCatalog || props.catalogLoading)) {
-            return held.name
-        }
-        if (newlyAppliedRename && newlyAppliedRename.channelId === id && liveName !== newlyAppliedRename.name) {
-            return newlyAppliedRename.name
-        }
-        return liveName
-    }
+    const renamed = useHeldChanges({
+        jobs,
+        catalog: props.catalog,
+        catalogLoading: props.catalogLoading,
+        made: (job) => {
+            const operation =
+                job.family === "voice" ? (job.operation as DashboardConfigurationOperationMap["voice"]) : undefined
+            return operation?.type === "generator-set" && operation.patch.channelName
+                ? { channelId: operation.channelId, name: operation.patch.channelName }
+                : undefined
+        },
+        arrived: ({ channelId, name }) =>
+            catalogNameOf(channelId) === name ||
+            !data.generators.some((generator) => generator.channelId === channelId),
+    })
+    const nameOf = (id: string) => renamed.find((row) => row.channelId === id)?.name ?? catalogNameOf(id)
     // Channel names come from the channel list loaded with the dashboard. A generator created or renamed after that,
     // from the dashboard or from chat, reloads the list once so its current name shows instead of its ID
     const signature = data.generators.map((generator) => `${generator.channelId}:${generator.revision}`).join(","),
@@ -302,16 +251,12 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                     disabled={disabled}
                     onChange={(ids) => edit("categoryId", ids[0] ?? "")}
                 />
-                <label>
-                    Voice region
-                    <input
-                        maxLength={64}
-                        placeholder="Automatic"
-                        value={String(values.region)}
-                        disabled={disabled}
-                        onChange={(event) => edit("region", event.target.value)}
-                    />
-                </label>
+                <RegionField
+                    value={String(values.region)}
+                    disabled={disabled}
+                    regions={props.catalog?.voiceRegions}
+                    onChange={(value) => edit("region", value)}
+                />
             </Fold>
         </>
     )
@@ -322,6 +267,12 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
         userLimit: "Room for",
         region: "Voice region",
         panel: "Controls in each room",
+    }
+    const fieldWords: FieldWords = {
+        categoryId: { "": "Where the starting channel is" },
+        userLimit: wordsOf(roomSizes),
+        region: (value) =>
+            value ? props.catalog?.voiceRegions?.find((region) => region.id === value)?.name : "Automatic",
     }
     return (
         <div className="role-section">
@@ -385,6 +336,7 @@ export function VoiceSettings(props: ConfigSectionProps<"voice"> & { refreshCata
                                             title={`Rooms of ${name ?? generator.channelId}`}
                                             description=""
                                             fieldLabels={fieldLabels}
+                                            fieldWords={fieldWords}
                                             snapshot={{
                                                 ...snapshot,
                                                 values: {

@@ -43,58 +43,69 @@ export const templatePlaceholders: readonly MessagePlaceholder[] = [
 function fail(message: string): never {
     throw new FormInputError(message)
 }
-const urlRule = "Use an HTTP or HTTPS URL without credentials"
+const urlRule = "Links start with https:// or http://"
 const embedRules: Record<string, string> = {
-    title: `Embed title supports up to ${EmbedLimits.title} characters`,
-    description: `Embed description supports up to ${EmbedLimits.description} characters`,
+    title: `The embed's title has room for ${EmbedLimits.title} characters`,
+    description: `The embed's text has room for ${EmbedLimits.description} characters`,
     url: urlRule,
-    color: `Embed color must be an integer between 0 and ${EmbedLimits.colorMax}`,
-    timestamp: "Use a valid calendar timestamp in ISO format with a timezone",
-    fields: "An embed supports up to twenty-five fields",
+    color: `The embed's color is a number from 0 to ${EmbedLimits.colorMax}`,
+    timestamp: "The embed's date needs the ISO form with a time zone",
+    fields: `An embed has room for ${EmbedLimits.fields} fields`,
 }
 const partRules: Record<string, string> = {
-    "author.name": `Use author name text of up to ${EmbedLimits.authorName} characters, with a nonempty value`,
-    "footer.text": `Use footer text of up to ${EmbedLimits.footerText} characters, with a nonempty value`,
-    "image.description": `Use an image description of up to ${EmbedLimits.mediaDescription} characters, with a nonempty value`,
-    "thumbnail.description": `Use a thumbnail description of up to ${EmbedLimits.mediaDescription} characters, with a nonempty value`,
+    "author.name": `The author needs a name of up to ${EmbedLimits.authorName} characters`,
+    "footer.text": `The footer needs a text of up to ${EmbedLimits.footerText} characters`,
+    "image.description": `What the picture shows needs 1 to ${EmbedLimits.mediaDescription} characters`,
+    "thumbnail.description": `What the small picture shows needs 1 to ${EmbedLimits.mediaDescription} characters`,
 }
-const unsupported = "Message JSON contains unsupported or missing properties"
+const unsupported = "This JSON holds something a message cannot have, or misses something it needs"
 function messageIssue(path: ReadonlyArray<PropertyKey>, value: unknown): string {
     const [first, second, third, fourth] = path.map(String)
-    if (first === undefined) return "Message JSON must use objects"
-    if (first === "content") return "Message text supports up to 2000 characters"
+    if (first === undefined) return "This JSON is no message"
+    if (first === "content") return "A message has room for 2000 characters"
     if (first !== "embed") return unsupported
     if (second === undefined)
         return value && typeof value === "object" && typeof (value as { embed?: unknown }).embed === "object"
-            ? "Embed text exceeds six thousand characters"
-            : "Message JSON must use objects"
+            ? "All texts of the embed together have room for 6000 characters"
+            : "This JSON is no message"
     if (third === undefined) return embedRules[second] ?? unsupported
     if (second === "fields") {
         const field = Number(third) + 1
         return fourth === "name"
-            ? `Use field ${field} name text of up to ${EmbedLimits.fieldName} characters, with a nonempty value`
+            ? `Field ${field} needs a name of up to ${EmbedLimits.fieldName} characters`
             : fourth === "value"
-              ? `Field ${field} value supports up to ${EmbedLimits.fieldValue} characters`
+              ? `The text of field ${field} has room for ${EmbedLimits.fieldValue} characters`
               : fourth === "inline"
-                ? "Field inline must be true or false"
+                ? "inline of a field is true or false"
                 : unsupported
     }
     return third === "url" || third === "iconUrl" ? urlRule : (partRules[`${second}.${third}`] ?? unsupported)
 }
 function replyIssue(path: ReadonlyArray<PropertyKey>): string {
     const field = path.map(String).join(".")
-    if (!field) return `Use only these placeholders: ${RESPONSE_PLACEHOLDERS.map((name) => `{${name}}`).join(", ")}`
-    if (field === "text") return "Add response message text of up to 2000 characters"
-    if (field === "embed.title") return `Response embed title supports up to ${EmbedLimits.title} characters`
-    if (field === "embed.description") return "Add a response embed description of up to 4000 characters"
+    if (!field)
+        return `NeonFlux fills in only these names: ${RESPONSE_PLACEHOLDERS.map((name) => `{${name}}`).join(", ")}`
+    if (field === "text") return "Write an answer of up to 2000 characters"
+    if (field === "embed.title") return `The embed's title has room for ${EmbedLimits.title} characters`
+    if (field === "embed.description") return "Write an embed text of up to 4000 characters"
     return embedRules[field.replace("embed.", "")] ?? unsupported
 }
+/** A field that was added but not written in yet is left out, like every other unused part of an embed */
+function withoutEmptyFields(value: unknown): unknown {
+    const embed = (value as PublishingContent | null | undefined)?.embed
+    if (!Array.isArray(embed?.fields)) return value
+    const fields = embed.fields.filter((field) => field?.name !== "" || field.value !== "")
+    if (fields.length === embed.fields.length) return value
+    const { fields: _fields, ...rest } = embed
+    return { ...(value as PublishingContent), embed: fields.length ? { ...rest, fields } : rest }
+}
 /** Checks message content with the shared publishing schema. A deliverable message also needs text or meaningful embed content */
-export function validateMessage(value: unknown, deliverable = true): PublishingContent {
+export function validateMessage(draft: unknown, deliverable = true): PublishingContent {
+    const value = withoutEmptyFields(draft)
     const path = issuePath(PublishingContent, value)
     if (path) fail(messageIssue(path, value))
     const message = value as PublishingContent
-    if (deliverable && !deliverablePublishingContent(message)) fail("Add message text or meaningful embed content")
+    if (deliverable && !deliverablePublishingContent(message)) fail("Write a text first")
     return message
 }
 export function importMessage(json: string): PublishingContent {
@@ -102,7 +113,7 @@ export function importMessage(json: string): PublishingContent {
     try {
         value = JSON.parse(json)
     } catch {
-        fail("Message JSON is invalid")
+        fail("This is no valid JSON")
     }
     return validateMessage(value, false)
 }
@@ -111,9 +122,8 @@ function responseReply(message: PublishingContent): ResponseReply {
     const embed = message.embed
     if (!embed) return { type: "text", text: message.content }
     if (Object.keys(embed).some((key) => !["title", "description", "color"].includes(key)))
-        fail("Response embeds support title, description and color only")
-    if (message.content)
-        fail("Choose message text or an embed for this response. Clear the message text to use an embed")
+        fail("The embed of an answer has only a title, a text and a color")
+    if (message.content) fail("An answer is a text or an embed. Empty the text to use the embed")
     return {
         type: "embed",
         embed: {

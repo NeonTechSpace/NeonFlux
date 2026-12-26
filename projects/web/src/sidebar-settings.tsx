@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import type { DashboardCatalog, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
 import { ChannelType } from "@neontechspace/fluxerly/core"
 import { useDraftScope } from "./drafts"
@@ -6,6 +6,7 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { idValue } from "./configuration-values"
 import { FluxerChannelGlyph } from "./fluxer-glyphs"
+import { useHeldChanges } from "./held-changes"
 import { FormInputError } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 
@@ -57,75 +58,21 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
         link = data.link,
         refreshCatalog = props.refreshCatalog
     const existingChannel = link ? props.catalog?.channels.find((channel) => channel.id === link.channelId) : undefined
-    const initialAppliedIdsRef = useRef<Set<string> | null>(null)
-    if (initialAppliedIdsRef.current === null) {
-        initialAppliedIdsRef.current = new Set(jobs.filter((job) => job.state === "applied").map((job) => job.id))
-    }
-    const clearedJobIdsRef = useRef(new Set<string>())
-    const seenRefreshedJobIdRef = useRef<string | undefined>(jobs.find((job) => job.state === "applied")?.id)
     const refreshedMissingRef = useRef<string | undefined>(undefined)
-    const [held, setHeld] = useState<{
-        jobId: string
-        name: string
-        categoryId?: string | null | undefined
-        baseCatalog: DashboardCatalog | undefined
-    } | null>(null)
-    const latestApplied = jobs.find((job) => job.state === "applied")
-    const latestAppliedOp =
-        latestApplied?.family === "sidebar"
-            ? (latestApplied.operation as DashboardConfigurationOperationMap["sidebar"])
-            : undefined
-    const newlyApplied =
-        latestApplied &&
-        latestAppliedOp &&
-        !initialAppliedIdsRef.current.has(latestApplied.id) &&
-        !clearedJobIdsRef.current.has(latestApplied.id)
-            ? { id: latestApplied.id, operation: latestAppliedOp }
-            : undefined
-    const activeHeld =
-        held ??
-        (newlyApplied && (newlyApplied.operation.type === "set" || newlyApplied.operation.type === "add") && link
-            ? {
-                  jobId: newlyApplied.id,
-                  name: newlyApplied.operation.name,
-                  categoryId: newlyApplied.operation.type === "add" ? newlyApplied.operation.categoryId : undefined,
-                  baseCatalog: props.catalog,
-              }
-            : null)
-    const heldStillWaiting = Boolean(
-        activeHeld &&
-        link &&
-        existingChannel?.name !== activeHeld.name &&
-        (props.catalog === activeHeld.baseCatalog || props.catalogLoading),
-    )
-    useEffect(() => {
-        if (latestApplied && latestApplied.id !== seenRefreshedJobIdRef.current) {
-            seenRefreshedJobIdRef.current = latestApplied.id
-            refreshCatalog?.()
-            if (latestAppliedOp && (latestAppliedOp.type === "set" || latestAppliedOp.type === "add")) {
-                setHeld({
-                    jobId: latestApplied.id,
-                    name: latestAppliedOp.name,
-                    categoryId: latestAppliedOp.type === "add" ? latestAppliedOp.categoryId : undefined,
-                    baseCatalog: props.catalog,
-                })
-            } else if (latestAppliedOp?.type === "remove") {
-                clearedJobIdsRef.current.add(latestApplied.id)
-                setHeld(null)
-            }
-        }
-    }, [latestApplied, latestAppliedOp, refreshCatalog, props.catalog])
-    useEffect(() => {
-        if (!held) return
-        if (
-            !link ||
-            existingChannel?.name === held.name ||
-            (props.catalog !== held.baseCatalog && !props.catalogLoading)
-        ) {
-            clearedJobIdsRef.current.add(held.jobId)
-            setHeld(null)
-        }
-    }, [held, link, existingChannel?.name, props.catalog, props.catalogLoading])
+    const [applied] = useHeldChanges({
+        jobs,
+        catalog: props.catalog,
+        catalogLoading: props.catalogLoading,
+        refresh: refreshCatalog,
+        made: (job) => {
+            const operation =
+                job.family === "sidebar" ? (job.operation as DashboardConfigurationOperationMap["sidebar"]) : undefined
+            return operation?.type === "set" || operation?.type === "add"
+                ? { name: operation.name, categoryId: operation.type === "add" ? operation.categoryId : undefined }
+                : undefined
+        },
+        arrived: ({ name }) => !link || existingChannel?.name === name,
+    })
     useEffect(() => {
         if (!link || !props.catalog || props.catalogLoading || existingChannel) return
         const missingKey = `${link.channelId}:${link.revision}`
@@ -133,8 +80,8 @@ export function SidebarSettings(props: ConfigSectionProps<"sidebar"> & { refresh
         refreshedMissingRef.current = missingKey
         refreshCatalog?.()
     }, [link, props.catalog, props.catalogLoading, existingChannel, refreshCatalog])
-    const name = heldStillWaiting && activeHeld ? activeHeld.name : existingChannel?.name
-    const existingCategoryId = existingChannel?.parentId ?? (heldStillWaiting ? activeHeld?.categoryId : undefined)
+    const name = applied?.name ?? existingChannel?.name
+    const existingCategoryId = existingChannel?.parentId ?? applied?.categoryId
     const existingCategoryName = existingCategoryId
         ? props.catalog?.channels.find(
               (channel) => channel.id === existingCategoryId && channel.type === ChannelType.Category,

@@ -80,6 +80,14 @@
     border-radius: 50%;
     background: #26306b url("/art/neonflux-bot.webp") center 5px / 30px no-repeat;
 }
+.fx-picture-note {
+    display: inline-block;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgb(164 178 255 / 8%);
+    color: #a9b1d0;
+    font-size: 14px;
+}
 .fx-msg-member > .fx-msg-avatar {
     background: #3b3f63;
     color: #e6e8f7;

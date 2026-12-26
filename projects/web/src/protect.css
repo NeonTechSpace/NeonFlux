@@ -352,9 +352,6 @@
 .guard-part .panel.panel > .panel-body {
     margin: 0;
 }
-.guards .feature-presets-head {
-    display: none;
-}
 
 /* Lockdown: The state and the one button that matters, large enough to find in a hurry */
 .lockdown {

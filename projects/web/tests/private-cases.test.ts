@@ -86,8 +86,8 @@ function liveClient(answer: (view: DashboardPrivateView, access: DashboardPrivat
         client,
         watched,
         views,
-        publish: async (next: DashboardPrivateAccess["check"]) => {
-            access = { ...access, check: next }
+        publish: async (next: DashboardPrivateAccess["check"], prefix?: string) => {
+            access = { ...access, check: next, ...(prefix ? { prefix } : {}) }
             await act(async () => {
                 listeners.forEach((listener) => listener())
             })
@@ -188,14 +188,14 @@ test("Private cases wait for the live check, then list cases newest first, open 
             .getAllByRole("listitem")
             .map((step) => step.textContent!)
     assert.match(story()[0]!, /Opened by staff member 99/)
-    assert.match(story()[1]!, /Reason corrected by 99.*No reason given.*First reason/)
-    assert.match(story()[2]!, /Reason corrected by 99.*First reason.*Corrected reason/)
+    assert.match(story()[1]!, /Reason corrected by staff member 99.*No reason given.*First reason/)
+    assert.match(story()[2]!, /Reason corrected by staff member 99.*First reason.*Corrected reason/)
     assert.ok(ui.getByText("Synthetic appeal"))
     // Corrections past the first page open from their own button, and Back returns to the first page
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Later corrections" }))
     })
-    assert.match(story()[1]!, /Reason corrected by 98.*Corrected reason.*Last reason/)
+    assert.match(story()[1]!, /Reason corrected by staff member 98.*Corrected reason.*Last reason/)
     assert.ok(ui.queryByText("First reason") === null)
     assert.ok(ui.queryByRole("button", { name: "Later corrections" }) === null)
     await act(async () => {
@@ -321,7 +321,7 @@ test("A case opened by replying to a message links to that message in Fluxer, an
 })
 
 test("An accepted appeal shows the command that reverses its case, and nothing when the case is voided, the appeal is not accepted or nothing can be reversed", async () => {
-    const reverse = async (extra: Partial<ModerationCase>, status: Appeal["status"] = "accepted") => {
+    const reverse = async (extra: Partial<ModerationCase>, status: Appeal["status"] = "accepted", prefix?: string) => {
         const live = liveClient((view) => ({
             status: "ok",
             data:
@@ -329,7 +329,7 @@ test("An accepted appeal shows the command that reverses its case, and nothing w
                     ? { type: "case", case: record(7, extra), corrections: [], appeals: [appealOf(3, 7, status)] }
                     : { type: "cases", cases: [record(7, extra)] },
         }))
-        await live.publish(passed)
+        await live.publish(passed, prefix)
         const ui = render(
             createElement(PrivateCasesSection, {
                 client: live.client,
@@ -349,6 +349,8 @@ test("An accepted appeal shows the command that reverses its case, and nothing w
     }
     assert.deepEqual((await reverse({ action: "ban" })).commands, ["!mod unban 21 case 7"])
     assert.deepEqual((await reverse({ action: "timeout" })).commands, ["!mod untimeout 21 case 7"])
+    // A copied command has to work on this server, so it starts with the prefix the server set
+    assert.deepEqual((await reverse({ action: "ban" }, "accepted", "?")).commands, ["?mod unban 21 case 7"])
     assert.deepEqual((await reverse({ action: "quarantine" })).commands, ["!security release 21 case 7"])
     const warned = await reverse({ action: "warn" })
     assert.deepEqual(warned.commands, ["!mod void 7"])
@@ -735,7 +737,7 @@ test("Failed tab switch in PrivateCasesSection clears Updating status and stale 
     assert.match(ui.getByRole("alert").textContent ?? "", /This view could not be loaded/)
 })
 
-test("PrivateCasesSection Check again shows Frame-0 optimistic Checking state before mutation resolves and Checked just now on cooldown", async (context) => {
+test("Check again on the cases page shows at once that it runs, and says so when the last check was just now", async (context) => {
     context.mock.timers.enable({ apis: ["setTimeout"] })
     let callCount = 0
     let resolveRecheck: ((value: DashboardPrivateResult) => void) | undefined
@@ -786,7 +788,7 @@ test("PrivateCasesSection Check again shows Frame-0 optimistic Checking state be
     assert.equal(ui.queryByText("Checked just now"), null)
 })
 
-test("PrivateCasesSection Try again shows Frame-0 optimistic Checking state and transitions cleanly to live checking skeleton", async () => {
+test("Try again on the cases page shows at once that it runs, until the live check takes over", async () => {
     let callCount = 0
     let resolveRetry: ((value: DashboardPrivateResult) => void) | undefined
     const client = {

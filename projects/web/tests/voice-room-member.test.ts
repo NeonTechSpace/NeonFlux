@@ -117,7 +117,7 @@ test("A room the bot has not read yet asks for one read when the page opens, and
     const { ui } = recent
     assert.equal((ui.getByLabelText(/^Locked/) as HTMLInputElement).checked, false)
     assert.equal((ui.getByLabelText(/^Hidden/) as HTMLInputElement).checked, false)
-    assert.equal((ui.getByLabelText(/^Room for/) as HTMLInputElement).value, "4")
+    assert.equal((ui.getByLabelText(/^How many people fit/) as HTMLInputElement).value, "4")
 })
 
 test("Every control sends its request, and the bot decides the rest", async () => {
@@ -135,18 +135,26 @@ test("Every control sends its request, and the bot decides the rest", async () =
     fireEvent.change(ui.getByLabelText("Room name"), { target: { value: " Late night " } })
     await click(ui, "Rename")
     await settle()
-    fireEvent.change(ui.getByLabelText(/^Room for/), { target: { value: "0" } })
+    fireEvent.change(ui.getByLabelText(/^How many people fit/), { target: { value: "0" } })
     await click(ui, "Set limit")
     await settle()
-    fireEvent.change(ui.getByLabelText(/^Region/), { target: { value: "eu-west" } })
+    fireEvent.change(ui.getByLabelText(/^Voice region/), { target: { value: "eu-west" } })
     await click(ui, "Set region")
     await settle()
     fireEvent.change(ui.getByLabelText(/^Member ID/), { target: { value: "<@100000000000002>" } })
     await click(ui, "Allow")
     await settle()
+    assert.ok(ui.getByText(/^Member 100000000000002 can join/))
+    // The field empties once the bot has the request, so the next member is never the last one by mistake
+    const member = () => ui.getByLabelText(/^Member ID/) as HTMLInputElement
+    assert.equal(member().value, "")
+    fireEvent.change(member(), { target: { value: "100000000000002" } })
     await click(ui, "Block")
     await settle()
+    fireEvent.change(member(), { target: { value: "100000000000002" } })
     await click(ui, "Give room")
+    assert.equal(requests.at(-1)?.type, "block", "giving the room away asks once more")
+    await click(ui, "Give it away")
     await settle()
     const roomId = "100",
         userId = "100000000000002"
@@ -171,7 +179,7 @@ test("A locked and hidden room offers unlock and show, and bad values send nothi
     const hidden = () => ui.getByLabelText(/^Hidden/) as HTMLInputElement
     assert.equal((ui.getByLabelText(/^Locked/) as HTMLInputElement).checked, true)
     assert.equal(hidden().checked, true)
-    assert.equal((ui.getByLabelText(/^Region/) as HTMLInputElement).value, "eu-west")
+    assert.equal((ui.getByLabelText(/^Voice region/) as HTMLInputElement).value, "eu-west")
     await flip(ui, /^Locked/)
     assert.equal(hidden().disabled, true)
     await settle()
@@ -184,9 +192,9 @@ test("A locked and hidden room offers unlock and show, and bad values send nothi
     ])
     fireEvent.change(ui.getByLabelText(/^Member ID/), { target: { value: "someone" } })
     assert.equal((ui.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled, true)
-    fireEvent.change(ui.getByLabelText(/^Room for/), { target: { value: "abc" } })
+    fireEvent.change(ui.getByLabelText(/^How many people fit/), { target: { value: "abc" } })
     assert.equal((ui.getByRole("button", { name: "Set limit" }) as HTMLButtonElement).disabled, true)
-    fireEvent.change(ui.getByLabelText(/^Region/), { target: { value: "not*valid" } })
+    fireEvent.change(ui.getByLabelText(/^Voice region/), { target: { value: "not*valid" } })
     assert.equal((ui.getByRole("button", { name: "Set region" }) as HTMLButtonElement).disabled, true)
 })
 
@@ -258,5 +266,5 @@ test("Background observedAt refresh preserves typed fields while syncing unmodif
     // Typed fields stay intact while untouched Member limit updates cleanly
     assert.equal((ui.getByLabelText("Room name") as HTMLInputElement).value, "Typing draft")
     assert.equal((ui.getByLabelText(/^Member ID/) as HTMLInputElement).value, "100000000000099")
-    assert.equal((ui.getByLabelText(/^Room for/) as HTMLInputElement).value, "8")
+    assert.equal((ui.getByLabelText(/^How many people fit/) as HTMLInputElement).value, "8")
 })

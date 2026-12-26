@@ -130,6 +130,14 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
         <div className="role-section">
             <Guards
                 name="Tell staff about"
+                note={
+                    !data.channelIds
+                        ? undefined
+                        : data.channelIds.length
+                          ? `In ${data.channelIds.map(channelName).join(" and ")}`
+                          : "No log channel takes them yet, so nobody is told"
+                }
+                tone={data.channelIds?.length === 0 ? "warn" : undefined}
 
                 control={
                     props.openSection && (
@@ -260,9 +268,15 @@ export function AlertsSettings(props: ConfigSectionProps<"alerts">) {
                                     fields={(values, edit, disabled) => (
                                         <>
                                             <p>
-                                                Made by {invite.inviterId ?? "someone unknown"} on{" "}
-                                                {when(invite.createdAt)}. Expires: {when(invite.expiresAt)}. Used{" "}
-                                                {invite.uses} of {invite.maxUses || "unlimited"} times
+                                                Made by{" "}
+                                                {invite.inviterId ? `member ${invite.inviterId}` : "someone unknown"} on{" "}
+                                                {when(invite.createdAt)}.{" "}
+                                                {invite.expiresAt && `Expires: ${when(invite.expiresAt)}. `}Used{" "}
+                                                {invite.maxUses
+                                                    ? `${invite.uses} of ${invite.maxUses} times`
+                                                    : invite.uses === 1
+                                                      ? "once"
+                                                      : `${invite.uses} times`}
                                                 {flags.map((flag) => `. ${flag}`)}
                                             </p>
                                             <label className="confirm-check">

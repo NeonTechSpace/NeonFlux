@@ -735,6 +735,9 @@ test("Changes only shows where a move lands, and ends with Discard draft", async
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Discard all" }))
     })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Discard them" }))
+    })
     await selectRow(ui, "300")
     await act(async () => {
         fireEvent.change(ui.getByRole("textbox", { name: "Name of text welcome" }), { target: { value: "hello" } })
@@ -821,6 +824,10 @@ test("Leaving the section keeps the draft with its start, and Discard draft clea
 
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Discard all" }))
+    })
+    assert.ok(readDraft(scope, "draft"), "it asks once more first")
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Discard them" }))
     })
     assert.equal(readDraft(scope, "draft"), undefined)
     assert.equal(readDraft(scope, "base"), undefined)

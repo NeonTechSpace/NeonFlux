@@ -140,7 +140,7 @@ test("Changing and removing a sticky name its channel, and removal needs confirm
     )
 })
 
-test("The dashboard link section adds one link on the first click, then offers rename and removal", async () => {
+test("The dashboard link is added on the first click, and can then be renamed and removed", async () => {
     const empty = setup(SidebarSettings, "sidebar", { link: null }),
         add = section(empty.ui, "Dashboard link")
     await clickOnce(add, "Add link")
@@ -153,6 +153,13 @@ test("The dashboard link section adds one link on the first click, then offers r
     fireEvent.change(rename.getByLabelText("Name"), { target: { value: "Server settings" } })
     await submit(rename)
     assert.deepEqual(calls[0]?.operation, { type: "set", name: "Server settings" })
+    await openAll(ui)
+    const remove = section(ui, "Remove dashboard link")
+    await submit(remove)
+    assert.equal(calls.length, 1)
+    fireEvent.click(remove.getByRole("checkbox", { hidden: true }))
+    await submit(remove)
+    assert.deepEqual(calls[1]?.operation, { type: "remove" })
 })
 
 test("The member list shows hoisted roles top first and saves the order moved with up and down", async () => {

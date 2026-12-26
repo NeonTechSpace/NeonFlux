@@ -13,18 +13,21 @@ import type { DashboardConfigurationDataMap } from "@neonflux/backend/dashboard-
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, ConfigurationFreshContext, ConfigurationPages, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { NumberField, TemplatePicker } from "./configuration-fields"
+import { MemberField, NameField, NumberField } from "./configuration-fields"
 import {
     calendarValue,
     confirmValue,
     durationValue,
+    freeName,
     idValue,
+    nameFrom,
     nameValue,
     numberValue,
     stringsValue,
     templateValue,
 } from "./configuration-values"
 import { hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
+import { useSavedContent } from "./saved-message"
 import { Item, Items } from "./page-parts"
 import {
     Adder,
@@ -32,22 +35,26 @@ import {
     channelName,
     Choices,
     Fold,
+    Gone,
     lengthText,
     Mark,
     NumberAmount,
     Plain,
+    plural,
     PowerForm,
     Posted,
+    SavedPicker,
     shortTime,
     snapshotOf,
     Split,
     useSteps,
     viewerZone,
+    wordsOf,
     zoneName,
     zonedMoment,
 } from "./form-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
-import type { FormSaveMeta, FormValues } from "./settings-form"
+import type { FieldWords, FormSaveMeta, FormValues } from "./settings-form"
 import { PAGE_WINDOW } from "./configuration-live"
 import { SearchPicker } from "./search-picker"
 import { postChannels } from "./catalog-options"
@@ -55,6 +62,16 @@ import { postChannels } from "./catalog-options"
 // A reminder lead has at most as many digits as the longest one a calendar allows
 const REMINDER_DIGITS = String(EVENTS_REMINDER_RANGE_MINUTES).length
 
+const clocks = [
+        { value: "reject", label: "Ask for another time" },
+        { value: "earlier", label: "The first one" },
+        { value: "later", label: "The second one" },
+    ],
+    endings = [
+        { value: "never", label: "No end" },
+        { value: "count", label: "After some dates" },
+        { value: "until", label: "A last day" },
+    ]
 const initialCalendar = { localMinute: "", zone: "UTC", fold: "reject", recurrence: { type: "none" } }
 // Once a repeat's first date has started, the form starts at its next date and counts the dates left from there, so a change
 // continues the repeat instead of asking for a start in the past. A count with no date left leaves the end to choose
@@ -136,27 +153,12 @@ const reminderOffsets = (values: FormValues) =>
         .sort((a, b) => b - a)
 /** A short name for commands, made from the title */
 function shortName(title: string, taken: readonly string[]) {
-    const base =
-        title
-            .normalize("NFKD")
-            .replace(/\p{M}/gu, "")
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "")
-            .slice(0, 28)
-            .replace(/-+$/, "") || "event"
-    let name = base
-    for (let no = 2; taken.includes(name); no++) name = `${base}-${no}`
-    return name
+    return freeName(nameFrom(title) || "event", taken)
 }
 
 /** The card members see. The bot writes the same one from the event's saved text, dates and seats */
-function eventCard(values: FormValues, name: string, event: EventRow | undefined): PublishingContent {
-    const start = zonedMoment(String(values.at), String(values.zone), String(values.fold)),
-        base =
-            event?.template && values.source && templateValue(values.source).revision === event.template.revision
-                ? event.template.content
-                : undefined
+function eventCard(values: FormValues, name: string, prefix: string, base?: PublishingContent): PublishingContent {
+    const start = zonedMoment(String(values.at), String(values.zone), String(values.fold))
     let repeat = "Once"
     try {
         if (values.repeat !== "none") repeat = civilRepeatText(eventCalendar(values).recurrence)
@@ -172,7 +174,7 @@ function eventCard(values: FormValues, name: string, event: EventRow | undefined
             fields: [
                 ...(base?.embed?.fields ?? []),
                 {
-                    name: "First date",
+                    name: values.repeat === "none" ? "When" : "Next date",
                     value: start
                         ? `${shortTime(start)} to ${shortTime(start + (Number(values.minutes) || 0) * 60000)}\nPlanned in ${String(values.zone)} time`
                         : "Choose a day and time",
@@ -184,12 +186,41 @@ function eventCard(values: FormValues, name: string, event: EventRow | undefined
                         ? "No limit"
                         : `${values.capacity} seat${values.capacity === "1" ? "" : "s"}`,
                 },
-                { name: "RSVP", value: `React ✅, ❔ or ❌, or send \`!event rsvp ${name} going\` or \`maybe\` here` },
+                {
+                    name: "RSVP",
+                    value: `React ✅, ❔ or ❌, or send \`${prefix}event rsvp ${name} going\` or \`maybe\` here`,
+                },
             ],
         },
     }
 }
 
+/** The card in its channel, built on the saved message that is chosen right now */
+function EventPreview({
+    section,
+    values,
+    name,
+    event,
+}: {
+    section: ConfigSectionProps<"events">
+    values: FormValues
+    name: string
+    event?: EventRow | undefined
+}) {
+    const source = String(values.source),
+        own = event?.template && source === eventValues(event).source,
+        read = useSavedContent(
+            { previewConnection: section.previewConnection, serverId: section.remote.serverId },
+            own ? "" : source,
+        )
+    return (
+        <Posted
+            channel={values.channelId ? channelName(section.catalog, String(values.channelId)) : undefined}
+            message={eventCard(values, name, section.prefix ?? "!", own ? event.template?.content : read)}
+            reactions={["✅", "❔", "❌"]}
+        />
+    )
+}
 function WhatFields({ values, edit, disabled }: { values: FormValues; edit: Edit; disabled: boolean }) {
     return (
         <>
@@ -299,11 +330,7 @@ function WhenFields({
                     <Choices
                         label="Until when"
                         value={String(values.ends)}
-                        options={[
-                            { value: "never", label: "No end" },
-                            { value: "count", label: "After some dates" },
-                            { value: "until", label: "A last day" },
-                        ]}
+                        options={endings}
                         disabled={disabled}
                         onChange={(ends) => {
                             edit("ends", ends)
@@ -350,11 +377,7 @@ function ZoneFields({ values, edit, disabled }: { values: FormValues; edit: Edit
             <Choices
                 label="If the clocks change and the time comes twice"
                 value={String(values.fold)}
-                options={[
-                    { value: "reject", label: "Ask for another time" },
-                    { value: "earlier", label: "The first one" },
-                    { value: "later", label: "The second one" },
-                ]}
+                options={clocks}
                 disabled={disabled}
                 onChange={(fold) => edit("fold", fold)}
             />
@@ -589,12 +612,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
             >
                 {() => (
                     <>
-                        {missing && (
-                            <p className="notice" role="status">
-                                Not in loaded pages. This draft is kept for copying. Load remaining pages to check
-                                whether it moved
-                            </p>
-                        )}
+                        <Gone missing={missing} />
                         {(!over || missing || hasRowDraft(scope, row)) && (
                             <EventForm
                                 event={event}
@@ -620,6 +638,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                 title="Events"
                 on={data.settings.enabled}
                 operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
+                waiting={active.length > 0 && "Events are off, so no reminders go out and nobody can answer"}
             />
             {active.length > 0 && <Items label="Events">{active.map(item)}</Items>}
             {created && !createdDraft && nextEvents && (
@@ -690,46 +709,27 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                 data.events.map((event) => event.name),
                             )
                         return (
-                            <Split
-                                preview={
-                                    <Posted
-                                        channel={
-                                            values.channelId
-                                                ? channelName(props.catalog, String(values.channelId))
-                                                : undefined
-                                        }
-                                        message={eventCard(values, name, undefined)}
-                                        reactions={["✅", "❔", "❌"]}
-                                    />
-                                }
-                            >
+                            <Split preview={<EventPreview section={props} values={values} name={name} />}>
                                 <WhatFields values={values} edit={edit} disabled={disabled} />
                                 <WhenFields values={values} edit={edit} disabled={disabled} required />
                                 {channelField(values, edit, disabled)}
                                 <Fold summary="More options" open={!props.defaultOwnerId}>
                                     <ZoneFields values={values} edit={edit} disabled={disabled} />
-                                    <label>
-                                        Short name for commands
-                                        <input
-                                            maxLength={32}
-                                            placeholder={name}
-                                            value={String(values.name)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("name", event.target.value)}
-                                        />
-                                    </label>
-                                    <label>
-                                        Responsible admin's ID
-                                        <input
-                                            required={!props.defaultOwnerId}
-                                            inputMode="numeric"
-                                            maxLength={19}
-                                            placeholder={props.defaultOwnerId}
-                                            value={String(values.ownerId)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("ownerId", event.target.value)}
-                                        />
-                                    </label>
+                                    <NameField
+                                        label="Short name for commands"
+                                        placeholder={name}
+                                        value={String(values.name)}
+                                        disabled={disabled}
+                                        onChange={(value) => edit("name", value)}
+                                    />
+                                    <MemberField
+                                        label="Responsible admin"
+                                        required={!props.defaultOwnerId}
+                                        placeholder={props.defaultOwnerId ? "The server owner" : "Member ID"}
+                                        value={String(values.ownerId)}
+                                        disabled={disabled}
+                                        onChange={(value) => edit("ownerId", value)}
+                                    />
                                 </Fold>
                             </Split>
                         )
@@ -772,6 +772,30 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                         </label>
                     )}
                 />
+                <ConfigForm<"events">
+                    {...common}
+                    embedded
+                    title="Mentions in reminders"
+                    description=""
+                    fieldLabels={{ mentions: "Mentions in reminders" }}
+                    snapshot={{ ...snapshot, values: { mentions: data.settings.mentions ?? true } }}
+                    operation={(values) => ({
+                        type: "mentions",
+                        expectedRevision: data.settings.revision,
+                        enabled: Boolean(values.mentions),
+                    })}
+                    fields={(values, edit, disabled) => (
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(values.mentions)}
+                                disabled={disabled}
+                                onChange={(event) => edit("mentions", event.target.checked)}
+                            />
+                            Reminders mention the members who are going
+                        </label>
+                    )}
+                />
             </Plain>
         </div>
     )
@@ -782,7 +806,7 @@ const fieldLabels: Record<string, string> = {
     description: "Details",
     channelId: "Where",
     at: "When",
-    minutes: "Minutes",
+    minutes: "How long",
     zone: "Time zone",
     fold: "If the time comes twice",
     repeat: "Repeats",
@@ -792,10 +816,22 @@ const fieldLabels: Record<string, string> = {
     until: "Last day",
     unlimited: "Room for everyone",
     capacity: "Seats",
-    reminders: "Reminder minutes",
+    reminders: "Reminders",
     source: "Saved message",
     name: "Short name",
     ownerId: "Responsible admin",
+}
+const fieldWords: FieldWords = {
+    at: (value) => value.replace("T", " "),
+    minutes: (value) => (Number(value) > 0 ? lengthText(Number(value)) : undefined),
+    zone: (value) => zoneName(value),
+    fold: wordsOf(clocks),
+    repeat: { none: "Once", daily: "By days", weekly: "By weeks" },
+    ends: wordsOf(endings),
+    capacity: (value) => plural(Number(value), "seat"),
+    reminders: (value) =>
+        (JSON.parse(value) as string[]).map((minutes) => `${lengthText(Number(minutes))} before`).join(", ") || "None",
+    source: { "": "None" },
 }
 type Card = {
     queue: ConfigSectionProps<"events">["queue"]
@@ -925,23 +961,12 @@ function EventForm({
                 title={event.title}
                 description=""
                 fieldLabels={fieldLabels}
+                fieldWords={fieldWords}
                 snapshot={{ ...snapshot, values: eventValues(event) }}
                 save={async (values, expectedRevision, meta) => save(values, expectedRevision, meta)}
                 onActivityChange={(activity) => setDirty(activity.dirty)}
                 fields={(values, edit, disabled) => (
-                    <Split
-                        preview={
-                            <Posted
-                                channel={
-                                    values.channelId
-                                        ? channelName(section.catalog, String(values.channelId))
-                                        : undefined
-                                }
-                                message={eventCard(values, event.name, event)}
-                                reactions={["✅", "❔", "❌"]}
-                            />
-                        }
-                    >
+                    <Split preview={<EventPreview section={section} values={values} name={event.name} event={event} />}>
                         <WhatFields values={values} edit={edit} disabled={disabled} />
                         <WhenFields values={values} edit={edit} disabled={disabled} />
                         {!draft && calendarKeys.some((key) => values[key] !== eventValues(event)[key]) && (
@@ -983,12 +1008,8 @@ function EventForm({
                         </Fold>
                         <Fold summary="More options">
                             <ZoneFields values={values} edit={edit} disabled={disabled} />
-                            <TemplatePicker
-                                templates={section.templates}
-                                loading={section.templatesLoading}
-                                error={section.templatesError}
-                                loadMore={section.loadTemplatesPage}
-                                hasMore={section.templatesHasMore}
+                            <SavedPicker
+                                section={section}
                                 label="Saved message to build the post on"
                                 value={String(values.source)}
                                 onChange={(value) => edit("source", value)}

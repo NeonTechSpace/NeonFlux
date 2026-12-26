@@ -166,7 +166,7 @@ test(
                 assert.equal((await backend.query(api.dashboardMcp.readOverview, { bearerToken })).tokenName, "Desktop")
                 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
                 await page.keyboard.press("Control+k")
-                await page.getByRole("searchbox").fill("welcome")
+                await page.getByRole("combobox").fill("welcome")
                 await page
                     .getByRole("option", { name: /Greetings/ })
                     .first()
@@ -191,14 +191,17 @@ test(
                 await page.getByText("Waiting for the bot", { exact: true }).waitFor()
                 assert.equal(await run(backend), 1)
                 await page.evaluate(() => window.refreshView())
-                await page.getByText(uncertain ? "Outcome unknown" : "Sent", { exact: true }).waitFor()
+                await page
+                    .locator(".item")
+                    .getByText(uncertain ? "Outcome unknown" : "Sent", { exact: true })
+                    .waitFor()
                 const scope = { serverId, sessionToken }
                 const job = (await backend.query(api.dashboardViews.messages, scope)).jobs[0]?.id
                 assert.ok(job)
                 if (uncertain) {
-                    // Only a message someone has to look up says under which name it is kept
+                    // Only a message someone has to look up leads to the page that lists it
                     await page.locator(".item summary").first().click()
-                    await page.locator(".item code").getByText(job).waitFor()
+                    await page.locator(".item").getByRole("button", { name: "Open Problems" }).waitFor()
                 }
                 const history = uncertain
                     ? (await backend.query(api.recovery.inbox, scope)).entries
@@ -217,6 +220,15 @@ test(
                     on,
                 )
                 assert.deepEqual(errors, [])
+                // With several member pages, the title keeps a line of its own above their tabs
+                await page.evaluate(() => window.openMember("rolepicker"))
+                const title = page.getByRole("heading", { level: 1 })
+                await title.waitFor()
+                const lines = await title.evaluate(
+                    (heading) =>
+                        heading.getBoundingClientRect().height / parseFloat(getComputedStyle(heading).lineHeight),
+                )
+                assert.ok(lines < 2.1, `the title of a member page takes ${lines} lines`)
                 await page.close()
             }, uncertain)
         }

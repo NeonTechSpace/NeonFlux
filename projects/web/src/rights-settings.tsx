@@ -7,10 +7,10 @@ import {
 } from "@neonflux/contracts/rights"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { NumberField } from "./configuration-fields"
+import { MemberField, NumberField } from "./configuration-fields"
 import { idValue, numberValue } from "./configuration-values"
 import { NewItem } from "./page-parts"
-import { Check, DurationField, Guard, Guards, switchField } from "./protect-parts"
+import { Check, DurationField, Guard, Guards, lengthWords, switchField } from "./protect-parts"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 
@@ -46,7 +46,7 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
             />
             <Guards
                 name="What each role may do through NeonFlux"
-                note={owner ? undefined : "Only the server owner can change this"}
+                note={owner ? undefined : "Only the server owner can give rights. Administrators can take them back"}
             >
                 {settings.grants.map((grant) => (
                     <Guard
@@ -73,7 +73,7 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                                             <Check
                                                 label={rightNames[right]}
                                                 checked={Boolean(values[right])}
-                                                disabled={disabled}
+                                                disabled={disabled || (!owner && !grant.rights.includes(right))}
                                                 onChange={(checked) => edit(right, checked)}
                                             />
                                         )}
@@ -145,7 +145,11 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                 </NewItem>
             </Guards>
 
-            <Guards name="Going over a limit takes all rights away" tone={data.suspendedCount ? "warn" : undefined}>
+            <Guards
+                name="Going over a limit takes all rights away"
+                note={owner ? undefined : "Only the server owner can change this"}
+                tone={data.suspendedCount ? "warn" : undefined}
+            >
                 <Guard name="Limits for each person">
                     <div className="guard-grid">
                         {BOT_RIGHTS.map((right) => (
@@ -154,7 +158,8 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                                 key={right}
                                 draftKey={`limit-${right}`}
                                 title={`Limit: ${rightNames[right]}`}
-                                fieldLabels={{ count: "At most", minutes: "Within (minutes)" }}
+                                fieldLabels={{ count: "At most", minutes: "Within" }}
+                                fieldWords={{ minutes: lengthWords(60) }}
                                 snapshot={{
                                     revision,
                                     values: {
@@ -208,17 +213,12 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                         snapshot={{ revision, values: { userId: "" } }}
                         operation={(values) => ({ type: "clear", userId: idValue(values.userId, "member ID") })}
                         fields={(values, edit, disabled) => (
-                            <label>
-                                Member ID
-                                <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    placeholder="From !mod rights status"
-                                    value={String(values.userId ?? "")}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("userId", event.target.value)}
-                                />
-                            </label>
+                            <MemberField
+                                placeholder={`From ${props.prefix ?? "!"}mod rights status`}
+                                value={String(values.userId ?? "")}
+                                disabled={disabled}
+                                onChange={(value) => edit("userId", value)}
+                            />
                         )}
                     />
                 </Guard>

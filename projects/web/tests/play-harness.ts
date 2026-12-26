@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
-import type { ComponentType } from "react"
+import type { ComponentType, ReactNode } from "react"
 import { afterEach } from "node:test"
 import type {
     DashboardConfigurationDataMap,
@@ -9,6 +9,7 @@ import type {
     DashboardConfigurationOperationMap,
 } from "@neonflux/backend/dashboard-contracts"
 import type { ConfigSectionProps } from "../src/configuration-form.tsx"
+import { SaveBar, SaveBarProvider } from "../src/save-bar.tsx"
 
 // Renders one section with a bot that applies each change only when the test says so
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -52,6 +53,8 @@ export function setup<F extends DashboardConfigurationFamily>(
     family: F,
     data: DashboardConfigurationDataMap[F],
     more: Partial<ConfigSectionProps<F>> & { catalog?: typeof catalog } = {},
+    /** With the bar of the page, which saves changes and lists them, instead of a button in every form */
+    bar = false,
 ) {
     const calls: Array<{
         operation: DashboardConfigurationOperationMap[F]
@@ -61,6 +64,20 @@ export function setup<F extends DashboardConfigurationFamily>(
     let jobs: DashboardConfigurationJob[] = [],
         revision = 7,
         current = data
+    const framed = (content: ReactNode) =>
+        bar
+            ? createElement(
+                  SaveBarProvider,
+                  null,
+                  content,
+                  createElement(SaveBar, {
+                      section: "general",
+                      drafts: [],
+                      openDraft: () => {},
+                      discardAll: () => {},
+                  }),
+              )
+            : content
     const element = (extra: Partial<ConfigSectionProps<F>> = {}) =>
         createElement(Component, {
             remote: { family, serverId: "2", configRevision: revision, jobs, data: current },
@@ -82,7 +99,7 @@ export function setup<F extends DashboardConfigurationFamily>(
             ...more,
             ...extra,
         } as unknown as ConfigSectionProps<F>)
-    const ui = render(element())
+    const ui = render(framed(element()))
     return {
         ui,
         calls,
@@ -91,7 +108,7 @@ export function setup<F extends DashboardConfigurationFamily>(
             act(async () => {
                 current = next
                 revision++
-                ui.rerender(element(extra))
+                ui.rerender(framed(element(extra)))
             }),
         /** The bot finishes the latest change, and the page then holds the settings that follow from it */
         settle: (next: DashboardConfigurationDataMap[F], state: "applied" | "failed" = "applied", error?: string) =>
@@ -101,7 +118,7 @@ export function setup<F extends DashboardConfigurationFamily>(
                 )
                 current = next
                 revision++
-                ui.rerender(element())
+                ui.rerender(framed(element()))
             }),
     }
 }

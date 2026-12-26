@@ -509,6 +509,10 @@
     .writer-names > * {
         flex: none;
     }
+    /* Beside other buttons the row scrolls, so these keep their size instead of lying on each other */
+    .writer-tools > .writer-format:not(:last-child) {
+        flex: none;
+    }
     .writer-names {
         flex-wrap: nowrap;
     }

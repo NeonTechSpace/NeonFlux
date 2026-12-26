@@ -45,7 +45,7 @@ function mockClient(entries: () => EditingPresenceEntry[]) {
     return { client, mutations, triggerUpdate: () => notify?.() }
 }
 
-test("Phase 3 presence UI: sends 0 writes when clean/unfocused, heartbeats every 25s while dirty, and clears on save or unmount", async () => {
+test("Others hear of an open form only while it holds changes, again every 25 seconds, and no longer once it is saved or closed", async () => {
     mock.timers.enable({ apis: ["setInterval"] })
     const { client, mutations } = mockClient(() => [])
     const ui = render(
@@ -114,7 +114,7 @@ test("Phase 3 presence UI: sends 0 writes when clean/unfocused, heartbeats every
     assert.equal(mutations.at(-1)?.name, "dashboardPresence:clear")
 })
 
-test("Phase 3 presence UI: renders compact pills for other editors and own other tab while filtering self and expired rows", () => {
+test("People who change the same page are named, so is an own second tab, and nobody who left", () => {
     const now = Date.now()
     const ownTab = "00000000-0000-4000-8000-000000000001"
     const list: EditingPresenceEntry[] = [
@@ -171,7 +171,7 @@ test("Phase 3 presence UI: renders compact pills for other editors and own other
     assert.equal(ui.queryByText(/@Stale/), null)
 })
 
-test("Phase 3 presence UI: switching serverId while dirty clears the previous serverId without heartbeating the new server", () => {
+test("Going to another server with unsaved changes ends the note on the old one and leaves none on the new one", () => {
     const { client, mutations } = mockClient(() => [])
     const makeTree = (serverId: string) =>
         createElement(

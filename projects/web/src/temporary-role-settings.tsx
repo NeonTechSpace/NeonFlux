@@ -7,31 +7,33 @@ import type { TemporaryRoleProblem } from "@neonflux/contracts/temporary-roles"
 import { selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
+import { MemberField } from "./configuration-fields"
 import { durationText, durationValue, idValue } from "./configuration-values"
 import { Item, Items } from "./page-parts"
 import { Adder, Fold } from "./form-parts"
+import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { localTime } from "./time"
-import { LengthField, NamedSelect, RoleTag, untilText } from "./welcome-parts"
+import { LengthField, RoleTag, untilText } from "./welcome-parts"
 
 const range = { rangeText: "from 1 minute to 100 years" }
 const optionalLength = (value: string | boolean | undefined, label: string) =>
     durationValue(value, TEMPORARY_ROLE_MIN_SECONDS, TEMPORARY_ROLE_MAX_SECONDS, label, { optional: true, ...range })
-const problems: Record<TemporaryRoleProblem, string> = {
+const problems = (prefix: string): Record<TemporaryRoleProblem, string> => ({
     permission: "NeonFlux lacks Manage roles. Give it to the NeonFlux role",
     role: "The role ranks at or above the NeonFlux role or has staff permissions. Move the NeonFlux role above it",
     refused: "Fluxer refused the role change",
-    uncertain:
-        "Fluxer did not confirm the last role change, so NeonFlux does not repeat it. An Administrator sends !temprole reconcile @member",
+    uncertain: `Fluxer did not confirm the last role change, so NeonFlux does not repeat it. An Administrator sends ${prefix}temprole reconcile @member`,
     unavailable: "NeonFlux could not read the member or the roles",
     waiting:
         "Waits for the member, who needs to accept the rules, or a timeout, quarantine or the DEFCON level blocks the role. NeonFlux tries again within 10 minutes",
-}
+})
 
 export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs },
+        prefix = props.prefix ?? "!",
         now = Date.now()
     const roles = selectableRoles(props.catalog),
         roleOf = (id: string) => props.catalog?.roles.find((role) => role.id === id) ?? { id, name: `Role ${id}` },
@@ -59,15 +61,15 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
         edit: (key: string, value: string) => void,
         disabled: boolean,
     ) => (
-        <NamedSelect
+        <SearchPicker
+            catalog
             label={label}
-            placeholder={props.catalogLoading ? "Loading roles…" : "Choose a role"}
             options={roles}
-            required
-            value={String(values.roleId)}
-            disabled={disabled}
+            loading={props.catalogLoading}
             allowManual={props.catalogError}
-            onChange={(id) => edit("roleId", id)}
+            value={values.roleId ? [String(values.roleId)] : []}
+            disabled={disabled}
+            onChange={(ids) => edit("roleId", ids[0] ?? "")}
         />
     )
     const lengths = (values: FormValues, edit: (key: string, value: string) => void, disabled: boolean) => (
@@ -118,7 +120,7 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                                     grant.problem && (
                                         <strong className="grant-problem">
                                             {over && "The role is not removed yet. "}
-                                            {problems[grant.problem]}
+                                            {problems(prefix)[grant.problem]}
                                         </strong>
                                     )
                                 }
@@ -187,7 +189,9 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                     })}
                 </Items>
             )}
-            {data.more && <p className="field-help">Only the 100 that end first. !temprole list has all of them</p>}
+            {data.more && (
+                <p className="field-help">{`Only the 100 that end first. ${prefix}temprole list has all of them`}</p>
+            )}
             <Adder
                 label="Give a role for a while"
                 open={!data.grants.length}
@@ -212,17 +216,12 @@ export function TemporaryRoleSettings(props: ConfigSectionProps<"temproles">) {
                         <>
                             <div className="field-pair">
                                 {picker("Role", values, edit, disabled)}
-                                <label>
-                                    Member ID
-                                    <input
-                                        required
-                                        inputMode="numeric"
-                                        maxLength={19}
-                                        value={String(values.userId)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("userId", event.target.value)}
-                                    />
-                                </label>
+                                <MemberField
+                                    required
+                                    value={String(values.userId)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("userId", value)}
+                                />
                             </div>
                             <LengthField
                                 label="For how long"

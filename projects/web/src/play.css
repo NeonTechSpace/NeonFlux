@@ -290,6 +290,9 @@
 .play-inline-fields > button {
     min-height: 48px;
 }
+.play-inline-fields > .field-help {
+    flex-basis: 100%;
+}
 .play-choices .play-fold {
     display: grid;
     gap: 14px;
@@ -462,8 +465,6 @@
     .play-posted-reactions {
         left: 75px;
     }
-}
-@container play-climb (min-width: 560px) {
 }
 /* The template picker keeps its help below its field */
 .play-split > div > div > div:not([class]),

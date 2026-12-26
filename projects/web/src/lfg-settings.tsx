@@ -90,11 +90,12 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                     fieldLabels={{
                         channelId: "Channel",
                         generatorChannelId: "Full groups get a room from",
-                        expiryMinutes: "Minutes a group stays open",
+                        expiryMinutes: "A group stays open for",
                         maxSize: "Most people in a group",
                         memberGroups: "Open groups per person",
                         serverGroups: "Open groups at once",
                     }}
+                    fieldWords={{ expiryMinutes: (value) => lengthText(Number(value) || 0) }}
                     snapshot={{
                         ...snapshot,
                         values: {
@@ -128,7 +129,7 @@ export function LfgSettings(props: ConfigSectionProps<"lfg">) {
                                             "Host: @Rin",
                                             "Members: @Rin, @Kai",
                                             "Note: Newcomers welcome",
-                                            `Join with \`!lfg join 1\` or react with ✅. Open until ${shortTime(Date.now() + (Number(values.expiryMinutes) || 0) * 60000)}`,
+                                            `Join with \`${props.prefix ?? "!"}lfg join 1\` or react with ✅. Open until ${shortTime(Date.now() + (Number(values.expiryMinutes) || 0) * 60000)}`,
                                         ].join("\n"),
                                     }}
                                     reactions={["✅"]}

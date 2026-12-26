@@ -207,7 +207,7 @@ test("The member view looks up roles once, then shows selections and pending, ap
         }),
     )
     assert.equal(
-        ui.getByRole("alert").textContent,
+        ui.getByRole("alert").firstChild?.textContent,
         "Blue was not removedFluxer refused the role change. Ask a moderator to check the bot's role position",
     )
     // A later request that worked replaces the problem of the earlier one
@@ -228,6 +228,28 @@ test("The member view looks up roles once, then shows selections and pending, ap
     assert.equal((ui.getByRole("button", { name: "Claim Crimson" }) as HTMLButtonElement).disabled, true)
     // No request reads roles with the member's own sign-in
     assert.deepEqual(live.actions, [])
+})
+
+test("Roles that ran out while the page was open stay usable, and are read again when the member comes back", async () => {
+    const live = liveClient(member({ snapshot: snapshot(["40"]) }))
+    const ui = render(
+        createElement(RolePickerMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    await act(async () => {})
+    assert.deepEqual(live.requests, [])
+    // The server drops the roles it read after ten minutes
+    await live.publish(member())
+    assert.equal((ui.getByRole("button", { name: "Claim Blue" }) as HTMLButtonElement).disabled, false)
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true })
+    await act(async () => {
+        document.dispatchEvent(new window.Event("visibilitychange"))
+    })
+    assert.deepEqual(live.requests, [{ type: "lookup" }])
 })
 
 test("Rate limit and other refusals reach the member as clear errors", async () => {
@@ -374,6 +396,7 @@ test("Managers add menus and set access lists through queued role picker saves",
         operation: {
             type: "menu-set",
             name: "pick-colors",
+            title: "Pick Colors",
             mode: "single",
             roleIds: ["40", "41"],
             description: "One colour",
@@ -433,7 +456,7 @@ test("Saving the on switch elsewhere keeps an access draft without a false confl
         item.open = true
         fireEvent(item, new window.Event("toggle"))
     })
-    const removal = within(ui.getByRole("region", { name: "Remove games", hidden: true }))
+    const removal = within(ui.getByRole("region", { name: "Remove Games", hidden: true }))
     // Another manager turns the role picker on, which moves the shared revision
     ui.rerender(createElement(RolePickerSettings, { connected: true, queue, catalog, remote: remote(8, true, ["40"]) }))
     assert.ok(!access.queryByText("Changed elsewhere"), "the access draft is not flagged by an unrelated save")

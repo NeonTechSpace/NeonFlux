@@ -38,12 +38,12 @@ const generator = {
     createdAt: 1,
     updatedAt: 2,
 }
-function setup(data: DashboardConfigurationDataMap["voice"]) {
+function setup(data: DashboardConfigurationDataMap["voice"], voiceRegions?: Array<{ id: string; name: string }>) {
     const calls: Array<{ operation: DashboardConfigurationOperationMap["voice"]; revision: number }> = []
     const props = {
         remote: { family: "voice", serverId: "2", configRevision: 7, jobs: [], data },
         connected: true,
-        catalog,
+        catalog: { ...catalog, ...(voiceRegions ? { voiceRegions } : {}) },
         queue: async (operation: DashboardConfigurationOperationMap["voice"], revision: number) => {
             calls.push({ operation, revision })
             return { queued: true, conflict: false, revision, jobId: "job1" }
@@ -98,7 +98,7 @@ test("Adding a generator queues every room setting with the shared configuration
     fireEvent.keyDown(picker, { key: "Enter" })
     fireEvent.change(form.getByLabelText(/^Rooms are called/), { target: { value: "{owner} hangout" } })
     setSize(form, "6")
-    fireEvent.change(form.getByLabelText("Voice region"), { target: { value: "eu-west" } })
+    fireEvent.change(form.getByLabelText(/^Voice region/), { target: { value: "eu-west" } })
     await submit(form)
     assert.deepEqual(calls, [
         {
@@ -114,6 +114,19 @@ test("Adding a generator queues every room setting with the shared configuration
             revision: 7,
         },
     ])
+})
+
+test("A voice region is chosen by name from the ones Fluxer offers", async () => {
+    const { ui, calls } = setup({ generators: [], rooms: 0 }, [
+        { id: "eu-west", name: "Western Europe" },
+        { id: "us-east", name: "Eastern US" },
+    ])
+    const form = section(ui, "Add voice rooms")
+    const region = form.getByRole("combobox", { name: /^Voice region/, hidden: true })
+    fireEvent.change(region, { target: { value: "western" } })
+    fireEvent.keyDown(region, { key: "Enter" })
+    await submit(form)
+    assert.equal((calls[0]?.operation as { region?: string }).region, "eu-west")
 })
 
 test("Adding a generator with the shown defaults queues it without any edit", async () => {

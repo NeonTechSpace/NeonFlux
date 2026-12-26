@@ -11,6 +11,14 @@ interface DraftScope {
 const DraftContext = createContext<DraftScope | undefined>(undefined)
 export const DraftScopeProvider = DraftContext.Provider
 export const useDraftScope = () => useContext(DraftContext)
+/** The member view has no save bar and no settings forms. Its pages keep only the texts a member writes */
+const MemberDraftContext = createContext<DraftScope | undefined>(undefined)
+export const MemberDraftScopeProvider = MemberDraftContext.Provider
+/** Where a page that members and managers share keeps its texts */
+export function useTextScope() {
+    const member = useContext(MemberDraftContext)
+    return useDraftScope() ?? member
+}
 
 const PREFIX = "neonflux.draft.v1:"
 // Bounds for one tab: The newest drafts win, and an oversized draft stays in memory only
@@ -264,8 +272,9 @@ export function useDraftForms(userId: string, serverId: string) {
 export function useStoredDraft<T>(
     form: string,
     initial: T,
+    title = "Server structure",
 ): { value: T; set: (value: T) => void; clear: () => void; forget: () => void; restored: boolean } {
-    const scope = useDraftScope()
+    const scope = useTextScope()
     useDraftRegistration(scope, form)
     const [state, setState] = useState(() => {
         const stored = scope ? readDraft<T>(scope, form) : undefined
@@ -274,9 +283,9 @@ export function useStoredDraft<T>(
     const set = useCallback(
         (value: T) => {
             setState((current) => ({ ...current, value }))
-            if (scope) writeDraft(scope, form, value, { title: form === "compose" ? "Message" : "Server structure" })
+            if (scope) writeDraft(scope, form, value, { title })
         },
-        [scope, form],
+        [scope, form, title],
     )
     const clear = useCallback(() => {
         setState({ value: initial, restored: false })

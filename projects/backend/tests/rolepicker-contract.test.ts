@@ -89,6 +89,19 @@ test("Bot role picker adapters decode real settings, member requests and pick gr
         RolePickerStoreError,
         403,
     )
+    // The website gives a menu the name people typed. A chat command that changes the menu and a save without a title keep it
+    const titleOf = (state: RolePickerState) => state.settings.menus.find((menu) => menu.name === "lander")?.title
+    const named = { type: "menu-set" as const, name: "lander", mode: "multi" as const, roleIds: [] as string[] }
+    assert.equal(titleOf(await manage({ ...named, title: "Länder für alle 🌍" })), "Länder für alle 🌍")
+    assert.equal(titleOf(await manage({ type: "menu-update", name: "lander", mode: "single" })), "Länder für alle 🌍")
+    assert.equal(titleOf(await manage(named)), "Länder für alle 🌍")
+    assert.equal(titleOf(await manage({ ...named, title: "Länder" })), "Länder")
+    await f.reject(
+        store.manage({ ...f.source(), actor: owner, operation: { ...named, title: " " } }),
+        RolePickerStoreError,
+        400,
+    )
+    await manage({ type: "menu-remove", name: "lander" })
     // A signed-in member's queued requests, as the website mutation stores them
     const jobs = await f.backend.run(async (ctx) => {
         const sessionId = await ctx.db.insert("dashboardSessions", {

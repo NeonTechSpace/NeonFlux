@@ -3,6 +3,7 @@ import { test } from "node:test"
 import type { LevelingLevelUp, LevelingSettings as Leveling } from "@neonflux/contracts/leveling"
 import { LevelingSettings, MilestoneSettings } from "../src/community-settings.tsx"
 import {
+    act,
     catalog,
     choose,
     cleanup,
@@ -164,9 +165,13 @@ test("Rewards stand from the lowest level up, keep their own revision and offer 
     const form = section(ui, "Level rewards"),
         level = (no: number) => form.getByLabelText(`Reward level ${no}`) as HTMLInputElement
     assert.deepEqual([level(1).value, level(2).value], ["5", "20"])
-    const role = form.getByLabelText("Reward role 1") as HTMLSelectElement
-    assert.equal(role.value, "55")
-    assert.equal((within(role).getByRole("option", { name: "Regular" }) as HTMLOptionElement).disabled, true)
+    const role = form.getByRole("combobox", { name: "Reward role 1", hidden: true }) as HTMLInputElement
+    assert.equal(role.value, "🌿 Support")
+    // The role of the other reward is not offered a second time
+    fireEvent.focus(role)
+    fireEvent.change(role, { target: { value: "Regular" } })
+    assert.equal(form.queryAllByRole("option", { name: /Regular/, hidden: true }).length, 0)
+    fireEvent.keyDown(role, { key: "Escape" })
     fireEvent.change(level(1), { target: { value: "30" } })
     fireEvent.blur(level(1))
     assert.deepEqual([level(1).value, level(2).value], ["20", "30"])
@@ -188,7 +193,7 @@ test("A new reward comes after the highest one and needs a role", async () => {
     await submit(form)
     assert.match(form.getByRole("alert").textContent ?? "", /reward role/)
     assert.equal(calls.length, 0)
-    fireEvent.change(form.getByLabelText("Reward role 2"), { target: { value: "56" } })
+    pick(form, "Reward role 2", "Regular")
     await submit(form)
     assert.equal((calls[0]?.operation as { mappings: unknown[] }).mappings.length, 2)
 })
@@ -366,18 +371,67 @@ test("Changing birthdays that are paused leaves them paused", async () => {
     assert.equal(calls.length, 1)
     assert.equal((calls[0]?.operation as { time: string }).time, "10:30")
 })
-test("Birthdays without any saved message lead to writing one first", async () => {
-    const opened: string[] = []
-    const { ui } = setup(
+test("Birthdays need no saved message: Their own text is saved first and then used", async () => {
+    const saved: unknown[] = []
+    const client = {
+        query: async () => ({
+            family: "publishing",
+            configRevision: 3,
+            data: {
+                drafts: [{ kind: "template", name: "birthday", revision: 4, content: { content: "Someone else's" } }],
+            },
+        }),
+        action: async (_: unknown, args: { operation: unknown }) => {
+            saved.push(args.operation)
+            return { queued: false, applied: true, conflict: false, revision: 4 }
+        },
+    }
+    const { ui, calls } = setup(
         MilestoneSettings,
         "milestones",
         { settings: celebrations, routes: [] },
-        { templates: [], openSection: (id) => opened.push(id) },
+        { templates: [], previewConnection: { client, sessionToken: "synthetic" } as never },
     )
     await openAll(ui)
-    assert.equal(ui.queryByRole("region", { name: "Birthdays", hidden: true }), null)
-    fireEvent.click(ui.getAllByRole("button", { name: "Write the message", hidden: true })[0]!)
-    assert.deepEqual(opened, ["publishing"])
+    const form = section(ui, "Birthdays")
+    pick(form, "Channel", "wel")
+    type(form, "Message text", "Cake for {years}")
+    await submit(form)
+    assert.match(form.getByRole("alert").textContent ?? "", /\{years\} cannot be filled in here/)
+    assert.deepEqual([saved, calls], [[], []])
+    type(form, "Message text", "Cake for {user}")
+    assert.match(
+        form.getByRole("region", { name: "Message preview" }).textContent ?? "",
+        /Birthday celebration.*Cake for Rin/s,
+    )
+    await submit(form)
+    // The name birthday belongs to another message, which stays as it is
+    assert.deepEqual(saved, [
+        { type: "draft-create", kind: "template", name: "birthday-2", content: { content: "Cake for {user}" } },
+    ])
+    assert.deepEqual((calls[0]?.operation as { template: unknown }).template, { name: "birthday-2", revision: 1 })
+})
+test("Another saved message for birthdays shows its own text before it is saved", async () => {
+    const asked: unknown[] = []
+    const client = {
+        query: async (_: unknown, args: { name: string; revision: number }) => {
+            asked.push([args.name, args.revision])
+            return { content: "Three cheers for {user}" }
+        },
+    }
+    const { ui } = setup(
+        MilestoneSettings,
+        "milestones",
+        { settings: celebrations, routes: [{ ...route, template: { name: "party", revision: 2 } }] },
+        { previewConnection: { client, sessionToken: "synthetic" } as never },
+    )
+    await openAll(ui)
+    const form = section(ui, "Birthdays"),
+        preview = () => form.getByRole("region", { name: "Message preview" }).textContent ?? ""
+    assert.match(preview(), /Hello/)
+    await act(async () => pick(form, "Message", "wel"))
+    assert.deepEqual(asked, [["welcome", 9]])
+    assert.match(preview(), /Birthday celebration.*Three cheers for Rin/s)
 })
 test("Birthdays clear on the first click and show members how to sign up", async () => {
     const { ui, calls } = setup(MilestoneSettings, "milestones", { settings: celebrations, routes: [route] })

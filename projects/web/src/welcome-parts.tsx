@@ -1,20 +1,8 @@
-import { isName } from "@neonflux/contracts/common"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { colors } from "@neontechspace/fluxerly/core"
 import { useId } from "react"
 import type { CSSProperties } from "react"
 import { readableRoleColor } from "./fluxer-glyphs"
-
-/** The short name a person's own wording makes, such as pick-colors from Pick Colors!. It is empty when nothing usable is left */
-export function nameFrom(value: string | boolean | undefined) {
-    const name = String(value ?? "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 32)
-    return isName(name) ? name : ""
-}
 
 /** A role's color as a readable CSS color, or undefined when it has none */
 export function roleColor(role: { color?: number | string | null | undefined } | undefined) {
@@ -99,69 +87,6 @@ export function LengthField({
                 />
             </div>
         </div>
-    )
-}
-
-/** A role or channel chosen from a plain list, for places where a search field would take too much room */
-export function NamedSelect({
-    label,
-    hideLabel = false,
-    placeholder,
-    options,
-    value,
-    onChange,
-    disabled,
-    allowManual,
-    required,
-}: {
-    label: string
-    hideLabel?: boolean | undefined
-    placeholder: string
-    options: ReadonlyArray<{ id: string; name: string }>
-    value: string
-    onChange: (id: string) => void
-    disabled?: boolean | undefined
-    /** The list could not load, so an exact ID is taken instead */
-    allowManual?: boolean | undefined
-    required?: boolean | undefined
-}) {
-    const field = {
-        "aria-label": hideLabel ? label : undefined,
-        value,
-        disabled,
-        required,
-    }
-    const control =
-        allowManual && !options.length ? (
-            <input
-                {...field}
-                inputMode="numeric"
-                placeholder="Enter an ID"
-                onChange={(event) => onChange(event.target.value.trim())}
-            />
-        ) : (
-            <select
-                {...field}
-                data-empty={value ? undefined : "true"}
-                onChange={(event) => onChange(event.target.value)}
-            >
-                <option value="">{placeholder}</option>
-                {value && !options.some((option) => option.id === value) && (
-                    <option value={value}>Unavailable ({value})</option>
-                )}
-                {options.map((option) => (
-                    <option key={option.id} value={option.id}>
-                        {option.name}
-                    </option>
-                ))}
-            </select>
-        )
-    if (hideLabel) return control
-    return (
-        <label>
-            {label}
-            {control}
-        </label>
     )
 }
 

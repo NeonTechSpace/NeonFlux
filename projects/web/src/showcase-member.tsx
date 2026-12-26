@@ -8,7 +8,8 @@ import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests } from "./member-requests"
-import { Mark, Mine, plural, Posted, shortTime, Split } from "./form-parts"
+import { AskFirst, Mark, Mine, plural, Posted, shortTime, Split } from "./form-parts"
+import { hasDraft, useStoredDraft, useTextScope } from "./drafts"
 
 const statusMarks: Record<Showcase["status"], JSX.Element> = {
     posting: <Mark tone="setup">Being posted</Mark>,
@@ -23,29 +24,41 @@ export const linkLines = (value: string) =>
         .map((line) => line.trim())
         .filter(Boolean)
 
+/** The stored name of what someone wrote for a showcase, or for a new one */
+const draftOf = (showcaseNo?: number) => `showcase:${showcaseNo ?? "new"}`
 function ShowcaseForm({
     initial,
+    showcaseNo,
     submitLabel,
     disabled,
     onSubmit,
     onCancel,
 }: {
     initial: ShowcaseContent
+    showcaseNo?: number | undefined
     submitLabel: string
     disabled: boolean
-    onSubmit: (content: ShowcaseContent) => void
+    /** Resolves to whether the bot has it now, so the written text need not be kept anymore */
+    onSubmit: (content: ShowcaseContent) => Promise<boolean>
     onCancel?: () => void
 }) {
-    const [title, setTitle] = useState(initial.title),
-        [text, setText] = useState(initial.text),
-        [links, setLinks] = useState(initial.links.join("\n"))
+    const [start] = useState({ title: initial.title, text: initial.text, links: initial.links.join("\n") })
+    const draft = useStoredDraft(draftOf(showcaseNo), start, "Showcase"),
+        { title, text, links } = draft.value
+    const change = (patch: Partial<typeof start>) => {
+        const next = { ...draft.value, ...patch }
+        if (JSON.stringify(next) === JSON.stringify(start)) draft.clear()
+        else draft.set(next)
+    }
     return (
         <form
             className="role-section"
             onSubmit={(event) => {
                 event.preventDefault()
                 if (disabled || linkLines(links).length > 3) return
-                onSubmit({ title: title.trim(), text: text.trim(), links: linkLines(links) })
+                void onSubmit({ title: title.trim(), text: text.trim(), links: linkLines(links) }).then((sent) => {
+                    if (sent) draft.forget()
+                })
             }}
         >
             <Split
@@ -72,7 +85,7 @@ function ShowcaseForm({
                         maxLength={100}
                         value={title}
                         disabled={disabled}
-                        onChange={(event) => setTitle(event.target.value)}
+                        onChange={(event) => change({ title: event.target.value })}
                     />
                 </label>
                 <label>
@@ -83,7 +96,7 @@ function ShowcaseForm({
                         rows={5}
                         value={text}
                         disabled={disabled}
-                        onChange={(event) => setText(event.target.value)}
+                        onChange={(event) => change({ text: event.target.value })}
                     />
                 </label>
                 <label>
@@ -93,7 +106,7 @@ function ShowcaseForm({
                         placeholder={"https://example.org/picture.png\nhttps://example.org/project"}
                         value={links}
                         disabled={disabled}
-                        onChange={(event) => setLinks(event.target.value)}
+                        onChange={(event) => change({ links: event.target.value })}
                     />
                     {linkLines(links).length > 3 && <span className="field-help error-text">Three links fit</span>}
                 </label>
@@ -103,7 +116,14 @@ function ShowcaseForm({
                     {submitLabel}
                 </button>
                 {onCancel && (
-                    <button type="button" className="secondary" onClick={onCancel}>
+                    <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                            if (!disabled) draft.clear()
+                            onCancel()
+                        }}
+                    >
                         {disabled ? "Close editor" : "Cancel"}
                     </button>
                 )}
@@ -131,7 +151,8 @@ export function ShowcaseMember(props: ShowcaseProps) {
 }
 function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcaseProps) {
     const [cursors, setCursors] = useState<string[]>([])
-    const cursor = cursors.at(-1) ?? null
+    const cursor = cursors.at(-1) ?? null,
+        texts = useTextScope()
     const view = useLiveQuery(client, dashboardApi.showcaseMember, { sessionToken, serverId, cursor })
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),
@@ -180,9 +201,8 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
             const job = latest(showcaseNo)
             return (
                 status !== "failed" &&
-                job?.operation.type === "edit" &&
-                !closed.includes(job.id) &&
-                job.state !== "applied"
+                (hasDraft(texts, draftOf(showcaseNo)) ||
+                    (job?.operation.type === "edit" && !closed.includes(job.id) && job.state !== "applied"))
             )
         })?.showcaseNo
     const result = (no?: number) => {
@@ -201,9 +221,9 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
         ) : null
     }
     async function send(operation: ShowcaseMemberOperation) {
-        if (!connected || !view.fresh || sendingRef.current) return
-        if (operation.type === "create" && createPending) return
-        if (operation.type !== "create" && pending(operation.showcaseNo)) return
+        if (!connected || !view.fresh || sendingRef.current) return false
+        if (operation.type === "create" && createPending) return false
+        if (operation.type !== "create" && pending(operation.showcaseNo)) return false
         sendingRef.current = true
         setSending(true)
         setNotice("")
@@ -217,8 +237,10 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
             if (mountedRef.current) {
                 setPendingJobs((current) => [...current, { jobId: result.jobId, operation }])
             }
+            return true
         } catch (cause) {
             if (mountedRef.current) setNotice(requestError(cause))
+            return false
         } finally {
             sendingRef.current = false
             if (mountedRef.current) setSending(false)
@@ -263,7 +285,9 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
               ? `The next one can go out ${shortTime(nextAt)}`
               : ""
     // Open while there is nothing yet, and when an attempt needs another look
-    const open = writing ?? (createPending || Boolean(recoverCreate) || (!cursor && !remote.showcases.length))
+    const open =
+        writing ??
+        (createPending || Boolean(recoverCreate) || hasDraft(texts, draftOf()) || (!cursor && !remote.showcases.length))
     return (
         <>
             <h2 className="visually-hidden">Your showcases</h2>
@@ -280,6 +304,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                                 <>
                                     <ShowcaseForm
                                         initial={editContent(row)}
+                                        showcaseNo={row.showcaseNo}
                                         submitLabel="Save changes"
                                         disabled={
                                             !connected ||
@@ -300,7 +325,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                                             setEditing(undefined)
                                         }}
                                         onSubmit={(content) =>
-                                            void send({ type: "edit", showcaseNo: row.showcaseNo, ...content })
+                                            send({ type: "edit", showcaseNo: row.showcaseNo, ...content })
                                         }
                                     />
                                     {result(row.showcaseNo)}
@@ -335,16 +360,16 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                                         >
                                             Edit
                                         </button>
-                                        <button
-                                            type="button"
+                                        <AskFirst
                                             className="danger-secondary"
                                             disabled={!connected || !view.fresh || sending || pending(row.showcaseNo)}
-                                            aria-label={`Delete ${row.title}`}
-                                            title="Also deletes its post in the server"
-                                            onClick={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}
+                                            label={`Delete ${row.title}`}
+                                            question={`${row.title} and its post in the server go away for good`}
+                                            confirm="Delete both"
+                                            onConfirm={() => void send({ type: "delete", showcaseNo: row.showcaseNo })}
                                         >
                                             {pending(row.showcaseNo) ? "Pending…" : "Delete"}
-                                        </button>
+                                        </AskFirst>
                                         <span className="muted">Changed {localTime(row.updatedAt)}</span>
                                     </div>
                                 </>
@@ -391,7 +416,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                         initial={recoverCreate ?? { title: "", text: "", links: [] }}
                         submitLabel="Post showcase"
                         disabled={!connected || !view.fresh || sending || createPending || !settings.channelId}
-                        onSubmit={(content) => void send({ type: "create", ...content })}
+                        onSubmit={(content) => send({ type: "create", ...content })}
                     />
                     {result()}
                 </section>

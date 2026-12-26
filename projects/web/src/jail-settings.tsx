@@ -2,6 +2,7 @@ import { publicationChannels } from "./catalog-options"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { idValue } from "./configuration-values"
+import { OwnerNote } from "./form-parts"
 import { Guard, Guards, switchField } from "./protect-parts"
 import { SearchPicker } from "./search-picker"
 
@@ -66,6 +67,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
     return (
         <div className="role-section">
             {power}
+            <OwnerNote section={props} />
             <Guards
                 name={
                     !ready
@@ -83,7 +85,7 @@ export function JailSettings(props: ConfigSectionProps<"jail">) {
                     </div>
                 ) : (
                     <>
-                        <Guard name="Jail someone in chat" value={<code>!mod jail @member</code>} />
+                        <Guard name="Jail someone in chat" value={<code>{props.prefix ?? "!"}mod jail @member</code>} />
                         <Guard
                             name="Closed channels"
                             value={

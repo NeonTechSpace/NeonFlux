@@ -435,6 +435,9 @@ export function CommandPalette({
                     <input
                         ref={inputRef}
                         type="search"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={ordered.length > 0}
                         aria-label={searchLabel}
                         aria-controls={listId}
                         aria-activedescendant={activeOptionId}
@@ -446,8 +449,9 @@ export function CommandPalette({
                             setActiveIndex(0)
                         }}
                     />
-                    <button type="button" className="secondary palette-close" onClick={onClose}>
-                        Esc
+                    <button type="button" className="secondary palette-close" aria-label="Close" onClick={onClose}>
+                        <span className="palette-close-key">Esc</span>
+                        <span className="palette-close-word">Close</span>
                     </button>
                 </div>
                 <div id={listId} className="palette-results" role="listbox" aria-label={resultsLabel}>
@@ -469,17 +473,6 @@ export function CommandPalette({
                     ) : (
                         <p className="palette-empty muted">{emptyLabel}</p>
                     )}
-                </div>
-                <div className="palette-footer" aria-hidden="true">
-                    <span>
-                        <kbd>↑</kbd> <kbd>↓</kbd> Navigate
-                    </span>
-                    <span>
-                        <kbd>↵</kbd> Open
-                    </span>
-                    <span>
-                        <kbd>Esc</kbd> Close
-                    </span>
                 </div>
             </div>
         </div>

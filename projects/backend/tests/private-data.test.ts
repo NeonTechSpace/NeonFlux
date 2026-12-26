@@ -425,7 +425,12 @@ test("A member without Manage community reaches private cases only while the ser
         [[], [{ id: "10", name: "Synthetic server", icon: null, features: ["private"] }]],
     )
     const args = { sessionToken: session.sessionToken, serverId: "10" }
-    assert.deepEqual(await t.query(api.privateData.access, args), { serverId: "10", roleConfigured: true, check: null })
+    assert.deepEqual(await t.query(api.privateData.access, args), {
+        serverId: "10",
+        roleConfigured: true,
+        prefix: "!",
+        check: null,
+    })
     assert.deepEqual(await t.mutation(api.privateData.view, { ...args, view: { type: "cases" } }), {
         status: "checking",
     })

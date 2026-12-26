@@ -456,3 +456,15 @@ test("Fresh logs offer one channel, which starts them, and state that they were 
     assert.equal((sent[0]![0] as { enabled?: boolean }).enabled, true)
     assert.equal(sent[0]![1]?.enabled, false)
 })
+
+test("Logs that were off start with the first channel of a topic too", async () => {
+    const remote = snapshot()
+    remote.settings.enabled = false
+    remote.settings.routes = metadataGroupCategories.map((category) => ({ category, revision: 1, enabled: false }))
+    const { ui, calls } = setup(remote)
+    const form = section(ui, "Log channels")
+    choose(form, "A channel for each topic")
+    selectChannel(form, "Alerts and invite codes, for staff only", "🌿 stf")
+    await submit(form)
+    assert.equal((calls[0]!.operation as { enabled?: boolean }).enabled, true)
+})

@@ -65,6 +65,9 @@ export function LinkPreviewSettings(props: ConfigSectionProps<"links">) {
                     title="Links to answer"
                     description=""
                     fieldLabels={{ ...labels, ignoredChannelIds: "Channels to leave alone" }}
+                    fieldWords={Object.fromEntries(
+                        LINK_PLATFORMS.map((platform) => [hostKey(platform), { "": defaults[platform] }]),
+                    )}
                     snapshot={{ ...snapshotOf(props.remote), values }}
                     operation={(form, meta) => {
                         const hosts = Object.fromEntries(

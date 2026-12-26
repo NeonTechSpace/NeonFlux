@@ -1,4 +1,4 @@
-import { isId } from "@neonflux/contracts/common"
+import { isId, TITLE_LENGTH } from "@neonflux/contracts/common"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
     ROLES_MAPPING_SCOPE,
@@ -15,8 +15,7 @@ import { Choices } from "./form-parts"
 import { validateMessage } from "./message-content"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
-import type { FormSaveMeta, FormValues } from "./settings-form"
-import { NamedSelect } from "./welcome-parts"
+import type { FieldWords, FormSaveMeta, FormValues } from "./settings-form"
 
 export type PanelKind = "reaction" | "verification"
 const emojis = "✅ ⭐ 🎮 🎨 🎵 📣 📚 💬 🎬 🏆 🔔 💡 🌙 ☀️ 🔥 💜 💙 💚 💛 🧡 ❤️ 🐱 🐶 🍕".split(" ")
@@ -65,6 +64,12 @@ export function parseMappings(text: string, kind: PanelKind): RolesMapping[] {
     if (new Set(rows.map((row) => row.roleId)).size !== rows.length)
         throw new FormInputError("Each role can come from one emoji in a message")
     return rows
+}
+/** What the form's stored values say, for the list of unsaved changes */
+export const panelWords: FieldWords = {
+    mappings: (value, name) =>
+        (JSON.parse(value) as RolesMapping[]).map(({ emoji, roleId }) => `${emoji} ${name(roleId)}`).join(", "),
+    message: { keep: "Change the posted one", new: "Post a new one" },
 }
 /** A reaction panel posted at its current revision changes under its posted message */
 export const postedInPlace = (panel: RolesPanel) =>
@@ -138,7 +143,9 @@ function EmojiField({
     onChange: (emoji: string) => void
     disabled: boolean
 }) {
-    const [open, setOpen] = useState(false)
+    const [open, setOpen] = useState(false),
+        input = useRef<HTMLInputElement>(null),
+        picked = useRef(false)
     return (
         <div
             className="emoji-field"
@@ -152,12 +159,17 @@ function EmojiField({
             }}
         >
             <input
+                ref={input}
                 aria-label={label}
                 required
                 maxLength={128}
                 disabled={disabled}
                 value={value}
-                onFocus={() => setOpen(true)}
+                onFocus={() => {
+                    // The focus that comes back after a choice does not open the choices again
+                    if (!picked.current) setOpen(true)
+                    picked.current = false
+                }}
                 onClick={() => setOpen(true)}
                 onChange={(event) => {
                     setOpen(false)
@@ -174,11 +186,14 @@ function EmojiField({
                             onClick={() => {
                                 onChange(emoji)
                                 setOpen(false)
+                                picked.current = true
+                                input.current?.focus({ preventScroll: true })
                             }}
                         >
                             {emoji}
                         </button>
                     ))}
+                    <p className="field-help">Type any other emoji, also custom ones as &lt;:party:123&gt;</p>
                 </div>
             )}
         </div>
@@ -282,15 +297,15 @@ export function PanelFields({
                                     <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
                                         <path d="M5 12h14M13 6l6 6-6 6" />
                                     </svg>
-                                    <NamedSelect
+                                    <SearchPicker
                                         label={`Role ${index + 1}`}
                                         hideLabel
-                                        placeholder={catalogLoading ? "Loading roles…" : "Choose a role"}
                                         options={roles}
-                                        value={mapping.roleId}
-                                        disabled={disabled}
+                                        loading={catalogLoading}
                                         allowManual={catalogError}
-                                        onChange={(roleId) => patch(index, { roleId })}
+                                        value={mapping.roleId ? [mapping.roleId] : []}
+                                        disabled={disabled}
+                                        onChange={(ids) => patch(index, { roleId: ids[0] ?? "" })}
                                     />
                                     {mappings.length > 1 && (
                                         <button
@@ -362,14 +377,15 @@ export function PanelFields({
             <div className="panel-message">
                 <h3>The message</h3>
                 {(publishing || !panel) && (
-                    <NamedSelect
+                    <SearchPicker
+                        catalog
                         label={publishing ? "Post it in" : "Channel"}
-                        placeholder={catalogLoading ? "Loading channels…" : "Choose a channel"}
-                        options={channels.map((channel) => ({ ...channel, name: `# ${channel.name}` }))}
-                        value={target}
-                        disabled={disabled}
+                        options={channels}
+                        loading={catalogLoading}
                         allowManual={catalogError}
-                        onChange={(id) => edit("channelId", id)}
+                        value={target ? [target] : []}
+                        disabled={disabled}
+                        onChange={(ids) => edit("channelId", ids[0] ?? "")}
                     />
                 )}
                 <MessageBuilder
@@ -402,7 +418,7 @@ export function PanelFields({
                     Name
                     <input
                         required
-                        maxLength={32}
+                        maxLength={TITLE_LENGTH}
                         value={String(values.name)}
                         disabled={disabled}
                         onChange={(event) => edit("name", event.target.value)}

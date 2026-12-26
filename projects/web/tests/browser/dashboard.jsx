@@ -68,4 +68,24 @@ window.openView = (section) =>
             </main>
         </div>,
     )
+/** The pages of a member who manages nothing here */
+window.openMember = (section) =>
+    root.render(
+        <div className="app">
+            <main className="app-main">
+                <ServerDashboard
+                    client={client}
+                    accessAvailable
+                    session={{
+                        ...session,
+                        servers: [],
+                        memberServers: [{ ...session.servers[0], features: ["rolepicker", "profile", "showcase"] }],
+                    }}
+                    key={`member-${section}`}
+                    location={{ server: serverId, section }}
+                    navigate={(next) => window.openMember(next.section)}
+                />
+            </main>
+        </div>,
+    )
 window.openView("mcp")

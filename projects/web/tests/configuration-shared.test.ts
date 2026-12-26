@@ -8,7 +8,7 @@ import type { DashboardConfigurationSnapshot } from "@neonflux/backend/dashboard
 import { PAGE_WINDOW, useConfigurationState } from "../src/configuration-live.ts"
 import { GeneralSection } from "../src/general-settings.tsx"
 import { ResponseSettings } from "../src/response-settings.tsx"
-import { TemplatePicker } from "../src/configuration-fields.tsx"
+import { SavedPicker } from "../src/form-parts.tsx"
 import { ConfigurationSection, prefetchForm, preloadForms, useTemplateOptions } from "../src/configuration-section.tsx"
 import { DraftScopeProvider, hasRowDraft } from "../src/drafts.ts"
 import { clearLiveQueryCache } from "../src/live-query.ts"
@@ -198,18 +198,17 @@ test("Template picker keeps an older frozen binding until the user explicitly ch
     function Harness() {
         const [value, setValue] = useState('{"kind":"template","name":"welcome","revision":2}')
         latest = value
-        return createElement(TemplatePicker, {
+        return createElement(SavedPicker, {
             label: "Welcome template",
             value,
             onChange: setValue,
-            templates: [template],
+            section: { templates: [template] },
         })
     }
     const ui = render(createElement(Harness))
-    assert.equal((ui.getByRole("combobox") as HTMLInputElement).value, "welcome (as it was before)")
+    assert.equal((ui.getByRole("combobox") as HTMLInputElement).value, "welcome")
     assert.equal(JSON.parse(latest).revision, 2)
-    fireEvent.change(ui.getByRole("combobox", { name: "Welcome template" }), { target: { value: "welcome" } })
-    fireEvent.click(ui.getByRole("option", { name: "welcome" }))
+    fireEvent.click(ui.getByRole("button", { name: "Use the new text" }))
     assert.equal(JSON.parse(latest).revision, 5)
 })
 
@@ -225,16 +224,16 @@ test("One press moves a frozen saved message to its newest version", () => {
     }
     let latest = ""
     const ui = render(
-        createElement(TemplatePicker, {
+        createElement(SavedPicker, {
             label: "Welcome template",
             value: '{"kind":"template","name":"welcome","revision":2}',
             onChange: (value: string) => {
                 latest = value
             },
-            templates: [template],
+            section: { templates: [template] },
         }),
     )
-    fireEvent.click(ui.getByRole("button", { name: "Use the new one" }))
+    fireEvent.click(ui.getByRole("button", { name: "Use the new text" }))
     assert.equal(JSON.parse(latest).revision, 5)
 })
 
@@ -249,17 +248,17 @@ test("A picker that follows its saved message shows it once and offers no newer 
         updatedAt: 2,
     }
     const ui = render(
-        createElement(TemplatePicker, {
+        createElement(SavedPicker, {
             label: "Welcome template",
             value: '{"kind":"template","name":"welcome","revision":2}',
             onChange: () => {},
-            templates: [template],
+            section: { templates: [template] },
             follows: true,
         }),
     )
     const box = ui.getByRole("combobox") as HTMLInputElement
     assert.equal(box.value, "welcome")
-    assert.ok(ui.queryByText(/was changed since you chose it/) === null)
+    assert.ok(ui.queryByText(/was changed since/) === null)
     fireEvent.click(box)
     assert.equal(ui.getAllByRole("option").length, 1)
 })
@@ -545,7 +544,7 @@ test("Lists that are not paged keep an item removed elsewhere while one of its f
             first: menus(["games", "colors"]),
             emptied: menus([]),
             item: "Games",
-            form: "Menu games",
+            form: "Menu Games",
             field: /^Description/,
         },
         {
@@ -711,7 +710,7 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
             }),
             (ui) => {
                 openItem(ui, "Games")
-                fireEvent.change(region(ui, "Menu games").getByLabelText(/^Description/), {
+                fireEvent.change(region(ui, "Menu Games").getByLabelText(/^Description/), {
                     target: { value: "An unsaved edit" },
                 })
             },
@@ -720,8 +719,8 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
         const add = region(ui, "Add menu")
         fireEvent.change(add.getByLabelText("Name"), { target: { value: "games" } })
         await submitForm(add)
-        assert.deepEqual(queued, [{ type: "menu-set", name: "games", mode: "multi", roleIds: [] }])
-        assert.ok(savesOff(region(ui, "Menu games")), "rolepicker: the kept draft stays unsaved")
+        assert.deepEqual(queued, [{ type: "menu-set", name: "games", title: "games", mode: "multi", roleIds: [] }])
+        assert.ok(savesOff(region(ui, "Menu Games")), "rolepicker: the kept draft stays unsaved")
         cleanup()
         dom.window.sessionStorage.clear()
     }
@@ -817,7 +816,7 @@ test("An item kept for its draft counts toward no list limit or duplicate check"
         )
         // 999 are left, so the thousandth still fits
         const add = region(ui, "Usual length of a role")
-        fireEvent.change(add.getByRole("combobox", { name: "Role", hidden: true }), { target: { value: "41" } })
+        pick(add, "Role", "Event winner")
         fireEvent.change(add.getByLabelText("Usually lasts"), { target: { value: "3h" } })
         await submitForm(add)
         assert.deepEqual(queued, [{ type: "role", roleId: "41", defaultSeconds: 10800, maxSeconds: null }])
@@ -1232,7 +1231,11 @@ test("A channel welcome returns from Publishing with its channel, timing and sav
     const client = {
         watchQuery: (ref: unknown, args: { family: string }) => ({
             localQueryResult: () =>
-                getFunctionName(ref as never) === "dashboardViews:messages" ? { jobs: [] } : snapshot(args.family),
+                getFunctionName(ref as never) === "dashboardViews:messages"
+                    ? { jobs: [] }
+                    : getFunctionName(ref as never) === "dashboardViews:roles"
+                      ? { roles: { settings: { verificationEnabled: false }, panels: [] } }
+                      : snapshot(args.family),
             onUpdate: (listener: () => void) => {
                 listeners.add(listener)
                 return () => listeners.delete(listener)

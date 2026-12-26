@@ -14,7 +14,7 @@ import { selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { Item, Items } from "./page-parts"
-import { Adder, channelName, Choices, Mark, PowerForm, roleName, snapshotOf, Split } from "./form-parts"
+import { Adder, channelName, Choices, Gone, Mark, PowerForm, roleName, snapshotOf, Split } from "./form-parts"
 import { FluxerChannelGlyph } from "./fluxer-glyphs"
 import type { FluxerChannelGlyphKind } from "./fluxer-glyphs"
 import { SearchPicker } from "./search-picker"
@@ -59,6 +59,7 @@ const problems = {
     channel: "Its channel is gone. Remove this counter and add one for another channel",
     permission:
         "NeonFlux cannot rename its channel. Give NeonFlux View channel and Manage channels there, then save to turn it back on",
+    role: "The role it counts was deleted. Remove this counter and add one for another role",
 }
 const nameLabel = "Channel name"
 const usualName = (kind: CounterKind, role?: string) =>
@@ -143,7 +144,7 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
                 <Items label="Counters">
                     {data.counters.map((row) => {
                         const key = `counter:${row.channelId}`,
-                            { card } = rowCard(common, props.removedDefinitions, key),
+                            { missing, card } = rowCard(common, props.removedDefinitions, key),
                             channel = channelOf(row.channelId),
                             name = channelName(props.catalog, row.channelId)
                         return (
@@ -163,6 +164,7 @@ export function CounterSettings(props: ConfigSectionProps<"counters">) {
                             >
                                 {() => (
                                     <>
+                                        <Gone missing={missing} />
                                         {row.problem && <p className="notice">{problems[row.problem]}</p>}
                                         {row.enabled && row.countProblem && (
                                             <p className="notice">

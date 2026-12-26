@@ -126,6 +126,31 @@
     .server-select {
         width: 100%;
     }
+    /* Member pages: What one fills in on the left screen and what it makes on the right one */
+    .shell-member .page {
+        max-width: none;
+        padding: 14px var(--edge) 120px;
+    }
+    .shell-member .page > :not(:has(.play-split), .pick) {
+        max-width: calc(var(--half) - var(--edge) * 2);
+    }
+    .shell-member .panel:has(.play-split) {
+        padding-inline: var(--edge);
+    }
+    .shell-member .play-split > div {
+        grid-template-columns: calc(var(--half) - var(--edge) * 3) minmax(0, 1fr);
+        column-gap: calc(var(--hinge) + var(--edge) * 2);
+    }
+    /* Menus fill the left screen and go on on the right one */
+    .shell-member .pick {
+        display: block;
+        columns: 2;
+        column-gap: calc(var(--hinge) + var(--edge) * 2);
+    }
+    .shell-member .pick > * {
+        margin-bottom: 16px;
+        break-inside: avoid;
+    }
     .server-grid {
         grid-template-columns: calc(var(--half) - var(--edge) * 2) minmax(0, 1fr);
         column-gap: calc(var(--hinge) + var(--edge) * 2);

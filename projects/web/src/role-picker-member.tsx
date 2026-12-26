@@ -1,7 +1,8 @@
-import { plainName } from "./form-parts"
+import { titleOf } from "./form-parts"
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import type { RolePickerMemberOperation, RolePickerRoleDisplay } from "@neonflux/contracts/role-picker"
+import { useClosedNotices } from "./closed-notices"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { requestError } from "./request-error"
@@ -37,6 +38,13 @@ export function RolePickerMember({
             Array<{ jobId?: string | undefined; menu: string; roleId: string; type: "claim" | "drop"; at: number }>
         >([]),
         [notice, setNotice] = useState("")
+    const [closed, close] = useClosedNotices(),
+        earlier = useRef<ReadonlySet<string>>(undefined)
+    if (remote && !earlier.current) earlier.current = new Set(remote.requests.map((row) => row.id))
+    // The server keeps the read roles for ten minutes. A page that is open longer goes on with the last ones it had, and each change
+    // reads them again
+    const [known, setKnown] = useState(remote?.snapshot ?? null)
+    if (remote?.snapshot && remote.snapshot !== known) setKnown(remote.snapshot)
     const looked = useRef(false)
     const sendingRef = useRef(false)
     const mountedRef = useRef(true)
@@ -160,6 +168,17 @@ export function RolePickerMember({
         looked.current = true
         if (!remote.snapshot && !pendingLookup) void send({ type: "lookup" })
     }, [remote, connected])
+    // Someone who comes back to the page sees the roles they have now
+    const outdated = Boolean(remote && !remote.snapshot && known) && connected && !pendingLookup
+    const lookAgain = useRef(() => {})
+    lookAgain.current = () => {
+        if (outdated && document.visibilityState === "visible") void send({ type: "lookup" })
+    }
+    useEffect(() => {
+        const back = () => lookAgain.current()
+        document.addEventListener("visibilitychange", back)
+        return () => document.removeEventListener("visibilitychange", back)
+    }, [])
     useEffect(() => {
         if (!lookupPending) return
         if (snapshotUpdated || pendingLookup || lookupFinished) {
@@ -185,7 +204,7 @@ export function RolePickerMember({
             </p>
         )
     if (!remote) return <SectionSkeleton label="Loading the role picker…" />
-    const snapshot = remote.snapshot,
+    const snapshot = remote.snapshot ?? known,
         refreshingRoles = pendingLookup || lookupRequested,
         checkingRoles = refreshingRoles || (connected && !snapshot && !notice && !looked.current),
         usable = connected && !sending && Boolean(snapshot?.allowed)
@@ -195,10 +214,16 @@ export function RolePickerMember({
         const key = row.operation.type === "lookup" ? "" : row.operation.roleId
         if (!latest.has(key)) latest.set(key, row)
     }
+    // One from an earlier visit is no news, so it stands there quietly
     const problem = (row: (typeof remote.requests)[number] | undefined) =>
         row?.state === "failed" &&
+        !closed.has(row.id) &&
         !refreshingRoles && (
-            <p className="notice error" role="alert" key={row.id}>
+            <p
+                className={earlier.current?.has(row.id) ? "notice" : "notice error"}
+                role={earlier.current?.has(row.id) ? "status" : "alert"}
+                key={row.id}
+            >
                 <span>
                     <strong>
                         {row.operation.type === "lookup"
@@ -207,6 +232,9 @@ export function RolePickerMember({
                     </strong>
                     {row.error && <span className="pick-reason">{row.error}</span>}
                 </span>
+                <button type="button" className="quiet" onClick={() => close(row.id)}>
+                    Close
+                </button>
             </p>
         )
     return (
@@ -235,8 +263,8 @@ export function RolePickerMember({
                     held = menu.roleIds.filter((id) => snapshot?.roleIds.includes(id)),
                     menuPending = single && isMenuPending(menu.name, menu.roleIds)
                 return (
-                    <section className="panel pick-menu" key={menu.name} aria-label={menu.name}>
-                        <h3>{plainName(menu.name)}</h3>
+                    <section className="panel pick-menu" key={menu.name} aria-label={titleOf(menu)}>
+                        <h3>{titleOf(menu)}</h3>
                         {menu.description && <p>{menu.description}</p>}
                         {single && held.length > 0 && (
                             <p id={`choice-${menu.name}`}>Another one replaces {held.map(name).join(", ")}</p>

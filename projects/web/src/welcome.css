@@ -166,6 +166,10 @@
     background: none;
     font-size: 23px;
 }
+.emoji-choices p {
+    grid-column: 1 / -1;
+    margin: 4px 6px 2px;
+}
 .emoji-choices button:is(:hover, [aria-pressed="true"]) {
     background: var(--sheet-3);
 }
@@ -189,9 +193,6 @@
 .reactions-field li > details > :not(summary) {
     max-width: none;
     padding: 12px 4px 10px;
-}
-select[data-empty] {
-    color: var(--muted);
 }
 
 /* What still keeps newcomers out */

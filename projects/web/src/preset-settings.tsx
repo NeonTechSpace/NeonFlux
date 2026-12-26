@@ -5,6 +5,7 @@ import type { ConfigSectionProps } from "./configuration-form"
 import type { AreaId } from "./dashboard-location"
 import { useDraftScope } from "./drafts"
 import { ArtEmblem, type EmblemMotion } from "./neonflux-art"
+import { OwnerNote } from "./form-parts"
 import { FormInputError } from "./settings-form"
 
 const presets: Record<PresetName, { name: string; art: string; motion: EmblemMotion }> = {
@@ -243,6 +244,7 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
     }
     return (
         <div className="role-section">
+            <OwnerNote section={props}>Only the server owner and Administrators can apply a preset</OwnerNote>
             {presetGroups.map((group) => {
                 const plans = data.presets.filter((plan) => plan.kind === group.kind)
                 if (!plans.length) return null

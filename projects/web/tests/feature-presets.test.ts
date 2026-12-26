@@ -54,7 +54,7 @@ test("FeaturePresetsBar renders presets, reflects aria-pressed and respects disa
             apply: (patch) => applied.push(patch),
         }),
     )
-    const group = within(ui.getByRole("group", { name: "Quick start" }))
+    const group = within(ui.getByRole("group", { name: "Ready-made sets" }))
     const lightBtn = group.getByRole("button", { name: /Light/ }) as HTMLButtonElement
     const stdBtn = group.getByRole("button", { name: /Standard/ }) as HTMLButtonElement
     assert.equal(lightBtn.type, "button")

@@ -12,15 +12,17 @@ import {
     type TemplateCatalogMatch,
     type TemplateMapping,
     type TemplatePreviewDisposition,
-    type TemplatePreviewItem,
     type TemplatePreviewResult,
     type TemplateTargetCatalog,
 } from "@neonflux/contracts/templates"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { ensureFreshCatalog } from "./catalog"
-import { capital, ChangeRow, FieldChanges, type ChangeKind } from "./change-table"
-import { dashboardApi } from "./dashboard-api"
+import { ChangeRow, FieldChanges, type ChangeKind } from "./change-table"
+import { leftOutName, settingName, settingNames } from "./setting-names"
+import type { ConvexReactClient } from "convex/react"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
+import { registerLiveCacheCleaner } from "./live-query"
 import type { SectionProps } from "./dashboard-sections"
 import { mentionText } from "./mentions"
 import { useAnimatedMount } from "./neonflux-art"
@@ -31,68 +33,6 @@ type IdMapData = { roles: Record<string, string>; channels: Record<string, strin
 
 export type TemplatesSettingsProps = Pick<SectionProps, "client" | "sessionToken" | "serverId"> &
     Partial<Pick<SectionProps, "catalog" | "catalogLoading" | "connected" | "refreshCatalog">>
-
-const FAMILY_LABELS: Record<BackupConfigFamily, string> = {
-    moderation: "Moderation",
-    responses: "Custom commands and autoresponders",
-    response: "Saved response",
-    automod: "Automod rule",
-    publishing: "Saved messages",
-    draft: "Saved draft or template",
-    roles: "Autorole and roles",
-    panel: "Role panel",
-    greetings: "Greetings",
-    tickets: "Tickets",
-    ticketCategory: "Ticket category",
-    leveling: "Levels",
-    milestones: "Birthdays and anniversaries",
-    milestoneRoute: "Milestone route",
-    suggestions: "Suggestions",
-    cleanup: "Cleanup",
-    cleanupPolicy: "Cleanup policy",
-    metadata: "Logs",
-    events: "Events",
-    event: "Event",
-    schedules: "Scheduled messages",
-    schedule: "Schedule",
-    general: "General settings",
-    analytics: "Statistics",
-    voiceGenerator: "Voice generator",
-    lfg: "Looking for group",
-    rolepicker: "Role picker",
-    access: "Member access lists",
-    temproles: "Temporary roles",
-    onboarding: "Newcomer checklist",
-    sticky: "Sticky message",
-    commandRule: "Command rule",
-    alerts: "Alerts",
-    lockdown: "Lockdown",
-    antinuke: "Anti-nuke",
-    helpdesk: "Help desk",
-    helpdeskAnswer: "Saved help desk answer",
-    showcase: "Showcases",
-    profile: "Profiles",
-    youtube: "YouTube alerts",
-    twitch: "Twitch alerts",
-    counters: "Counters",
-    counter: "Counter channel",
-    boards: "Boards",
-    board: "Board",
-    feeds: "Social feeds and free games",
-}
-
-const CHANNEL_FAMILY_PREFIX: Partial<Record<BackupConfigFamily, string>> = {
-    cleanupPolicy: "Message cleanup in",
-    voiceGenerator: "Voice generator",
-    sticky: "Sticky message in",
-    counter: "Counter in",
-}
-
-const ACCESS_NAMES: Partial<Record<string, string>> = {
-    rolepicker: "Role picker access",
-    showcase: "Showcase access",
-    profile: "Profile access",
-}
 
 const DISPOSITIONS: Record<TemplatePreviewDisposition, { kind: ChangeKind; count: string }> = {
     create: { kind: "create", count: "added" },
@@ -218,13 +158,20 @@ function readFileText(file: File): Promise<string> {
     })
 }
 
-function formatPreviewItemTitle(item: TemplatePreviewItem, catalog?: DashboardCatalog): string {
-    const channelPrefix = CHANNEL_FAMILY_PREFIX[item.family]
-    if (channelPrefix) return `${channelPrefix} ${mentionText(`<#${item.targetId}>`, catalog)}`
-    if (item.family === "access") return ACCESS_NAMES[item.targetId] ?? `${capital(item.targetId)} access`
-    const familyName = FAMILY_LABELS[item.family]
-    return item.targetId === item.family ? familyName : `${familyName}: ${item.targetId}`
+interface Matches {
+    template: SettingsTemplateFile
+    idMap: IdMapData | null
+    roles: Record<string, string>
+    channels: Record<string, string>
+    families: BackupConfigFamily[]
+    result: TemplateCatalogMatch | null
+    edited: boolean
 }
+// A chosen file with everything matched by hand waits here while its page is left. It is too large for the drafts of the forms
+const kept = new WeakMap<ConvexReactClient, { scope: string; matches: Matches }>()
+registerLiveCacheCleaner((client) => {
+    kept.delete(client)
+})
 
 /** Portable cross-server settings templates: export, role and channel mapping, dry-run preview and owner apply */
 export function TemplatesSettingsSection({
@@ -245,16 +192,21 @@ export function TemplatesSettingsSection({
         stripped: string[]
     } | null>(null)
 
+    const keptScope = `${sessionIdentity(sessionToken)}:${serverId}`
+    const [start] = useState(() => {
+        const found = kept.get(client)
+        return found?.scope === keptScope ? found.matches : undefined
+    })
     const [importing, setImporting] = useState(false)
     const [importError, setImportError] = useState<string | null>(null)
-    const [template, setTemplate] = useState<SettingsTemplateFile | null>(null)
-    const [idMap, setIdMap] = useState<IdMapData | null>(null)
+    const [template, setTemplate] = useState<SettingsTemplateFile | null>(start?.template ?? null)
+    const [idMap, setIdMap] = useState<IdMapData | null>(start?.idMap ?? null)
     const [idMapStatus, setIdMapStatus] = useState<string | null>(null)
     const [idMapError, setIdMapError] = useState<string | null>(null)
-    const [roleMappings, setRoleMappings] = useState<Record<string, string>>({})
-    const [channelMappings, setChannelMappings] = useState<Record<string, string>>({})
-    const [matchResult, setMatchResult] = useState<TemplateCatalogMatch | null>(null)
-    const [selectedFamilies, setSelectedFamilies] = useState<BackupConfigFamily[]>([])
+    const [roleMappings, setRoleMappings] = useState<Record<string, string>>(start?.roles ?? {})
+    const [channelMappings, setChannelMappings] = useState<Record<string, string>>(start?.channels ?? {})
+    const [matchResult, setMatchResult] = useState<TemplateCatalogMatch | null>(start?.result ?? null)
+    const [selectedFamilies, setSelectedFamilies] = useState<BackupConfigFamily[]>(start?.families ?? [])
 
     const [previewing, setPreviewing] = useState(false)
     const [previewError, setPreviewError] = useState<string | null>(null)
@@ -295,7 +247,7 @@ export function TemplatesSettingsSection({
     const previewSeqRef = useRef(0)
     const previewRunRef = useRef(0)
     const fileSeqRef = useRef(0)
-    const editedMappingsRef = useRef(false)
+    const editedMappingsRef = useRef(start?.edited ?? false)
     const matchedCatalogRef = useRef<DashboardCatalog | undefined>(undefined)
     const revokeTimersRef = useRef<Array<{ timer: number; url: string }>>([])
 
@@ -317,6 +269,34 @@ export function TemplatesSettingsSection({
         }
     }, [])
 
+    useEffect(() => {
+        // Once copied, nothing is left to come back to
+        if (!template || applyResult) kept.delete(client)
+        else
+            kept.set(client, {
+                scope: keptScope,
+                matches: {
+                    template,
+                    idMap,
+                    roles: roleMappings,
+                    channels: channelMappings,
+                    families: selectedFamilies,
+                    result: matchResult,
+                    edited: editedMappingsRef.current,
+                },
+            })
+    }, [client, keptScope, template, idMap, roleMappings, channelMappings, selectedFamilies, matchResult, applyResult])
+    // Closing the tab loses it all the same, so that asks first
+    useEffect(() => {
+        if (!template || applyResult) return
+        const listener = (event: BeforeUnloadEvent) => {
+            if (!editedMappingsRef.current) return
+            event.preventDefault()
+            event.returnValue = ""
+        }
+        window.addEventListener("beforeunload", listener)
+        return () => window.removeEventListener("beforeunload", listener)
+    }, [template, applyResult])
     const targetCatalog = useMemo(() => toTargetCatalog(serverId, catalog), [serverId, catalog])
     const categoriesById = useMemo(
         () =>
@@ -762,7 +742,7 @@ export function TemplatesSettingsSection({
                                             <summary>
                                                 {plural(shownExportSummary.stripped.length, "personal value")} left out
                                             </summary>
-                                            <p>{shownExportSummary.stripped.join(", ")}</p>
+                                            <p>{shownExportSummary.stripped.map(leftOutName).join(", ")}</p>
                                         </details>
                                     )}
                                 </div>
@@ -851,7 +831,7 @@ export function TemplatesSettingsSection({
                                                         onChange={(event) => toggleFamily(family, event.target.checked)}
                                                     />
                                                     <span>
-                                                        {FAMILY_LABELS[family]}
+                                                        {settingNames[family]}
                                                         {count > 1 ? ` (${count})` : ""}
                                                     </span>
                                                 </label>
@@ -974,7 +954,7 @@ export function TemplatesSettingsSection({
                                             : item.disposition === "skipped"
                                               ? { word: "Is skipped" }
                                               : {})}
-                                        title={formatPreviewItemTitle(item, catalog)}
+                                        title={settingName(item.family, item.targetId, catalog)}
                                         notes={[item.reason, item.warning].map(
                                             (note) => note && mentionText(note, catalog),
                                         )}

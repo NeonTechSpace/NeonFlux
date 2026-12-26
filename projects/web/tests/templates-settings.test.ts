@@ -231,7 +231,7 @@ test("Export flow calls templateExport, downloads JSON, delays blob revocation b
         const status = ui.getByRole("status").textContent ?? ""
         assert.match(status, /neonflux-settings-template-200\.json/)
         assert.match(status, /3 settings, 4 roles and 5 channels/)
-        assert.match(status, /roles\.reservations, antinuke\.trustedIds/)
+        assert.match(status, /Roles reserved for single people, Trusted accounts of Anti-nuke/)
 
         const run = navigation.find(([group]) => group === "Run")
         assert.ok(run)
@@ -621,7 +621,7 @@ test("Editing a role mapping, channel mapping or family filter invalidates stale
     assert.equal(previewMappings[2]!.channels["9102"], "2103")
 
     // Unchecking a family invalidates preview and sends explicit families filter on next preview
-    fireEvent.click(ui.getByRole("checkbox", { name: "Member access lists" }))
+    fireEvent.click(ui.getByRole("checkbox", { name: "Who may use member pages" }))
     assert.equal(ui.queryByRole("button", { name: /^Copy \d+ settings?$/ }), null)
 
     await act(async () => {

@@ -116,10 +116,10 @@ test("A new board needs an emoji, a number and a channel, takes its name from th
     threshold(form, "")
     await submit(form, "Create board")
     assert.match(form.getByRole("alert").textContent ?? "", /reactions from 1/)
-    fireEvent.change(form.getByLabelText("Name"), { target: { value: "no spaces" } })
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: "***" } })
     radio(form, "Reactions a message needs", "5")
     await submit(form, "Create board")
-    assert.match(form.getByRole("alert").textContent ?? "", /Name the board/)
+    assert.match(form.getByRole("alert").textContent ?? "", /letters from a to z/)
     assert.deepEqual(calls, [])
     fireEvent.change(form.getByLabelText("Name"), { target: { value: "" } })
     const preview = form.getByRole("region", { name: "Message preview", hidden: true })
@@ -132,6 +132,7 @@ test("A second board with the same emoji gets a name of its own, and a typed nam
     for (const [typed, name] of [
         ["", "stars-2"],
         ["Best", "best"],
+        ["Best posts", "best-posts"],
     ] as const) {
         const { ui, calls } = setup({ enabled: true, boards: [saved] })
         const form = section(ui, "Add a board")
@@ -143,7 +144,7 @@ test("A second board with the same emoji gets a name of its own, and a typed nam
     }
 })
 
-test("One save changes a board and then the channels it leaves out, each after the one before it", async () => {
+test("One save changes a board and the channels it leaves out together", async () => {
     const { ui, calls, settle } = setup({ enabled: true, boards: [{ ...saved, ignoredChannelIds: ["124"] }] })
     await openAll(ui)
     const settings = section(ui, "Settings of stars")
@@ -162,14 +163,18 @@ test("One save changes a board and then the channels it leaves out, each after t
     await submit(settings, "Save changes")
     const changed = { ...saved, emoji: "🤡", threshold: 4, selfReactions: true, bots: true }
     assert.deepEqual(calls, [
-        { type: "set", name: "stars", emoji: "🤡", threshold: 4, selfReactions: true, bots: true },
+        {
+            type: "set",
+            name: "stars",
+            emoji: "🤡",
+            threshold: 4,
+            selfReactions: true,
+            bots: true,
+            ignoredChannelIds: ["125"],
+        },
     ])
-    await settle({ enabled: true, boards: [{ ...changed, ignoredChannelIds: ["124"] }] })
-    assert.deepEqual(calls.at(-1), { type: "ignore", name: "stars", channelId: "124", ignored: false })
-    await settle({ enabled: true, boards: [{ ...changed, ignoredChannelIds: [] }] })
-    assert.deepEqual(calls.at(-1), { type: "ignore", name: "stars", channelId: "125", ignored: true })
     await settle({ enabled: true, boards: [{ ...changed, ignoredChannelIds: ["125"] }] })
-    assert.equal(calls.length, 3)
+    assert.equal(calls.length, 1)
     await submit(section(ui, "Remove stars"), "Remove board")
     assert.deepEqual(calls.at(-1), { type: "remove", name: "stars" })
 })

@@ -109,7 +109,7 @@ test("The invite list is read on request, flags invites without limits and revok
     const row = openInvite(ui)
     assert.match(
         ui.getByText(/Made by/).textContent!,
-        /Made by 55 .*Expires: never.*Used 2 of unlimited times.*No limit of uses/,
+        /Made by member 55 .*Used 2 times.*Never expires.*No limit of uses/,
     )
     await submit(row)
     assert.equal(calls.length, 0)
@@ -186,6 +186,17 @@ test("A ready-made set flips each changed alert and action, and leaves the known
     assert.equal(known.value, "77")
     assert.deepEqual(calls, [])
 })
+test("The page names the channels the alerts go to, and says when nobody is told", () => {
+    const told = setup({ settings, invites: null, channelIds: ["123"] })
+    assert.ok(told.ui.getByText(/^In #/))
+    cleanup()
+    const silent = setup({ settings, invites: null, channelIds: [] })
+    assert.ok(silent.ui.getByText(/nobody is told/))
+    cleanup()
+    // A backend from before this knows no channels, and then the page claims nothing
+    assert.equal(setup({ settings, invites: null }).ui.queryByText(/nobody is told/), null)
+})
+
 test("Alerts link to the log that carries them", () => {
     const opened: string[] = []
     const { ui, props } = setup({ settings, invites: null })

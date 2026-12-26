@@ -183,7 +183,7 @@ test("The flood check and the trap channels save with the shared configuration C
     set(flood, "Within", "30")
     await submit(flood)
     const traps = section(ui, "Channels that are traps")
-    pick(traps, "Whoever writes here is timed out for 15 minutes", "cal")
+    pick(traps, "Trap channels", "cal")
     await submit(traps)
     await flip(section(ui, "Many people at once"))
     assert.deepEqual(
@@ -298,7 +298,7 @@ test("Filters and join checks go from off to watching or acting in one save, and
     // The stored mode of both is already watching, so only watching changes only the switch
     for (const [name, choice] of [
         ["Spam and link filters", "Act"],
-        ["Join checks", "Only watch"],
+        ["Join checks", "Watch only"],
         ["Emergency level", "Emergency"],
     ] as const) {
         choose(section(ui, name), choice)
@@ -407,6 +407,25 @@ test("Choosing another kind keeps a list the person wrote and otherwise takes th
     const { rule } = calls[0]?.operation as { rule: { type: string; patterns: string[] } }
     assert.deepEqual([rule.type, rule.patterns], ["domains", ["example.org"]])
 })
+test("A website filter takes whole links by their plain name, and names an entry that is no website", async () => {
+    const { ui, calls } = setup(SafetySettings, "moderation", moderation)
+    const create = section(ui, "New filter")
+    choose(create, "Websites")
+    const list = create.getByLabelText(/^Websites/, { selector: "textarea" })
+    fireEvent.change(list, { target: { value: "" } })
+    await submit(create)
+    assert.match(create.getByRole("alert", { hidden: true }).textContent!, /at least one website/)
+    fireEvent.change(list, { target: { value: "https://www.example.org/shop?page=2\nnot a website" } })
+    await submit(create)
+    assert.match(create.getByRole("alert", { hidden: true }).textContent!, /does not fit: not a website/)
+    assert.equal(calls.length, 0)
+    fireEvent.change(list, { target: { value: "https://www.example.org/shop?page=2\nexample.org\nshop.example.net" } })
+    await submit(create)
+    assert.deepEqual((calls[0]?.operation as { rule: { patterns: string[] } }).rule.patterns, [
+        "example.org",
+        "shop.example.net",
+    ])
+})
 test("Rule channels and exempt roles take more than 20 IDs, pasted as mentions or IDs at once, and staff roles too", async () => {
     const channelIds = Array.from({ length: 21 }, (_, index) => String(1000 + index)),
         roleIds = Array.from({ length: 21 }, (_, index) => String(2000 + index))
@@ -487,7 +506,7 @@ test("Moderation rule and watchlist pagination use independent collection cursor
         ["watchlist", "synthetic-watchlist"],
     ])
 })
-test("Bug 1: SafetySettings diffs against baseValues/dirtyKeys so remote staffRoleIds changes are never clobbered", async () => {
+test("Saving a safety setting never undoes staff roles that were changed elsewhere meanwhile", async () => {
     const { ui, props, calls } = setup(SafetySettings, "moderation", moderation)
     const form = section(ui, "Appeals")
     fireEvent.click(form.getByRole("checkbox", { hidden: true }))

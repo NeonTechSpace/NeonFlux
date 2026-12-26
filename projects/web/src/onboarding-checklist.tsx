@@ -5,10 +5,10 @@ import { ONBOARDING_STEPS, ONBOARDING_TEXT } from "@neonflux/contracts/onboardin
 import type { OnboardingStep } from "@neonflux/contracts/onboarding"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 import type { ConfigSectionProps } from "./configuration-form"
+import { SearchPicker } from "./search-picker"
 import { FluxerMessagePreview } from "./fluxer-preview"
-import { Choices, PowerForm, useSteps } from "./form-parts"
+import { Choices, OwnerNote, PowerForm, plainName, titleOf, useSteps, wordsOf } from "./form-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
-import { NamedSelect } from "./welcome-parts"
 
 type Props = ConfigSectionProps<"onboarding">
 type Checklist = Props["checklist"]
@@ -18,6 +18,10 @@ const kinds: ReadonlyArray<{ value: Row["type"]; label: string }> = [
     { value: "panel", label: "Pick roles by reaction" },
     { value: "menu", label: "Pick roles in the role picker" },
     { value: "link", label: "Visit a channel" },
+]
+const deliveries = [
+    { value: "welcome", label: "The channel welcome" },
+    { value: "dm", label: "The direct message" },
 ]
 const toRow = (step: OnboardingStep): Row => ({
     type: step.type,
@@ -58,7 +62,7 @@ function stepLine(row: Row, checklist: Checklist): { text: string } | { problem:
         if (!name) return { problem: "" }
         if (!checklist.menus.enabled) return { problem: "Left out until the role picker is on" }
         return menu?.roleIds.length
-            ? { text: `Choose your ${name} roles in the role picker on the NeonFlux website` }
+            ? { text: `Choose your ${menu.title ?? name} roles in the role picker on the NeonFlux website` }
             : { problem: "Left out until this menu has roles" }
     }
     if (!checklist?.roles) return { problem: "The posted messages could not be checked" }
@@ -73,7 +77,9 @@ function stepLine(row: Row, checklist: Checklist): { text: string } | { problem:
     if (!panel?.enabled || panel.withdrawing || !panel.published)
         return { problem: `Left out until its message is posted` }
     const channel = `<#${panel.published.channelId}>`
-    return { text: rules ? `Accept the server rules in ${channel}` : `Pick your ${name} roles in ${channel}` }
+    return {
+        text: rules ? `Accept the server rules in ${channel}` : `Pick your ${panel.title ?? name} roles in ${channel}`,
+    }
 }
 
 function StepsField({
@@ -105,22 +111,20 @@ function StepsField({
         keys.current = order
         change(next)
     }
-    const named = (names: string[]) => names.map((name) => ({ id: name, name }))
     const pickName = (index: number, row: Row) => {
         const panel = row.type === "panel",
             label = panel ? "Message with the roles" : "Menu"
         const known = panel
-            ? checklist?.roles?.panels.filter((item) => item.kind === "reaction").map((item) => item.name)
-            : checklist?.menus?.menus.map((menu) => menu.name)
+            ? checklist?.roles?.panels.filter((item) => item.kind === "reaction")
+            : checklist?.menus?.menus
         // Without the lists, a name can still be typed
         return known ? (
-            <NamedSelect
+            <SearchPicker
                 label={label}
-                placeholder={known.length ? "Choose one" : panel ? "No messages with roles yet" : "No menus yet"}
-                options={named(known)}
-                value={row.name}
+                options={known.map((item) => ({ id: item.name, name: titleOf(item) }))}
+                value={row.name ? [row.name] : []}
                 disabled={disabled}
-                onChange={(name) => patch(index, { name })}
+                onChange={(names) => patch(index, { name: names[0] ?? "" })}
             />
         ) : (
             <label>
@@ -202,19 +206,15 @@ function StepsField({
                                 {(row.type === "panel" || row.type === "menu") && pickName(index, row)}
                                 {row.type === "link" && (
                                     <div className="field-pair">
-                                        <NamedSelect
+                                        <SearchPicker
+                                            catalog
                                             label="Channel"
-                                            placeholder={
-                                                props.catalogLoading ? "Loading channels…" : "Choose a channel"
-                                            }
-                                            options={publicationChannels(props.catalog).map((channel) => ({
-                                                ...channel,
-                                                name: `# ${channel.name}`,
-                                            }))}
-                                            value={row.channelId}
-                                            disabled={disabled}
+                                            options={publicationChannels(props.catalog)}
+                                            loading={props.catalogLoading}
                                             allowManual={props.catalogError}
-                                            onChange={(channelId) => patch(index, { channelId })}
+                                            value={row.channelId ? [row.channelId] : []}
+                                            disabled={disabled}
+                                            onChange={(ids) => patch(index, { channelId: ids[0] ?? "" })}
                                         />
                                         <label>
                                             What to do there
@@ -258,6 +258,8 @@ function StepsField({
     )
 }
 
+const stepName = (row: Row) =>
+    `${kinds.find((kind) => kind.value === row.type)!.label}${row.name ? ` (${plainName(row.name)})` : ""}`
 export function OnboardingSettings(props: Props) {
     const { data, configRevision: revision, jobs } = props.remote,
         { settings } = data,
@@ -301,6 +303,7 @@ export function OnboardingSettings(props: Props) {
                 on={settings.enabled}
                 operation={(enabled) => ({ type: "module", enabled })}
             />
+            <OwnerNote section={props} />
             {props.checklist?.error && (
                 <p className="notice" role="status">
                     Some steps could not be checked. Reload the page to try again
@@ -313,6 +316,13 @@ export function OnboardingSettings(props: Props) {
                 jobs={jobs}
                 resetAfterApplied
                 fieldLabels={{ steps: "Steps", delivery: "Sent with", roleId: "Role at the end" }}
+                fieldWords={{
+                    delivery: wordsOf(deliveries),
+                    steps: (value, name) =>
+                        rowsOf(value)
+                            .map((row) => (row.type === "link" ? `${name(row.channelId)} ${row.text}` : stepName(row)))
+                            .join(", ") || "None",
+                }}
                 snapshot={{
                     revision,
                     values: {
@@ -356,20 +366,18 @@ export function OnboardingSettings(props: Props) {
                                     value={String(values.delivery)}
                                     onChange={(value) => edit("delivery", value)}
                                     disabled={disabled}
-                                    options={[
-                                        { value: "welcome", label: "The channel welcome" },
-                                        { value: "dm", label: "The direct message" },
-                                    ]}
+                                    options={deliveries}
                                 />
                                 {greeting(String(values.delivery))}
-                                <NamedSelect
+                                <SearchPicker
+                                    catalog
                                     label="Role once everything is done"
-                                    placeholder={props.catalogLoading ? "Loading roles…" : "None"}
                                     options={roles}
-                                    value={String(values.roleId)}
-                                    disabled={disabled}
+                                    loading={props.catalogLoading}
                                     allowManual={props.catalogError}
-                                    onChange={(id) => edit("roleId", id)}
+                                    value={values.roleId ? [String(values.roleId)] : []}
+                                    disabled={disabled}
+                                    onChange={(ids) => edit("roleId", ids[0] ?? "")}
                                 />
                             </div>
                             <div>

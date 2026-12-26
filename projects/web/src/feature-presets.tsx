@@ -14,7 +14,6 @@ export interface FeaturePresetsBarProps<Values extends Record<string, unknown>> 
     apply: (values: Partial<Values>) => void
     disabled?: boolean | undefined
     label?: string | undefined
-    hint?: string | undefined
 }
 
 export interface FeaturePresetSignal<Values extends Record<string, unknown>> {
@@ -65,16 +64,11 @@ export function FeaturePresetsBar<Values extends Record<string, unknown>>({
     values,
     apply,
     disabled = false,
-    label = "Quick start",
-    hint = "Fill starter values into this form, then save when ready",
+    label = "Ready-made sets",
 }: FeaturePresetsBarProps<Values>) {
     if (presets.length === 0) return null
     return (
         <div className="feature-presets" role="group" aria-label={label}>
-            <div className="feature-presets-head">
-                <span className="feature-presets-eyebrow">{label}</span>
-                <span className="feature-presets-hint">{hint}</span>
-            </div>
             <div className="feature-presets-grid">
                 {presets.map((preset) => {
                     const active = matchesPreset(preset, values)

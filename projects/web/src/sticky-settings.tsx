@@ -9,12 +9,18 @@ import type { ConfigSectionProps } from "./configuration-form"
 import { confirmValue, numberValue } from "./configuration-values"
 import { MessageBuilder } from "./message-builder"
 import { Item, Items } from "./page-parts"
-import { Adder, channelName, NumberAmount, DraftFold, Gone } from "./form-parts"
+import { Adder, channelName, NumberAmount, DraftFold, Gone, Mark } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels } from "./catalog-options"
 
+const problems = {
+    channel:
+        "The channel is gone or NeonFlux may not see it. If it still exists, give NeonFlux View channel there, then save to start it again",
+    permission:
+        "NeonFlux cannot post in the channel. Give it View channel and Send messages there, then save to start it again",
+}
 function contentValue(value: string | boolean | undefined) {
     const text = typeof value === "string" ? value : ""
     if (!text.trim() || text.length > 2000) throw new FormInputError("Write a text of 1 to 2000 characters")
@@ -28,6 +34,9 @@ const intervals = [
     { value: "300", label: "5 minutes" },
     { value: "900", label: "15 minutes" },
 ]
+
+const intervalWords = (value: string) =>
+    intervals.find((interval) => interval.value === value)?.label ?? `${value} seconds`
 
 export function StickySettings(props: ConfigSectionProps<"sticky">) {
     const { data, configRevision: revision, jobs } = props.remote,
@@ -76,16 +85,30 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
                             { missing, card } = rowCard(common, props.removedDefinitions, row),
                             name = nameOf(sticky.channelId)
                         return (
-                            <Item key={sticky.channelId} row={row} name={`#${name}`}>
+                            <Item
+                                key={sticky.channelId}
+                                row={row}
+                                name={`#${name}`}
+                                {...(sticky.problem ? { mark: <Mark tone="setup">Stopped</Mark> } : {})}
+                            >
                                 {() => (
                                     <>
                                         <Gone missing={missing} />
+                                        {sticky.problem && !missing && (
+                                            <p className="notice">{problems[sticky.problem]}</p>
+                                        )}
                                         <ConfigForm<"sticky">
                                             {...card}
                                             embedded
                                             draftKey={row}
                                             title={`Sticky in ${name}`}
                                             description=""
+                                            submitUnchanged={Boolean(sticky.problem)}
+                                            fieldLabels={{
+                                                content: "Sticky text",
+                                                intervalSeconds: "Moves down every",
+                                            }}
+                                            fieldWords={{ intervalSeconds: intervalWords }}
                                             snapshot={{
                                                 revision,
                                                 values: {
@@ -131,7 +154,7 @@ export function StickySettings(props: ConfigSectionProps<"sticky">) {
                                                                     edit("confirm", event.target.checked)
                                                                 }
                                                             />
-                                                            Delete it from the channel too
+                                                            Remove it and delete it from the channel
                                                         </label>
                                                     )}
                                                 />
