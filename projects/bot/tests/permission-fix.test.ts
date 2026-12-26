@@ -8,6 +8,7 @@ import { causeFix, fixSentence, labelList, nativeFix, permissionNames } from "..
 import { RolePermissionError, rolePermissionFix } from "../src/role-permissions.ts"
 import { createModerationStore, ModerationStoreError } from "../src/moderation-store.ts"
 import { createRolesStore, rolesErrorMessage } from "../src/roles-store.ts"
+import { SafetyPermissionError } from "../src/safety-permissions.ts"
 import { boundary, platform, token } from "./moderation-fixture.ts"
 import { fakeClient } from "./backend-fake.ts"
 
@@ -70,6 +71,27 @@ test("a failed dashboard job names the fix of the first failure that has one, as
         { reason: rolePermissionFix(role) },
     )
     assert.deepEqual(causeFix(Cause.fail(new Error("Unknown"))), {})
+})
+
+test("a pause Fluxer asked for is named with its wait, and no channel or permission gets the blame for it", () => {
+    const paused = new ChannelOperationError({
+        operation: "channels.fetch",
+        reason: "rateLimit",
+        outcome: "rejected",
+        status: 429,
+        retryAfterMs: 290000,
+    })
+    const fiveMinutes = "Fluxer makes NeonFlux wait after too many requests. Try again in about 5 minutes"
+    assert.equal(nativeFix(paused, "31"), fiveMinutes)
+    assert.deepEqual(
+        causeFix(Cause.fail(paused), "31", () => "Check the channel"),
+        { reason: fiveMinutes },
+    )
+    const read = { stage: "permissions", operation: "guild" } as const
+    assert.deepEqual(causeFix(Cause.fail(new SafetyPermissionError({ ...read, retryAfterMs: 20000 }))), {
+        reason: "Fluxer makes NeonFlux wait after too many requests. Try again in about 1 minute",
+    })
+    assert.deepEqual(causeFix(Cause.fail(new SafetyPermissionError(read))), {})
 })
 
 test("backend reason codes reach the stores, so a refusal can name its fix", async () => {

@@ -14,7 +14,7 @@ import {
     type GuildChannel,
     type User,
 } from "@neontechspace/fluxerly/effect"
-import { Clock, Data, Effect } from "effect"
+import { Clock, Context, Data, Effect } from "effect"
 import { readNativeMember } from "./member-evidence.ts"
 import { noticeThread, threadForgets } from "./thread-memory.ts"
 
@@ -74,6 +74,54 @@ export function memberTimeout(client: Client, member: Pick<GuildMember, "communi
         return client.members.timeoutState(member, { now: new Date(now) })
     } catch {
         return "unknown" as const
+    }
+}
+
+const SHARED_READ_MS = 5000
+const sharedReads = new WeakMap<Client, Map<string, number>>()
+const SharesReads = Context.Reference<boolean>("neonflux/SharesReads", { defaultValue: () => false })
+/** Lets the check of a dashboard change share its server reads with the changes right before it. Everything else reads fresh */
+export const shareServerReads = Effect.provideService(SharesReads, true)
+/**
+ * The server, its roles and the bot's own member for a decision. Several dashboard changes in a row share one read for 5 seconds, so
+ * they do not use up Fluxer's limit. In that time these come from the SDK's cache, which the read filled and gateway events keep
+ * current. The member who asks and their target are never shared
+ */
+export function serverReads(client: Client, serverId: string) {
+    const share = <A, E, R, E2, R2>(
+        kind: string,
+        cached: () => Effect.Effect<A, E, R>,
+        fresh: () => Effect.Effect<A, E2, R2>,
+    ) =>
+        Effect.gen(function* () {
+            if (!(yield* SharesReads)) return yield* fresh()
+            const now = yield* Clock.currentTimeMillis,
+                reads = sharedReads.get(client) ?? new Map<string, number>(),
+                key = `${serverId} ${kind}`
+            sharedReads.set(client, reads)
+            const age = now - (reads.get(key) ?? -Infinity)
+            if (age >= 0 && age < SHARED_READ_MS) return yield* cached()
+            const value = yield* fresh()
+            reads.set(key, now)
+            return value
+        })
+    return {
+        guild: share(
+            "guild",
+            () => client.guilds.getOrFetch(serverId),
+            () => client.guilds.fetch(serverId),
+        ),
+        roles: share(
+            "roles",
+            () => client.roles.getAllOrFetch(serverId),
+            () => client.roles.fetchAll(serverId),
+        ),
+        bot: (userId: string) =>
+            share(
+                "bot",
+                () => client.members.getOrFetch({ guildId: serverId, userId }),
+                () => client.members.fetch({ guildId: serverId, userId }),
+            ),
     }
 }
 
@@ -165,7 +213,7 @@ export function readSafetyAuthority(
         targetId?: string
         allowAbsentTarget?: boolean
         channelId?: string
-        /** Evaluation reads the bot's cached copies and reads Fluxer only for what is missing. Actions leave it out and read everything */
+        /** Evaluation reads the bot's cached copies and reads Fluxer only for what is missing. Actions leave it out and read fresh, see serverReads */
         cached?: boolean
     } = {},
 ) {
@@ -177,14 +225,9 @@ export function readSafetyAuthority(
         )
     const evaluate = Effect.gen(function* () {
         const botId = yield* read(readAuthenticatedBotId(client), "self")
-        const guild = yield* read(
-            options.cached ? client.guilds.getOrFetch(serverId) : client.guilds.fetch(serverId),
-            "guild",
-        )
-        let roles = yield* read(
-            options.cached ? client.roles.getAllOrFetch(serverId) : client.roles.fetchAll(serverId),
-            "roles",
-        )
+        const server = serverReads(client, serverId)
+        const guild = yield* read(options.cached ? client.guilds.getOrFetch(serverId) : server.guild, "guild")
+        let roles = yield* read(options.cached ? client.roles.getAllOrFetch(serverId) : server.roles, "roles")
         const actor = yield* read(
             options.cached
                 ? client.members.getOrFetch({ guildId: serverId, userId: actorId })
@@ -195,12 +238,7 @@ export function readSafetyAuthority(
         const bot =
             actorId === botId
                 ? actor
-                : yield* read(
-                      options.cached
-                          ? client.members.getOrFetchSelf(serverId)
-                          : client.members.fetch({ guildId: serverId, userId: botId }),
-                      "bot",
-                  )
+                : yield* read(options.cached ? client.members.getOrFetchSelf(serverId) : server.bot(botId), "bot")
         if (
             guild.id !== serverId ||
             actor.guildId !== serverId ||
@@ -247,9 +285,9 @@ export function readSafetyAuthority(
         if (target && (target.guildId !== serverId || target.userId !== options.targetId)) {
             return yield* Effect.fail(new SafetyPermissionError({ stage: "target" }))
         }
-        // A member holding a role the cached list lacks shows that the list missed a change
+        // A member holding a role the list lacks shows that a cached or shared list missed a change
         if (
-            options.cached &&
+            (options.cached || (yield* SharesReads)) &&
             [actor, bot, target].some((member) => member?.roleIds.some((id) => !roles.some((role) => role.id === id)))
         ) {
             roles = yield* read(client.roles.fetchAll(serverId), "roles")

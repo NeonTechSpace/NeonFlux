@@ -18,6 +18,7 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import type { DashboardMcpAnswer, DashboardMcpStore } from "./dashboard-mcp-store.ts"
+import { pauseFix } from "./permission-fix.ts"
 import { clip } from "./reply-style.ts"
 import { readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
 import { sorted } from "./structure.ts"
@@ -328,7 +329,7 @@ function runReadJob(
 const readFailure = (error: unknown) =>
     typeof error === "string"
         ? clip(error, 500, "")
-        : "Could not read server data from Fluxer. Check bot permissions and try again"
+        : (pauseFix(error) ?? "Could not read server data from Fluxer. Check bot permissions and try again")
 
 /**
  * Reads the key's creator once, which every job needs, and refuses the job when they no longer manage the server. The answer carries

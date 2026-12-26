@@ -16,7 +16,7 @@ import { LockdownStoreError, type LockdownStore } from "./lockdown-store.ts"
 import { lockdownRuntimes, settleLockdown, type LockdownRuntime } from "./lockdown-worker.ts"
 import { moderationActor } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { fixSentence, nativeFix, permissionNames } from "./permission-fix.ts"
+import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
@@ -28,6 +28,8 @@ export class LockdownHandlingError extends Data.TaggedError("LockdownHandlingErr
 const staffOnly = "Only the server owner, Administrators and security staff with Manage roles can use lockdown"
 const EXEMPT_PAGE = 10
 function describe(error: unknown) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     if (error instanceof LockdownStoreError) {
         if (error.status === 403) return staffOnly
         if (error.status === 429) return "A lockdown can exempt at most 500 channels. Remove one first"

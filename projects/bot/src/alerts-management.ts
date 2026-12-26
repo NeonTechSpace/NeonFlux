@@ -21,7 +21,7 @@ import { readServerManager, replyPrefix, withPrefix } from "./general-settings.t
 import { sourceTimestamp } from "./responses.ts"
 import { at, code, notSetUp, onOff, replyCard, replyText } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { fixSentence, nativeFix, permissionNames } from "./permission-fix.ts"
+import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { readAuthenticatedBotId, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
 import {
     actionNames,
@@ -92,6 +92,8 @@ function revokeInvite(client: Client, serverId: string, picks: (code: string) =>
 }
 
 function describe(error: unknown) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     if (error instanceof AlertsStoreError) {
         if (error.status === 429)
             return `A server can mark up to ${ALERT_EXPECTED_LIMIT.toLocaleString("en-US")} expected bots and as many webhooks. Remove one first`

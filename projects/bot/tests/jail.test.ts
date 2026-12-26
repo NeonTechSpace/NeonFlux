@@ -424,6 +424,32 @@ const seenAfterWait = (bot: Bot, event: "CHANNEL_CREATE" | "CHANNEL_UPDATE", cha
         yield* bot.idle()
     })
 
+test("Closing the channels goes on by itself once a pause Fluxer asked for is over", async () => {
+    await start(
+        ({ bot, overwrites }) =>
+            Effect.gen(function* () {
+                assert.equal(overwrites.requests().length, 0)
+                yield* TestClock.adjust("300 seconds")
+                yield* bot.idle()
+                assert.equal(overwrites.requests().length, 0)
+                yield* TestClock.adjust("2 seconds")
+                yield* bot.idle()
+                assert.equal(overwrites.requests().filter((request) => request.path.split("/")[2] === "6201").length, 1)
+            }),
+        {
+            channels: (bot) => [
+                bot.fixtures.channel({ id: "6201", type: ChannelType.Text, permission_overwrites: [] }),
+            ],
+            beforeReady: (bot) =>
+                bot.rest.respondOnce("GET /guilds/:id/channels", {
+                    status: 429,
+                    headers: { "Retry-After": "300" },
+                    body: { retry_after: 300, global: false },
+                }),
+        },
+    )
+})
+
 test("With jail off and a member still jailed, channels stay closed to them, at the start and on a new channel", async () => {
     const off = fakeJail({
         settings: { enabled: false, roleId: JAIL_ROLE, channelId: JAIL_CHANNEL },

@@ -1,5 +1,6 @@
 import {
     ChannelType,
+    errors,
     Permissions,
     snowflakes,
     type Client,
@@ -8,7 +9,7 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import type { GreetingsMemberContext } from "@neonflux/contracts/greetings"
 import { Clock, Data, Effect } from "effect"
-import { memberTimeout, readAuthenticatedBotId } from "./safety-permissions.ts"
+import { memberTimeout, readAuthenticatedBotId, serverReads } from "./safety-permissions.ts"
 import { readNativeMember } from "./member-evidence.ts"
 
 type ReadOperation = "self" | "guild" | "bot" | "member" | "roles" | "channel"
@@ -29,6 +30,7 @@ export class WelcomePermissionError extends Data.TaggedError("WelcomePermissionE
     readonly operation?: ReadOperation
     readonly kind?: (typeof readKinds)[number]
     readonly status?: number
+    readonly retryAfterMs?: number
 }> {}
 
 function read<A, E, R>(operation: Effect.Effect<A, E, R>, name: ReadOperation) {
@@ -47,11 +49,13 @@ function read<A, E, R>(operation: Effect.Effect<A, E, R>, name: ReadOperation) {
                 native.status <= 599
                     ? native.status
                     : undefined
+            const retryAfterMs = errors.retryAfterMs(error)
             return new WelcomePermissionError({
                 stage: "read",
                 operation: name,
                 kind,
                 ...(status !== undefined ? { status } : {}),
+                ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
             })
         }),
     )
@@ -81,8 +85,9 @@ export function readWelcomeMember(
         if (!validId(serverId) || !validId(userId))
             return yield* Effect.fail(new WelcomePermissionError({ stage: "identity" }))
         const botId = yield* read(readAuthenticatedBotId(client), "self")
-        const guild = yield* read(client.guilds.fetch(serverId), "guild")
-        const bot = yield* read(client.members.fetch({ guildId: serverId, userId: botId }), "bot")
+        const server = serverReads(client, serverId)
+        const guild = yield* read(server.guild, "guild")
+        const bot = yield* read(server.bot(botId), "bot")
         if (guild.id !== serverId || bot.guildId !== serverId || bot.userId !== botId || userId === botId) {
             return yield* Effect.fail(new WelcomePermissionError({ stage: "identity" }))
         }
@@ -146,9 +151,10 @@ export function readWelcomeDestination(client: Client, serverId: string, channel
         if (!validId(serverId) || !validId(channelId))
             return yield* Effect.fail(new WelcomePermissionError({ stage: "identity" }))
         const botId = yield* read(readAuthenticatedBotId(client), "self")
-        const guild = yield* read(client.guilds.fetch(serverId), "guild")
-        const bot = yield* read(client.members.fetch({ guildId: serverId, userId: botId }), "bot")
-        const roles = yield* read(client.roles.fetchAll(serverId), "roles")
+        const server = serverReads(client, serverId)
+        const guild = yield* read(server.guild, "guild")
+        const bot = yield* read(server.bot(botId), "bot")
+        const roles = yield* read(server.roles, "roles")
         const channel = yield* read(client.channels.fetch(channelId), "channel")
         if (
             guild.id !== serverId ||

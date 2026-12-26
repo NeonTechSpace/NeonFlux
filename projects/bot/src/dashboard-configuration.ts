@@ -16,6 +16,7 @@ import { BackendRequestError, createBackendRequest, refusedReason } from "./back
 import {
     readChannels,
     readSafetyAuthority,
+    shareServerReads,
     readNativeAccount,
     nativeBotAccount,
     nativeHumanAccount,
@@ -386,7 +387,7 @@ const nativeFirst = (job: D.DashboardConfigurationReadyJob) =>
     (job.family === "jail" && job.operation.type === "setup")
 
 /** The fix a failed job reports when the bot knows it */
-const tagFix = (cause: Cause.Cause<unknown>) =>
+const tagFix = (cause: Cause.Cause<unknown>, family: D.DashboardConfigurationFamily) =>
     causeFix(cause, undefined, (error) =>
         error instanceof DashboardConfigurationError && error.stage === "owner-admin"
             ? "Only the server owner or an Administrator can make this change"
@@ -398,7 +399,8 @@ const tagFix = (cause: Cause.Cause<unknown>) =>
               ? error.problem
               : error instanceof SuggestionTagError
                 ? error.fix.replace(/<#\d+>/g, "the forum")
-                : (sidebarJobFix(error) ?? refusedReason(error as { code?: string; reason?: string })),
+                : ((family === "sidebar" ? sidebarJobFix(error) : undefined) ??
+                  refusedReason(error as { code?: string; reason?: string })),
     )
 export function processDashboardConfigurationPass(config: BotConfig, client: Client, publishing?: PublishingStore) {
     return Effect.gen(function* () {
@@ -415,7 +417,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
             let pendingUndo: Effect.Effect<void> | undefined
             yield* Effect.gen(function* () {
                 if (job.state !== "queued" || (yield* Clock.currentTimeMillis) >= job.expiresAt) return
-                const input = yield* nativeProof(config, client, job)
+                const input = yield* nativeProof(config, client, job).pipe(shareServerReads)
                 // A forum destination for suggestions needs its status tags before the first post
                 const forum =
                     job.family === "suggestions" &&
@@ -692,7 +694,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     const failJob = request("/dashboard-configuration/fail", {
                         serverId,
                         jobId: job.id,
-                        ...tagFix(cause),
+                        ...tagFix(cause, job.family),
                     }).pipe(Effect.ignore)
                     if (!undo) return failJob
                     return failJob.pipe(

@@ -12,7 +12,7 @@ import { JailStoreError, type JailStore } from "./jail-store.ts"
 import type { JailRuntime } from "./jail-worker.ts"
 import { moderationActor, privateChannel } from "./moderation.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { fixSentence, nativeFix, permissionNames } from "./permission-fix.ts"
+import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { ago, at, code, notSetUp, replyCard, replyText, sendCard, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { channelViewerRoles, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
@@ -21,6 +21,8 @@ export class JailDashboardError extends Data.TaggedError("JailDashboardError")<{
 
 const adminOnly = "Only the server owner or an Administrator can change jail"
 function describe(error: unknown) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     if (error instanceof JailStoreError) {
         const refused = refusedReason(error)
         if (refused) return refused

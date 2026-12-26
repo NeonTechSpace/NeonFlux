@@ -31,7 +31,7 @@ import { VoiceStoreError, type VoiceStore } from "./voice-store.ts"
 import { voiceGeneratorLimit, voiceRoomLimit, voiceRuntimes, type VoiceRuntime } from "./voice-worker.ts"
 import { isConfined } from "./jail-memory.ts"
 import { memberTimeout, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
-import { fixSentence, nativeFix, permissionNames } from "./permission-fix.ts"
+import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { clip, code, replyCard, replyText } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
@@ -52,6 +52,8 @@ function unknownVoiceRegion(region: string, regions: readonly RtcRegion[]): stri
 }
 
 function describe(error: unknown) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     if (error instanceof VoiceStoreError) {
         if (error.status === 403) return `Only ${staffRule} can manage voice generators`
         if (error.status === 404) return "That channel is not a generator. Check !voice generator list"

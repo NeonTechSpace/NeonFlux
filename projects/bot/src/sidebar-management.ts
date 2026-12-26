@@ -15,7 +15,7 @@ import { readServerManager, replyPrefix, withPrefix } from "./general-settings.t
 import { dashboardUrl } from "./install-note.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { code, notSetUp, replyCard, replyText } from "./reply-style.ts"
-import { nativeFix } from "./permission-fix.ts"
+import { nativeFix, pauseFix } from "./permission-fix.ts"
 import { SafetyPermissionError } from "./safety-permissions.ts"
 import { parseSidebarCommand, sidebarHelp } from "./sidebar-command.ts"
 import { SidebarStoreError, type SidebarStore } from "./sidebar-store.ts"
@@ -25,6 +25,8 @@ const missingWebsite =
 export class SidebarHandlingError extends Data.TaggedError("SidebarHandlingError")<{ readonly stage: "website" }> {}
 
 function describe(error: unknown) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     if (error instanceof SidebarStoreError) {
         if (error.status === 404) return "This server has no dashboard link. Add one with !sidebar add"
         if (error.status === 409)

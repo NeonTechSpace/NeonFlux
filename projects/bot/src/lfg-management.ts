@@ -26,7 +26,7 @@ import {
 } from "./lfg-worker.ts"
 import { at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { fixSentence, nativeFix } from "./permission-fix.ts"
+import { fixSentence, nativeFix, pauseFix } from "./permission-fix.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { channelPermissionInput, readAuthenticatedBotId, SafetyPermissionError } from "./safety-permissions.ts"
 import { createRoomChannel, groupRoomGraceMs, voiceRoomLimit, type VoiceRuntime } from "./voice-worker.ts"
@@ -73,6 +73,8 @@ function refusalText(result: Extract<LfgManageResult, { type: "refused" }>) {
 const refusedStart = (error: LfgStoreError) =>
     error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 429
 function describe(error: unknown) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     if (error instanceof LfgStoreError) {
         if (error.status === 403) return `Only ${managerRule} can change looking for group settings`
         if (error.status === 404) return "That channel is not a voice generator. Check !voice generator list"

@@ -54,7 +54,7 @@ async function run(
         ids: { user: string; channel: string; role: string; listed: string[] },
         owner: string,
     ) => { operation: D.DashboardConfigurationOperation; native?: D.DashboardConfigurationNativeTarget },
-    scenario: "valid" | "revoked" | "malformed" | "foreign" | "missing-embed" | "public" = "valid",
+    scenario: "valid" | "revoked" | "malformed" | "foreign" | "paused" | "missing-embed" | "public" = "valid",
     channelType?: number,
     listedChannels = 0,
 ) {
@@ -99,6 +99,12 @@ async function run(
                 })
                 if (scenario === "foreign")
                     bot.rest.respond(`GET /channels/${f.ids.channel}`, { body: f.channel({ guild_id: f.nextId() }) })
+                if (scenario === "paused")
+                    bot.rest.respond(`GET /channels/${f.ids.channel}`, {
+                        status: 429,
+                        headers: { "Retry-After": "300" },
+                        body: { retry_after: 300, global: false },
+                    })
                 if (channelType !== undefined)
                     bot.rest.respond(`GET /channels/${f.ids.channel}`, { body: f.channel({ type: channelType }) })
                 // Channels only the server's channel list answers for, as a long list is read
@@ -318,6 +324,25 @@ test("A dashboard level-up channel must take plain messages, while an excluded X
             assert.equal(result.executions.length, applies ? 1 : 0)
             assert.equal(result.failures.length, applies ? 0 : 1)
         })
+})
+
+test("A dashboard change that meets a pause Fluxer asked for says to wait, whatever feature it changes", async (t) => {
+    const result = await run(
+        t,
+        (ids) => ({
+            operation: {
+                family: "commandrules",
+                operation: { type: "set", command: "leaderboard", channelIds: [ids.channel], roleIds: [] },
+            },
+            native: { channelIds: [ids.channel] },
+        }),
+        "paused",
+    )
+    assert.equal(result.executions.length, 0)
+    assert.equal(
+        (result.failures[0] as { reason?: string }).reason,
+        "Fluxer makes NeonFlux wait after too many requests. Try again in about 5 minutes",
+    )
 })
 
 test("A dashboard report channel must be a text channel that not everyone can read", async (t) => {

@@ -1,6 +1,8 @@
 import { errors, format, permissionBits } from "@neontechspace/fluxerly/effect"
 import type { Cause } from "effect"
 import { clip } from "./reply-style.ts"
+import { SafetyPermissionError } from "./safety-permissions.ts"
+import { WelcomePermissionError } from "./welcome-permissions.ts"
 
 /** The Permissions keys of the bits in mask */
 export const permissionNames = (mask: bigint) => [...permissionBits.inspect(mask).names]
@@ -37,8 +39,25 @@ export function fixSentence({
     return grant && above ? `${grant} and move it above ${above}` : grant || `Move the NeonFlux role above ${above}`
 }
 
-/** The fix for an SDK operation error that Fluxer refused for a missing permission, from the permissions the SDK names for it */
+/** How many milliseconds Fluxer makes NeonFlux wait after too many requests, for an error such a pause caused */
+export const pauseOf = (error: unknown) =>
+    errors.isRateLimited(error)
+        ? errors.retryAfterMs(error)
+        : error instanceof SafetyPermissionError || error instanceof WelcomePermissionError
+          ? error.retryAfterMs
+          : undefined
+/** Says that only waiting helps, since a permission or channel that is fine would otherwise get the blame for a pause */
+export function pauseFix(error: unknown) {
+    const wait = pauseOf(error)
+    if (wait === undefined) return undefined
+    const minutes = Math.max(1, Math.ceil(wait / 60000))
+    return `Fluxer makes NeonFlux wait after too many requests. Try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`
+}
+
+/** The fix for an SDK operation error: To wait out a pause, or the permissions the SDK names for what Fluxer refused */
 export function nativeFix(error: unknown, channelId?: string) {
+    const pause = pauseFix(error)
+    if (pause) return pause
     const required = errors.requiredPermissions(error)
     return required && required.every(permissionBits.isName)
         ? fixSentence({ permissions: required, channelId })
@@ -55,7 +74,10 @@ export function causeFix(
     known: (error: unknown) => string | undefined = () => undefined,
 ) {
     for (const reason of cause.reasons) {
-        const fix = reason._tag === "Fail" ? (known(reason.error) ?? nativeFix(reason.error, channelId)) : undefined
+        const fix =
+            reason._tag === "Fail"
+                ? (pauseFix(reason.error) ?? known(reason.error) ?? nativeFix(reason.error, channelId))
+                : undefined
         if (fix) return { reason: clip(fix, 500, "") }
     }
     return {}

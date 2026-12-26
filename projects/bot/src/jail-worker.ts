@@ -23,6 +23,7 @@ import type { JailStore } from "./jail-store.ts"
 import { actionContext, performActionGrant } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import type { BotConfig } from "./config.ts"
+import { pauseOf } from "./permission-fix.ts"
 import { withRoleMember } from "./roles.ts"
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
@@ -175,6 +176,19 @@ export function createJail(
                 if (userIds.length < 10) return
             }
         })
+    // What a failed pass left open stays due, and after a pause Fluxer asked for it goes on by itself
+    const stillDue = (error: unknown) =>
+        Effect.suspend(() => {
+            overwritesDue = true
+            const wait = pauseOf(error)
+            return wait === undefined || !scope
+                ? Effect.void
+                : Effect.sleep(`${wait + 1000} millis`).pipe(
+                      Effect.andThen(Effect.suspend(() => wakeWorker)),
+                      Effect.forkIn(scope),
+                      Effect.asVoid,
+                  )
+        })
     const pass = Effect.gen(function* () {
         const client = started
         if (!client) return
@@ -182,7 +196,11 @@ export function createJail(
         const settings = jailSettingsOf(serverId)
         if (overwritesDue && holdsAnyone() && settings.roleId && settings.channelId) {
             overwritesDue = false
-            yield* overwritePass(client, { ...settings, roleId: settings.roleId, channelId: settings.channelId })
+            yield* overwritePass(client, {
+                ...settings,
+                roleId: settings.roleId,
+                channelId: settings.channelId,
+            }).pipe(Effect.tapError(stillDue))
         }
         yield* releasePass(client)
     })

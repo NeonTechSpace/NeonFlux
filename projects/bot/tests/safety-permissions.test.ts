@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { Permissions } from "@neontechspace/fluxerly/effect"
-import { createModelFixtures, createTestClient, type TestClient } from "@neontechspace/fluxerly/effect/testing"
+import {
+    createModelFixtures,
+    createTestBot,
+    createTestClient,
+    type TestClient,
+} from "@neontechspace/fluxerly/effect/testing"
 import { Clock, Deferred, Duration, Effect, Exit, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import {
@@ -9,9 +14,10 @@ import {
     memberTimeout,
     readSafetyAuthority,
     SafetyPermissionError,
+    shareServerReads,
 } from "../src/safety-permissions.ts"
 
-function authorityRoutes(client: TestClient) {
+function authorityRoutes(client: Pick<TestClient, "fixtures" | "rest">) {
     const f = client.fixtures
     const actorRole = f.role({ position: 10, permissions: Permissions.Administrator.toString() })
     const botRole = f.role({ position: 20, permissions: Permissions.Administrator.toString() })
@@ -710,5 +716,42 @@ test("readSafetyAuthority marks active timeouts as actorTimedOut, clears past or
                 )
             }),
         ),
+    )
+})
+
+test("dashboard changes in a row share one read of the server for 5 seconds, and the member who asks is read for each", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const native = yield* createTestBot({
+                    token: "synthetic",
+                    events: {},
+                    cache: { guilds: true, roles: true, members: true },
+                    logging: { level: "silent" },
+                })
+                const { responses } = authorityRoutes(native),
+                    { guild, user, bot } = native.fixtures.ids
+                yield* native.ready()
+                const read = readSafetyAuthority(native.client, guild, user)
+                const count = (path: string) => native.requests().filter((request) => request.path === path).length
+                const reads = () =>
+                    [`/guilds/${guild}`, `/guilds/${guild}/roles`, `/guilds/${guild}/members/${bot}`].map(count)
+                assert.equal((yield* read.pipe(shareServerReads)).actor.roleIds.length, 1)
+                assert.deepEqual(reads(), [1, 1, 1])
+                // The member lost the role in between, which the next change must see
+                const [path, member] = responses.find(([route]) => route.endsWith(`/members/${user}`))!
+                native.rest.respond(path, { body: { ...(member as object), roles: [] } })
+                yield* TestClock.adjust("4 seconds")
+                assert.equal((yield* read.pipe(shareServerReads)).actor.roleIds.length, 0)
+                assert.deepEqual(reads(), [1, 1, 1])
+                assert.equal(count(`/guilds/${guild}/members/${user}`), 2)
+                yield* TestClock.adjust("1 second")
+                yield* read.pipe(shareServerReads)
+                assert.deepEqual(reads(), [2, 2, 2])
+                // Everything outside the dashboard's changes reads fresh each time
+                yield* read
+                assert.deepEqual(reads(), [3, 3, 3])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
     )
 })
