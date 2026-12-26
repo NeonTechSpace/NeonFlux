@@ -2,10 +2,11 @@ import { execFileSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { nightlyDay, parseStable } from "./image-release.mjs"
 
 const packages = ["bot", "dashboard"]
 export function releaseManifest(revision, version, digests) {
-    if (!/^[a-f0-9]{40}$/.test(revision) || !/^(?:nightly-\d{8}\.\d+|\d+\.\d+\.\d+)$/.test(version))
+    if (!/^[a-f0-9]{40}$/.test(revision) || !(parseStable(version) || nightlyDay(version)))
         throw new Error("Missing or invalid release revision or version")
     const images = {}
     for (const name of packages) {

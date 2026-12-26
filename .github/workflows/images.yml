@@ -29,6 +29,11 @@ on:
       - projects/web/vite.config.ts
       - projects/web/public/**
       - projects/web/src/**
+  # Twice a day, as Fluxerly's nightlies, but not on the full hour, when GitHub delays or drops scheduled runs. The plan job ends
+  # such a run without a build before the first Stable release and whenever nothing changed
+  schedule:
+    - cron: '20 0,12 * * *'
+      timezone: Europe/Berlin
   workflow_dispatch:
     inputs:
       channel:
@@ -54,6 +59,11 @@ on:
 permissions:
   contents: read
 
+# Only one run publishes at a time, so nothing moves or removes an image another run still needs. A newer run replaces a waiting one
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('images-verify-{0}', github.run_id) || 'images-publish' }}
+  cancel-in-progress: false
+
 jobs:
   verify-bot:
     name: Verify neonflux-bot image
@@ -70,6 +80,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false # The runner is thrown away after the job
       - name: Build neonflux-bot image for verification
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -80,8 +92,8 @@ jobs:
           load: true
           push: false
           tags: local/neonflux-bot:verify
-          cache-from: type=gha,scope=verify-bot
-          cache-to: type=gha,scope=verify-bot,mode=max
+          # Reads what the last build from main stored and stores nothing. Saving a cache took longer than the whole build
+          cache-from: type=registry,ref=ghcr.io/neontechspace/neonflux-bot:buildcache-amd64
       - name: Smoke test neonflux-bot container
         run: |
           set -euo pipefail
@@ -123,6 +135,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false # The runner is thrown away after the job
       - name: Build neonflux-dashboard image for verification
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -133,8 +147,8 @@ jobs:
           load: true
           push: false
           tags: local/neonflux-dashboard:verify
-          cache-from: type=gha,scope=verify-dashboard
-          cache-to: type=gha,scope=verify-dashboard,mode=max
+          # Reads what the last build from main stored and stores nothing. Saving a cache took longer than the whole build
+          cache-from: type=registry,ref=ghcr.io/neontechspace/neonflux-dashboard:buildcache-amd64
       - name: Smoke test neonflux-dashboard container
         run: |
           set -euo pipefail
@@ -173,278 +187,43 @@ jobs:
 
   plan:
     name: Plan container image release
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
-      actions: read # Query CI workflow runs for the dispatched commit
-      packages: read # Check GHCR manifests before publishing Stable tags
+      actions: read # Wait for the CI run of the released commit
+      packages: read # Read the newest nightly and check that a Stable tag is unused
     outputs:
       oci_version: ${{ steps.plan.outputs.oci_version }}
       bot_tags: ${{ steps.plan.outputs.bot_tags }}
       dashboard_tags: ${{ steps.plan.outputs.dashboard_tags }}
+      build_bot: ${{ steps.plan.outputs.build_bot }}
+      build_dashboard: ${{ steps.plan.outputs.build_dashboard }}
       publish_bot: ${{ steps.plan.outputs.publish_bot }}
       publish_dashboard: ${{ steps.plan.outputs.publish_dashboard }}
+      bot_nightly: ${{ steps.plan.outputs.bot_nightly }}
+      dashboard_nightly: ${{ steps.plan.outputs.dashboard_nightly }}
+      clean_up: ${{ steps.plan.outputs.clean_up }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Validate release inputs, CI status and tags
+      - name: Decide what to publish
         id: plan
         env:
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
           VERSION: ${{ inputs.version }}
-          TARGET: ${{ inputs.target }}
-          GITHUB_REF_FULL: ${{ github.ref }}
-          GITHUB_SHA_FULL: ${{ github.sha }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-          GITHUB_ACTOR: ${{ github.actor }}
-          RUN_NUMBER: ${{ github.run_number }}
+          TARGET: ${{ inputs.target || 'all' }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { execFileSync } from "node:child_process"
-          import { appendFileSync } from "node:fs"
-
-          const fail = (message) => {
-            console.error(message)
-            process.exit(1)
-          }
-
-          const ref = process.env.GITHUB_REF_FULL ?? ""
-          const sha = process.env.GITHUB_SHA_FULL ?? ""
-          const repo = process.env.GITHUB_REPOSITORY ?? ""
-          const repoOwner = process.env.GITHUB_REPOSITORY_OWNER ?? ""
-          const actor = process.env.GITHUB_ACTOR || "x-access-token"
-          const token = process.env.GH_TOKEN ?? ""
-          const channel = process.env.CHANNEL ?? ""
-          const version = (process.env.VERSION ?? "").trim()
-          const target = process.env.TARGET ?? ""
-          const runNumber = process.env.RUN_NUMBER ?? ""
-
-          if (ref !== "refs/heads/main") {
-            fail(`Container image releases must run from refs/heads/main, got ${ref || "empty ref"}`)
-          }
-          if (!/^[0-9a-f]{40}$/.test(sha)) {
-            fail(`Expected a 40-character commit SHA, got ${sha}`)
-          }
-          if (!repo || !repoOwner || !token) {
-            fail("Missing required GitHub repository or token context")
-          }
-          if (!["all", "bot", "dashboard"].includes(target)) {
-            fail(`Unsupported target: ${target}`)
-          }
-          const publishBot = target === "all" || target === "bot"
-          const publishDashboard = target === "all" || target === "dashboard"
-
-          const ghHeaders = {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "neonflux-images-workflow",
-          }
-
-          const runsUrl = `https://api.github.com/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&status=completed&per_page=100`
-          const runsRes = await fetch(runsUrl, { headers: ghHeaders, signal: AbortSignal.timeout(20_000) })
-          if (!runsRes.ok) {
-            fail(`Failed to query CI workflow runs for ${sha}: HTTP ${runsRes.status}`)
-          }
-          const runsBody = await runsRes.json()
-          const passingRun = Array.isArray(runsBody?.workflow_runs)
-            ? runsBody.workflow_runs.find(
-                (run) => run?.head_sha === sha && run?.status === "completed" && run?.conclusion === "success",
-              )
-            : null
-          if (!passingRun) {
-            fail(`Refusing to publish: No completed CI (ci.yml) run with conclusion success found for commit ${sha}`)
-          }
-
-          const parseEpochSemver = (raw) => {
-            const match = /^([1-9][0-9]{3,})\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(raw)
-            return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
-          }
-          const compareSemver = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
-
-          async function assertGhcrTagAbsent(pkg, tag) {
-            const basic = Buffer.from(`${actor}:${token}`).toString("base64")
-            const tokenRes = await fetch(
-              `https://ghcr.io/token?service=ghcr.io&scope=repository:neontechspace/${pkg}:pull`,
-              {
-                headers: { Authorization: `Basic ${basic}` },
-                signal: AbortSignal.timeout(20_000),
-              },
-            )
-            if (tokenRes.status === 200) {
-              const tokenBody = await tokenRes.json()
-              const bearer = typeof tokenBody?.token === "string" ? tokenBody.token : ""
-              if (!bearer) {
-                fail(`GHCR token response for neontechspace/${pkg} was empty`)
-              }
-              const manifestRes = await fetch(
-                `https://ghcr.io/v2/neontechspace/${pkg}/manifests/${encodeURIComponent(tag)}`,
-                {
-                  method: "HEAD",
-                  headers: {
-                    Authorization: `Bearer ${bearer}`,
-                    Accept: [
-                      "application/vnd.oci.image.index.v1+json",
-                      "application/vnd.docker.distribution.manifest.list.v2+json",
-                      "application/vnd.oci.image.manifest.v1+json",
-                      "application/vnd.docker.distribution.manifest.v2+json",
-                    ].join(", "),
-                  },
-                  signal: AbortSignal.timeout(20_000),
-                },
-              )
-              if (manifestRes.status === 200) {
-                fail(`Refusing to overwrite existing GHCR tag ghcr.io/neontechspace/${pkg}:${tag}`)
-              }
-              if (manifestRes.status === 404) {
-                return
-              }
-              fail(`Unexpected GHCR manifest status HTTP ${manifestRes.status} for ghcr.io/neontechspace/${pkg}:${tag}`)
-            }
-            if (tokenRes.status === 403 || tokenRes.status === 404) {
-              const pkgRes = await fetch(
-                `https://api.github.com/orgs/${encodeURIComponent(repoOwner)}/packages/container/${encodeURIComponent(pkg)}`,
-                { headers: ghHeaders, signal: AbortSignal.timeout(20_000) },
-              )
-              if (pkgRes.status === 404) {
-                return
-              }
-              fail(
-                `Unable to inspect GHCR package neontechspace/${pkg} (token HTTP ${tokenRes.status}, packages API HTTP ${pkgRes.status})`,
-              )
-            }
-            fail(`Unexpected GHCR token status HTTP ${tokenRes.status} for neontechspace/${pkg}`)
-          }
-
-          const shortSha = sha.slice(0, 7)
-          let ociVersion = ""
-          let botTags = []
-          let dashboardTags = []
-          let moveLatest = false
-
-          if (channel === "nightly") {
-            if (version !== "") {
-              fail("Omit version when channel is nightly, or choose channel stable")
-            }
-            if (!/^[1-9][0-9]*$/.test(runNumber)) {
-              fail(`Expected numeric workflow run number, got ${runNumber}`)
-            }
-            const utcDate = new Date().toISOString().slice(0, 10).replaceAll("-", "")
-            ociVersion = `nightly-${utcDate}.${runNumber}`
-            botTags = [
-              "ghcr.io/neontechspace/neonflux-bot:nightly",
-              `ghcr.io/neontechspace/neonflux-bot:sha-${shortSha}`,
-            ]
-            dashboardTags = [
-              "ghcr.io/neontechspace/neonflux-dashboard:nightly",
-              `ghcr.io/neontechspace/neonflux-dashboard:sha-${shortSha}`,
-            ]
-          } else if (channel === "stable") {
-            const currentParts = parseEpochSemver(version)
-            if (!currentParts) {
-              fail("Stable channel requires a bare Epoch SemVer version such as 1000.0.0")
-            }
-            const tagName = `v${version}`
-            let tagCommit = ""
-            try {
-              tagCommit = execFileSync("git", ["rev-parse", "--verify", `refs/tags/${tagName}^{commit}`], {
-                encoding: "utf8",
-              }).trim()
-            } catch {
-              fail(`Stable release requires Git tag ${tagName} to exist on origin`)
-            }
-            if (tagCommit !== sha) {
-              fail(`Git tag ${tagName} resolves to ${tagCommit}, expected dispatched commit ${sha}`)
-            }
-
-            const { versions } = await import("./projects/site/src/docs/versions.js")
-            const registered =
-              Array.isArray(versions) &&
-              versions.some((entry) => entry && entry.folder === version && entry.channel === "stable")
-            if (!registered) {
-              fail(`projects/site/src/docs/versions.js must register { folder: "${version}", channel: "stable" }`)
-            }
-
-            if (publishBot) {
-              await assertGhcrTagAbsent("neonflux-bot", version)
-            }
-            if (publishDashboard) {
-              await assertGhcrTagAbsent("neonflux-dashboard", version)
-            }
-
-            const allTags = execFileSync("git", ["tag", "--list", "v*"], { encoding: "utf8" })
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean)
-            const otherStable = allTags
-              .map((tag) => parseEpochSemver(tag.slice(1)))
-              .filter((parts) => parts !== null && compareSemver(parts, currentParts) !== 0)
-            moveLatest = otherStable.every((other) => compareSemver(currentParts, other) > 0)
-            const moveMinor = otherStable
-              .filter((other) => other[0] === currentParts[0] && other[1] === currentParts[1])
-              .every((other) => currentParts[2] > other[2])
-
-            const minorTag = `${currentParts[0]}.${currentParts[1]}`
-            const buildTags = (image) => {
-              const tags = [`${image}:${version}`]
-              if (moveMinor) tags.push(`${image}:${minorTag}`)
-              if (moveLatest) tags.push(`${image}:latest`)
-              tags.push(`${image}:sha-${shortSha}`)
-              return tags
-            }
-            ociVersion = version
-            botTags = buildTags("ghcr.io/neontechspace/neonflux-bot")
-            dashboardTags = buildTags("ghcr.io/neontechspace/neonflux-dashboard")
-          } else {
-            fail(`Unsupported channel: ${channel}`)
-          }
-
-          appendFileSync(
-            process.env.GITHUB_OUTPUT,
-            [
-              `oci_version=${ociVersion}`,
-              `publish_bot=${publishBot}`,
-              `publish_dashboard=${publishDashboard}`,
-              "bot_tags<<EOF_BOT_TAGS",
-              ...botTags,
-              "EOF_BOT_TAGS",
-              "dashboard_tags<<EOF_DASHBOARD_TAGS",
-              ...dashboardTags,
-              "EOF_DASHBOARD_TAGS",
-              "",
-            ].join("\n"),
-          )
-
-          if (process.env.GITHUB_STEP_SUMMARY) {
-            appendFileSync(
-              process.env.GITHUB_STEP_SUMMARY,
-              [
-                "## Container image release plan",
-                "",
-                "| Field | Value |",
-                "| --- | --- |",
-                `| Channel | \`${channel}\` |`,
-                `| Target | \`${target}\` |`,
-                `| OCI version | \`${ociVersion}\` |`,
-                `| Commit | \`${sha}\` |`,
-                `| Verified CI run | ${passingRun.html_url} |`,
-                `| Moves \`:latest\` | \`${moveLatest}\` |`,
-                "",
-              ].join("\n"),
-            )
-          }
-          NODE
+        run: node projects/scripts/image-release.mjs plan
 
   publish-bot-amd64:
     name: Build neonflux-bot image (linux/amd64)
     needs: plan
-    if: needs.plan.outputs.publish_bot == 'true'
+    if: needs.plan.outputs.build_bot == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: image
@@ -462,6 +241,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false # The runner is thrown away after the job
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -493,7 +274,7 @@ jobs:
   publish-bot-arm64:
     name: Build neonflux-bot image (linux/arm64)
     needs: plan
-    if: needs.plan.outputs.publish_bot == 'true'
+    if: needs.plan.outputs.build_bot == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     environment: image
@@ -511,6 +292,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false # The runner is thrown away after the job
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -542,7 +325,8 @@ jobs:
   publish-bot:
     name: Publish neonflux-bot multi-arch manifest
     needs: [plan, publish-bot-amd64, publish-bot-arm64]
-    if: needs.plan.outputs.publish_bot == 'true'
+    # A Stable skips the build jobs, because it gets the tested images of the newest nightly
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.publish_bot == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: image
@@ -558,7 +342,6 @@ jobs:
     outputs:
       digest: ${{ steps.merge.outputs.digest }}
     steps:
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -574,18 +357,23 @@ jobs:
           TAGS: ${{ needs.plan.outputs.bot_tags }}
           AMD64_DIGEST: ${{ needs.publish-bot-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ needs.publish-bot-arm64.outputs.digest }}
+          NIGHTLY_DIGEST: ${{ needs.plan.outputs.bot_nightly }}
           SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
           digest_re='^sha256:[0-9a-f]{64}$'
-          if [[ ! "$AMD64_DIGEST" =~ $digest_re ]]; then
-            echo "Invalid amd64 image digest: ${AMD64_DIGEST}" >&2
-            exit 1
+          digests=("$AMD64_DIGEST" "$ARM64_DIGEST")
+          if [ -n "$NIGHTLY_DIGEST" ]; then
+            digests=("$NIGHTLY_DIGEST")
           fi
-          if [[ ! "$ARM64_DIGEST" =~ $digest_re ]]; then
-            echo "Invalid arm64 image digest: ${ARM64_DIGEST}" >&2
-            exit 1
-          fi
+          sources=()
+          for digest in "${digests[@]}"; do
+            if [[ ! "$digest" =~ $digest_re ]]; then
+              echo "Invalid image digest: ${digest}" >&2
+              exit 1
+            fi
+            sources+=("${IMAGE}@${digest}")
+          done
           tag_args=()
           first_tag=""
           while IFS= read -r tag; do
@@ -611,8 +399,7 @@ jobs:
             --annotation "index:org.opencontainers.image.version=${OCI_VERSION}" \
             --annotation "index:org.opencontainers.image.source=${SOURCE_URL}" \
             --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
-            "${IMAGE}@${AMD64_DIGEST}" \
-            "${IMAGE}@${ARM64_DIGEST}"
+            "${sources[@]}"
           manifest_digest="$(docker buildx imagetools inspect "$first_tag" --format '{{.Manifest.Digest}}')"
           if [[ ! "$manifest_digest" =~ $digest_re ]]; then
             echo "Invalid merged manifest digest for ${first_tag}: ${manifest_digest}" >&2
@@ -633,6 +420,7 @@ jobs:
           DIGEST: ${{ steps.merge.outputs.digest }}
           AMD64_DIGEST: ${{ needs.publish-bot-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ needs.publish-bot-arm64.outputs.digest }}
+          NIGHTLY_DIGEST: ${{ needs.plan.outputs.bot_nightly }}
         run: |
           node <<'NODE'
           const { appendFileSync } = require("node:fs");
@@ -645,8 +433,12 @@ jobs:
             `| Image | \`${process.env.IMAGE}\` |`,
             `| OCI version | \`${process.env.OCI_VERSION}\` |`,
             `| Manifest digest | \`${process.env.DIGEST}\` |`,
-            `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
-            `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
+            ...(process.env.NIGHTLY_DIGEST
+              ? [`| Made from nightly | \`${process.env.NIGHTLY_DIGEST}\` |`]
+              : [
+                  `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
+                  `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
+                ]),
             `| Tags | ${tags.map((tag) => `\`${tag}\``).join(", ")} |`,
             "",
           ].join("\n");
@@ -658,7 +450,7 @@ jobs:
   publish-dashboard-amd64:
     name: Build neonflux-dashboard image (linux/amd64)
     needs: plan
-    if: needs.plan.outputs.publish_dashboard == 'true'
+    if: needs.plan.outputs.build_dashboard == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: image
@@ -676,6 +468,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false # The runner is thrown away after the job
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -707,7 +501,7 @@ jobs:
   publish-dashboard-arm64:
     name: Build neonflux-dashboard image (linux/arm64)
     needs: plan
-    if: needs.plan.outputs.publish_dashboard == 'true'
+    if: needs.plan.outputs.build_dashboard == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     environment: image
@@ -725,6 +519,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false # The runner is thrown away after the job
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -756,7 +552,8 @@ jobs:
   publish-dashboard:
     name: Publish neonflux-dashboard multi-arch manifest
     needs: [plan, publish-dashboard-amd64, publish-dashboard-arm64]
-    if: needs.plan.outputs.publish_dashboard == 'true'
+    # A Stable skips the build jobs, because it gets the tested images of the newest nightly
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.publish_dashboard == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: image
@@ -772,7 +569,6 @@ jobs:
     outputs:
       digest: ${{ steps.merge.outputs.digest }}
     steps:
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -788,18 +584,23 @@ jobs:
           TAGS: ${{ needs.plan.outputs.dashboard_tags }}
           AMD64_DIGEST: ${{ needs.publish-dashboard-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ needs.publish-dashboard-arm64.outputs.digest }}
+          NIGHTLY_DIGEST: ${{ needs.plan.outputs.dashboard_nightly }}
           SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
           digest_re='^sha256:[0-9a-f]{64}$'
-          if [[ ! "$AMD64_DIGEST" =~ $digest_re ]]; then
-            echo "Invalid amd64 image digest: ${AMD64_DIGEST}" >&2
-            exit 1
+          digests=("$AMD64_DIGEST" "$ARM64_DIGEST")
+          if [ -n "$NIGHTLY_DIGEST" ]; then
+            digests=("$NIGHTLY_DIGEST")
           fi
-          if [[ ! "$ARM64_DIGEST" =~ $digest_re ]]; then
-            echo "Invalid arm64 image digest: ${ARM64_DIGEST}" >&2
-            exit 1
-          fi
+          sources=()
+          for digest in "${digests[@]}"; do
+            if [[ ! "$digest" =~ $digest_re ]]; then
+              echo "Invalid image digest: ${digest}" >&2
+              exit 1
+            fi
+            sources+=("${IMAGE}@${digest}")
+          done
           tag_args=()
           first_tag=""
           while IFS= read -r tag; do
@@ -825,8 +626,7 @@ jobs:
             --annotation "index:org.opencontainers.image.version=${OCI_VERSION}" \
             --annotation "index:org.opencontainers.image.source=${SOURCE_URL}" \
             --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
-            "${IMAGE}@${AMD64_DIGEST}" \
-            "${IMAGE}@${ARM64_DIGEST}"
+            "${sources[@]}"
           manifest_digest="$(docker buildx imagetools inspect "$first_tag" --format '{{.Manifest.Digest}}')"
           if [[ ! "$manifest_digest" =~ $digest_re ]]; then
             echo "Invalid merged manifest digest for ${first_tag}: ${manifest_digest}" >&2
@@ -847,6 +647,7 @@ jobs:
           DIGEST: ${{ steps.merge.outputs.digest }}
           AMD64_DIGEST: ${{ needs.publish-dashboard-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ needs.publish-dashboard-arm64.outputs.digest }}
+          NIGHTLY_DIGEST: ${{ needs.plan.outputs.dashboard_nightly }}
         run: |
           node <<'NODE'
           const { appendFileSync } = require("node:fs");
@@ -859,8 +660,12 @@ jobs:
             `| Image | \`${process.env.IMAGE}\` |`,
             `| OCI version | \`${process.env.OCI_VERSION}\` |`,
             `| Manifest digest | \`${process.env.DIGEST}\` |`,
-            `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
-            `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
+            ...(process.env.NIGHTLY_DIGEST
+              ? [`| Made from nightly | \`${process.env.NIGHTLY_DIGEST}\` |`]
+              : [
+                  `| linux/amd64 digest | \`${process.env.AMD64_DIGEST}\` |`,
+                  `| linux/arm64 digest | \`${process.env.ARM64_DIGEST}\` |`,
+                ]),
             `| Tags | ${tags.map((tag) => `\`${tag}\``).join(", ")} |`,
             "",
           ].join("\n");
@@ -872,6 +677,7 @@ jobs:
   release-manifest:
     name: Record matching backend and image revisions
     needs: [plan, publish-bot, publish-dashboard]
+    if: ${{ !cancelled() && !failure() && needs.publish-bot.result == 'success' && needs.publish-dashboard.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -889,3 +695,24 @@ jobs:
           name: neonflux-release
           path: neonflux-release.json
           if-no-files-found: error
+
+  clean-up:
+    name: Remove older nightly images
+    needs: [plan, publish-bot, publish-dashboard]
+    if: ${{ !cancelled() && !failure() && needs.publish-bot.result == 'success' && needs.publish-dashboard.result == 'success' && needs.plan.outputs.clean_up == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: image
+    permissions:
+      contents: read
+      packages: write # Delete the versions that only older nightlies used
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep the new nightly, every Stable and what belongs to them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_DIGEST: ${{ needs.publish-bot.outputs.digest }}
+          DASHBOARD_DIGEST: ${{ needs.publish-dashboard.outputs.digest }}
+        run: node projects/scripts/image-cleanup.mjs

@@ -1,4 +1,4 @@
-FROM node:26.15.0-slim AS builder
+FROM node:26.15.0-slim AS dependencies
 
 ARG PNPM_VERSION=12.23.0
 
@@ -6,7 +6,9 @@ ENV pnpm_config_store_dir=/root/.local/share/pnpm/store
 
 WORKDIR /workspace
 
-RUN npm install --global --no-audit --no-fund "pnpm@${PNPM_VERSION}"
+# Every build loads the layers of this stage from the build cache, so what npm and pnpm keep for later installs stays out of them
+RUN --mount=type=cache,id=npm-neonflux-web,target=/root/.npm \
+    npm install --global --no-audit --no-fund "pnpm@${PNPM_VERSION}"
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY patches ./patches
@@ -16,8 +18,13 @@ COPY contracts/package.json ./contracts/
 COPY site/package.json ./site/
 COPY web/package.json ./web/
 
+# pnpm always installs the workspace's own lint and typecheck tools too, which no build uses and which outweigh everything else
 RUN --mount=type=cache,id=pnpm-neonflux-web,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile --filter @neonflux/web...
+    --mount=type=cache,id=pnpm-metadata-neonflux-web,target=/root/.cache/pnpm \
+    pnpm install --frozen-lockfile --filter @neonflux/web... \
+    && rm -rf node_modules/.pnpm/@effect+tsgo* node_modules/.pnpm/oxlint* node_modules/.pnpm/@oxlint*
+
+FROM dependencies AS builder
 
 COPY contracts/tsconfig.json ./contracts/
 COPY contracts/src ./contracts/src

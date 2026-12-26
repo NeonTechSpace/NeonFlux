@@ -61,6 +61,9 @@ const writers = {
     "id-token": "write",
     attestations: "write",
   },
+  "images.yml/clean-up": {
+    packages: "write",
+  },
 };
 
 test("Workflows default to read-only permissions, grant writes only to reviewed jobs and pin all actions", () => {
@@ -356,9 +359,19 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
     );
   }
 
-  for (const [jobId, scope] of [
-    ["verify-bot", "verify-bot"],
-    ["verify-dashboard", "verify-dashboard"],
+  assert.deepEqual(wf.on.schedule, [
+    { cron: "20 0,12 * * *", timezone: "Europe/Berlin" },
+  ]);
+  // Two publishing runs at once could move the nightly back or remove an image that is being released
+  assert.deepEqual(wf.concurrency, {
+    group:
+      "${{ github.event_name == 'pull_request' && format('images-verify-{0}', github.run_id) || 'images-publish' }}",
+    "cancel-in-progress": false,
+  });
+
+  for (const [jobId, image] of [
+    ["verify-bot", "neonflux-bot"],
+    ["verify-dashboard", "neonflux-dashboard"],
   ]) {
     const job = wf.jobs?.[jobId];
     assert.ok(job, `images.yml must define ${jobId} job`);
@@ -366,7 +379,7 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
     assert.equal(job.environment, undefined);
     assert.deepEqual(job.permissions, { contents: "read" });
     assert.deepEqual(job.concurrency, {
-      group: `images-${scope}-\${{ github.ref }}`,
+      group: `images-${jobId}-\${{ github.ref }}`,
       "cancel-in-progress": true,
     });
     const buildSteps = (job.steps ?? []).filter((step) =>
@@ -375,16 +388,17 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
     assert.equal(buildSteps.length, 1, `${jobId} must build exactly one image`);
     assert.equal(buildSteps[0].with?.push, false);
     assert.equal(buildSteps[0].with?.["no-cache-filters"], "runtime");
-    assert.equal(buildSteps[0].with?.["cache-from"], `type=gha,scope=${scope}`);
+    // A pull request reads the cache of main and can never write to one that main reads
     assert.equal(
-      buildSteps[0].with?.["cache-to"],
-      `type=gha,scope=${scope},mode=max`,
+      buildSteps[0].with?.["cache-from"],
+      `type=registry,ref=ghcr.io/neontechspace/${image}:buildcache-amd64`,
     );
+    assert.equal(buildSteps[0].with?.["cache-to"], undefined);
   }
 
   const plan = wf.jobs?.plan;
   assert.ok(plan, "images.yml must define plan job");
-  assert.equal(plan.if, "github.event_name == 'workflow_dispatch'");
+  assert.equal(plan.if, "github.event_name != 'pull_request'");
   assert.equal(plan.environment, undefined);
   assert.deepEqual(plan.permissions, {
     contents: "read",
@@ -396,20 +410,21 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
   );
   assert.equal(planCheckout?.with?.["fetch-depth"], 0);
   assert.deepEqual(Object.keys(plan.outputs ?? {}).sort(), [
+    "bot_nightly",
     "bot_tags",
+    "build_bot",
+    "build_dashboard",
+    "clean_up",
+    "dashboard_nightly",
     "dashboard_tags",
     "oci_version",
     "publish_bot",
     "publish_dashboard",
   ]);
 
-  for (const [target, outputFlag, imageName] of [
-    ["bot", "publish_bot", "ghcr.io/neontechspace/neonflux-bot"],
-    [
-      "dashboard",
-      "publish_dashboard",
-      "ghcr.io/neontechspace/neonflux-dashboard",
-    ],
+  for (const [target, imageName] of [
+    ["bot", "ghcr.io/neontechspace/neonflux-bot"],
+    ["dashboard", "ghcr.io/neontechspace/neonflux-dashboard"],
   ]) {
     for (const [arch, runner, platform] of [
       ["amd64", "ubuntu-latest", "linux/amd64"],
@@ -419,7 +434,7 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
       const job = wf.jobs?.[jobId];
       assert.ok(job, `images.yml must define ${jobId} job`);
       assert.equal(job.needs, "plan");
-      assert.equal(job.if, `needs.plan.outputs.${outputFlag} == 'true'`);
+      assert.equal(job.if, `needs.plan.outputs.build_${target} == 'true'`);
       assert.equal(job["runs-on"], runner);
       assert.equal(job.environment, "image");
       assert.deepEqual(job.concurrency, {
@@ -475,7 +490,11 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
       `publish-${target}-amd64`,
       `publish-${target}-arm64`,
     ]);
-    assert.equal(mergeJob.if, `needs.plan.outputs.${outputFlag} == 'true'`);
+    // A Stable has no build jobs, so their skip must not skip this job
+    assert.equal(
+      mergeJob.if,
+      `\${{ !cancelled() && !failure() && needs.plan.outputs.publish_${target} == 'true' }}`,
+    );
     assert.equal(mergeJob["runs-on"], "ubuntu-latest");
     assert.equal(mergeJob.environment, "image");
     assert.deepEqual(mergeJob.concurrency, {
@@ -509,6 +528,10 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
       mergeStep.env?.ARM64_DIGEST,
       `\${{ needs.publish-${target}-arm64.outputs.digest }}`,
     );
+    assert.equal(
+      mergeStep.env?.NIGHTLY_DIGEST,
+      `\${{ needs.plan.outputs.${target}_nightly }}`,
+    );
     assert.ok(
       typeof mergeStep.run === "string" &&
         mergeStep.run.includes("docker buildx imagetools create"),
@@ -530,6 +553,18 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
     );
     assert.equal(attestStep.with?.["push-to-registry"], true);
   }
+
+  const cleanUp = wf.jobs?.["clean-up"];
+  assert.deepEqual(cleanUp?.needs, ["plan", "publish-bot", "publish-dashboard"]);
+  for (const condition of [
+    "needs.plan.outputs.clean_up == 'true'",
+    "needs.publish-bot.result == 'success'",
+    "needs.publish-dashboard.result == 'success'",
+  ])
+    assert.ok(
+      cleanUp.if.includes(condition),
+      `clean-up must wait for ${condition}`,
+    );
 });
 
 test("site.yml deploys projects/site independently with no cache, filtered install and live readback", () => {

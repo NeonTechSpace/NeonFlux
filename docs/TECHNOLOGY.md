@@ -144,7 +144,7 @@ The suffix identifies the release channel separately from the core numbers
 
 | Suffix                | Meaning                                                                                                                                                               |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-nightly.YYYYMMDD.N` | Build of `main` that a maintainer starts by hand, where `YYYYMMDD` is the UTC build date and `N` is the monotonic build or workflow run number. It can include breaking changes at any time |
+| `-nightly.YYYYMMDD.N` | Build of `main`, where `YYYYMMDD` is the UTC build date and `N` is the workflow run number. A maintainer starts each one by hand until the first Stable release, and [they start by themselves](RELEASING.md#automatic-nightlies) after it. It can include breaking changes at any time |
 | No suffix             | Stable release supported for public use                                                                                                                               |
 
 There is no literal `-none` suffix.
@@ -156,7 +156,8 @@ A larger change can raise the target version, while an intentionally chosen epoc
 Nightlies can include breaking changes against any earlier nightly, including after the first Stable.
 Only between Stable releases does the version communicate compatibility: MAJOR for breaking changes, MINOR for compatible features and PATCH for compatible fixes.
 Under SemVer precedence, prerelease nightlies such as `1000.1.0-nightly.20261205.12` sort below their corresponding Stable `1000.1.0` and sort chronologically by UTC date and run number.
-Every Stable release promotes code already verified on Nightly
+A nightly carries the lowest version the next Stable can have, so it sorts below that Stable whatever its size turns out to be.
+Every Stable release is made [from the newest nightly](RELEASING.md#stable-comes-from-the-newest-nightly) and nothing else
 
 | Example release                              | Version string                 |
 | -------------------------------------------- | ------------------------------ |
@@ -169,7 +170,7 @@ Every Stable release promotes code already verified on Nightly
 
 Git release tags carry a leading `v` prefix, such as `v1000.0.0`.
 Public documentation folders (`projects/site/content/docs/<version>/`) and version strings use the bare Epoch SemVer number without `v`, such as `1000.0.0`.
-Container image tags use bare Epoch SemVer and channel tags (`:nightly`, `:1000.0.0`, `:1000.0`, `:latest`, `:sha-<commit>`), and OCI version labels carry the bare Epoch SemVer string (`1000.0.0`) for Stable builds or `nightly-YYYYMMDD.N` (UTC build date and workflow run number) for Nightly builds.
+Container image tags use bare Epoch SemVer and channel tags (`:nightly`, `:1000.0.0`, `:1000.0`, `:latest`, `:sha-<commit>`), and the OCI version of an image index is the bare Epoch SemVer string (`1000.0.0`) for a Stable or the full nightly version (`1000.0.1-nightly.20261205.12`).
 See [the releasing guide](RELEASING.md) for promotion, [container image tags](RELEASING.md#container-image-tags) and [public docs snapshots](RELEASING.md#public-docs-snapshots)
 
 ## Version ownership
@@ -204,8 +205,9 @@ Typechecks of the bot, backend and contracts also report the Effect language ser
 
 ## Delivery
 
-Both runtime images upgrade installed Debian packages from signed repositories. CI rebuilds the runtime stage on each image build so a cached layer cannot skip newer security fixes
+Both runtime images upgrade installed Debian packages from signed repositories. CI rebuilds the runtime stage on each image build so a cached layer cannot skip newer security fixes.
+Everything that depends only on the manifests and the lockfile sits in earlier stages, which the build cache keeps. The bot's packages are one such layer, so a build uploads, and an update downloads, only the system packages and the compiled code
 
-- Container images: [projects/bot/Dockerfile](../projects/bot/Dockerfile) builds `ghcr.io/neontechspace/neonflux-bot` (compiling [shared contracts](#shared-contracts) to JavaScript before staging production dependencies) and [projects/web/Dockerfile](../projects/web/Dockerfile) builds `ghcr.io/neontechspace/neonflux-dashboard` (Nitro `node-server` output), published through [images.yml](../.github/workflows/images.yml)
+- Container images: [projects/bot/Dockerfile](../projects/bot/Dockerfile) builds `ghcr.io/neontechspace/neonflux-bot` (with the [shared contracts](#shared-contracts) compiled to JavaScript) and [projects/web/Dockerfile](../projects/web/Dockerfile) builds `ghcr.io/neontechspace/neonflux-dashboard` (Nitro `node-server` output), published through [images.yml](../.github/workflows/images.yml)
 - Dashboard hosting: Cloudflare Workers (`build:cloudflare` with optional `CLOUDFLARE_WORKER_NAME` for staging and production Workers), GHCR container image, or source-checkout Node server behind HTTPS
 - Public site hosting: [site.yml](../.github/workflows/site.yml) builds and deploys `projects/site/` independently to Cloudflare Workers Static Assets using [wrangler.jsonc](../projects/site/wrangler.jsonc)
