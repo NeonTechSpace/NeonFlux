@@ -45,6 +45,8 @@ import type { FormSaveMeta, FormValues } from "./settings-form"
 type Props = ConfigSectionProps<"tickets">
 type Edit = (key: string, value: string | boolean) => void
 type Common = Pick<Props, "queue" | "connected"> & { jobs: Props["remote"]["jobs"] }
+/** The colour of the bot's own cards */
+const CARD_COLOR = 0x5560e6
 const categoryKeys = ["description", "visibility", "supportRoleIds", "mentionSupport", "questions", "parentId"] as const
 
 function categoryValues(category?: TicketCategory, panel?: TicketPanel): FormValues {
@@ -170,6 +172,10 @@ export function TicketSettings(props: Props) {
 /** The message members react to, and the questions they get in private once they do, in the bot's own words */
 function TicketPreview({ props, name, values }: { props: Props; name: string; values: FormValues }) {
     const questions = JSON.parse(String(values.questions)) as string[],
+        audience =
+            values.visibility === "public"
+                ? "Everyone in the server can read this ticket, but only the support team sees your answers here"
+                : "Only you and the support team can read this ticket",
         channel = values.panelChannelId ? channelName(props.catalog, String(values.panelChannelId)) : undefined,
         title = name ? name[0]!.toUpperCase() + name.slice(1) : "Support",
         description = String(values.description).trim()
@@ -178,7 +184,12 @@ function TicketPreview({ props, name, values }: { props: Props; name: string; va
             <div>
                 <FluxerMessagePreview
                     message={{
-                        content: `**${title} tickets**\n${description ? `${description}\n` : ""}React with 🎫 to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`,
+                        content: "",
+                        embed: {
+                            color: CARD_COLOR,
+                            title: `${title} tickets`,
+                            description: `${description ? `${description}\n\n` : ""}React with 🎫 to open a ticket\nThe questions come as a direct message, so allow those from this server`,
+                        },
                     }}
                     channelLabel={channel}
                     reactions={["🎫"]}
@@ -188,11 +199,20 @@ function TicketPreview({ props, name, values }: { props: Props; name: string; va
             <div>
                 <FluxerMessagePreview
                     message={{
-                        content: questions.length
-                            ? questions
-                                  .map((question, index) => `Question ${index + 1} of ${questions.length}: ${question}`)
-                                  .join("\n\n")
-                            : `Sending opens a ${String(values.visibility)} conversation. Reply send to create the ticket or cancel to stop`,
+                        content: "",
+                        embed: questions.length
+                            ? {
+                                  color: CARD_COLOR,
+                                  title: questions[0]!,
+                                  description: `${audience}\n\nReply here with your answer or \`cancel\` to stop`,
+                                  footer: { text: `${title} ticket · Question 1 of ${questions.length}` },
+                              }
+                            : {
+                                  color: CARD_COLOR,
+                                  title: "Ready to send",
+                                  description: `${audience}\n\nReply \`send\` to open your ticket or \`cancel\` to stop`,
+                                  footer: { text: `${title} ticket` },
+                              },
                     }}
                     heading="Direct message"
                     warning=""

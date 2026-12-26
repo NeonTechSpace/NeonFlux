@@ -174,6 +174,7 @@ import {
     serverCommands,
     serverLabel,
     serverReply,
+    namedRoles,
     validServerId,
     type DeploymentScope,
 } from "./server-scope.ts"
@@ -757,20 +758,20 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                     // A private reply in multi mode names its server. Fluxerly sends no mention notifications unless the input names them
                     const reply: typeof original.reply = (input, settings) =>
                         Effect.gen(function* () {
-                            if (multi && !guildId) {
-                                const built =
-                                    typeof input === "string"
-                                        ? ({ content: input } satisfies ReplyInput)
-                                        : input instanceof MessageBuilder
-                                          ? input.build()
-                                          : input
-                                const { messageReference: _ignored, ...body } = built
-                                return yield* original.reply(
-                                    serverReply(body as ReplyInput, yield* serverLabel(original.client, serverId)),
-                                    settings,
-                                )
-                            }
-                            return yield* original.reply(input, settings)
+                            if (guildId) return yield* original.reply(input, settings)
+                            const built = yield* namedRoles(
+                                original.client,
+                                serverId,
+                                typeof input === "string"
+                                    ? { content: input }
+                                    : ((input instanceof MessageBuilder ? input.build() : input) as ReplyInput),
+                            )
+                            if (!multi) return yield* original.reply(built, settings)
+                            const { messageReference: _ignored, ...body } = built
+                            return yield* original.reply(
+                                serverReply(body as ReplyInput, yield* serverLabel(original.client, serverId)),
+                                settings,
+                            )
                         })
                     routed = { ...routed, event: message, message, reply } as typeof routed
                 }

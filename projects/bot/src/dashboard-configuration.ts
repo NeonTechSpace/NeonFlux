@@ -578,6 +578,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                           const channelId = ticketPanelOp.channelId
                           const posted = yield* postTicketPanel(
                               client,
+                              serverId,
                               channelId,
                               categoryName,
                               claim?.categoryDescription ?? "",
@@ -649,6 +650,7 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                 )
                     yield* describeTicketPanel(
                         client,
+                        serverId,
                         ticketPanelIndexes.get(serverId),
                         job.operation.name.trim().toLowerCase(),
                         job.operation.patch.description,

@@ -33,7 +33,8 @@ import {
 import { Cause, Clock, Effect, Exit, type Types } from "effect"
 import type { BotConfig } from "./config.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { ago, code, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import { serverReplyStyle } from "./general-settings.ts"
+import { ago, code, onOff, renderCard, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { serverCommands, serverLabel, serverOption, type DeploymentScope } from "./server-scope.ts"
 import { ticketDestinationCommand, ticketDmOnlyCommand, ticketHelp, type TicketCommand } from "./ticket-command.ts"
@@ -63,17 +64,28 @@ type ListPlace = { readonly state: "open" | "closed"; readonly before?: number }
 const unanswered = (intake: TicketIntake) => intake.category.questions.findIndex((_, index) => !intake.answers[index])
 const answered = (intake: TicketIntake) => intake.category.questions.filter((_, index) => intake.answers[index]).length
 // The step a plain DM reply continues: the first unanswered question, or the audience to confirm. The answers show on request
-function intakeStep(intake: TicketIntake, invoke: string) {
-    const { questions } = intake.category,
-        current = unanswered(intake)
+/** What a request asks for next: The open question, or the answers to look over before the ticket opens. before stands above it */
+function intakeStep(intake: TicketIntake, before?: string, server?: string): Card {
+    const { questions, name } = intake.category,
+        current = unanswered(intake),
+        subject = [server, `${capital(name)} ticket`].filter(Boolean).join(" · "),
+        say = (text: string) => [before, text].filter(Boolean).join("\n\n")
     if (current >= 0)
-        return `Question ${current + 1} of ${questions.length}: ${questions[current]}\nReply with your answer${current > 0 ? ", back to change the previous answer" : ""} or cancel to stop`
-    if (!questions.length)
-        return `Sending opens a ${intake.category.visibility} conversation. Reply send to create the ticket or cancel to stop`
-    return (
-        `${questions.length} of ${questions.length} answered. Sending opens a ${intake.category.visibility} conversation. Reply send to create the ticket, back to change the last answer or cancel to stop. ` +
-        `${code(`${invoke} review ${intake.intakeNo}`)} shows your answers`
-    )
+        return {
+            title: questions[current]!,
+            description: say(
+                `Reply here with your answer${current > 0 ? `, ${code("back")} to change the one before` : ""} or ${code("cancel")} to stop`,
+            ),
+            footer: `${subject} · Question ${current + 1} of ${questions.length}`,
+        }
+    return {
+        title: "Ready to send",
+        description: say(
+            `Reply ${code("send")} to open your ticket${questions.length ? `, ${code("back")} to change the last answer` : ""} or ${code("cancel")} to stop`,
+        ),
+        fields: questions.map((question, index) => [question, snippet(intake.answers[index] ?? "", 300)] as const),
+        footer: subject,
+    }
 }
 const intakeStates: Record<TicketIntake["state"], string> = {
     draft: "Draft",
@@ -331,42 +343,48 @@ function categoryChange(command: TicketCommand, category: TicketCategory) {
         ? `Canned reply ${command.name} removed from ${category.name}`
         : `${name} saved`
 }
-function audience(category: TicketIntakeCategory) {
-    const scope =
-        category.visibility === "public"
-            ? "Public conversation that every member can see"
-            : "Private conversation that only the requester, the support roles, the owner and administrators can see"
-    const roles = supportRoles(category.supportRoleIds) || "None, so only the owner and administrators"
-    return `${scope}. Support roles: ${roles}. Opening answers stay private and never appear in the ticket's channel. NeonFlux saves a transcript of the ticket's channel when the ticket closes`
-}
+/** Who reads the ticket, before the member writes the first answer */
+const audience = (category: TicketIntakeCategory) =>
+    category.visibility === "public"
+        ? "Everyone in the server can read this ticket, but only the support team sees your answers here"
+        : "Only you and the support team can read this ticket"
 
 /** The emoji members react with on a ticket panel */
 export const TICKET_PANEL_EMOJI = "🎫"
-export const ticketPanelContent = (name: string, description: string) =>
-    `**${capital(name)} tickets**\n${description ? `${description}\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`
+const ticketPanel = (serverId: string, name: string, description: string) => {
+    const [body] = renderCard(
+        {
+            title: `${capital(name)} tickets`,
+            description: `${description ? `${description}\n\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket\nThe questions come as a direct message, so allow those from this server`,
+        },
+        serverReplyStyle(serverId),
+    )
+    return { content: "", embeds: [], ...body, allowedMentions: AllowedMentions.none }
+}
 /**
  * Posts a ticket panel with its 🎫. takeBack deletes the message again, for a panel that could not be saved, since a click on it would do
  * nothing
  */
-export const postTicketPanel = (client: Client, channelId: string, name: string, description: string) =>
-    client.messages
-        .send(
-            channelId,
-            { content: ticketPanelContent(name, description), allowedMentions: AllowedMentions.none },
-            { timeoutMs: 5000 },
-        )
-        .pipe(
-            Effect.tap((posted) =>
-                client.messages.addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 }).pipe(Effect.ignore),
-            ),
-            Effect.map((posted) => ({
-                messageId: posted.id,
-                takeBack: client.messages.delete({ id: posted.id, channelId }, { timeoutMs: 5000 }).pipe(Effect.ignore),
-            })),
-        )
+export const postTicketPanel = (
+    client: Client,
+    serverId: string,
+    channelId: string,
+    name: string,
+    description: string,
+) =>
+    client.messages.send(channelId, ticketPanel(serverId, name, description), { timeoutMs: 5000 }).pipe(
+        Effect.tap((posted) =>
+            client.messages.addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 }).pipe(Effect.ignore),
+        ),
+        Effect.map((posted) => ({
+            messageId: posted.id,
+            takeBack: client.messages.delete({ id: posted.id, channelId }, { timeoutMs: 5000 }).pipe(Effect.ignore),
+        })),
+    )
 /** Writes a category's new description into its posted panel. Answers false when there is a panel that could not be changed */
 export const describeTicketPanel = (
     client: Client,
+    serverId: string,
     panels: TicketPanelIndex | undefined,
     name: string,
     description: string,
@@ -375,11 +393,9 @@ export const describeTicketPanel = (
         const panel = panels && (yield* panels.ofCategory(name))
         if (!panel) return true
         return yield* client.messages
-            .edit(
-                { id: panel.messageId, channelId: panel.channelId },
-                { content: ticketPanelContent(name, description), allowedMentions: AllowedMentions.none },
-                { timeoutMs: 5000 },
-            )
+            .edit({ id: panel.messageId, channelId: panel.channelId }, ticketPanel(serverId, name, description), {
+                timeoutMs: 5000,
+            })
             .pipe(
                 Effect.as(true),
                 Effect.catch((error) =>
@@ -414,7 +430,7 @@ export const memberDm = (client: Client, actorId: string) =>
     )
 /**
  * Opens an intake whose questions go to the member's DM, from a server command or a panel reaction. messageId names the
- * message that asked for it. Answers the intake and the DM text that starts it
+ * message that asked for it. Answers the intake and the step that asks its first question
  */
 export function openDmIntake(
     store: TicketStore,
@@ -452,7 +468,13 @@ export function openDmIntake(
         yield* rememberAsked(client, context.actor.userId, serverId, intake)
         return {
             intake,
-            text: `Ticket request #${intake.intakeNo} for ${intake.category.name} on **${label}**\n${intake.category.questions.length ? `${audience(intake.category)}\n` : ""}${intakeStep(intake, `!ticket${serverOption(config)}`)}`,
+            /** Sends the first question */
+            ask: Effect.forEach(
+                renderCard(intakeStep(intake, audience(intake.category), label), serverReplyStyle(serverId)),
+                (body) =>
+                    client.messages.send(dmId, { ...body, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 }),
+                { discard: true },
+            ),
         }
     })
 }
@@ -693,7 +715,13 @@ export function handleTicketCommand(
                         described = command.type === "category-set" && command.field === "description"
                     const shown =
                         !described ||
-                        (yield* describeTicketPanel(client, panels, result.category.name, result.category.description))
+                        (yield* describeTicketPanel(
+                            client,
+                            serverId,
+                            panels,
+                            result.category.name,
+                            result.category.description,
+                        ))
                     yield* reply(
                         shown
                             ? change
@@ -886,7 +914,7 @@ export function handleTicketCommand(
                     )
                     return
                 }
-                const { intake, text } = yield* openDmIntake(
+                const { intake, ask } = yield* openDmIntake(
                     store,
                     config,
                     client,
@@ -896,15 +924,13 @@ export function handleTicketCommand(
                     message.id,
                     createdAt,
                 )
-                const sent = yield* client.messages
-                    .send(dmId, { content: text, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 })
-                    .pipe(
-                        Effect.as(true),
-                        Effect.catch(() => Effect.succeed(false)),
-                    )
+                const sent = yield* ask.pipe(
+                    Effect.as(true),
+                    Effect.catch(() => Effect.succeed(false)),
+                )
                 yield* reply(
                     sent
-                        ? `Ticket request #${intake.intakeNo} for ${intake.category.name} started in your DMs with NeonFlux. Answer the questions there`
+                        ? "Look at your direct messages. NeonFlux asks what it needs to know there"
                         : `Ticket request #${intake.intakeNo} opened, but NeonFlux could not send the first question. Send ${code(`!ticket${serverOption(config)} review ${intake.intakeNo}`)} to NeonFlux in a DM to continue`,
                 )
                 return
@@ -926,9 +952,7 @@ export function handleTicketCommand(
             if (opened.duplicate || opened.type !== "intake") yield* display(opened)
             else {
                 yield* rememberAsked(client, actorId, serverId, opened.intake)
-                yield* reply(
-                    `Ticket request #${opened.intake.intakeNo} opened in category ${opened.intake.category.name}\n${opened.intake.category.questions.length ? `${audience(opened.intake.category)}\n` : ""}${intakeStep(opened.intake, invoke)}`,
-                )
+                yield* card(intakeStep(opened.intake, audience(opened.intake.category)))
             }
             return
         }
@@ -975,7 +999,7 @@ export function handleTicketCommand(
                     Permissions.ReadMessageHistory,
             })
             const { name, description } = category.category
-            const posted = yield* postTicketPanel(client, command.channelId, name, description).pipe(
+            const posted = yield* postTicketPanel(client, serverId, command.channelId, name, description).pipe(
                 // A definite refusal posted nothing, while any other failure may have posted the panel
                 Effect.catch((error) =>
                     Effect.succeed(errors.status(error) === 403 ? ("refused" as const) : undefined),
@@ -1041,13 +1065,13 @@ export function handleTicketCommand(
                 if (word === "cancel") operation = { ...base, type: "cancel" }
                 else if (word === "back") {
                     if (last < 0) {
-                        yield* reply(`There is no earlier answer to change\n${intakeStep(intake, invoke)}`)
+                        yield* card(intakeStep(intake, "There is no earlier answer to change"))
                         return
                     }
                     operation = { ...base, type: "clear", question: last + 1 }
                 } else if (word === "send") {
                     if (current >= 0) {
-                        yield* reply(`Answer every question before sending\n${intakeStep(intake, invoke)}`)
+                        yield* card(intakeStep(intake, "This question still needs an answer"))
                         return
                     }
                     operation = {
@@ -1057,7 +1081,7 @@ export function handleTicketCommand(
                         expectedCategoryRevision: intake.category.revision,
                     }
                 } else if (current < 0) {
-                    yield* reply(`Every question is answered\n${intakeStep(intake, invoke)}`)
+                    yield* card(intakeStep(intake))
                     return
                 } else if (message.attachments.length || message.stickers.length || !command.text) {
                     yield* reply(
@@ -1102,8 +1126,13 @@ export function handleTicketCommand(
             }
             if (operation.type === "cancel") yield* reply(`Ticket request #${intake.intakeNo} cancelled`)
             else
-                yield* reply(
-                    `${operation.type === "clear" ? `Previous answer: ${intake.answers[operation.question - 1]}\n` : ""}${intakeStep(changed.intake, invoke)}`,
+                yield* card(
+                    intakeStep(
+                        changed.intake,
+                        operation.type === "clear"
+                            ? `Your answer so far: ${snippet(intake.answers[operation.question - 1] ?? "", 500)}`
+                            : undefined,
+                    ),
                 )
             return
         }

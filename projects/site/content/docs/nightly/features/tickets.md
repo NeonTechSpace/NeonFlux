@@ -31,9 +31,9 @@ All four need the server owner or an Administrator
 Mara: !ticket open help
 NeonFlux: Ticket request #1 for help started in your DMs with NeonFlux. Answer the questions there
 
-NeonFlux (DM): Question 1 of 1: What is the problem?
+NeonFlux (DM): What is the problem? (1 of 1)
 Mara (DM): My role disappeared after I joined
-NeonFlux (DM): 1 of 1 answered. Sending opens a private conversation. Reply send to create the ticket
+NeonFlux (DM): That was the last question. Reply send, which opens the private ticket
 Mara (DM): send
 NeonFlux (DM): Ticket #1 opened in #ticket-1
 

@@ -2504,7 +2504,7 @@ test("Staff escalate a help post into a ticket for its author, and staff run its
     const channel = f.createdChannel(g)
     const created = await read(await f.outcome(g, "succeeded", { channel, observedAt: f.now() }))
     // The introduction links back to the post, and the ticket counts against the author's three active tickets
-    assert.equal(created.grant.content.content.includes("<#700>"), true)
+    assert.match(created.grant.content.embed.description, /<#700>/)
     assert.equal(created.ticket.requesterId, "20")
     // Staff who send it twice, or two at once, are pointed to the ticket that is open
     const again = await escalate(support)
@@ -3284,8 +3284,12 @@ test("The first message names the member, the category and the answers, and ment
     const f = fixture(test),
         // A new category mentions them unless it says otherwise
         c = await f.configure()
-    const first = (await f.opened(c)).intro.content!.content
-    for (const part of ["<@20>", c.name, "<@&40>", "!ticket intake 1"]) assert(first.includes(part), first)
+    const first = (await f.opened(c)).intro.content!,
+        shown = JSON.stringify(first)
+    // Only the message's own text notifies anyone
+    assert.equal(first.content, "<@&40>")
+    for (const part of ["<@20>", "#1", "!ticket intake 1"]) assert(shown.includes(part), shown)
+    assert(first.embed!.title!.toLowerCase().includes(c.name))
     const off = (
         await read(
             await f.manage({
@@ -3296,7 +3300,7 @@ test("The first message names the member, the category and the answers, and ment
             }),
         )
     ).category
-    const second = (await f.opened(off)).intro.content!.content
+    const second = JSON.stringify((await f.opened(off)).intro.content)
     assert(!second.includes("<@&40>") && second.includes("<@20>"), second)
     // A category from before the setting stays quiet
     await f.t.run(async (ctx) => {

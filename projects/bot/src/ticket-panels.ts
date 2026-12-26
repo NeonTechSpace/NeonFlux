@@ -161,13 +161,13 @@ export function handleTicketPanelReaction(
         const send = (content: string) =>
             client.messages.send(dmId, { content, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 })
         // The DM message is the intake's source, a fresh Fluxer ID for each request
-        const opening = yield* send(`Opening a ${panel.categoryName} ticket on **${label}**`).pipe(
+        const opening = yield* send(`Your ${panel.categoryName} ticket on **${label}**`).pipe(
             Effect.catch(() => Effect.succeed(undefined)),
         )
         if (opening) {
             const createdAt = yield* Clock.currentTimeMillis
             yield* openDmIntake(store, config, client, facts, dmId, panel.categoryName, opening.id, createdAt).pipe(
-                Effect.flatMap(({ text }) => send(text)),
+                Effect.flatMap(({ ask }) => ask),
                 Effect.catch((error) => send(ticketRefusalText(error, `!ticket${serverOption(config)}`))),
                 Effect.ignore,
             )

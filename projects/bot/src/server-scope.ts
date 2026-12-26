@@ -1,4 +1,4 @@
-import type { Client, EmbedInput, ReplyInput } from "@neontechspace/fluxerly/effect"
+import { format, type Client, type EmbedInput, type ReplyInput } from "@neontechspace/fluxerly/effect"
 import { isId } from "@neonflux/contracts/common"
 import type { ServiceScope } from "@neonflux/contracts/service"
 import { Effect } from "effect"
@@ -89,6 +89,34 @@ export function serverReply(body: ReplyInput, label: string): ReplyInput {
               }
             : {}),
     }
+}
+
+/** Fluxer shows a role mention outside its server as an unknown role, so a private message says the role's name instead */
+export function namedRoles(client: Client, serverId: string, body: ReplyInput) {
+    const mention = /<@&(\d+)>/g,
+        { content, embeds } = body
+    if (!JSON.stringify([content, embeds])?.match(mention)) return Effect.succeed(body)
+    return client.roles.getAllOrFetch(serverId, { timeoutMs: 5000 }).pipe(
+        Effect.catch(() => Effect.succeed([])),
+        Effect.map((roles): ReplyInput => {
+            const names = new Map(roles.map((role) => [role.id, role.name])),
+                named = <T>(value: T): T =>
+                    (typeof value === "string"
+                        ? value.replace(mention, (_, id: string) =>
+                              names.has(id) ? `**${format.escapeMarkdown(names.get(id)!)}**` : "a deleted role",
+                          )
+                        : Array.isArray(value)
+                          ? value.map(named)
+                          : value?.constructor === Object
+                            ? Object.fromEntries(Object.entries(value).map(([key, part]) => [key, named(part)]))
+                            : value) as T
+            return {
+                ...body,
+                ...(content ? { content: named(content) } : {}),
+                ...(embeds ? { embeds: named(embeds) } : {}),
+            }
+        }),
+    )
 }
 
 // Follow-up commands the bot writes into a multi-server DM reply carry the selector a DM requires. A reply in the server's own

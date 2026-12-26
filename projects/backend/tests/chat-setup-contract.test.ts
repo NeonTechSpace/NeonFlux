@@ -531,11 +531,11 @@ test("a member opens a ticket with two clicks and plain messages, staff find it,
             yield* react(panel!, "🎫")
             yield* react(panel!, "🎫")
             const questions = [...world.messages.values()].filter((message) =>
-                message.content?.includes("Question 1 of 1: What is the problem?"),
+                JSON.stringify(message.embeds ?? []).includes("Question 1 of 1"),
             )
             assert.equal(questions.length, 2)
             const dm = { channel_id: questions[0]!.channel_id, guild_id: undefined }
-            assert.match((yield* one("My role is gone", "member", dm)).text, /1 of 1 answered/)
+            assert.match((yield* one("My role is gone", "member", dm)).title, /Ready to send/)
             // The member hears at once that it is on its way, and then where it is
             const [, opened] = yield* say("send", "member", dm)
             assert.ok(opened)
@@ -545,7 +545,10 @@ test("a member opens a ticket with two clicks and plain messages, staff find it,
             // The first message tells staff who needs help and with what
             const [first] = [...world.messages.values()].filter((message) => message.channel_id === ticket.id)
             for (const part of [`<@${ids.member}>`, "help", `<@&${roles.Moderators}>`, "!ticket intake 1"])
-                assert.ok(first!.content!.includes(part), first!.content!)
+                assert.ok(
+                    `${first!.content} ${JSON.stringify(first!.embeds)}`.includes(part),
+                    JSON.stringify(first!.embeds),
+                )
             assert.equal(first!.author.id, world.botUser.id)
 
             // Who opened it stays out of a channel everyone reads
@@ -578,7 +581,9 @@ test("staff let one more member into a private ticket, a close silences them too
             yield* one("!ticket category create help private none none")
             yield* one("!ticket module on")
             yield* say("!ticket open help", "member")
-            const asked = [...world.messages.values()].find((message) => message.content?.includes("Reply send"))!
+            const asked = [...world.messages.values()].find((message) =>
+                JSON.stringify(message.embeds ?? []).includes("Reply `send`"),
+            )!
             yield* say("send", "member", { channel_id: asked.channel_id, guild_id: undefined })
             const found = [...world.channels.values()].find((channel) => channel.name === "ticket-1")
             assert.ok(found)

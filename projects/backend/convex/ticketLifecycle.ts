@@ -19,7 +19,8 @@ import { internalMutation } from "./_generated/server.js"
 import { serviceMutation } from "./serviceGuard.ts"
 import { internal } from "./_generated/api.js"
 import { administrator } from "./moderationDomain.ts"
-import { serverPrefix } from "./generalSettings.ts"
+import type { PublishingContent } from "@neonflux/contracts/publishing-base"
+import { generalView, readGeneral } from "./generalSettings.ts"
 import { decode, fail, integer, source } from "./validation.ts"
 import { ticketContext, ticketChannel, TICKET_BATCH, TICKET_DAY } from "./ticketDomain.ts"
 import {
@@ -126,22 +127,28 @@ export const dispatch = serviceMutation({
 
 /** Support roles that the first message of a ticket mentions at most, so it stays one readable message */
 const MENTIONED_ROLES = 20
+/** The colour of the bot's own cards */
+const INTRODUCTION_COLOR = 0x5560e6
 // The first message in a ticket. A bot that sends it lets it notify exactly the support roles it mentions
-async function introduction(ctx: MutationCtx, ticket: Doc<"tickets">) {
+async function introduction(ctx: MutationCtx, ticket: Doc<"tickets">): Promise<PublishingContent> {
     const { category } = ticket,
-        roles = category.mentionSupport ? category.supportRoleIds.slice(0, MENTIONED_ROLES) : []
-    return [
-        `Ticket #${ticket.ticketNo} (${category.visibility}) from <@${ticket.requesterId}>, category ${category.name}${ticket.escalatedFrom ? `, opened from help post <#${ticket.escalatedFrom}>` : ""}`,
-        roles.length
-            ? roles.map((id) => `<@&${id}>`).join(" ")
-            : "Owners, administrators and the category's support roles can help",
-        ...(category.questions.length && !ticket.escalatedFrom
-            ? [
-                  `Staff read the answers with \`${await serverPrefix(ctx, ticket.serverId)}ticket intake ${ticket.ticketNo}\` in a channel only they can see, or in a DM with NeonFlux. The answers never appear here`,
-              ]
-            : []),
-        "NeonFlux saves a transcript of this channel when the ticket closes",
-    ].join("\n")
+        { prefix, replyStyle } = generalView(await readGeneral(ctx, ticket.serverId)),
+        roles = category.mentionSupport ? category.supportRoleIds.slice(0, MENTIONED_ROLES) : [],
+        // Only a mention in the message's own text notifies anyone
+        mentions = roles.map((id) => `<@&${id}>`).join(" "),
+        title = `${category.name[0]!.toUpperCase()}${category.name.slice(1)} ticket #${ticket.ticketNo}`,
+        description = [
+            `<@${ticket.requesterId}> needs help${ticket.escalatedFrom ? ` with <#${ticket.escalatedFrom}>` : ""}`,
+            ...(category.questions.length && !ticket.escalatedFrom
+                ? [
+                      `Support team: \`${prefix}ticket intake ${ticket.ticketNo}\` in a staff channel shows what they wrote`,
+                  ]
+                : []),
+        ].join("\n\n"),
+        footer = `${category.visibility === "public" ? "Everyone in the server" : "Only the member and the support team"} can read this. A copy is kept when the ticket closes`
+    return replyStyle === "text"
+        ? { content: [mentions, `**${title}**`, description, footer].filter(Boolean).join("\n") }
+        : { content: mentions, embed: { color: INTRODUCTION_COLOR, title, description, footer: { text: footer } } }
 }
 async function completed(
     ctx: MutationCtx,
@@ -168,7 +175,7 @@ async function completed(
                 attempt.sourceId,
                 attempt.actorId,
                 channel,
-                { content: await introduction(ctx, ticket) },
+                await introduction(ctx, ticket),
             )
     } else if (action.startsWith("close-") || action.startsWith("reopen-")) {
         if (!channel) fail(409, "Ticket transition readback required")

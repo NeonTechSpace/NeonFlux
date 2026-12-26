@@ -42,6 +42,19 @@ import { boundary, platform, token } from "./moderation-fixture.ts"
 import { ticketBoundary } from "./ticket-fixture.ts"
 
 type Bot = TestBot
+/** Everything a message says, whether it is text or a card */
+const said = ({ content, embeds }: Body) =>
+    [
+        content,
+        ...(embeds ?? []).flatMap((embed) => [
+            embed.title,
+            embed.description,
+            ...(embed.fields ?? []).map((field) => `${field.name}: ${field.value}`),
+            embed.footer?.text,
+        ]),
+    ]
+        .filter(Boolean)
+        .join("\n")
 type Body = {
     content?: string
     embeds?: {
@@ -691,10 +704,10 @@ test("private intake through actual gateway uses explicit audience and never pos
                     .requests()
                     .filter((r) => r.path.includes(p.dmId))
                     .at(-1)!
-                assert(JSON.stringify(opening.body).includes("Question 1 of 1: Synthetic private question"))
+                assert(JSON.stringify(opening.body).includes("Question 1 of 1"))
                 assert(
                     JSON.stringify(p.send.requests().at(-1)!.body).includes(
-                        "Ticket request #1 for support started in your DMs with NeonFlux. Answer the questions there",
+                        "Look at your direct messages. NeonFlux asks what it needs to know there",
                     ),
                 )
                 yield* emit(bot, '!ticket answer 1 1 "Synthetic private answer"', p.dmId)
@@ -721,7 +734,7 @@ test("private intake through actual gateway uses explicit audience and never pos
                     p.send
                         .requests()
                         .filter((r) => r.path.includes(p.dmId))
-                        .some((r) => JSON.stringify(r.body).includes("Public conversation")),
+                        .some((r) => JSON.stringify(r.body).includes("Everyone in the server can read this ticket")),
                 )
                 for (const request of p.send.requests())
                     assert.deepEqual((request.body as { allowed_mentions: object }).allowed_mentions, {
@@ -2434,10 +2447,9 @@ test("a ticket panel reaction opens an intake in the member's DM and removes the
                 const panel = [...remote.panels.values()][0]!
                 assert.equal(panel.channelId, f.ids.channel)
                 const post = p.send.requests().find((r) => r.path === `/channels/${f.ids.channel}/messages`)!
-                assert(
-                    (post.body as { content: string }).content.startsWith(
-                        "**Support tickets**\nSynthetic support desk\nReact with 🎫 to open a ticket",
-                    ),
+                assert.match(
+                    said(post.body as Body),
+                    /^Support tickets\nSynthetic support desk\n\nReact with 🎫 to open a ticket/,
                 )
                 assert.equal(react.requests().length, 1)
                 const reaction = (messageId: string, userId = f.ids.user) =>
@@ -2453,8 +2465,8 @@ test("a ticket panel reaction opens an intake in the member's DM and removes the
                 yield* reaction(panel.messageId)
                 assert.equal(remote.intakes.size, 1)
                 const dms = p.send.requests().filter((r) => r.path === `/channels/${p.dmId}/messages`)
-                assert(JSON.stringify(dms[0]!.body).includes("Opening a support ticket on"))
-                assert(JSON.stringify(dms[1]!.body).includes("Question 1 of 1: Synthetic panel question"))
+                assert(JSON.stringify(dms[0]!.body).includes("Your support ticket on"))
+                assert(JSON.stringify(dms[1]!.body).includes("Synthetic panel question"))
                 assert.equal(unreact.requests().length, 1)
                 // Another message's reactions need no backend call once the panels are known
                 const calls = remote.calls.length
@@ -2640,7 +2652,7 @@ test("a description saved on the dashboard goes into the posted message, and a d
                     edits.requests().map((request) => request.path),
                     [`/channels/${panel.channelId}/messages/${panel.messageId}`],
                 )
-                assert.match((edits.requests()[0]!.body as Body).content!, /Synthetic new text/)
+                assert.match(said(edits.requests()[0]!.body as Body), /Synthetic new text/)
                 yield* save({ type: "category-delete", name: "support", expectedRevision: 1 })
                 assert.deepEqual(
                     removed.requests().map((request) => request.path),
@@ -2669,7 +2681,7 @@ test("plain DM replies answer the one open intake, step back and send it without
                     p.send
                         .requests()
                         .filter((r) => r.path.includes(p.dmId))
-                        .map((r) => (r.body as { content: string }).content)
+                        .map((r) => said(r.body as Body))
                 // Without an open intake the first plain DM says where commands work, and the ones after it cost and answer nothing
                 for (let index = 0; index < 5; index++) yield* emit(bot, "Synthetic plain message", p.dmId)
                 assert.equal(dm().length, 1)
@@ -2678,52 +2690,47 @@ test("plain DM replies answer the one open intake, step back and send it without
                 yield* emit(bot, "!ticket category create support private none none", p.dmId)
                 yield* emit(bot, '!ticket question support add "First synthetic question"', p.dmId)
                 yield* emit(bot, '!ticket question support add "Second synthetic question"', p.dmId)
-                // Seven support roles show as the first five mentions and how many more
-                const roleIds = Array.from({ length: 7 }, (_, index) => String(9000000000000000 + index))
-                remote.categories.set("support", { ...remote.categories.get("support")!, supportRoleIds: roleIds })
                 yield* emit(bot, "!ticket open support", p.dmId)
                 assert.match(
                     dm().at(-1)!,
-                    /^Ticket request #1 opened in category support\nPrivate conversation.*\nQuestion 1 of 2: First synthetic question\nReply with your answer or cancel/,
+                    /^First synthetic question\nOnly you and the support team can read this ticket\n\nReply here with your answer or `cancel` to stop\nSupport ticket · Question 1 of 2$/,
                 )
-                assert.ok(
-                    dm()
-                        .at(-1)!
-                        .includes(
-                            `Support roles: ${roleIds
-                                .slice(0, 5)
-                                .map((id) => `<@&${id}>`)
-                                .join(", ")} and 2 more.`,
-                        ),
-                )
-                // The rest of the intake runs without them, since the fixture server has no such roles
-                remote.categories.set("support", { ...remote.categories.get("support")!, supportRoleIds: [] })
-                remote.intakes.set(1, {
-                    ...remote.intakes.get(1)!,
-                    category: { ...remote.intakes.get(1)!.category, supportRoleIds: [] },
+                // Fluxer cannot show a role mention outside its server
+                const known = bot.fixtures.role({ name: "Night_crew" })
+                bot.rest.respond("GET /guilds/:id/roles", { body: [...p.roles, known] })
+                remote.categories.set("support", {
+                    ...remote.categories.get("support")!,
+                    supportRoleIds: [known.id, "9000000000000001"],
                 })
+                yield* emit(bot, "!ticket category show support", p.dmId)
+                const shown = (p.send.requests().at(-1)!.body as Body).embeds![0]!
+                assert.equal(
+                    shown.fields!.find((field) => field.name === "Support roles")!.value,
+                    "**Night\\_crew**, a deleted role",
+                )
+                remote.categories.set("support", { ...remote.categories.get("support")!, supportRoleIds: [] })
                 yield* emit(bot, "back", p.dmId)
-                assert.match(dm().at(-1)!, /^There is no earlier answer to change\nQuestion 1 of 2/)
+                assert.match(dm().at(-1)!, /^First synthetic question\nThere is no earlier answer to change/)
                 yield* emit(bot, "  First synthetic answer ", p.dmId)
                 assert.deepEqual(remote.intakes.get(1)!.answers, ["First synthetic answer"])
                 assert.match(
                     dm().at(-1)!,
-                    /^Question 2 of 2: Second synthetic question\nReply with your answer, back to change the previous answer or cancel/,
+                    /^Second synthetic question\nReply here with your answer, `back` to change the one before or `cancel`/,
                 )
                 yield* emit(bot, "send", p.dmId)
-                assert.match(dm().at(-1)!, /^Answer every question before sending\nQuestion 2 of 2/)
+                assert.match(dm().at(-1)!, /^Second synthetic question\nThis question still needs an answer/)
                 yield* emit(bot, "BACK", p.dmId)
                 assert.deepEqual(remote.intakes.get(1)!.answers, [""])
-                assert.match(dm().at(-1)!, /^Previous answer: First synthetic answer\nQuestion 1 of 2/)
+                assert.match(dm().at(-1)!, /^First synthetic question\nYour answer so far: First synthetic answer/)
                 yield* emit(bot, "Corrected synthetic answer", p.dmId)
                 yield* emit(bot, "Second synthetic answer", p.dmId)
-                // Once every question is answered the step is one line, and the answers show only on request
+                // Once every question is answered the member looks over the answers before the ticket opens
                 assert.equal(
                     dm().at(-1),
-                    "2 of 2 answered. Sending opens a private conversation. Reply send to create the ticket, back to change the last answer or cancel to stop. `!ticket review 1` shows your answers",
+                    "Ready to send\nReply `send` to open your ticket, `back` to change the last answer or `cancel` to stop\nFirst synthetic question: Corrected synthetic answer\nSecond synthetic question: Second synthetic answer\nSupport ticket",
                 )
                 yield* emit(bot, "Extra synthetic text", p.dmId)
-                assert.match(dm().at(-1)!, /^Every question is answered\n2 of 2 answered/)
+                assert.match(dm().at(-1)!, /^Ready to send/)
                 yield* emit(bot, "!ticket review 1", p.dmId)
                 const review = (p.send.requests().at(-1)!.body as Body).embeds![0]!
                 assert.equal(review.title, "Ticket request #1")
@@ -2785,7 +2792,7 @@ test("plain DM replies reject attachments and long answers, cancel, and ask whic
                     p.send
                         .requests()
                         .filter((r) => r.path.includes(p.dmId))
-                        .map((r) => (r.body as { content: string }).content)
+                        .map((r) => said(r.body as Body))
                 yield* emit(bot, "!ticket category create support public none none", p.dmId)
                 yield* emit(bot, '!ticket question support add "Synthetic question"', p.dmId)
                 yield* emit(bot, "!ticket open support", p.dmId)
@@ -3162,7 +3169,7 @@ const ticketBot = (
                         p.send
                             .requests()
                             .filter((r) => r.path.includes(p.dmId))
-                            .map((r) => (r.body as Body).content),
+                            .map((r) => said(r.body as Body)),
                     last: () => bodies().at(-1)!,
                 })
                 assert.deepEqual(bot.failures(), [])
@@ -3219,7 +3226,7 @@ test("cancel with several open requests stops the one the member was asked about
             // With one left, plain messages answer it again
             yield* emit(bot, "Synthetic billing answer", p.dmId)
             assert.deepEqual(remote.intakes.get(2)!.answers, ["Synthetic billing answer"])
-            assert.match(dm().at(-1)!, /1 of 1 answered/)
+            assert.match(dm().at(-1)!, /^Ready to send/)
         }),
     )
 })
@@ -3420,7 +3427,7 @@ test("a new description goes into the posted ticket message, and a message that 
             yield* emit(bot, "!ticket category set support description Synthetic new text")
             assert.equal(edits.requests().length, 1)
             assert(edits.requests()[0]!.path.endsWith(`/messages/${panel.messageId}`))
-            assert.match((edits.requests()[0]!.body as Body).content!, /Synthetic new text/)
+            assert.match(said(edits.requests()[0]!.body as Body), /Synthetic new text/)
             // Another setting leaves the message alone
             yield* emit(bot, "!ticket category set support mention on")
             assert.equal(edits.requests().length, 1)

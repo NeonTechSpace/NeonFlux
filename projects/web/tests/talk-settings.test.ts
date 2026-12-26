@@ -479,7 +479,7 @@ test("A new ticket category gets its questions and its message from the same for
     pick(form, "Channel with the ticket message", "wel")
     const [panel, questions] = form.getAllByRole("region", { name: "Message preview", hidden: true })
     assert.match(panel!.textContent ?? "", /Help tickets.*React with 🎫 to open a ticket/s)
-    assert.match(questions!.textContent ?? "", /Question 1 of 1: What happened\?/)
+    assert.match(questions!.textContent ?? "", /What happened\?.*Question 1 of 1/s)
     await submit(form)
     assert.deepEqual(calls.at(-1)?.operation, {
         type: "category-create",
