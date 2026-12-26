@@ -466,12 +466,11 @@ export const start = serviceMutation({
                 ctx,
                 serverId,
                 member,
-                pickerKey(menu.name),
                 menu.roleIds.filter((id) => id !== op.roleId),
             ))
         )
             return finish(
-                "Another role in this menu was not added by the role picker or is still used by another feature. Ask a moderator to remove it first",
+                "You already have another role of this menu that someone else gave you. Ask a moderator to remove it first",
             )
         return { proceed: true, job: publicPickerJob(job) }
     },
@@ -502,12 +501,12 @@ export const complete = serviceMutation({
                 error = "An earlier change to this role is still unconfirmed. Ask a moderator to check it"
             else if (attempt?.outcome === "failed") error = attempt.noDispatch || input.waited ? notMade : refused
             else if (op.type === "claim") error = "The role could not be added"
-            else if (refs.some((ref) => ref.desired && ref.consumerKey !== pickerKey(op.menu)))
+            else if (refs.some((ref) => ref.desired))
                 error = "Another NeonFlux feature still uses this role, so it stays"
             else
                 error = owner?.owned
                     ? "The role could not be removed"
-                    : "The role picker did not add this role, so it cannot remove it"
+                    : "Someone else gave you this role, so only staff can remove it"
         }
         await ctx.db.patch(job._id, error ? { state: "failed", error } : { state: "applied" })
         // The member's roles after the change refresh the selections the website shows

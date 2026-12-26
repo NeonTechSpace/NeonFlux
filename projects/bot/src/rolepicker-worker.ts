@@ -27,10 +27,16 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
             // The member's roles with every change that Fluxer confirmed. Each answer to the website carries all of them, whichever change was
             // done first
             let held: Set<string> | undefined
+            // The roles that went, whose reactions on role panels in chat would go on saying that the member has them
+            const gone = new Set<string>()
             const learn = (before: MemberRead, after: MemberRead) => {
                 const now = (held ??= new Set(before.context.roleIds)),
                     kept = new Set(after.context.roleIds)
-                for (const id of before.context.roleIds) if (!kept.has(id)) now.delete(id)
+                for (const id of before.context.roleIds)
+                    if (!kept.has(id)) {
+                        now.delete(id)
+                        gone.add(id)
+                    }
                 for (const id of kept) if (!before.context.roleIds.includes(id)) now.add(id)
             }
             /** Handles one request and answers how the member stands after it, which the next request of its chain goes on with */
@@ -122,6 +128,25 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                 if (!(yield* ready())) return
                 yield* handle(job, undefined, chains.size > 0)
             }
+            const dropped = [...gone].filter((id) => !held?.has(id))
+            if (!dropped.length) return
+            const { context } = yield* roleMemberContext(client, serverId, actorId, actorId, false, true),
+                { panels } = yield* roles.memberQuery({ serverId, context })
+            yield* Effect.forEach(
+                panels.flatMap(({ kind, published }) =>
+                    kind === "reaction" && published
+                        ? published.mappings
+                              .filter((mapping) => dropped.includes(mapping.roleId))
+                              .map(({ emoji }) => ({ emoji, id: published.messageId, channelId: published.channelId }))
+                        : [],
+                ),
+                // Most of these were never there, and without Manage messages they stay
+                ({ emoji, ...message }) =>
+                    client.messages
+                        .removeUserReaction(message, emoji, actorId, { timeoutMs: 5000 })
+                        .pipe(Effect.ignore),
+                { concurrency: 5, discard: true },
+            )
         })
     return Effect.gen(function* () {
         const { jobs } = yield* store.ready({ serverId, limit: ROLE_PICKER_PAGE }),

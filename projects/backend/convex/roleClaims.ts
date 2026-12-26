@@ -190,6 +190,19 @@ export async function grantEligibility(
     }
     return policy
 }
+/**
+ * Tells the member's own choices apart from the roles other features give, for a pick on the website. It speaks for the reactions on role panels
+ * too, which the bot takes back with the role. The rules panel gives its role for accepting the rules, which is no choice
+ */
+export async function ownChoices(ctx: RolesRead, serverId: string) {
+    const rules = await ctx.db
+        .query("rolePanels")
+        .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
+        .unique()
+    return (consumerKey: string) =>
+        consumerKey.startsWith("picker:") ||
+        (consumerKey.startsWith("panel:") && consumerKey.split(":")[1] !== rules?.name)
+}
 export async function roleOwner(
     ctx: RolesRead,
     serverId: string,

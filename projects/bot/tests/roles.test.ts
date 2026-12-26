@@ -3746,6 +3746,58 @@ test("explicit withdrawal requires current administrator authority even for the 
     )
 })
 
+test("On a panel with one choice, a new reaction takes the place of the one before it, and a third added meanwhile keeps its turn", async () => {
+    const f = createFixtures(),
+        remote = rolesBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { roles: remote.store }),
+                    ),
+                    p = nativeRoles(bot),
+                    panel = savedPanel(bot, p, remote),
+                    third = "1300000000000000077"
+                for (const [emoji, roleId] of [
+                    ["🔵", p.second.id],
+                    ["🟣", third],
+                ] as const)
+                    panel.mappings.push({ emoji, roleId, prerequisiteRoleIds: [], exclusionRoleIds: [] })
+                panel.published!.mappings = structuredClone(panel.mappings)
+                panel.exclusive = panel.published!.exclusive = true
+                remote.current.panelsEnabled = true
+                // The member has the ✅ role, adds 🔵, and 🟣 right after it
+                p.roleIds.add(p.role.id)
+                bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
+                    body: { items: [{ id: p.targetId, username: "Reactor" }], has_more: false, next_after: null },
+                })
+                const taken = bot.rest.respond(
+                    (request) => request.method === "DELETE" && request.path.includes("/reactions/"),
+                    { status: 204 },
+                )
+                yield* bot.ready()
+                yield* bot.emit("MESSAGE_REACTION_ADD", {
+                    guild_id: f.ids.guild,
+                    channel_id: f.ids.channel,
+                    message_id: panel.published!.messageId,
+                    user_id: p.targetId,
+                    emoji: { name: "🔵" },
+                })
+                yield* bot.idle()
+                const [asked] = remote.calls
+                    .filter((call) => call.method === "evaluate")
+                    .map((call) => (call.input as RolesEvaluateRequest).operation)
+                assert.deepEqual(asked?.type === "reaction" && asked.presentEmojis, ["🔵"])
+                assert.deepEqual(
+                    taken.requests().map((request) => decodeURIComponent(request.path.split("/").at(-2)!)),
+                    ["✅"],
+                )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
 test("clear choice scopes every mapped role while ambiguous reactions preserve the existing choice", async () => {
     const f = createFixtures(),
         remote = rolesBoundary(),

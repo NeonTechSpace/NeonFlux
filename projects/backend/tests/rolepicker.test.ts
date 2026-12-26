@@ -636,7 +636,7 @@ test("Claims, drops and single-choice swaps use the shared role lifecycle and ne
     const manual = await claim("colors", "40", ["41", "46", "40"], "drop")
     assert.deepEqual(
         [manual.job.state, manual.job.error, manual.roleIds],
-        ["failed", "The role picker did not add this role, so it cannot remove it", ["41", "46", "40"]],
+        ["failed", "Someone else gave you this role, so only staff can remove it", ["41", "46", "40"]],
     )
     const blocked = await claim("colors", "41", ["46", "40"])
     assert.equal(blocked.job.state, "failed")
@@ -654,6 +654,113 @@ test("Claims, drops and single-choice swaps use the shared role lifecycle and ne
     const attempts = await f.t.run((ctx) => ctx.db.query("roleAttempts").collect())
     assert.ok(attempts.every((row) => row.consumerKey.startsWith("picker:")))
     assert.equal(attempts.filter((row) => row.sourceId === `picker_${jobId}`).length, 1)
+})
+
+test("Roles picked by reaction in chat and on the website are one choice, and the latest one counts", async () => {
+    const f = await fixture()
+    await f.manage({ type: "module", enabled: true })
+    await f.manage({ type: "menu-add", name: "system", mode: "single" })
+    await f.manage({ type: "menu-role-add", name: "system", roleIds: ["40", "41"] })
+    const mappings = [
+        ["🐧", "40"],
+        ["🪟", "41"],
+    ].map(([emoji, roleId]) => ({
+        emoji: emoji!,
+        roleId: roleId!,
+        prerequisiteRoleIds: [],
+        exclusionRoleIds: [],
+    }))
+    await f.t.run(async (ctx) => {
+        await ctx.db.insert("roleSettings", {
+            serverId: "10",
+            config: {
+                panelsEnabled: true,
+                verificationEnabled: false,
+                autoroleEnabled: false,
+                humansOnly: true,
+                autoroleIds: [],
+                revision: 1,
+            },
+            dashboardRevision: 0,
+            nextPanelRevision: 2,
+        })
+        await ctx.db.insert("rolePanels", {
+            serverId: "10",
+            name: "system",
+            kind: "reaction",
+            revision: 1,
+            enabled: true,
+            exclusive: true,
+            mappings,
+            withdrawing: false,
+            published: {
+                revision: 1,
+                mappings,
+                exclusive: true,
+                messageId: "700",
+                channelId: "600",
+                postNo: 1,
+                postGeneration: 1,
+                publishedAt: now - 1000,
+                content: { content: "Synthetic panel" },
+                botId: "999",
+            },
+        })
+    })
+    const { sessionToken } = await f.admit()
+    let source = 0
+    /** What the bot does once the member's reactions on the panel are these */
+    const react = async (roleIds: string[], ...presentEmojis: string[]) => {
+        const sourceId = `reaction_${String(++source).padStart(32, "0")}`,
+            createdAt = now
+        let current = [...roleIds],
+            continuationAttemptId: string | undefined
+        for (let step = 0; step < 4; step++) {
+            const { grant } = (await f.http("/roles/evaluate", {
+                sourceId,
+                createdAt,
+                context: context(current),
+                operation: {
+                    type: "reaction",
+                    name: "system",
+                    revision: 1,
+                    messageId: "700",
+                    presentEmojis,
+                    panelVerified: true,
+                },
+                ...(continuationAttemptId ? { continuationAttemptId } : {}),
+            })) as { grant?: RolesGrant }
+            if (!grant) break
+            const { attemptId, ownershipId, generation } = grant,
+                binding = { attemptId, ownershipId, generation, sourceId, claimToken: "c".repeat(32) }
+            await f.http("/roles/dispatch", { ...binding, context: context(current) })
+            await f.http("/roles/outcome", { ...binding, outcome: "succeeded" })
+            current = grant.action === "add" ? [...current, grant.roleId] : current.filter((id) => id !== grant.roleId)
+            continuationAttemptId = attemptId
+        }
+        return current
+    }
+    const pick = async (type: "claim" | "drop", roleId: string, roleIds: string[]) => {
+        const done = await f.run((await f.ask(sessionToken, { type, menu: "system", roleId })).jobId, roleIds)
+        assert.deepEqual([done.job.state, done.job.error], ["applied", undefined])
+        return done.roleIds
+    }
+    // Picked in chat, changed on the website, and the reaction that still says otherwise takes nothing when it goes
+    let held = await react([], "🐧")
+    assert.deepEqual(held, ["40"])
+    held = await pick("claim", "41", held)
+    assert.deepEqual(held, ["41"])
+    held = await react(held)
+    assert.deepEqual(held, ["41"])
+    // Picked on the website, changed in chat, then dropped on the website
+    held = await react(held, "🐧")
+    assert.deepEqual(held, ["40"])
+    held = await pick("drop", "40", held)
+    assert.deepEqual(held, [])
+    // Picked in both places, and the reaction taken off
+    held = await react(await pick("claim", "40", held), "🐧")
+    assert.deepEqual(held, ["40"])
+    assert.deepEqual(await react(held), [])
 })
 
 test("A role change Fluxer refused and one its limit held back read differently, and both can be asked for again", async () => {

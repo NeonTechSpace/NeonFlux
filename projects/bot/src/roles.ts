@@ -969,7 +969,13 @@ function roleReaction(
                 (mapping) => targetedReactionPresent(client, target, mapping.emoji, userId),
                 { concurrency: 5 },
             )
-            const presentEmojis = read.flatMap((mapping, index) => (present[index] ? [mapping.emoji] : []))
+            const reacted = read.flatMap((mapping, index) => (present[index] ? [mapping.emoji] : [])),
+                // Where one role is allowed, the reaction someone just added takes the place of the one before it
+                latest =
+                    added && snapshot.exclusive && emojis.length === 1
+                        ? reacted.find((emoji) => touches(emoji))
+                        : undefined,
+                presentEmojis = latest === undefined ? reacted : [latest]
             const checkedEmojis = own ? read.map((x) => x.emoji) : job?.keepsRoles ? presentEmojis : undefined
             const source: RolesSource = job?.source ?? {
                 sourceId: `reaction_${randomUUID().replaceAll("-", "")}`,
@@ -1046,6 +1052,24 @@ function roleReaction(
                 }
                 yield* explain(undefined, outcome.retryAfterMs !== undefined)
             }
+            const done =
+                applied.result.status !== "blocked" &&
+                (!applied.outcome || (applied.outcome.outcome === "succeeded" && applied.outcome.acknowledged))
+            // The reaction of the role they gave up goes. One whose role they never had was added after this one, and its own event is next.
+            // Without Manage messages all of them stay, and the next one added counts all the same
+            if (latest !== undefined && done)
+                yield* Effect.forEach(
+                    reacted.filter(
+                        (emoji) =>
+                            emoji !== latest &&
+                            context.roleIds.includes(snapshot.mappings.find((x) => x.emoji === emoji)!.roleId),
+                    ),
+                    (emoji) =>
+                        client.messages
+                            .removeUserReaction(target, emoji, userId, { timeoutMs: 5000 })
+                            .pipe(Effect.ignore),
+                    { concurrency: 5, discard: true },
+                )
             if (applied.result.status === "ambiguous" && !applied.result.duplicate)
                 yield* contained(
                     panelNote(
@@ -1057,10 +1081,7 @@ function roleReaction(
                     ),
                     "A member could not be told that only one role is allowed",
                 )
-            return (
-                applied.result.status !== "blocked" &&
-                (!applied.outcome || (applied.outcome.outcome === "succeeded" && applied.outcome.acknowledged))
-            )
+            return done
         }
     })
 }

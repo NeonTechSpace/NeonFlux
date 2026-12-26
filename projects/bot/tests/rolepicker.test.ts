@@ -35,7 +35,7 @@ import { workKinds } from "../src/work-dispatcher.ts"
 import { fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { rolesBoundary, uncertainClaim } from "./roles-fixture.ts"
-import { nativeRoles } from "./roles-native-fixture.ts"
+import { nativeRoles, savedPanel } from "./roles-native-fixture.ts"
 
 test("Member requests run only after the work dispatcher wakes a server's dashboard worker, and idle servers make no role picker requests", async () => {
     const serverA = "1100000000000000001",
@@ -714,6 +714,41 @@ test("Several roles in a row share their reads, and one member's long list leave
                 const slow = pickerBoundary(games.map(claim))
                 const left = yield* processRolePickerPass(slow.store, roles.store, f.ids.guild, bot.client)
                 assert.ok(left && slow.started.length > 0 && slow.started.length < games.length)
+            }),
+        ),
+    )
+})
+
+test("A role dropped on the website takes the member's reaction off the role panel in chat", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures,
+                    native = nativeRoles(bot),
+                    roles = rolesBoundary(),
+                    panel = savedPanel(bot, native, roles)
+                native.roleIds.add(native.role.id)
+                const taken = bot.rest.respond(
+                    (request) => request.method === "DELETE" && request.path.includes("/reactions/"),
+                    { status: 204 },
+                )
+                const pass = (type: "claim" | "drop", roleId: string) =>
+                    processRolePickerPass(
+                        pickerBoundary([job(`synthetic_${type}`, native.targetId, { type, menu: "colors", roleId })])
+                            .store,
+                        roles.store,
+                        f.ids.guild,
+                        bot.client,
+                    )
+                yield* pass("claim", native.second.id)
+                assert.equal(taken.requests().length, 0)
+                yield* pass("drop", native.role.id)
+                const { channelId, messageId } = panel.published!
+                assert.deepEqual(
+                    taken.requests().map((request) => decodeURIComponent(request.path)),
+                    [`/channels/${channelId}/messages/${messageId}/reactions/✅/${native.targetId}`],
+                )
             }),
         ),
     )

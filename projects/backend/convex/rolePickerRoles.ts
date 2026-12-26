@@ -1,7 +1,7 @@
 import type { RolePickerMemberOperation } from "@neonflux/contracts/role-picker"
 import type { RolesMemberContext } from "@neonflux/contracts/shared"
 import type { Doc } from "./_generated/dataModel.js"
-import { participationAvailability, roleOwner } from "./roleClaims.ts"
+import { ownChoices, participationAvailability, roleOwner } from "./roleClaims.ts"
 import { ownerReferences, type RolesRead } from "./rolesStore.ts"
 import { pickerKey } from "./rolePickerDomain.ts"
 import { pickerJobFence, pickerMenu } from "./rolePickerStore.ts"
@@ -12,13 +12,13 @@ export async function exclusiveConflict(
     ctx: RolesRead,
     serverId: string,
     member: Pick<RolesMemberContext, "userId" | "joinedAt" | "roleIds">,
-    key: string,
     roleIds: readonly string[],
 ) {
+    const own = await ownChoices(ctx, serverId)
     for (const roleId of roleIds.filter((id) => member.roleIds.includes(id))) {
         const owner = await roleOwner(ctx, serverId, member, roleId),
             refs = owner ? await ownerReferences(ctx, owner._id) : []
-        if (!owner?.owned || owner.status !== "idle" || refs.some((ref) => ref.desired && ref.consumerKey !== key))
+        if (!owner?.owned || owner.status !== "idle" || refs.some((ref) => ref.desired && !own(ref.consumerKey)))
             return true
     }
     return false
@@ -50,7 +50,6 @@ export async function pickIntent(
             ctx,
             identity.serverId,
             member,
-            key,
             menu.roleIds.filter((id) => id !== op.roleId),
         ))
     )

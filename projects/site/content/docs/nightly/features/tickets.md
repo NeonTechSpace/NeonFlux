@@ -29,7 +29,7 @@ All four need the server owner or an Administrator
 
 ```text
 Mara: !ticket open help
-NeonFlux: Ticket request #1 for help started in your DMs with NeonFlux. Answer the questions there
+NeonFlux: Look at your direct messages. NeonFlux asks what it needs to know there
 
 NeonFlux (DM): What is the problem? (1 of 1)
 Mara (DM): My role disappeared after I joined

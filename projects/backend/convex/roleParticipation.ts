@@ -17,6 +17,7 @@ import {
     dropUndesiredReferences,
     ensureOwner,
     grantEligibility,
+    ownChoices,
     participationAvailability,
     releaseEarlierEpochs,
     reserveRole,
@@ -159,7 +160,11 @@ export const evaluate = serviceMutation({
             verifying = false,
             proofDeadline = Infinity,
             panelKeys: string | undefined,
-            keepsEarlier = false
+            keepsEarlier = false,
+            // Whether the choice takes the place of the others in a set with one choice
+            replaces = false,
+            // Which other references the member's choice of right now speaks for
+            own: ((consumerKey: string) => boolean) | undefined
         if (op.type === "join") {
             // A join source is the join itself or a later verification that unlocks the autoroles
             if (identity.createdAt < Date.parse(member.joinedAt))
@@ -187,6 +192,7 @@ export const evaluate = serviceMutation({
             }
         } else if (op.type === "pick") {
             ;({ key, desiredRoleIds, consideredRoleIds } = await pickIntent(ctx, identity, member, op))
+            own = await ownChoices(ctx, identity.serverId)
         } else {
             await participationAvailability(ctx, identity.serverId, member)
             if (member.isBot) fail(403, "Bot participation unavailable")
@@ -323,8 +329,12 @@ export const evaluate = serviceMutation({
                 desiredRoleIds = selected ? [roleId] : []
                 if (!published.exclusive || !selected) consideredRoleIds = [roleId]
             }
+            // Picks on the website and reactions here are one choice made in two places, and this is the latest. Another panel's reaction is still
+            // there and goes on counting. A check of the reactions left while the bot was away cannot tell which choice came last
+            if (op.type !== "verify" && !job) own = (consumerKey) => consumerKey.startsWith("picker:")
             // An exclusive choice must never remove an unowned role or another consumer's reference
-            if (published.exclusive && desiredRoleIds.length) {
+            replaces = published.exclusive && desiredRoleIds.length > 0
+            if (replaces) {
                 for (const roleId of consideredRoleIds.filter(
                     (x) => !desiredRoleIds.includes(x) && member.roleIds.includes(x),
                 )) {
@@ -336,7 +346,10 @@ export const evaluate = serviceMutation({
                             `Your last change of <@&${roleId}> is not confirmed yet, and only one role is allowed here. Ask server staff to check it`,
                             "REFUSED",
                         )
-                    if (!owner?.owned || refs.some((x) => x.desired && !x.consumerKey.startsWith(panelKeys!)))
+                    if (
+                        !owner?.owned ||
+                        refs.some((x) => x.desired && !x.consumerKey.startsWith(panelKeys!) && !own?.(x.consumerKey))
+                    )
                         fail(
                             409,
                             `Only one of these roles is allowed, and you already have <@&${roleId}> from somewhere else. Ask server staff to remove it first`,
@@ -412,12 +425,19 @@ export const evaluate = serviceMutation({
                 )
                     continue
             }
+            // A missing reaction only takes back what a reaction gave. Every other choice takes the role back wherever the member picked it
+            const chose =
+                op.type !== "reaction" ||
+                replaces ||
+                (await ownerReferences(ctx, owner._id)).some((x) => x.desired && x.consumerKey.startsWith(panelKeys!))
             await desiredReference(ctx, identity.serverId, owner, key, false, now)
             // A choice speaks for the panel's earlier revisions too, whose grants nothing else could release
-            if (panelKeys)
-                for (const old of await ownerReferences(ctx, owner._id))
-                    if (old.desired && old.consumerKey.startsWith(panelKeys))
-                        await ctx.db.patch(old._id, { desired: false })
+            for (const old of await ownerReferences(ctx, owner._id))
+                if (
+                    old.desired &&
+                    ((panelKeys && old.consumerKey.startsWith(panelKeys)) || (chose && own?.(old.consumerKey)))
+                )
+                    await ctx.db.patch(old._id, { desired: false })
             if (owner.status !== "idle") return result("blocked")
             const refs = await ownerReferences(ctx, owner._id)
             if (refs.some((x) => x.desired)) {

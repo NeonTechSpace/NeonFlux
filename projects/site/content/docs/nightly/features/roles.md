@@ -101,7 +101,8 @@ A panel can also carry an embed, written as a [saved message](./messages.md):
 
 ## How it works
 
-- Taking a reaction off, or selecting a role in the picker again, gives the role back. Where only one role is allowed, a member takes the old reaction off before choosing another. Two at once change nothing, and NeonFlux says so
+- Taking a reaction off, or selecting a role in the picker again, gives the role back. Where only one role is allowed, a new choice takes the place of the old one
+- The same role can be in a menu on the website and on a panel in chat. The latest choice counts, wherever it was made
 - When someone clears the reactions of a panel, NeonFlux puts its own back and nobody loses a role
 - A reaction made while NeonFlux was away gets its role once it is back, except on an emoji that more than 500 people picked
 - Autorole leaves bots out until `!autorole humans off`, or until **Skip bots** is cleared on the dashboard. With [verification](./verification.md) set up, it waits until the member accepted the rules
