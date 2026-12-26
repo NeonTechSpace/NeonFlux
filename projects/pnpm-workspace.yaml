@@ -10,9 +10,9 @@ packages:
 # and Node subpaths, and TypeScript stays at one version because the Effect typecheck needs a matching @effect/tsgo release
 catalog:
     "@neontechspace/fluxerly": 1016.1.0
-    convex: 1.51.2
+    convex: 1.52.0
     effect: 4.1.5
-    typescript: 7.0.2
+    typescript: 7.1.2
 
 overrides:
     # Convex pins ws below the fix for unbounded automatic pong responses
