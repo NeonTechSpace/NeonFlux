@@ -3,6 +3,7 @@ import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit } from "effect"
 import type { RolesStore } from "./roles-store.ts"
 import { rolePickerDisplay, type RolePickerStore } from "./rolepicker-store.ts"
+import { contained } from "./contained.ts"
 import { evaluateRoleRequest, inLine, roleMemberContext, withRoleMember } from "./roles.ts"
 import { shareServerReads } from "./safety-permissions.ts"
 
@@ -33,11 +34,11 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                 for (const id of kept) if (!before.context.roleIds.includes(id)) now.add(id)
             }
             /** Handles one request and answers how the member stands after it, which the next request of its chain goes on with */
-            const handle = (job: RolePickerReadyJob, known: MemberRead | undefined) =>
+            const handle = (job: RolePickerReadyJob, known: MemberRead | undefined, again = false) =>
                 Effect.gen(function* () {
                     if ((yield* Clock.currentTimeMillis) >= job.expiresAt) return known
                     // The same fresh read supplies the server's role names, which the backend keeps for menu roles only
-                    const fresh = known ?? (yield* first)
+                    const fresh = known ?? (yield* again ? roleMemberContext(client, serverId, actorId) : first)
                     const started = yield* store.start({
                         serverId,
                         jobId: job.id,
@@ -119,7 +120,7 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
             // A lookup answers with what the changes before it left
             for (const job of lookups) {
                 if (!(yield* ready())) return
-                yield* handle(job, chains.size ? yield* roleMemberContext(client, serverId, actorId) : undefined)
+                yield* handle(job, undefined, chains.size > 0)
             }
         })
     return Effect.gen(function* () {
@@ -138,7 +139,11 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                         left--
                         return true
                     })
-                return withRoleMember(client, actorId, handleMember(actorId, own, ready), serverId)
+                // Whatever goes wrong for one member never cuts off the changes of the others
+                return contained(
+                    withRoleMember(client, actorId, handleMember(actorId, own, ready), serverId),
+                    "Role picker requests of a member stopped",
+                )
             },
             { concurrency: MEMBERS_AT_ONCE, discard: true },
         )

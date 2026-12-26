@@ -348,6 +348,54 @@ test("Quick clicks on many roles all show and go out at once, a refused one goes
     assert.equal(live.requests.length, 13)
 })
 
+test("In a menu with one choice, taking back a choice that did not arrive yet returns to the one before it", async () => {
+    const ids = ["50", "51", "52"],
+        menus = [
+            {
+                name: "color",
+                mode: "single" as const,
+                roleIds: ids,
+                display: ids.map((roleId) => ({ roleId, name: `Color ${roleId}`, color: 0 })),
+            },
+        ],
+        live = liveClient(member({ menus, snapshot: snapshot(["50"]) }))
+    const ui = render(
+        createElement(RolePickerMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    const button = (roleId: string) => ui.getByRole("button", { name: new RegExp(`Color ${roleId}$`) })
+    const held = () => ids.filter((roleId) => button(roleId).dataset.held)
+    const click = (roleId: string) =>
+        act(async () => {
+            fireEvent.click(button(roleId))
+        })
+    const claim = (roleId: string) => ({ type: "claim" as const, menu: "color", roleId })
+    await click("51")
+    assert.deepEqual(held(), ["51"])
+    // A third color that is taken back returns to the second, which is on its way
+    await click("52")
+    await click("52")
+    assert.deepEqual(held(), ["51"])
+    // The second one taken back returns to the first, which the member still has
+    await click("51")
+    assert.deepEqual(held(), ["50"])
+    assert.deepEqual(live.requests, [claim("51")])
+    // The change that was on its way still arrives, so the first one is asked for again
+    const first = request("job1", "applied", claim("51"))
+    await live.publish(member({ menus, snapshot: snapshot(["51"]), requests: [first] }))
+    assert.deepEqual(held(), ["50"])
+    assert.deepEqual(live.requests, [claim("51"), claim("50")])
+    await live.publish(
+        member({ menus, snapshot: snapshot(["50"]), requests: [request("job2", "applied", claim("50")), first] }),
+    )
+    assert.deepEqual(held(), ["50"])
+    assert.equal(live.requests.length, 2)
+})
+
 test("Managers open their own role picker from the settings only when it is on, and it mounts only when opened", async () => {
     const snapshot = (enabled: boolean) => ({
         family: "rolepicker" as const,

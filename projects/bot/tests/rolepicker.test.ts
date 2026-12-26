@@ -719,6 +719,57 @@ test("Several roles in a row share their reads, and one member's long list leave
     )
 })
 
+test("A member who cannot be read after a change gets a failed lookup, and everyone else's changes go on", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures,
+                    native = nativeRoles(bot),
+                    roles = rolesBoundary()
+                const other = f.nextId(),
+                    otherRoles = new Set<string>()
+                bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${other}`, () => ({
+                    body: f.member({ user: f.user({ id: other }), roles: [...otherRoles] }),
+                }))
+                bot.rest.respond(`PUT /guilds/${f.ids.guild}/members/${other}/roles/:id`, (request) => {
+                    otherRoles.add(request.path.split("/").at(-1)!)
+                    return { status: 204 }
+                })
+                const b = pickerBoundary([
+                    job("synthetic_claim", native.targetId, { type: "claim", menu: "colors", roleId: native.role.id }),
+                    job("synthetic_lookup", native.targetId, { type: "lookup" }),
+                    job("synthetic_first", other, { type: "claim", menu: "colors", roleId: native.role.id }),
+                    job("synthetic_next", other, { type: "drop", menu: "colors", roleId: native.role.id }),
+                ])
+                const store: RolePickerStore = {
+                    ...b.store,
+                    complete: (input) =>
+                        b.store.complete(input).pipe(
+                            Effect.tap(() =>
+                                Effect.sync(() => {
+                                    if (input.jobId !== "synthetic_claim") return
+                                    native.target.remove()
+                                    bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${native.targetId}`, {
+                                        status: 403,
+                                        body: { code: "MISSING_ACCESS", message: "Synthetic refusal" },
+                                    })
+                                }),
+                            ),
+                        ),
+                }
+                yield* processRolePickerPass(store, roles.store, f.ids.guild, bot.client)
+                assert.deepEqual(b.failed, ["synthetic_lookup"])
+                assert.deepEqual(b.completed.map((row) => row.jobId).toSorted(), [
+                    "synthetic_claim",
+                    "synthetic_first",
+                    "synthetic_next",
+                ])
+            }),
+        ),
+    )
+})
+
 test("A choice in a menu switched to single releases all 24 other roles before it grants the new one", async () => {
     await Effect.runPromise(
         Effect.scoped(

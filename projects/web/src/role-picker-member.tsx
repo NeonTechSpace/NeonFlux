@@ -111,11 +111,23 @@ function usePicks(
         saving: (roleId: string) =>
             choices.some((pick) => pick.roleId === roleId) || sent.some((item) => item.roleId === roleId),
         slow: sent.some((item) => Date.now() - item.at >= SLOW_MS),
-        pick(menu: { name: string; mode: "single" | "multi" }, roleId: string, on: boolean) {
+        pick(
+            menu: { name: string; mode: "single" | "multi"; roleIds: readonly string[] },
+            roleId: string,
+            on: boolean,
+        ) {
             const single = menu.mode === "single"
             if (single) for (const [other, want] of wants) if (want.menu === menu.name) wants.delete(other)
             wants.delete(roleId)
-            wants.set(roleId, { menu: menu.name, roleId, on, single })
+            // Taking back a choice of one that did not arrive yet returns to the choice before it: The one on its way, or the role the member has
+            let next = { roleId, on }
+            if (single && !on && !held.has(roleId)) {
+                const going = sent.find((item) => item.menu === menu.name && item.roleId !== roleId),
+                    has = menu.roleIds.find((id) => id !== roleId && held.has(id))
+                if (going) next = { roleId: going.roleId, on: going.on }
+                else if (has) next = { roleId: has, on: true }
+            }
+            wants.set(next.roleId, { menu: menu.name, single, ...next })
             redraw()
         },
     }
