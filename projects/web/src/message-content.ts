@@ -1,6 +1,6 @@
 import { issuePath } from "@neonflux/contracts/common"
 import { PublishingContent, deliverablePublishingContent } from "@neonflux/contracts/publishing-base"
-import { RESPONSE_PLACEHOLDERS, ResponseReplyInput } from "@neonflux/contracts/responses"
+import { RESPONSE_PLACEHOLDER, RESPONSE_PLACEHOLDERS, ResponseReplyInput } from "@neonflux/contracts/responses"
 import type { ResponseReply } from "@neonflux/contracts/responses"
 import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { FormInputError } from "./settings-form"
@@ -152,7 +152,7 @@ export function excerpt({ content, embed }: PublishingContent, max = 90): string
     const text = [content, embed?.title, embed?.description, embed?.fields?.[0]?.name, embed?.footer?.text]
         .map((part) => part?.replace(/[*_~`|]{1,3}|^#{1,3} |^> /gm, "").trim())
         .find(Boolean)
-        ?.replace(/\{([a-z.]+)\}/g, (token, name: string) => sampleNames[name] ?? token)
+        ?.replace(RESPONSE_PLACEHOLDER, (token, name: string) => sampleNames[name] ?? token)
         .replace(/\s+/g, " ")
     if (!text) return embed?.image || embed?.thumbnail ? "A picture" : "Empty"
     return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text

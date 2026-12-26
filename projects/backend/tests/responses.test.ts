@@ -371,6 +371,32 @@ test("Custom commands match a whole first token and render only supported templa
     assert.deepEqual(reply.reply, { type: "text", text: "Name {server.id}|20|<@20>|30|10|arbitrary {user.id} <@999>" })
 })
 
+test("A custom command says its own words when nothing is typed after it", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable()
+    await f.create("hug", "custom", {
+        reply: { type: "embed", embed: { title: "{args|A hug}", description: "{user.name} hugs {args|everyone}" } },
+    })
+    const said = async (content: string, userId: string) => {
+        const answer = await f.evaluate(content, { userId })
+        assert.ok(answer.send && answer.reply.type === "embed")
+        return [answer.reply.embed.title, answer.reply.embed.description]
+    }
+    assert.deepEqual(await said("!hug", "20"), ["A hug", "Synthetic User hugs everyone"])
+    assert.deepEqual(await said("!hug   ", "21"), ["A hug", "Synthetic User hugs everyone"])
+    assert.deepEqual(await said("!hug Alex", "22"), ["Alex", "Synthetic User hugs Alex"])
+    // Only the words after the command can be missing, and a placeholder inside the text would not be filled in
+    for (const text of ["Hi {user.name|you}", "Hi {args|{user.name}}", "Hi {args|every{one}"])
+        await error(
+            await f.post(
+                "/responses/manage",
+                f.management({ type: "create", name: "refused", reply: { type: "text", text } }),
+            ),
+            400,
+            "Invalid definition",
+        )
+})
+
 test("Automatic ordering uses priority, exact mode, then stable name and excludes every prefix message", async (ctx) => {
     const f = fixture(ctx)
     await f.enable()

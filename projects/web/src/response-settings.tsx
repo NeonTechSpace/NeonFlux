@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { ResponseDefinition, ResponseKind } from "@neonflux/contracts/responses"
 import { RESPONSE_SCOPE_CHANNELS, RESPONSE_SCOPE_ROLES } from "@neonflux/contracts/responses"
 import type { DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
+import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { ConfigForm, ConfigurationPages, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NameField } from "./configuration-fields"
@@ -11,6 +12,7 @@ import { messageChannels, selectableRoles } from "./catalog-options"
 import { MessageBuilder } from "./message-builder"
 import { argsPlaceholder, responseMessage, responsePlaceholders, responseReplyMessage } from "./message-content"
 import { Item, Items } from "./page-parts"
+import { mapMessage } from "./welcome-parts"
 import { Adder, channelName, Choices, NumberAmount, PowerForm, roleName, DraftFold, Gone, wordsOf } from "./form-parts"
 import type { FieldWords, FormValues } from "./settings-form"
 
@@ -26,6 +28,22 @@ function values(definition?: ResponseDefinition): FormValues {
         priority: String(definition?.priority ?? 0),
     }
 }
+const argsToken = /\{args(?:\|([^{}]*))?\}/g
+/** What a custom command says when nothing is typed after it, or undefined when its answer does not repeat what is typed */
+function untypedText(content: string) {
+    let found: string | undefined
+    mapMessage(JSON.parse(content) as PublishingContent, (text) => {
+        for (const match of text.matchAll(argsToken)) found ||= match[1] ?? ""
+        return text
+    })
+    return found
+}
+const withUntypedText = (content: string, untyped: string) =>
+    JSON.stringify(
+        mapMessage(JSON.parse(content) as PublishingContent, (text) =>
+            text.replace(argsToken, () => (untyped ? `{args|${untyped}}` : "{args}")),
+        ),
+    )
 /** A name for an automatic reply nobody named, made from the words it listens for */
 const triggerName = (text: string, taken: readonly string[]) => freeName(nameFrom(text) || "reply", taken)
 // A whole definition as the website saves it. Automatic replies carry their trigger and custom commands have none
@@ -314,8 +332,10 @@ function ResponseFields({
         roles = JSON.parse(String(values.roleIds)) as string[],
         name = nameFrom(values.name),
         trigger = String(values.triggerText).trim(),
-        usesArgs = String(values.content).includes("{args}")
-    const asked = custom ? name && `${prefix}${name}${usesArgs ? ` ${argsPlaceholder.sample}` : ""}` : trigger
+        untyped = custom ? untypedText(String(values.content)) : undefined
+    const asked = custom
+        ? name && `${prefix}${name}${untyped !== undefined ? ` ${argsPlaceholder.sample}` : ""}`
+        : trigger
     return (
         <>
             {custom && !existing && (
@@ -360,6 +380,23 @@ function ResponseFields({
                 names={props.catalog}
                 preview={{ ...(asked ? { prompt: { name: "Alex", text: asked } } : {}) }}
             />
+            {untyped !== undefined && (
+                <label>
+                    When nothing is typed after the command, say
+                    <input
+                        maxLength={200}
+                        placeholder={argsPlaceholder.sample}
+                        value={untyped}
+                        disabled={disabled}
+                        onChange={(event) =>
+                            edit(
+                                "content",
+                                withUntypedText(String(values.content), event.target.value.replace(/[{}]/g, "")),
+                            )
+                        }
+                    />
+                </label>
+            )}
             <details>
                 <summary>
                     <span>

@@ -6,6 +6,7 @@ import {
     ResponseManageRequest,
     ResponseReply,
     ResponseReplyInput,
+    RESPONSE_PLACEHOLDER,
     isResponseName,
     triggerMatches,
     type ResponseAutoOperation,
@@ -92,7 +93,9 @@ export function render(definition: ResponseDefinition, event: ResponseEvaluateRe
     }
     const filled = (args: string): ResponseReply => {
         const substitute = (value: string) =>
-            value.replace(/\{([^{}]*)\}/g, (_, key: string) => (key === "args" ? args : (values[key] ?? "")))
+            value.replace(RESPONSE_PLACEHOLDER, (_, key: string, untyped: string | undefined) =>
+                key === "args" ? (typed ? args : (untyped ?? "")) : (values[key] ?? ""),
+            )
         return definition.reply.type === "text"
             ? { type: "text", text: substitute(definition.reply.text) }
             : {

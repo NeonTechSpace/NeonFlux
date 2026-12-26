@@ -49,7 +49,11 @@ export function managementHelpAll(kind: ResponseKind) {
                   `${prefix} test <text>: Try which one would answer that text here, without posting it`,
               ]
             : []),
-        "Replies can use {user.name}, {user.id}, {user.mention}, {channel.id}, {server.id} and {args}",
+        `Replies can use {user.name}, {user.id}, {user.mention}, {channel.id} and {server.id}${
+            kind === "custom"
+                ? ". {args} is what the member types after the command, and {args|everyone} says everyone when they type nothing"
+                : ""
+        }`,
     ]
 }
 

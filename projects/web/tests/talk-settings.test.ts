@@ -209,6 +209,15 @@ test("Trying a sentence trims spaces, respects the prefix and sends nothing, and
     type(custom, "Message text", "Hi {args}")
     const preview = within(custom.getByRole("region", { name: "Message preview", hidden: true }))
     assert.ok(preview.getByText("??greet everyone"))
+    const untyped = () => custom.queryByLabelText("When nothing is typed after the command, say") as HTMLInputElement
+    fireEvent.change(untyped(), { target: { value: "all {of} you" } })
+    assert.equal((custom.getByLabelText("Message text") as HTMLTextAreaElement).value, "Hi {args|all of you}")
+    assert.equal(untyped().value, "all of you")
+    assert.ok(preview.getByText("??greet everyone") && !preview.queryByText(/\{args/))
+    fireEvent.change(untyped(), { target: { value: "" } })
+    assert.equal((custom.getByLabelText("Message text") as HTMLTextAreaElement).value, "Hi {args}")
+    type(custom, "Message text", "Hi")
+    assert.equal(untyped(), null)
     assert.deepEqual(calls, [])
 })
 

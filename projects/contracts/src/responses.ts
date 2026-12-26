@@ -153,7 +153,14 @@ export const RESPONSE_PLACEHOLDERS = [
     "args",
 ] as const
 const placeholders = new Set<string>(RESPONSE_PLACEHOLDERS)
-const templated = (value: string) => [...value.matchAll(/\{([^{}]*)\}/g)].every((match) => placeholders.has(match[1]!))
+/** A placeholder by its name. The words after a command can carry a text for when there are none, as in {args|everyone} */
+export const RESPONSE_PLACEHOLDER = /\{([^{}|]*)(?:\|([^{}]*))?\}/g
+const templated = (value: string) =>
+    [...value.matchAll(/\{([^{}]*)\}/g)].every(
+        ([, inside]) => placeholders.has(inside!) || inside!.startsWith("args|"),
+    ) &&
+    // A brace inside that text would leave the placeholder itself in the answer
+    !value.replace(RESPONSE_PLACEHOLDER, "").includes("{args|")
 /** A reply as the bot sends it. It may use only the placeholders the backend fills in when it renders the reply */
 export const ResponseReplyInput = ResponseReply.check(
     Schema.makeFilter((reply) =>

@@ -14,7 +14,7 @@ const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
 const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
 const BROADCAST_RE = /^@(everyone|here)(?![A-Za-z0-9_])/
 const PLACEHOLDER_RE =
-    /^\{((?:user|member|server|guild|channel|count|args|owner|level|xp|role|years|date|time|event|author)(?:\.[a-z][a-z0-9_]*)?)\}/
+    /^\{((?:user|member|server|guild|channel|count|args|owner|level|xp|role|years|date|time|event|author)(?:\.[a-z][a-z0-9_]*)?|args\|[^{}]*)\}/
 const MENTION_BOUNDARY_RE = /[A-Za-z0-9_]/
 
 /** What the preview shows for a filled-in name, and what the server calls its channels and roles */
@@ -25,7 +25,7 @@ const PreviewNames = createContext<{
 
 /** A name NeonFlux fills in, shown as its sample when the preview has one */
 function Placeholder({ token }: { token: string }): JSX.Element {
-    const sample = useContext(PreviewNames).samples?.[token.slice(1, -1)]
+    const sample = useContext(PreviewNames).samples?.[token.slice(1, -1).split("|", 1)[0]!]
     if (sample === undefined) return <span className="fx-placeholder">{token}</span>
     return (
         <span className={sample.startsWith("@") ? "fx-mention fx-sample" : "fx-sample"} title={token}>
@@ -37,7 +37,7 @@ function Placeholder({ token }: { token: string }): JSX.Element {
 function Filled({ text }: { text: string }): ReactNode {
     const { samples } = useContext(PreviewNames)
     if (!samples) return text
-    return text.split(/(\{[a-z._]+\})/).map((piece, index) => {
+    return text.split(/(\{[a-z._]+(?:\|[^{}]*)?\})/).map((piece, index) => {
         const token = PLACEHOLDER_RE.exec(piece)?.[0]
         return token && token === piece ? <Placeholder key={index} token={token} /> : piece
     })

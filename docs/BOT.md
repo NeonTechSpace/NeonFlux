@@ -289,7 +289,7 @@ When a message mentions away users, the bot lists up to five of their reasons, e
 The server owner and members with Administrator manage definitions with `!custom` and `!auto`. Quote text that contains spaces and escape a quote with a backslash. The curly quotes that phones and Macs type count as straight ones around an argument in every command, and stay as they are inside one. A definition made while its module is off says so with the command that turns it on, and an existing custom command gets no typo hint while custom commands are off
 
 ```text
-!custom create rules text "Read the rules: {args}"
+!custom create rules text "Read the rules, {args|everyone}"
 !auto create greeting exact "hello" embed "Welcome" "Hello {user.name}" "#3d66b8"
 ```
 
@@ -321,7 +321,7 @@ Use `!auto` in place of `!custom` for autoresponders. `!custom help` shows the c
   already running
 - The text a member types for `{args}` is cut so that the answer fits its limit
 - Text responses are 1 to 2000 code units. Embeds have a title of up to 256 and a description of up to 4000 code units, with an optional `#RRGGBB` color
-- Placeholders are `{user.name}`, `{user.id}`, `{user.mention}`, `{channel.id}`, `{server.id}` and `{args}`. `{args}` is empty for autoresponders. Unknown placeholders are rejected
+- Placeholders are `{user.name}`, `{user.id}`, `{user.mention}`, `{channel.id}`, `{server.id}` and `{args}`. `{args}` is what the member types after a custom command and stays empty when they type nothing, unless it carries a text for that, as in `{args|everyone}`. Autoresponders have nothing to fill it with. Unknown placeholders are rejected
 
 A response is reserved before it is sent. A failed or uncertain send still uses that message and cooldown, and nothing is resent. The bot looks up the author's membership and roles only when a definition could reply, from its member copy when it holds one, so a message that matches nothing needs no member lookup for responses
 

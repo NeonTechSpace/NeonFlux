@@ -520,7 +520,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
         [
             'Every responses operation is wrapped as { kind: "custom" | "auto", operation: { type, ... } }',
             "Max 100 definitions per server. Names are 1 to 32 lowercase [a-z0-9_-] and cannot match built-in commands",
-            "Placeholders: {user.name}, {user.id}, {user.mention}, {channel.id}, {server.id}, {args}. cooldownSeconds 0 to 3600, priority -100 to 100",
+            "Placeholders: {user.name}, {user.id}, {user.mention}, {channel.id}, {server.id}, {args}. {args} is what the member types after a custom command, and {args|everyone} says everyone when they type nothing. cooldownSeconds 0 to 3600, priority -100 to 100",
         ],
     ),
     publishing: configGuide(
