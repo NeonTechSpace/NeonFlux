@@ -19,8 +19,10 @@ export const workKinds = ServiceWorkKind.literals
 export const workSafetyPollMs = 600000
 /** Fallback safety interval when the real-time work signal subscription is unavailable (with Convex's 60-second inactivity timeout, stays under the two-minute dashboard check expiry) */
 export const workDegradedPollMs = 30000
-// Passes start at least this far apart, so a stream of new work costs at most one dispatch call every three seconds
+// Passes start this far apart, so a stream of new work costs one dispatch call every three seconds
 export const workMinGapMs = 3000
+/** So many passes for new work may start without that gap in the time their gaps would take, so clicks on the dashboard run at once */
+export const workBurst = 4
 /** Full pages are read back to back, up to this many per pass */
 export const workPagesPerPass = 10
 const workBackoffMaxMs = 300000
@@ -72,7 +74,9 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
             // The failure of the subscription, when it failed rather than sent a signal NeonFlux cannot read
             pushFailure: unknown,
             // Set while the next pass only continues the pages of a pass that woke servers
-            resume = false
+            resume = false,
+            // Set by a changed signal, whose pass may use the burst
+            signalled = false
         const poke = () => {
             Queue.offerUnsafe(pokes, undefined)
         }
@@ -95,6 +99,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     if (next !== undefined && next !== version) {
                         version = next
                         pending = true
+                        signalled = true
                         resume = false
                     }
                     poke()
@@ -156,6 +161,8 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                 cursor: string | null = null,
                 warned = false,
                 probed: number | undefined
+            // When the last passes started, as many as the burst holds
+            const starts: number[] = []
             for (;;) {
                 const now = yield* Clock.currentTimeMillis
                 const degraded = pushFailed || socketLost
@@ -182,7 +189,12 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                               ? Math.min(retry, Math.max(lastPass + workMinGapMs, now))
                               : retry
                           : Math.max(
-                                lastPass + workMinGapMs,
+                                signalled
+                                    ? Math.min(
+                                          lastPass + workMinGapMs,
+                                          starts.length < workBurst ? now : starts[0]! + workBurst * workMinGapMs,
+                                      )
+                                    : lastPass + workMinGapMs,
                                 Math.min(pending ? now : Infinity, dueAt ?? Infinity, lastPass + safetyPollMs),
                             )
                 if (target > now) {
@@ -200,6 +212,9 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     cursor !== null && !(resume && (dueAt === undefined || dueAt > now)) ? cursor : null
                 if (held !== null) cursor = null
                 lastPass = now
+                starts.push(now)
+                if (starts.length > workBurst) starts.shift()
+                signalled = false
                 pending = false
                 resume = false
                 if (cursor === null) dueAt = undefined

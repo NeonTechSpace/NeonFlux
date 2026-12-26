@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { BotConfig } from "./config.ts"
 import { createBackendRequest, refusedReason } from "./backend-http.ts"
 import { readMetadataLogContext } from "./metadata-log-permissions.ts"
-import { nativeHumanAccount, readNativeAccount, readSafetyAuthority } from "./safety-permissions.ts"
+import { nativeHumanAccount, readNativeAccount, readSafetyAuthority, shareServerReads } from "./safety-permissions.ts"
 import { metadataRechecks } from "./metadata-log-events.ts"
 import { causeFix } from "./permission-fix.ts"
 import { channelFix } from "./dashboard-fix.ts"
@@ -35,8 +35,13 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
         for (const job of ready.jobs) {
             yield* Effect.gen(function* () {
                 if (job.state !== "queued" || (yield* Clock.currentTimeMillis) >= job.expiresAt) return
-                const authority = yield* readSafetyAuthority(client, serverId, job.actorId)
-                const actor = yield* readNativeAccount(client, job.actorId)
+                const [authority, actor] = yield* Effect.all(
+                    [
+                        readSafetyAuthority(client, serverId, job.actorId).pipe(shareServerReads),
+                        readNativeAccount(client, job.actorId),
+                    ],
+                    { concurrency: 2 },
+                )
                 if (actor?.id !== job.actorId || !nativeHumanAccount(actor))
                     return yield* Effect.fail(new DashboardMetadataError({ stage: "identity" }))
                 const bits = client.permissions.calculate({

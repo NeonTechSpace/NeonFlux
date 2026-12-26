@@ -80,11 +80,11 @@ export function memberTimeout(client: Client, member: Pick<GuildMember, "communi
 const SHARED_READ_MS = 5000
 const sharedReads = new WeakMap<Client, Map<string, number>>()
 const SharesReads = Context.Reference<boolean>("neonflux/SharesReads", { defaultValue: () => false })
-/** Lets the check of a dashboard change share its server reads with the changes right before it. Everything else reads fresh */
+/** Lets work that comes in bursts, such as dashboard changes, joins and greetings, share its server reads. Everything else reads fresh */
 export const shareServerReads = Effect.provideService(SharesReads, true)
 /**
- * The server, its roles and the bot's own member for a decision. Several dashboard changes in a row share one read for 5 seconds, so
- * they do not use up Fluxer's limit. In that time these come from the SDK's cache, which the read filled and gateway events keep
+ * The server, its roles and the bot's own member for a decision. Several dashboard changes or joins in a row share one read for 5 seconds,
+ * so they do not use up Fluxer's limit. In that time these come from the SDK's cache, which the read filled and gateway events keep
  * current. The member who asks and their target are never shared
  */
 export function serverReads(client: Client, serverId: string) {
@@ -226,29 +226,6 @@ export function readSafetyAuthority(
     const evaluate = Effect.gen(function* () {
         const botId = yield* read(readAuthenticatedBotId(client), "self")
         const server = serverReads(client, serverId)
-        const guild = yield* read(options.cached ? client.guilds.getOrFetch(serverId) : server.guild, "guild")
-        let roles = yield* read(options.cached ? client.roles.getAllOrFetch(serverId) : server.roles, "roles")
-        const actor = yield* read(
-            options.cached
-                ? client.members.getOrFetch({ guildId: serverId, userId: actorId })
-                : client.members.fetch({ guildId: serverId, userId: actorId }),
-            "actor",
-        )
-        // Protections act as the bot itself, so its member is read once
-        const bot =
-            actorId === botId
-                ? actor
-                : yield* read(options.cached ? client.members.getOrFetchSelf(serverId) : server.bot(botId), "bot")
-        if (
-            guild.id !== serverId ||
-            actor.guildId !== serverId ||
-            actor.userId !== actorId ||
-            bot.guildId !== serverId ||
-            bot.userId !== botId ||
-            roles.some((role) => role.guildId !== serverId)
-        ) {
-            return yield* Effect.fail(new SafetyPermissionError({ stage: "identity" }))
-        }
         // A channel read enters the SDK's cache, so later handlers of the same message find the channel's parent without reading it again
         const readChannel = (id: string) => {
             const forgets = threadForgets(client)
@@ -263,7 +240,57 @@ export function readSafetyAuthority(
                 "channel",
             )
         }
-        const channel = options.channelId ? yield* readChannel(options.channelId) : undefined
+        // The reads run side by side, since people wait for the slowest of them. Their results are looked at in one order, so a failure
+        // reads the same whichever of them came first
+        const guildRead = read(options.cached ? client.guilds.getOrFetch(serverId) : server.guild, "guild"),
+            rolesRead = read(options.cached ? client.roles.getAllOrFetch(serverId) : server.roles, "roles"),
+            actorRead = Effect.suspend(() =>
+                read(
+                    options.cached
+                        ? client.members.getOrFetch({ guildId: serverId, userId: actorId })
+                        : client.members.fetch({ guildId: serverId, userId: actorId }),
+                    "actor",
+                ),
+            ),
+            botRead = Effect.suspend(() =>
+                read(options.cached ? client.members.getOrFetchSelf(serverId) : server.bot(botId), "bot"),
+            ),
+            targetRead = Effect.suspend(() =>
+                read(
+                    readNativeMember(client, serverId, options.targetId!, {
+                        allowAbsent: options.allowAbsentTarget === true,
+                        cached: options.cached === true,
+                    }),
+                    "target",
+                ),
+            )
+        const found = yield* Effect.all(
+            {
+                guild: Effect.exit(guildRead),
+                roles: Effect.exit(rolesRead),
+                actor: Effect.exit(actorRead),
+                // Protections act as the bot itself, so its member is read once
+                bot: actorId === botId ? Effect.succeed(undefined) : Effect.exit(botRead),
+                channel: options.channelId ? Effect.exit(readChannel(options.channelId)) : Effect.succeed(undefined),
+                target: options.targetId ? Effect.exit(targetRead) : Effect.succeed(undefined),
+            },
+            { concurrency: "unbounded" },
+        )
+        const guild = yield* found.guild
+        let roles = yield* found.roles
+        const actor = yield* found.actor,
+            bot = found.bot ? yield* found.bot : actor
+        if (
+            guild.id !== serverId ||
+            actor.guildId !== serverId ||
+            actor.userId !== actorId ||
+            bot.guildId !== serverId ||
+            bot.userId !== botId ||
+            roles.some((role) => role.guildId !== serverId)
+        ) {
+            return yield* Effect.fail(new SafetyPermissionError({ stage: "identity" }))
+        }
+        const channel = found.channel ? yield* found.channel : undefined
         if (channel && (channel.id !== options.channelId || channel.guildId !== serverId)) {
             return yield* Effect.fail(new SafetyPermissionError({ stage: "channel" }))
         }
@@ -273,15 +300,7 @@ export function readSafetyAuthority(
         if (parentChannel && (parentChannel.id !== parentId || parentChannel.guildId !== serverId)) {
             return yield* Effect.fail(new SafetyPermissionError({ stage: "channel" }))
         }
-        const target = options.targetId
-            ? (yield* read(
-                  readNativeMember(client, serverId, options.targetId, {
-                      allowAbsent: options.allowAbsentTarget === true,
-                      cached: options.cached === true,
-                  }),
-                  "target",
-              )).member
-            : undefined
+        const target = found.target ? (yield* found.target).member : undefined
         if (target && (target.guildId !== serverId || target.userId !== options.targetId)) {
             return yield* Effect.fail(new SafetyPermissionError({ stage: "target" }))
         }

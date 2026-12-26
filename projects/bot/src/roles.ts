@@ -22,7 +22,7 @@ import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Scope } from "effect
 import { createHash, randomUUID } from "node:crypto"
 import { moderationActor } from "./moderation.ts"
 import { readRoleAuthority, targetedReactionPresent } from "./role-permissions.ts"
-import { memberTimeout, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
+import { memberTimeout, readSafetyAuthority, SafetyPermissionError, shareServerReads } from "./safety-permissions.ts"
 import { canonicalPublishingContent, equalPublishingContent } from "@neonflux/contracts/publishing-base"
 import { publishingMessageContent } from "./publishing-content.ts"
 import { verifyPublishingMessage } from "./publishing-permissions.ts"
@@ -40,18 +40,18 @@ export class RoleHandlingError extends Data.TaggedError("RoleHandlingError")<{
 }> {}
 export const roleEventSource = (kind: string, ...values: string[]) =>
     `${kind}_${createHash("sha256").update(values.join("\u0000")).digest("hex")}`
-// A line of work that runs one at a time in the order it came. Ending a turn hands the line to the next waiting work, so work that takes
-// the line again right after, such as a long pass's next round, waits behind the work that was already waiting
+// A line of work that starts in the order it came and runs one at a time, or as many as its width. Ending a turn hands the place to the next
+// waiting work, so work that takes the line again right after, such as a long pass's next round, waits behind the work that was already waiting
 type Turn = { granted: boolean; done: boolean; wake?: () => void }
-const workLines = new WeakMap<Client, Map<string, { held: boolean; waiting: Turn[] }>>()
+const workLines = new WeakMap<Client, Map<string, { held: number; waiting: Turn[] }>>()
 /** Takes a place in a line at once. take waits for the turn, and release ends the turn or leaves the line, once */
-function enterLine(client: Client, key: string) {
+export function enterLine(client: Client, key: string, width = 1) {
     let lines = workLines.get(client)
     if (!lines) workLines.set(client, (lines = new Map()))
     let line = lines.get(key)
-    if (!line) lines.set(key, (line = { held: false, waiting: [] }))
-    const turn: Turn = { granted: !line.held, done: false }
-    if (turn.granted) line.held = true
+    if (!line) lines.set(key, (line = { held: 0, waiting: [] }))
+    const turn: Turn = { granted: line.held < width, done: false }
+    if (turn.granted) line.held++
     else line.waiting.push(turn)
     const take = Effect.callback<void>((resume) => {
         if (turn.granted) return resume(Effect.void)
@@ -69,17 +69,14 @@ function enterLine(client: Client, key: string) {
         if (next) {
             next.granted = true
             next.wake?.()
-        } else {
-            line.held = false
-            lines.delete(key)
-        }
+        } else if (--line.held === 0) lines.delete(key)
     }
     return { granted: turn.granted, take, release }
 }
-const inLine = <A, E, R>(client: Client, key: string, work: Effect.Effect<A, E, R>) =>
+export const inLine = <A, E, R>(client: Client, key: string, work: Effect.Effect<A, E, R>, width = 1) =>
     Effect.uninterruptibleMask((restore) =>
         Effect.suspend(() => {
-            const turn = enterLine(client, key)
+            const turn = enterLine(client, key, width)
             return restore(Effect.andThen(turn.take, work)).pipe(Effect.ensuring(Effect.sync(turn.release)))
         }),
     )
@@ -144,13 +141,14 @@ export function backgroundRoleWork(client: Client, serverId: string, work: Effec
             )
     }).pipe(Effect.asVoid)
 }
+/** Members' role requests of one kind that run at once in a server */
+const MEMBER_REQUESTS = 4
 /**
  * Runs a member's own role request from an event, such as a panel reaction, !roles choose or !verify, beside the event handlers, so no later
  * event waits for it. It takes its place in the member's line at once, so it runs after the member's earlier role work and requests, in the
- * order they came, and holds it while it runs. Then it waits only for the server's earlier requests of this kind, which run one at a time as
- * their handlers did, never for another member's autorole pass. waiting runs first when the member's line is busy. line keeps the links of the
- * rules check apart from the picks on role panels, so newcomers never wait behind a rush for roles. Like the server's background role work it
- * is a client task owned by the server runtime's scope
+ * order they came, and holds it while it runs. Then it waits only for the server's earlier requests of this kind, of which four run at once, so a
+ * rush on a panel moves on without using up Fluxer's limits, never for another member's autorole pass. waiting runs first when the member's
+ * line is busy. line keeps the links of the rules check apart from the picks on role panels, so newcomers never wait behind a rush for roles
  */
 export function memberRoleWork(
     client: Client,
@@ -160,19 +158,51 @@ export function memberRoleWork(
     waiting: Effect.Effect<unknown, unknown> = Effect.void,
     line: "roles" | "rules" = "roles",
 ) {
+    return lineWork(client, serverId, `${serverId}:${userId}`, (turn) =>
+        (turn.granted ? Effect.void : Effect.ignore(waiting)).pipe(
+            Effect.andThen(turn.take),
+            Effect.andThen(inLine(client, `self:${line}:${serverId}`, work, MEMBER_REQUESTS)),
+        ),
+    )
+}
+/** Requests of one server that run beside its event handlers at once */
+const REQUESTS_AT_ONCE = 8
+const requestLine = (serverId: string, userId: string) => `asked:${serverId}:${userId}`
+/**
+ * Runs what a member asked for, such as a command or a reaction on a card, beside the event handlers, which take one message at a time. So a
+ * slow answer holds up neither other members nor the checks of later messages. A member's own requests keep the order they came in
+ */
+export function besideHandlers(
+    client: Client,
+    serverId: string,
+    userId: string,
+    work: Effect.Effect<unknown, unknown>,
+) {
+    return lineWork(client, serverId, requestLine(serverId, userId), (turn) =>
+        turn.take.pipe(Effect.andThen(inLine(client, `asked:${serverId}`, work, REQUESTS_AT_ONCE))),
+    )
+}
+/** Whether something the member asked for still runs or waits */
+export const askedBefore = (client: Client, serverId: string, userId: string) =>
+    workLines.get(client)?.has(requestLine(serverId, userId)) === true
+/** Takes a place in a line at once and runs the work as a client task that the server runtime's scope owns */
+function lineWork(
+    client: Client,
+    serverId: string,
+    key: string,
+    work: (turn: ReturnType<typeof enterLine>) => Effect.Effect<unknown, unknown>,
+) {
     return Effect.uninterruptibleMask(() =>
         Effect.suspend(() => {
-            const turn = enterLine(client, `${serverId}:${userId}`),
+            const turn = enterLine(client, key),
                 owner = roleLine(client, serverId).scope,
-                release = Effect.sync(turn.release)
-            const run = (turn.granted ? Effect.void : Effect.ignore(waiting)).pipe(
-                Effect.andThen(turn.take),
-                Effect.andThen(inLine(client, `self:${line}:${serverId}`, work)),
-            )
+                release = Effect.sync(turn.release),
+                run = work(turn)
             return client
                 .schedule(
                     (owner ? run.pipe(Effect.forkIn(owner), Effect.flatMap(Fiber.join)) : run).pipe(
                         Effect.ensuring(release),
+                        Effect.asVoid,
                     ),
                 )
                 .pipe(
@@ -182,7 +212,10 @@ export function memberRoleWork(
                             Effect.andThen(
                                 Cause.hasInterrupts(cause)
                                     ? Effect.failCause(cause)
-                                    : warnFailure("A role request did not start because the bot is stopping", cause),
+                                    : warnFailure(
+                                          "A member's request did not start because the bot is stopping",
+                                          cause,
+                                      ),
                             ),
                         ),
                     ),
@@ -604,6 +637,7 @@ export const waitForJoinRoles = (store: RolesStore, serverId: string, userId: st
 export const joinRolesWork = (...args: Parameters<typeof giveJoinRoles>) => {
     const [store, serverId, , , userId, , allowBotTarget, joinedAt] = args
     return giveJoinRoles(...args).pipe(
+        shareServerReads,
         Effect.asVoid,
         Effect.catchCause((cause) => {
             if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
@@ -810,10 +844,10 @@ function explainRefusedPick(
     serverId: string,
     target: MessageReference,
     userId: string,
-    pick: { emoji: ReactionEmoji; roleId: string | undefined; error?: RolesStoreError },
+    pick: { emoji: ReactionEmoji; roleId: string | undefined; error?: RolesStoreError; busy?: boolean },
 ) {
     return Effect.gen(function* () {
-        const { emoji, roleId, error } = pick
+        const { emoji, roleId, error, busy } = pick
         if (!roleId) return
         const { member } = yield* readNativeMember(client, serverId, userId, { allowAbsent: true })
         if (!member || member.roleIds.includes(roleId)) return
@@ -828,7 +862,9 @@ function explainRefusedPick(
             (error && refusedReason(error)) ??
                 (error?.code === "MEMBER_NOT_READY"
                     ? "Roles open once you accepted the rules of this server. If you did, ask staff"
-                    : "NeonFlux cannot give that role right now, so let staff know"),
+                    : busy
+                      ? "Many people pick roles right now. React again in a minute"
+                      : "NeonFlux cannot give that role right now, so let staff know"),
         )
     })
 }
@@ -926,10 +962,12 @@ function roleReaction(
             // Where any number of roles is allowed, only the emojis of this event can change something, so the others cost no read
             const own = !job && !snapshot.exclusive && emojis.length > 0,
                 read = snapshot.mappings.filter((x) => !pending.includes(x.emoji) && (!own || touches(x.emoji)))
-            const presentEmojis: string[] = []
-            for (const mapping of read)
-                if (yield* targetedReactionPresent(client, target, mapping.emoji, userId))
-                    presentEmojis.push(mapping.emoji)
+            const present = yield* Effect.forEach(
+                read,
+                (mapping) => targetedReactionPresent(client, target, mapping.emoji, userId),
+                { concurrency: 5 },
+            )
+            const presentEmojis = read.flatMap((mapping, index) => (present[index] ? [mapping.emoji] : []))
             const checkedEmojis = own ? read.map((x) => x.emoji) : job?.keepsRoles ? presentEmojis : undefined
             const source: RolesSource = job?.source ?? {
                 sourceId: `reaction_${randomUUID().replaceAll("-", "")}`,
@@ -955,13 +993,14 @@ function roleReaction(
                           panelVerified: true,
                           clearGeneration: snapshot.clearGeneration ?? 0,
                       }
-            const explain = (error?: RolesStoreError) => {
+            const explain = (error?: RolesStoreError, busy = false) => {
                 const emoji = emojis[0]
                 return added && emoji
                     ? contained(
                           explainRefusedPick(client, serverId, target, userId, {
                               emoji,
                               roleId: snapshot.mappings.find((x) => sameEmoji(x.emoji, emoji))?.roleId,
+                              busy,
                               ...(error ? { error } : {}),
                           }),
                           "A member could not be told why a role was refused",
@@ -1003,7 +1042,7 @@ function roleReaction(
                     yield* Effect.sleep(`${outcome.retryAfterMs} millis`)
                     continue
                 }
-                yield* explain()
+                yield* explain(undefined, outcome.retryAfterMs !== undefined)
             }
             if (applied.result.status === "ambiguous" && !applied.result.duplicate)
                 yield* contained(
@@ -1070,7 +1109,7 @@ export function handleRoleJoin(
                         eventJoinedAt,
                     ),
                 )
-        }),
+        }).pipe(shareServerReads),
         serverId,
     )
 }

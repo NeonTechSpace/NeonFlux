@@ -67,12 +67,12 @@ function forkUntilWait<A, E, R>(read: Effect.Effect<A, E, R>, waitMs: number) {
     })
 }
 
-test("fresh native authority reads may exceed five seconds in total while each remains bounded", async () => {
+test("fresh native authority reads go out side by side, so the check takes as long as the slowest one", async () => {
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
                 const native = yield* createTestClient({
-                    rest: { concurrency: 1, defaultTimeoutMs: 10_000 },
+                    rest: { concurrency: 6, defaultTimeoutMs: 10_000 },
                     logging: { level: "silent" },
                 })
                 const { responses, targetId } = authorityRoutes(native)
@@ -85,25 +85,19 @@ test("fresh native authority reads may exceed five seconds in total while each r
                         channelId: native.fixtures.ids.channel,
                     }),
                 )
-                for (const { hold, body } of holds) {
-                    const next = yield* Effect.raceFirst(
-                        hold.request.pipe(Effect.as("request" as const)),
-                        Fiber.await(fiber).pipe(Effect.as("finished" as const)),
-                    )
-                    assert.equal(
-                        next,
-                        "request",
-                        "The complete authority check must not time out while individual reads remain bounded",
-                    )
-                    yield* TestClock.adjust("2 seconds")
-                    hold.release({ body })
-                }
+                // Every read is on its way before the first one is answered, apart from the bot's own ID, which they need
+                const [self, ...reads] = holds
+                yield* self!.hold.request
+                self!.hold.release({ body: self!.body })
+                for (const { hold } of reads) yield* hold.request
+                yield* TestClock.adjust("4 seconds")
+                for (const { hold, body } of reads) hold.release({ body })
                 const result = yield* Fiber.join(fiber)
                 assert.equal(result.actorId, native.fixtures.ids.user)
                 assert.equal(result.target?.userId, targetId)
                 assert.equal(result.actorCanManageTarget, true)
                 assert.equal(result.botCanManageTarget, true)
-                assert.equal((yield* Clock.currentTimeMillis) - startedAt, 14_000)
+                assert.equal((yield* Clock.currentTimeMillis) - startedAt, 4_000)
                 assert.equal(native.requests().length, holds.length)
             }),
         ).pipe(Effect.provide(TestClock.layer())),

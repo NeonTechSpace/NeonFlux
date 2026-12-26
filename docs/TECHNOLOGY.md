@@ -27,11 +27,13 @@ Help and typo suggestions use one command table. Suggestions use the bot's own m
 [closest-name.ts](../projects/bot/src/closest-name.ts) rather than the SDK's `commands.suggest`, whose closeness cannot
 be tightened and which answers common words such as `hello` with a command
 
-Single-server mode keeps one serialized `messageCreate` pipeline.
+Single-server mode checks messages in one serialized `messageCreate` pipeline with 12 API slots.
+In both modes a command or a reaction on a card then runs beside the event handlers, eight at a time per server and in order for each member, so
+a slow one holds up nobody else.
 Multi-server mode is sized for a public bot on one shared client.
 Event handlers run eight at a time with the SDK's guild partitioning, so events of one type from one server stay in
 order while other servers proceed.
-The SDK REST limits are six API slots, two media slots, a queue of 256 requests and 4 MiB of queued JSON, which leaves
+The SDK REST limits are 16 API slots, two media slots, a queue of 512 requests and 4 MiB of queued JSON, which leaves
 room for many servers without unbounded queueing.
 The SDK's automatic sharding counts the bot's servers at connect and uses one shard per 2,000, below Fluxer's limit of
 2,500 servers per shard.
@@ -55,7 +57,7 @@ The container image and `pnpm run start` run Node with `--optimize-for-size`. Th
 
 ### Background work dispatch
 
-Background workers run only when there is work. One dispatcher per bot process asks the backend which servers have due work for each worker, from bounded reads of global indexes, and wakes only those servers' workers. It does not poll on a short interval. It asks at startup, at once when the backend's work signal changes, at the next due time a dispatch or a mutation answer reports, and otherwise every ten minutes while push is healthy (or every 30 seconds if push is unavailable). Passes start at least three seconds apart, full pages are read back to back up to ten per pass, and failures back off from 10 seconds to at most five minutes, with one early try per backoff when the work signal changes. Greetings, role reactions and level credits stay event driven. See [the backend guide](BACKEND.md#background-work-dispatch) for the signal and the due times
+Background workers run only when there is work. One dispatcher per bot process asks the backend which servers have due work for each worker, from bounded reads of global indexes, and wakes only those servers' workers. It does not poll on a short interval. It asks at startup, at once when the backend's work signal changes, at the next due time a dispatch or a mutation answer reports, and otherwise every ten minutes while push is healthy (or every 30 seconds if push is unavailable). Passes start three seconds apart, except that up to four of them follow changes of the signal at once, so clicks on the dashboard run right away. Full pages are read back to back up to ten per pass, and failures back off from 10 seconds to at most five minutes, with one early try per backoff when the work signal changes. Greetings, role reactions and level credits stay event driven. See [the backend guide](BACKEND.md#background-work-dispatch) for the signal and the due times
 
 Each bot request is one billed Convex function call. The bot's functions check a key derived from the bot secret themselves, so no HTTP action runs in front of them
 

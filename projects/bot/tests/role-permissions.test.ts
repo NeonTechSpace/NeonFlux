@@ -311,7 +311,7 @@ test("reaction presence uses one numeric targeted page for Unicode and custom em
     }
 })
 
-test("a blocked targeted reaction read has a controlled five-second bound and malformed IDs never dispatch", async () => {
+test("a blocked targeted reaction read has a controlled bound and malformed IDs never dispatch", async () => {
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
@@ -341,7 +341,7 @@ test("a blocked targeted reaction read has a controlled five-second bound and ma
                     ),
                 )
                 yield* Deferred.await(entered)
-                yield* TestClock.adjust("5 seconds")
+                yield* TestClock.adjust("30 seconds")
                 assert(Exit.isFailure(yield* Fiber.await(fiber)))
                 assert.equal(route.requests().length, 1)
                 assert(native.requests().every((request) => request.method === "GET"))

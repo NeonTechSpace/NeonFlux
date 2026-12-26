@@ -11,7 +11,7 @@ import { verifyWelcomeMessage, verifyWelcomePrivateChannel } from "./welcome-per
 import { code } from "./reply-style.ts"
 import { serverLabel } from "./server-scope.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
-import { SafetyPermissionError } from "./safety-permissions.ts"
+import { SafetyPermissionError, shareServerReads } from "./safety-permissions.ts"
 import { moderationActor } from "./moderation.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 import { contained, warnFailure } from "./contained.ts"
@@ -270,7 +270,15 @@ export function requestVerificationLink(
                 { timeoutMs: 5000 },
             )
             yield* verifyWelcomeMessage(returned, { channelId: dm.id, botId: fresh.context.botId })
-        }).pipe(Effect.mapError(() => new VerificationHandlingError({ stage: "delivery" })))
+        }).pipe(
+            // The member may ask again at once, since nothing reached them
+            Effect.tapError(() =>
+                store
+                    .delivery({ serverId: config.serverId, challengeId: issued.challengeId!, outcome: "failed" })
+                    .pipe(Effect.ignore),
+            ),
+            Effect.mapError(() => new VerificationHandlingError({ stage: "delivery" })),
+        )
         return "sent" as const
     })
 }
@@ -342,6 +350,9 @@ export function processVerificationRequest(
                     request.userId,
                     false,
                     request.joinedAt,
+                    undefined,
+                    // The role change itself reads the member once more
+                    fresh,
                 ),
             )
             if (Exit.isFailure(applied)) {
@@ -375,6 +386,7 @@ export function processVerificationRequest(
     )
 }
 
+const NEWCOMERS_AT_ONCE = 4
 export function startVerificationWorker(
     store: VerificationStore,
     roles: RolesStore,
@@ -383,18 +395,23 @@ export function startVerificationWorker(
 ) {
     const pass = Effect.gen(function* () {
         const ready = yield* store.ready({ serverId: config.serverId })
-        for (const request of ready.requests)
-            yield* processVerificationRequest(store, roles, config, client, request).pipe(
-                Effect.catchCause((cause) =>
-                    Cause.hasInterrupts(cause)
-                        ? Effect.failCause(cause)
-                        : warnFailure(
-                              "Access after a verification could not be confirmed yet. It is retried until the proof expires",
-                              cause,
-                          ),
+        // Newcomers do not wait for each other. Each has a line and a claim of their own
+        yield* Effect.forEach(
+            ready.requests,
+            (request) =>
+                processVerificationRequest(store, roles, config, client, request).pipe(
+                    Effect.catchCause((cause) =>
+                        Cause.hasInterrupts(cause)
+                            ? Effect.failCause(cause)
+                            : warnFailure(
+                                  "Access after a verification could not be confirmed yet. It is retried until the proof expires",
+                                  cause,
+                              ),
+                    ),
                 ),
-            )
-    })
+            { concurrency: NEWCOMERS_AT_ONCE, discard: true },
+        )
+    }).pipe(shareServerReads)
     // The work dispatcher wakes this worker when the backend holds solved proofs for this server
     return Effect.gen(function* () {
         const { wake } = yield* startSignalledWorker(pass, Effect.logWarning("Verification worker paused this pass"))

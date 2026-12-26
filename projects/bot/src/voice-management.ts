@@ -30,7 +30,7 @@ import { readVoiceAuthority } from "./voice-permissions.ts"
 import { VoiceStoreError, type VoiceStore } from "./voice-store.ts"
 import { voiceGeneratorLimit, voiceRoomLimit, voiceRuntimes, type VoiceRuntime } from "./voice-worker.ts"
 import { isConfined } from "./jail-memory.ts"
-import { memberTimeout, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
+import { memberTimeout, readSafetyAuthority, SafetyPermissionError, shareServerReads } from "./safety-permissions.ts"
 import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { clip, code, replyCard, replyText } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -760,7 +760,13 @@ export function handleVoicePanelReaction(
         if (!roomId) return false
         const action = voicePanelAction(reaction.emoji)
         if (!action) return true
-        const outcome = yield* (
+        // The member's reaction goes while the change runs, so the next click works at once
+        const removed = client.messages
+            .removeUserReaction({ id: reaction.id, channelId: reaction.channelId }, reaction.emoji.name!, userId, {
+                timeoutMs: 5000,
+            })
+            .pipe(Effect.ignore)
+        const change = (
             action === "claim"
                 ? handOverRoom(store, runtime, client, serverId, userId, { type: "claim" }, roomId)
                 : changeRoom(
@@ -782,6 +788,7 @@ export function handleVoicePanelReaction(
                 ),
             ),
         )
+        const [outcome] = yield* Effect.all([change, removed], { concurrency: 2 })
         // Everyone in the room can read the note, so a jail stays unsaid
         if (!outcome.ok && !isConfined(serverId, userId))
             yield* explainRefusedReaction(
@@ -791,11 +798,6 @@ export function handleVoicePanelReaction(
                 userId,
                 withPrefix(outcome.text, replyPrefix(serverId, serverId)),
             )
-        yield* client.messages
-            .removeUserReaction({ id: reaction.id, channelId: reaction.channelId }, reaction.emoji.name!, userId, {
-                timeoutMs: 5000,
-            })
-            .pipe(Effect.ignore)
         return true
     })
 }
@@ -853,12 +855,16 @@ export function processVoiceMemberPass(store: VoiceStore, runtime: VoiceRuntime,
         for (const job of ready.jobs) {
             if ((yield* Clock.currentTimeMillis) >= job.expiresAt) continue
             const outcome = yield* Effect.gen(function* () {
-                const { roleIds } = yield* readSafetyAuthority(client, serverId, job.actorId)
+                // Only a new name is checked against the member's roles. Every change reads the member fresh again before it acts
+                const roleIds =
+                    job.operation.type === "rename"
+                        ? [...(yield* readSafetyAuthority(client, serverId, job.actorId)).roleIds]
+                        : []
                 const { started } = yield* store.memberStart({
                     serverId,
                     jobId: job.id,
                     actorId: job.actorId,
-                    roleIds: [...roleIds],
+                    roleIds,
                 })
                 if (!started) return undefined
                 return yield* memberRequest(store, runtime, client, serverId, job.actorId, job.operation)
@@ -879,7 +885,7 @@ export function processVoiceMemberPass(store: VoiceStore, runtime: VoiceRuntime,
                 .pipe(Effect.catch((error) => warnFailure("A website voice request could not be finished", error)))
         }
         return dashboardPage(ready.jobs)
-    })
+    }).pipe(shareServerReads)
 }
 
 /** Native work a dashboard voice request needs before the backend applies it, with an undo for a channel that was only just created */

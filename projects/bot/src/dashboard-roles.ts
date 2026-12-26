@@ -23,7 +23,7 @@ import {
     withdrawPanelRevisions,
 } from "./role-management.ts"
 import { moderationActor } from "./moderation.ts"
-import { readSafetyAuthority } from "./safety-permissions.ts"
+import { readSafetyAuthority, shareServerReads } from "./safety-permissions.ts"
 import type { RolesPanel } from "@neonflux/contracts/roles"
 import { readPublishingAuthority } from "./publishing-permissions.ts"
 import { performPublishingGrant } from "./publishing.ts"
@@ -35,7 +35,7 @@ import { processDashboardMetadataPass } from "./dashboard-metadata.ts"
 import { processDashboardConfigurationPass, readDashboardHumanIdentity } from "./dashboard-configuration.ts"
 import { dashboardPage } from "./signalled-worker.ts"
 import { workMinGapMs } from "./work-dispatcher.ts"
-import { warnFailure } from "./contained.ts"
+import { contained, warnFailure } from "./contained.ts"
 
 // The bot reads only the grant. A reserved attempt is never sent again
 const reserveResult = DashboardPublishingReserveResult.mapFields(Struct.pick(["grant"]))
@@ -161,14 +161,9 @@ const ownReactions =
         syncPanelReactions(client, panel)
 // The change is saved, so a failed reaction update leaves the panel's reactions to update, which the next reaction on the
 // panel or !roles reactions finishes
-const syncSaved = (sync: DashboardPanelSync, panel: RolesPanel) =>
-    sync(panel).pipe(
-        Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause)
-                ? Effect.failCause(cause)
-                : warnFailure(`Reactions of role panel ${panel.name} are not updated yet`, cause),
-        ),
-    )
+/** Beside the dashboard worker, since a panel with many emojis takes seconds and other changes of the server would wait for them */
+const syncSaved = (client: Client, sync: DashboardPanelSync, panel: RolesPanel) =>
+    client.schedule(contained(sync(panel), `Reactions of role panel ${panel.name} are not updated yet`))
 function processDashboardRolesPass(
     config: BotConfig,
     client: Client,
@@ -205,14 +200,19 @@ function processDashboardRolesPass(
                           : op.type === "panel-update"
                             ? (op.patch.mappings?.map((mapping) => mapping.roleId) ?? [])
                             : []
-                const authority = yield* readRoleAuthority(client, serverId, job.actorId, {
-                    configuration: true,
-                    roleIds,
-                    // The page sends whole lists. A role deleted since is let through, and the backend refuses it where it is new
-                    listed: roleIds,
-                    readOnly: !roleIds.length,
-                })
-                yield* readDashboardHumanIdentity(client, job.actorId)
+                const [authority] = yield* Effect.all(
+                    [
+                        readRoleAuthority(client, serverId, job.actorId, {
+                            configuration: true,
+                            roleIds,
+                            // The page sends whole lists. A role deleted since is let through, and the backend refuses it where it is new
+                            listed: roleIds,
+                            readOnly: !roleIds.length,
+                        }).pipe(shareServerReads),
+                        readDashboardHumanIdentity(client, job.actorId),
+                    ],
+                    { concurrency: 2 },
+                )
                 const bits = client.permissions.calculate({
                     guild: authority.guild,
                     member: authority.actor,
@@ -258,7 +258,7 @@ function processDashboardRolesPass(
                     !executed.result.duplicate &&
                     executed.result.type === "panel"
                 )
-                    yield* syncSaved(sync, executed.result.panel)
+                    yield* syncSaved(client, sync, executed.result.panel)
                 if (current.state === "configured") {
                     if (isWithdrawalJob(current)) yield* runDashboardWithdrawal(config, client, current)
                     else if (publish) yield* publish(current)
@@ -368,7 +368,7 @@ export function createDashboardPanelPublisher(
                 completion.result.type === "panel"
             ) {
                 // The bot's own reactions are a convenience, never a role grant or binding proof
-                yield* syncSaved(sync, completion.result.panel)
+                yield* syncSaved(client, sync, completion.result.panel)
             }
         })
 }

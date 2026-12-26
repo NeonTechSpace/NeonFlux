@@ -118,7 +118,7 @@ Each of `!welcome`, `!welcome dm` and `!goodbye` takes the same forms
 | `!welcome history [next]`                               | Lists recent greetings of every route                               |
 | `!welcome member @user`                                 | Shows when a member joined and whether they are still in the server |
 | `!welcome clear`                                        | Removes the greeting's settings                                     |
-| `!welcome rate <1-60>`                                  | Sets greetings sent a minute across all routes, 10 by default       |
+| `!welcome rate <1-60>`                                  | Sets greetings a minute, 10 by default. The first five go at once   |
 | `!welcome retention <30-3650>`                          | Sets how many days history is kept, 30 by default                   |
 
 The newcomer checklist has its own:

@@ -167,15 +167,17 @@ function shareRoom(
             created ?? (yield* client.channels.fetch(roomId, { timeoutMs: 5000 })).permissionOverwrites ?? []
         const current = (id: string, type: "role" | "member") =>
             overwrites.find((entry) => entry.id === id && entry.type === type) ?? { id, type, allow: 0n, deny: 0n }
-        const members = hide ? [yield* readAuthenticatedBotId(client), ...userIds] : userIds
-        for (const id of members) {
-            const entry = current(id, "member")
-            yield* client.channels.setPermissionOverwrite(roomId, {
+        const botId = hide ? yield* readAuthenticatedBotId(client) : undefined,
+            members = botId ? [botId, ...userIds] : userIds
+        const admit = (id: string) =>
+            client.channels.setPermissionOverwrite(roomId, {
                 id,
                 type: "member",
-                ...permissionBits.patchOverwrite(entry, { allow: access }),
+                ...permissionBits.patchOverwrite(current(id, "member"), { allow: access }),
             })
-        }
+        // NeonFlux first, so it can still finish once the room is hidden. The group waits for all of them, so they go side by side
+        if (botId) yield* admit(botId)
+        yield* Effect.forEach(userIds, admit, { concurrency: 5, discard: true })
         if (!hide) return
         const everyone = current(serverId, "role")
         yield* client.channels.setPermissionOverwrite(roomId, {
@@ -337,9 +339,7 @@ export function startLfgGroup(
             LFG_ROOM_LEAD_MINUTES * 60000,
             Math.max(0, (result.group.startsAt ?? now) - (yield* Clock.currentTimeMillis)),
         )
-        if (result.created) yield* rooms.adopt(result.room, groupRoomGraceMs + early)
-        else yield* deleteChannel(created.id)
-        const problem = yield* shareRoom(
+        const share = shareRoom(
             client,
             serverId,
             roomId,
@@ -353,6 +353,11 @@ export function startLfgGroup(
                     nativeFix(error, roomId) ?? fixSentence({ permissions: ["ManageRoles"], channelId: roomId }),
                 ),
             ),
+        )
+        // The room's card is posted beside the access of the group, which waits for its room
+        const [problem] = yield* Effect.all(
+            [share, result.created ? rooms.adopt(result.room, groupRoomGraceMs + early) : deleteChannel(created.id)],
+            { concurrency: 2 },
         )
         yield* client.messages
             .send(

@@ -6,7 +6,7 @@ import type { GreetingsGrant, GreetingsMemberContext } from "@neonflux/contracts
 import { convexBackend } from "./convex-backend.ts"
 import { passedWebCheck } from "./web-check.ts"
 import { botCall } from "./bot-service.ts"
-import { renderGreeting } from "../convex/greetingsDomain.ts"
+import { GREETING_BURST, renderGreeting } from "../convex/greetingsDomain.ts"
 import { scopedTest } from "./test-env.ts"
 
 const secret = "synthetic-greetings-secret-not-a-credential-0000"
@@ -526,7 +526,7 @@ test("Atomic admission blocks DEFCON and timeout greetings while retaining enabl
         0,
     )
 })
-test("One-time claims and combined evenly spaced pacing govern independent destinations", async (test) => {
+test("One-time claims and combined pacing let the first greetings go at once and space out a rush", async (test) => {
     const f = fixture(test)
     await f.template()
     await f.configure()
@@ -536,13 +536,31 @@ test("One-time claims and combined evenly spaced pacing govern independent desti
     const list = (await read(await f.pending())).candidates
     const a = (await read(await f.reserve(list[0], current))).grant,
         b = (await read(await f.reserve(list[1], current))).grant
-    const first = await read(await f.dispatch(a, current))
-    assert.equal(first.claimed, true)
-    assert.equal(first.nextClaimAt, f.now() + 6000)
+    // A newcomer's welcome and direct message go out together
+    assert.equal((await read(await f.dispatch(a, current))).claimed, true)
     assert.equal((await read(await f.dispatch(a, current))).claimed, false)
-    assert.equal((await read(await f.dispatch(b, current))).claimed, false)
-    f.advance(6000)
     assert.equal((await read(await f.dispatch(b, current))).claimed, true)
+    // A rush uses up what may go at once, and then the set pace of ten a minute holds
+    const rush = []
+    for (let index = 0; index < 6; index++) {
+        const next = f.member({ userId: String(700 + index) })
+        await read(await f.join(next))
+        for (const row of (await read(await f.pending())).candidates.filter(
+            (x: { userId: string }) => x.userId === next.userId,
+        ))
+            rush.push({ grant: (await read(await f.reserve(row, next))).grant, member: next })
+    }
+    let sent = 2,
+        last
+    for (const { grant, member } of rush) {
+        last = await read(await f.dispatch(grant, member))
+        if (!last.claimed) break
+        sent++
+    }
+    assert.equal(sent, GREETING_BURST)
+    assert.equal(last.nextClaimAt, f.now() + 6000)
+    f.advance(6000)
+    assert.equal((await read(await f.dispatch(rush[sent - 2]!.grant, rush[sent - 2]!.member))).claimed, true)
 })
 test("Claim capability and exact binding reject cross-user revision and destination outcomes", async (test) => {
     const f = fixture(test)

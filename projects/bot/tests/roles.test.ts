@@ -440,7 +440,7 @@ test(
                     // The first pass waits for the limit, and the second join still reaches its protection
                     yield* j.join(j.second)
                     yield* Deferred.await(protectedBarrier)
-                    assert.equal(j.given(p.targetId), 0)
+                    assert.ok(j.given(p.targetId) < 3)
                     yield* TestClock.adjust("10 seconds")
                     yield* Deferred.await(done)
                     yield* bot.idle()
@@ -2020,7 +2020,7 @@ test(
 
 // The first member's request and the second member's line are held until the test releases them. The node timeout only guards a hang
 test(
-    "members' own role requests run one at a time per server, as their handlers did, so a burst stays within Fluxer's role limit",
+    "four members' own role requests run at once per server and the next one waits, so a burst moves on and stays within Fluxer's role limit",
     { timeout: 60000 },
     async () => {
         const f = createFixtures(),
@@ -2031,7 +2031,7 @@ test(
                     const bot = yield* createTestBot(
                         createBotOptions({ token, serverId: f.ids.guild }, { roles: remote.store }),
                     )
-                    const first = bot.fixtures.nextId(),
+                    const first = Array.from({ length: 4 }, () => bot.fixtures.nextId()),
                         second = bot.fixtures.nextId(),
                         entered = yield* Deferred.make<void>(),
                         release = yield* Deferred.make<void>(),
@@ -2043,15 +2043,19 @@ test(
                     const busy = yield* withRoleMember(bot.client, second, Deferred.await(free), f.ids.guild).pipe(
                         Effect.forkScoped({ startImmediately: true }),
                     )
-                    yield* memberRoleWork(
-                        bot.client,
-                        f.ids.guild,
-                        first,
-                        Deferred.succeed(entered, undefined).pipe(
-                            Effect.andThen(Deferred.await(release)),
-                            Effect.andThen(Effect.sync(() => log.push("first done"))),
-                        ),
-                    )
+                    let running = 0
+                    for (const userId of first)
+                        yield* memberRoleWork(
+                            bot.client,
+                            f.ids.guild,
+                            userId,
+                            Effect.suspend(() =>
+                                ++running === first.length ? Deferred.succeed(entered, undefined) : Effect.void,
+                            ).pipe(
+                                Effect.andThen(Deferred.await(release)),
+                                Effect.andThen(Effect.sync(() => log.push("first done"))),
+                            ),
+                        )
                     yield* Deferred.await(entered)
                     yield* memberRoleWork(
                         bot.client,
@@ -2061,14 +2065,15 @@ test(
                         Deferred.succeed(waiting, undefined),
                     )
                     yield* Deferred.await(waiting)
-                    // The second member's line is free now, and their request still waits for the first one
+                    // The second member's line is free now, and their request still waits for one of the first four
                     yield* Deferred.succeed(free, undefined)
                     yield* Fiber.join(busy)
                     for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
                     log.push("first released")
                     yield* Deferred.succeed(release, undefined)
                     yield* bot.idle()
-                    assert.deepEqual(log, ["first released", "first done", "second"])
+                    assert.equal(log.length, 6)
+                    assert.deepEqual(log.slice(0, 2), ["first released", "first done"])
                     assert.equal(bot.failures().length, 0, JSON.stringify(bot.failures()))
                 }),
             ),

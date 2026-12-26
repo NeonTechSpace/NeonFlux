@@ -150,6 +150,8 @@ test("Native dashboard publication preserves Manage community authority and seed
                         yield* createDashboardPanelPublisher(config, bot.client, remote.store)(job)
                         assert.deepEqual(routes, ["/dashboard-roles/reserve", "/dashboard-roles/complete"])
                         assert.equal(send.requests().length, resume ? 0 : 1)
+                        // The reactions come beside the worker, so the next change of the server does not wait for them
+                        yield* bot.idle()
                         assert.equal(
                             remote.calls.some((call) => call.method === "query"),
                             false,
@@ -365,6 +367,7 @@ test("A panel the website changed under its posted message updates its reactions
                 yield* Deferred.await(passes[0]!)
                 yield* worker.notify(["roles"])
                 yield* Deferred.await(passes[1]!)
+                yield* bot.idle()
                 assert.deepEqual(synced, [panel])
             }),
         ),

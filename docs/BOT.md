@@ -760,7 +760,7 @@ Enabling never catches up on missed dates. A delivery that comes due while the b
 
 Reaction panels, rules verification, autorole and the role picker each start disabled. The owner or an Administrator configures them. The bot needs Manage roles and a role above every role it assigns. It only assigns roles with ordinary permissions, never everyone, roles managed by Fluxer, privileged roles or staff roles, and it does not create roles
 
-The bot adds and removes roles one at a time and keeps unrelated roles. A panel maps up to 20 emojis. On a panel with any number of roles a member's reaction makes NeonFlux read that emoji's reactions only, and on one with a single choice every mapped emoji's. Fluxer allows 30 such reads per channel every 10 seconds and 30 different reactions on a message. It removes a role only if it added it during the member's current stay and no other panel, verification or autorole still needs it
+The bot adds and removes a member's roles one at a time, handles up to four members at once and keeps unrelated roles. A panel maps up to 20 emojis. On a panel with any number of roles a member's reaction makes NeonFlux read that emoji's reactions only, and on one with a single choice every mapped emoji's. Fluxer allows 30 such reads per channel every 10 seconds, which NeonFlux waits for in a rush, and 30 different reactions on a message. It removes a role only if it added it during the member's current stay and no other panel, verification or autorole still needs it
 
 ### Reaction role panels
 
@@ -988,7 +988,7 @@ A template written with `!publish` can hold an embed, and `configure` chooses it
 !welcome preview
 ```
 
-Each of `!welcome`, `!welcome dm` and `!goodbye` supports `set`, `configure`, `on|off`, `clear`, `preview`, `show`, `status [delivery-number]`, `history [next]`, `member @user` and `help`. `!welcome rate <1-60>` sets the shared sending pace per minute, default 10, and `!welcome retention <30-3650>` sets how many days delivery history is kept, default 30
+Each of `!welcome`, `!welcome dm` and `!goodbye` supports `set`, `configure`, `on|off`, `clear`, `preview`, `show`, `status [delivery-number]`, `history [next]`, `member @user` and `help`. `!welcome rate <1-60>` sets the shared sending pace per minute, default 10, where after a quiet time the first five go out at once, and `!welcome retention <30-3650>` sets how many days delivery history is kept, default 30
 
 - Placeholders are `{user.name}`, `{user.mention}`, `{user.id}`, `{server.name}`, `{server.id}` and `{channel.id}`. `{user.mention}` can notify only the greeted member, and `{channel.id}` works only in channel routes. Fluxer notifies only for mentions in the message text, so a channel greeting whose `{user.mention}` appears only in its embed also starts its text with the mention, unless the text is too long to take it
 - Filled-in placeholders can make a greeting longer than its template. When the message text would pass 2,000 characters, or the embed would pass one of Fluxer's embed limits, every text in that part that grew is cut back to its length in the template, so a valid template always goes out
@@ -1046,7 +1046,7 @@ A server channel counts when the everyone role is denied View channel there and 
 !ticket canned <category> list [next]
 ```
 
-Members open a ticket with `!ticket open` in a server channel or a DM, or by reacting to a ticket panel. The questions always go to the member's DM, and a server channel gets only a line that the intake started there. When NeonFlux cannot open the DM, no intake is made and the reply asks the member to allow direct messages from the server. Without a category name the one category that is on opens, and otherwise the categories are listed. Intake shows who will see the conversation before any answer is entered and again before submission. Each answer allows 2000 characters and stays private even when the conversation channel is public. A category change after an intake starts makes submission fail instead of silently changing that intake
+Members open a ticket with `!ticket open` in a server channel or a DM, or by reacting to a ticket panel. The questions always go to the member's DM, and a server channel gets only a line that the intake started there. When NeonFlux cannot open the DM, no intake is made and the reply, or a note under the ticket panel for 15 seconds, asks the member to allow direct messages from the server. Without a category name the one category that is on opens, and otherwise the categories are listed. Intake shows who will see the conversation before any answer is entered and again before submission. Each answer allows 2000 characters and stays private even when the conversation channel is public. A category change after an intake starts makes submission fail instead of silently changing that intake
 
 ```text
 !ticket open [category]

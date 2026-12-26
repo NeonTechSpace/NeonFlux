@@ -1082,14 +1082,15 @@ export function handleTicketCommand(
                                 expectedCategoryRevision: intake.category.revision,
                             }
                           : { ...base, type: "cancel" }
-            facts = yield* refresh(
-                operation.type === "submit"
-                    ? {
-                          botPermission: Permissions.ManageChannels | Permissions.ManageRoles,
-                          ...(intake.category.parentId ? { parentId: intake.category.parentId } : {}),
-                      }
-                    : {},
-            )
+            // Opening takes a few seconds, so the member hears of it first and the reads right before it are fresh. An answer goes with the
+            // ones from the start of this command
+            if (operation.type === "submit") {
+                yield* reply("Opening your ticket")
+                facts = yield* refresh({
+                    botPermission: Permissions.ManageChannels | Permissions.ManageRoles,
+                    ...(intake.category.parentId ? { parentId: intake.category.parentId } : {}),
+                })
+            }
             const changed = yield* store.intake({ ...source(), operation })
             if (!changed.duplicate) {
                 if (changed.type === "intake") yield* rememberAsked(client, actorId, serverId, changed.intake)

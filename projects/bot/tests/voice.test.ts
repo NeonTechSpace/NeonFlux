@@ -2979,6 +2979,42 @@ test("website requests recheck the room and the member fresh, and a refusal reac
     )
 })
 
+test("website changes made in a row share the server's reads, and only a new name reads the member's roles for the backend", async () => {
+    const job = (id: string, operation: VoiceMemberOperation): VoiceJob => ({
+        id,
+        actorId: ownerId,
+        operation,
+        state: "queued",
+        createdAt: 0,
+        expiresAt: 120000,
+    })
+    await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native, memory) =>
+        Effect.gen(function* () {
+            const guild = bot.fixtures.ids.guild,
+                client = bot.client as unknown as Client,
+                runtime = createVoiceRuntime(memory.store, guild)
+            yield* snapshot(bot, [voice(bot, ownerId, "7001", "c1")])
+            yield* runtime.start(client)
+            const roles = () => native.roles.requests().length,
+                members = () => native.member.requests().filter(({ path }) => segment(path, 4) === ownerId).length
+            memory.jobs.push(job("1", { type: "hide", roomId: "7001" }))
+            yield* processVoiceMemberPass(memory.store, runtime, guild, client)
+            const [readRoles, readMember] = [roles(), members()]
+            memory.jobs.push(
+                job("2", { type: "show", roomId: "7001" }),
+                job("3", { type: "rename", roomId: "7001", name: "Study hall" }),
+            )
+            yield* processVoiceMemberPass(memory.store, runtime, guild, client)
+            assert.deepEqual([...memory.finished.values()], [undefined, undefined, undefined])
+            assert.equal(roles(), readRoles, "changes right after each other use one read of the server")
+            // The member is read fresh for each change, and once more for a new name
+            assert.equal(members(), readMember * 4)
+            assert.deepEqual([memory.claims.get("1"), memory.claims.get("2")], [[], []])
+            assert.deepEqual(memory.claims.get("3"), [guild])
+        }).pipe(Effect.scoped),
+    )
+})
+
 test("a room change Fluxer cannot confirm says so and is not repeated", async () => {
     await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native) =>
         Effect.gen(function* () {

@@ -17,6 +17,7 @@ import { MISSED_REACTORS, readCardReactors } from "./card-reactors.ts"
 import { channelPermissionInput, readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 import { memberDm, openDmIntake, TICKET_PANEL_EMOJI, ticketRefusalText } from "./ticket-management.ts"
 import { contained, warnFailure } from "./contained.ts"
+import { explainRefusedReaction } from "./refused-reaction.ts"
 
 export type TicketPanelIndex = ReturnType<typeof createTicketPanelIndex>
 /** Each running server's panel index, so a category the dashboard deletes takes its panel out of it */
@@ -95,7 +96,8 @@ export const restoreTicketPanelReaction = (index: TicketPanelIndex, client: Clie
 export const PANEL_READ_MS = 15000
 /**
  * A reaction on a ticket panel opens an intake for the member, whose questions and every refusal go to their DM. The
- * member's reaction is removed once, also when no DM can be opened, and then nothing is posted. Answers whether the message was a panel
+ * member's reaction is removed once, also when no DM can be opened, and then a note under the panel says for a moment why. Answers whether the
+ * message was a panel
  */
 export function handleTicketPanelReaction(
     store: TicketStore,
@@ -141,12 +143,21 @@ export function handleTicketPanelReaction(
             }).pipe(Effect.timeoutOption(PANEL_READ_MS), Effect.ignore)
             return true
         }
-        const dmId = yield* memberDm(client, userId)
+        const [dmId, label] = yield* Effect.all(
+            [memberDm(client, userId), serverLabel(client, config.serverId), removeReaction],
+            { concurrency: "unbounded" },
+        )
+        const unreachable = explainRefusedReaction(
+            client,
+            config.serverId,
+            reaction.channelId,
+            userId,
+            `Allow direct messages from this server, then react with ${TICKET_PANEL_EMOJI} again. NeonFlux asks its questions there`,
+        )
         if (dmId === undefined) {
-            yield* removeReaction
+            yield* unreachable
             return true
         }
-        const label = yield* serverLabel(client, config.serverId)
         const send = (content: string) =>
             client.messages.send(dmId, { content, allowedMentions: AllowedMentions.none }, { timeoutMs: 5000 })
         // The DM message is the intake's source, a fresh Fluxer ID for each request
@@ -160,8 +171,7 @@ export function handleTicketPanelReaction(
                 Effect.catch((error) => send(ticketRefusalText(error, `!ticket${serverOption(config)}`))),
                 Effect.ignore,
             )
-        }
-        yield* removeReaction
+        } else yield* unreachable
         return true
     })
 }

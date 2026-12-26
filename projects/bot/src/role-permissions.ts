@@ -140,6 +140,8 @@ export function readRoleAuthority(
     })
 }
 
+/** Fluxer allows 30 of these reads per channel every 10 seconds. In a rush the SDK waits for that, so nobody's reaction gets lost */
+const REACTION_READ_MS = 30000
 export const targetedReactionPresent = (
     client: Client,
     message: { id: string; channelId: string },
@@ -147,5 +149,5 @@ export const targetedReactionPresent = (
     userId: string,
 ) =>
     client.messages
-        .fetchHasReaction(message, emoji, userId, { timeoutMs: 5000 })
+        .fetchHasReaction(message, emoji, userId, { timeoutMs: REACTION_READ_MS })
         .pipe(Effect.mapError(() => new RolePermissionError({ stage: "reaction" })))

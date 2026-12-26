@@ -2466,7 +2466,7 @@ test("a ticket panel reaction opens an intake in the member's DM and removes the
                 assert.equal(p.ownMember.requests().length + p.guildRoute.requests().length, memberReads)
                 assert.equal(remote.calls.length, calls)
                 assert.equal(unreact.requests().length, 1)
-                // Without a DM nothing is posted anywhere, and the reaction still goes so that the next one works
+                // Without a DM the panel says for a moment what to do, and the reaction still goes so that the next one works
                 p.open.remove()
                 bot.rest.respond("POST /users/@me/channels", {
                     status: 403,
@@ -2474,7 +2474,9 @@ test("a ticket panel reaction opens an intake in the member's DM and removes the
                 })
                 const sends = p.send.requests().length
                 yield* reaction(panel.messageId)
-                assert.equal(p.send.requests().length, sends)
+                const [note] = p.send.requests().slice(sends)
+                assert.equal(note?.path, `/channels/${f.ids.channel}/messages`)
+                assert.match((note?.body as { content: string }).content, /Allow direct messages from this server/)
                 assert.equal(remote.intakes.size, 1)
                 assert.equal(unreact.requests().length, 2)
                 // A new panel replaces the old one and deletes its message once

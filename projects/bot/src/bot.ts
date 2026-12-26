@@ -72,6 +72,8 @@ import {
     handleRoleJoin,
     liveRoleReaction,
     memberRoleWork,
+    askedBefore,
+    besideHandlers,
     ownRoleWork,
     RoleHandlingError,
     syncPanelReactions,
@@ -455,7 +457,9 @@ const MULTI_EVENT_QUEUE = 2000
 // The byte limit of the two events that GUILD_CREATE emits. The SDK counts each at the whole frame, 50 to 100 times what it retains, so the
 // default 4 MiB would drop them at a restart, and 1 GiB of frames still bounds hostile input
 const GUILD_FRAME_BYTES = 1073741824
-const MULTI_REST = { concurrency: 6, mediaConcurrency: 2, maxQueued: 256, queuedJsonMaxBytes: 4194304 } as const
+const MULTI_REST = { concurrency: 16, mediaConcurrency: 2, maxQueued: 512, queuedJsonMaxBytes: 4194304 } as const
+// Enough slots for the reads of a few commands and reactions side by side
+const SINGLE_REST = { concurrency: 12 } as const
 // Warn when an event handler runs past thirty seconds without completing, matching Fluxerly's default request deadline
 const HUNG_HANDLER_MS = 30000
 /** The commands besides the moderation words whose last argument is text as typed */
@@ -877,7 +881,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
         token: config.token,
         processSignals: true,
         ignoreBots: false,
-        ...(multi ? { sharding: "auto" as const, rest: MULTI_REST } : {}),
+        ...(multi ? { sharding: "auto" as const, rest: MULTI_REST } : { rest: SINGLE_REST }),
         events,
         cache: snapshotStore ? { ...CACHE, snapshotStore } : CACHE,
         observe: (observation: Observation) => {
@@ -2629,797 +2633,836 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             if (store) yield* handleAfk(store, config.serverId, context, false, prefix)
                             return
                         }
-                        const pingExit: Exit.Exit<void, unknown> =
-                            name === "ping"
-                                ? yield* Effect.exit(reply({ content: "Pong!" }).pipe(Effect.asVoid))
-                                : Exit.void
-                        if (Exit.isFailure(pingExit) && Cause.hasInterrupts(pingExit.cause))
-                            return yield* Effect.failCause(pingExit.cause)
-                        // AFK and responses are independent, so their backend calls run side by side and each keeps its own failure
-                        const afk: Effect.Effect<void, unknown> =
-                            // An AFK answer would name the member whose report NeonFlux is about to hide
-                            store && !privateInvocation && !parsedReport
-                                ? handleAfk(store, config.serverId, context, true, prefix)
-                                : Effect.void
-                        const [afkExit, responseExit] = yield* Effect.all(
-                            [
-                                Effect.exit(afk),
-                                Effect.exit(
-                                    Effect.gen(function* () {
-                                        if (name === "afk" || name === "ping") return
-                                        if (!privateInvocation && name === "prefix") {
-                                            yield* handlePrefixCommand(
-                                                general,
-                                                config.serverId,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "commands") {
-                                            yield* handleCommandRulesCommand(
-                                                general,
-                                                stores.commandRules,
-                                                config,
-                                                command
-                                                    ? usage(parseCommandRulesCommand(command.args))
-                                                    : quotingError("commands help"),
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "replies") {
-                                            yield* handleRepliesCommand(
-                                                general,
-                                                config.serverId,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "nickname") {
-                                            yield* handleNicknameCommand(
-                                                general,
-                                                config.serverId,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "help") {
-                                            yield* handleHelpCommand(
-                                                config,
-                                                prefix,
-                                                helpMention
-                                                    ? mention![2]
-                                                        ? [mention![2]]
-                                                        : []
-                                                    : (command?.args ?? []),
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (helpAll) {
-                                            yield* handleHelpAll(config, prefix, helpAll, context)
-                                            return
-                                        }
-                                        if (!privateInvocation && (name === "health" || name === "setup")) {
-                                            yield* (name === "health" ? handleHealthCommand : handleSetupCommand)(
-                                                setup,
-                                                config.serverId,
-                                                prefix,
-                                                command?.args ?? [],
-                                                context,
-                                                config,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "recovery") {
-                                            yield* handleRecoveryCommand(
-                                                setup,
-                                                config.serverId,
-                                                prefix,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "stats") {
-                                            yield* handleStatsCommand(
-                                                stores.analytics,
-                                                analyticsWorker,
-                                                config.serverId,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "sticky") {
-                                            yield* handleStickyCommand(
-                                                stores.sticky,
-                                                stickyMessages,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                                commandBody,
-                                            )
-                                            return
-                                        }
-                                        if (parsedReport) {
-                                            yield* handleReportCommand(
-                                                stores.reports,
-                                                reports,
-                                                moderation,
-                                                config,
-                                                parsedReport,
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && builtIn === "previews") {
-                                            yield* handlePreviewsCommand(
-                                                stores.links,
-                                                linkPreviews,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "youtube") {
-                                            yield* handleYoutubeCommand(
-                                                stores.youtube,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "counter") {
-                                            yield* handleCounterCommand(
-                                                stores.counters,
-                                                counters,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "board") {
-                                            yield* handleBoardCommand(
-                                                stores.boards,
-                                                boards,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "feed") {
-                                            yield* handleFeedCommand(
-                                                stores.feed,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "twitch") {
-                                            yield* handleTwitchCommand(
-                                                stores.twitch,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "sidebar") {
-                                            yield* handleSidebarCommand(
-                                                stores.sidebar,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && parsedOnboarding) {
-                                            yield* handleOnboardingCommand(
-                                                stores.onboarding,
-                                                onboarding,
-                                                config,
-                                                parsedOnboarding,
-                                                context,
-                                                { roles, greetings },
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && parsedShowcase) {
-                                            yield* handleShowcaseCommand(
-                                                stores.showcases,
-                                                config,
-                                                parsedShowcase,
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && parsedProfile) {
-                                            yield* handleProfileCommand(stores.profiles, config, parsedProfile, context)
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "preset") {
-                                            const parsedPreset = command
-                                                ? usage(parsePresetCommand(command.args))
-                                                : quotingError("preset help")
-                                            const applyingPreset =
-                                                !("error" in parsedPreset) &&
-                                                parsedPreset.type === "apply" &&
-                                                Boolean(parsedPreset.token)
-                                            // A preset can change moderation, leveling, events, analytics or help desk settings
-                                            yield* handlePresetCommand(
-                                                stores.presets,
-                                                config,
-                                                parsedPreset,
-                                                context,
-                                            ).pipe(
-                                                Effect.ensuring(
-                                                    Effect.sync(() => {
-                                                        moderationHints?.recheck()
-                                                        autoTriggers.forget()
-                                                        if (applyingPreset)
-                                                            forgetEventCards(context.client, config.serverId)
-                                                    }).pipe(
-                                                        Effect.andThen(levelCredits?.recheck() ?? Effect.void),
-                                                        Effect.andThen(
-                                                            applyingPreset
-                                                                ? (analyticsWorker?.reload() ?? Effect.void)
-                                                                : Effect.void,
-                                                        ),
-                                                        Effect.andThen(
-                                                            applyingPreset && helpDesk
-                                                                ? helpDesk
-                                                                      .reload()
-                                                                      .pipe(Effect.catch(() => Effect.void))
-                                                                : Effect.void,
-                                                        ),
-                                                    ),
-                                                ),
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "memberlist") {
-                                            yield* handleMemberListCommand(
-                                                stores.memberList,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "lockdown") {
-                                            yield* handleLockdownCommand(
-                                                stores.lockdown,
-                                                () => lockdownRuntimes.get(config.serverId),
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                                () => metadataWorker?.notify() ?? Effect.void,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "jail") {
-                                            yield* handleJailCommand(
-                                                stores.jail,
-                                                jail,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "antinuke") {
-                                            yield* handleAntiNukeCommand(
-                                                stores.antiNuke,
-                                                antiNuke,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && (name === "alerts" || name === "invites")) {
-                                            yield* name === "alerts"
-                                                ? handleAlertsCommand(
-                                                      stores.alerts,
-                                                      securityAlerts,
-                                                      config,
-                                                      command?.args ?? ["invalid quoting"],
-                                                      context,
-                                                  )
-                                                : handleInvitesCommand(
-                                                      config,
-                                                      command?.args ?? ["invalid quoting"],
-                                                      context,
-                                                  )
-                                            return
-                                        }
-                                        if (!privateInvocation && name && helpDeskCommands.includes(name)) {
-                                            yield* handleHelpDeskInvocation(
-                                                name,
-                                                stores,
-                                                helpDesk,
-                                                config,
-                                                command?.args ?? ["invalid quoting"],
-                                                context,
-                                                commandBody,
-                                            )
-                                            return
-                                        }
-                                        if (!privateInvocation && parsedRolePicker) {
-                                            yield* handleRolePickerCommand(
-                                                stores.rolePicker,
-                                                config,
-                                                parsedRolePicker,
-                                                context,
-                                                roles,
-                                            )
-                                            return
-                                        }
-                                        if (metadataInvocation) {
-                                            // Gateway admission pauses while logs are off, so a settings change rechecks it.
-                                            // A read, help or a forgotten record changes no setting and keeps the message text
-                                            const changes =
-                                                !("error" in parsedMetadata!) &&
-                                                parsedMetadata!.type === "manage" &&
-                                                parsedMetadata!.operation.type !== "forget"
-                                            if (metadata)
-                                                yield* handleMetadataLogCommand(
-                                                    metadata,
-                                                    config,
-                                                    parsedMetadata!,
-                                                    context,
-                                                    metadataWorker,
-                                                ).pipe(
-                                                    Effect.ensuring(
-                                                        changes
-                                                            ? (admitMetadata?.recheck() ?? Effect.void)
-                                                            : Effect.void,
-                                                    ),
-                                                )
-                                            return
-                                        }
-                                        if (name === "cleanup") {
-                                            if (cleanup)
-                                                yield* handleCleanupCommand(
-                                                    cleanup,
-                                                    config,
-                                                    parsedCleanup!,
-                                                    context,
-                                                    cleanupWorker,
-                                                )
-                                            else
-                                                yield* reply({
-                                                    content: notSetUp("Message cleanup"),
-                                                })
-                                            return
-                                        }
-                                        if (name === "temprole") {
-                                            yield* handleTemporaryRoleCommand(
-                                                temporaryRoles,
-                                                roles,
-                                                config,
-                                                parsedTemporaryRole!,
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (name === "voice") {
-                                            if (voice && voiceRooms)
-                                                yield* handleVoiceCommand(
-                                                    voice,
-                                                    voiceRooms,
-                                                    config,
-                                                    parsedVoice!,
+                        const answer = Effect.gen(function* () {
+                            const pingExit: Exit.Exit<void, unknown> =
+                                name === "ping"
+                                    ? yield* Effect.exit(reply({ content: "Pong!" }).pipe(Effect.asVoid))
+                                    : Exit.void
+                            if (Exit.isFailure(pingExit) && Cause.hasInterrupts(pingExit.cause))
+                                return yield* Effect.failCause(pingExit.cause)
+                            // AFK and responses are independent, so their backend calls run side by side and each keeps its own failure
+                            const afk: Effect.Effect<void, unknown> =
+                                // An AFK answer would name the member whose report NeonFlux is about to hide
+                                store && !privateInvocation && !parsedReport
+                                    ? handleAfk(store, config.serverId, context, true, prefix)
+                                    : Effect.void
+                            const [afkExit, responseExit] = yield* Effect.all(
+                                [
+                                    Effect.exit(afk),
+                                    Effect.exit(
+                                        Effect.gen(function* () {
+                                            if (name === "afk" || name === "ping") return
+                                            if (!privateInvocation && name === "prefix") {
+                                                yield* handlePrefixCommand(
+                                                    general,
+                                                    config.serverId,
+                                                    command?.args ?? ["invalid quoting"],
                                                     context,
                                                 )
-                                            else
-                                                yield* reply({
-                                                    content: notSetUp("Temporary voice rooms"),
-                                                })
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "remind") {
-                                            yield* handleRemindCommand(stores.reminders, config, parsedRemind!, context)
-                                            return
-                                        }
-                                        if (!privateInvocation && name === "giveaway") {
-                                            yield* handleGiveawayCommand(
-                                                stores.giveaways,
-                                                () => wakers.giveaways?.() ?? Effect.void,
-                                                config,
-                                                parsedGiveaway!,
-                                                context,
-                                            )
-                                            return
-                                        }
-                                        if (name === "lfg") {
-                                            yield* handleLfgCommand(stores.lfg, voiceRooms, config, parsedLfg!, context)
-                                            return
-                                        }
-                                        if (name === "suggest") {
-                                            if (suggestions)
-                                                yield* handleSuggestionCommand(
-                                                    suggestions,
-                                                    config,
-                                                    parsedSuggestion!,
-                                                    context,
-                                                    suggestionWorker,
-                                                )
-                                            else
-                                                yield* reply({
-                                                    content: notSetUp("Suggestions"),
-                                                })
-                                            return
-                                        }
-                                        if (name === "milestone") {
-                                            if (milestones)
-                                                yield* handleMilestoneCommand(
-                                                    milestones,
-                                                    publishing,
-                                                    config,
-                                                    parsedMilestone!,
-                                                    context,
-                                                    milestoneWorker,
-                                                )
-                                            return
-                                        }
-                                        if (eventName) {
-                                            if (!events)
-                                                yield* reply({
-                                                    content: notSetUp("Events"),
-                                                })
-                                            else
-                                                yield* handleEventCommand(
-                                                    events,
-                                                    publishing,
-                                                    config,
-                                                    parsedEvent!,
-                                                    context,
-                                                    eventWorker,
-                                                )
-                                            return
-                                        }
-                                        if (levelName) {
-                                            if (!levels)
-                                                yield* reply({
-                                                    content: notSetUp("Leveling"),
-                                                })
-                                            else if (!command)
-                                                yield* reply({
-                                                    content: `${syntaxProblem} Use ${invocationPrefix}${levelName === "level" ? "level help" : levelName} for examples`,
-                                                })
-                                            else if (levelName === "level")
-                                                yield* handleLevelCommand(
-                                                    levels,
-                                                    config,
-                                                    { name: "level", command: usage(parseLevelCommand(command.args)) },
-                                                    context,
-                                                    levelRewards,
-                                                    roles,
-                                                ).pipe(Effect.ensuring(levelCredits?.recheck() ?? Effect.void))
-                                            else if (levelName === "rank")
-                                                yield* handleLevelCommand(
-                                                    levels,
-                                                    config,
-                                                    { name: "rank", command: usage(parseRankCommand(command.args)) },
-                                                    context,
-                                                )
-                                            else
-                                                yield* handleLevelCommand(
-                                                    levels,
-                                                    config,
-                                                    {
-                                                        name: "leaderboard",
-                                                        command: usage(parseLeaderboardCommand(command.args)),
-                                                    },
-                                                    context,
-                                                )
-                                            return
-                                        }
-                                        if (name === "ticket") {
-                                            if (!tickets)
-                                                yield* reply({
-                                                    content: notSetUp("Tickets"),
-                                                })
-                                            else
-                                                yield* handleTicketCommand(
-                                                    tickets,
-                                                    publishing,
-                                                    config,
-                                                    parsedTicket!,
-                                                    context,
-                                                    ticketPanels,
-                                                )
-                                            return
-                                        }
-                                        if (greetingName) {
-                                            if (!greetings)
-                                                yield* reply({
-                                                    content: notSetUp("Welcome and goodbye"),
-                                                })
-                                            else
-                                                yield* handleGreetingsCommand(
-                                                    greetings,
-                                                    publishing,
-                                                    config,
-                                                    parsedGreeting!,
-                                                    context,
-                                                    greetingWorker,
-                                                )
-                                            return
-                                        }
-                                        if (roleName) {
-                                            if (
-                                                parsedRoles &&
-                                                !("error" in parsedRoles) &&
-                                                parsedRoles.type === "verification-review" &&
-                                                roles
-                                            ) {
-                                                if (!verification) {
-                                                    yield* reply({
-                                                        content: withPrefix(
-                                                            "Web verification is not set up on this NeonFlux",
-                                                            invocationPrefix!,
-                                                        ),
-                                                    })
-                                                    return
-                                                }
-                                                const failure = yield* reviewVerificationRequest(
-                                                    verification,
-                                                    roles,
-                                                    config,
-                                                    context.client,
-                                                    parsedRoles.challengeId,
-                                                    message.author.id,
-                                                ).pipe(
-                                                    Effect.as(undefined),
-                                                    // Any failed review is answered in the channel
-                                                    Effect.catchCause((cause) =>
-                                                        Cause.hasInterrupts(cause)
-                                                            ? Effect.failCause(cause)
-                                                            : warnFailure(
-                                                                  "A verification review could not be recorded",
-                                                                  cause,
-                                                              ).pipe(
-                                                                  Effect.as(
-                                                                      verificationReviewFailure(Cause.squash(cause)),
-                                                                  ),
-                                                              ),
-                                                    ),
-                                                )
-                                                yield* reply({
-                                                    content: withPrefix(
-                                                        failure ?? "Review recorded. The access role follows shortly",
-                                                        invocationPrefix!,
-                                                    ),
-                                                })
                                                 return
                                             }
-                                            // A member's own role request, and a staff reconcile of a member, run in that member's line
-                                            // beside the event handlers, and say so first when they have to wait for the member's other role
-                                            // work
-                                            const lined =
-                                                roles && parsedRoles && !("error" in parsedRoles)
-                                                    ? parsedRoles
-                                                    : undefined
-                                            const own = lined?.type === "verify" || lined?.type === "choose",
-                                                reconciled =
-                                                    lined?.type === "member" && lined.operation === "reconcile"
-                                                        ? (lined.userId ?? message.author.id)
-                                                        : undefined
-                                            const respond = (joinedAt?: string) =>
-                                                Effect.gen(function* () {
-                                                    const link =
-                                                        roleName === "verify" &&
-                                                        command?.args.length === 0 &&
-                                                        verification &&
-                                                        roles
-                                                            ? yield* answerVerificationLink(
-                                                                  verification,
-                                                                  roles,
-                                                                  config,
-                                                                  context.client,
-                                                                  message.author.id,
-                                                              )
-                                                            : undefined
-                                                    if (link) {
+                                            if (!privateInvocation && name === "commands") {
+                                                yield* handleCommandRulesCommand(
+                                                    general,
+                                                    stores.commandRules,
+                                                    config,
+                                                    command
+                                                        ? usage(parseCommandRulesCommand(command.args))
+                                                        : quotingError("commands help"),
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "replies") {
+                                                yield* handleRepliesCommand(
+                                                    general,
+                                                    config.serverId,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "nickname") {
+                                                yield* handleNicknameCommand(
+                                                    general,
+                                                    config.serverId,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "help") {
+                                                yield* handleHelpCommand(
+                                                    config,
+                                                    prefix,
+                                                    helpMention
+                                                        ? mention![2]
+                                                            ? [mention![2]]
+                                                            : []
+                                                        : (command?.args ?? []),
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (helpAll) {
+                                                yield* handleHelpAll(config, prefix, helpAll, context)
+                                                return
+                                            }
+                                            if (!privateInvocation && (name === "health" || name === "setup")) {
+                                                yield* (name === "health" ? handleHealthCommand : handleSetupCommand)(
+                                                    setup,
+                                                    config.serverId,
+                                                    prefix,
+                                                    command?.args ?? [],
+                                                    context,
+                                                    config,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "recovery") {
+                                                yield* handleRecoveryCommand(
+                                                    setup,
+                                                    config.serverId,
+                                                    prefix,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "stats") {
+                                                yield* handleStatsCommand(
+                                                    stores.analytics,
+                                                    analyticsWorker,
+                                                    config.serverId,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "sticky") {
+                                                yield* handleStickyCommand(
+                                                    stores.sticky,
+                                                    stickyMessages,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                    commandBody,
+                                                )
+                                                return
+                                            }
+                                            if (parsedReport) {
+                                                yield* handleReportCommand(
+                                                    stores.reports,
+                                                    reports,
+                                                    moderation,
+                                                    config,
+                                                    parsedReport,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && builtIn === "previews") {
+                                                yield* handlePreviewsCommand(
+                                                    stores.links,
+                                                    linkPreviews,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "youtube") {
+                                                yield* handleYoutubeCommand(
+                                                    stores.youtube,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "counter") {
+                                                yield* handleCounterCommand(
+                                                    stores.counters,
+                                                    counters,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "board") {
+                                                yield* handleBoardCommand(
+                                                    stores.boards,
+                                                    boards,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "feed") {
+                                                yield* handleFeedCommand(
+                                                    stores.feed,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "twitch") {
+                                                yield* handleTwitchCommand(
+                                                    stores.twitch,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "sidebar") {
+                                                yield* handleSidebarCommand(
+                                                    stores.sidebar,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && parsedOnboarding) {
+                                                yield* handleOnboardingCommand(
+                                                    stores.onboarding,
+                                                    onboarding,
+                                                    config,
+                                                    parsedOnboarding,
+                                                    context,
+                                                    { roles, greetings },
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && parsedShowcase) {
+                                                yield* handleShowcaseCommand(
+                                                    stores.showcases,
+                                                    config,
+                                                    parsedShowcase,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && parsedProfile) {
+                                                yield* handleProfileCommand(
+                                                    stores.profiles,
+                                                    config,
+                                                    parsedProfile,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "preset") {
+                                                const parsedPreset = command
+                                                    ? usage(parsePresetCommand(command.args))
+                                                    : quotingError("preset help")
+                                                const applyingPreset =
+                                                    !("error" in parsedPreset) &&
+                                                    parsedPreset.type === "apply" &&
+                                                    Boolean(parsedPreset.token)
+                                                // A preset can change moderation, leveling, events, analytics or help desk settings
+                                                yield* handlePresetCommand(
+                                                    stores.presets,
+                                                    config,
+                                                    parsedPreset,
+                                                    context,
+                                                ).pipe(
+                                                    Effect.ensuring(
+                                                        Effect.sync(() => {
+                                                            moderationHints?.recheck()
+                                                            autoTriggers.forget()
+                                                            if (applyingPreset)
+                                                                forgetEventCards(context.client, config.serverId)
+                                                        }).pipe(
+                                                            Effect.andThen(levelCredits?.recheck() ?? Effect.void),
+                                                            Effect.andThen(
+                                                                applyingPreset
+                                                                    ? (analyticsWorker?.reload() ?? Effect.void)
+                                                                    : Effect.void,
+                                                            ),
+                                                            Effect.andThen(
+                                                                applyingPreset && helpDesk
+                                                                    ? helpDesk
+                                                                          .reload()
+                                                                          .pipe(Effect.catch(() => Effect.void))
+                                                                    : Effect.void,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "memberlist") {
+                                                yield* handleMemberListCommand(
+                                                    stores.memberList,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "lockdown") {
+                                                yield* handleLockdownCommand(
+                                                    stores.lockdown,
+                                                    () => lockdownRuntimes.get(config.serverId),
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                    () => metadataWorker?.notify() ?? Effect.void,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "jail") {
+                                                yield* handleJailCommand(
+                                                    stores.jail,
+                                                    jail,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "antinuke") {
+                                                yield* handleAntiNukeCommand(
+                                                    stores.antiNuke,
+                                                    antiNuke,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && (name === "alerts" || name === "invites")) {
+                                                yield* name === "alerts"
+                                                    ? handleAlertsCommand(
+                                                          stores.alerts,
+                                                          securityAlerts,
+                                                          config,
+                                                          command?.args ?? ["invalid quoting"],
+                                                          context,
+                                                      )
+                                                    : handleInvitesCommand(
+                                                          config,
+                                                          command?.args ?? ["invalid quoting"],
+                                                          context,
+                                                      )
+                                                return
+                                            }
+                                            if (!privateInvocation && name && helpDeskCommands.includes(name)) {
+                                                yield* handleHelpDeskInvocation(
+                                                    name,
+                                                    stores,
+                                                    helpDesk,
+                                                    config,
+                                                    command?.args ?? ["invalid quoting"],
+                                                    context,
+                                                    commandBody,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && parsedRolePicker) {
+                                                yield* handleRolePickerCommand(
+                                                    stores.rolePicker,
+                                                    config,
+                                                    parsedRolePicker,
+                                                    context,
+                                                    roles,
+                                                )
+                                                return
+                                            }
+                                            if (metadataInvocation) {
+                                                // Gateway admission pauses while logs are off, so a settings change rechecks it.
+                                                // A read, help or a forgotten record changes no setting and keeps the message text
+                                                const changes =
+                                                    !("error" in parsedMetadata!) &&
+                                                    parsedMetadata!.type === "manage" &&
+                                                    parsedMetadata!.operation.type !== "forget"
+                                                if (metadata)
+                                                    yield* handleMetadataLogCommand(
+                                                        metadata,
+                                                        config,
+                                                        parsedMetadata!,
+                                                        context,
+                                                        metadataWorker,
+                                                    ).pipe(
+                                                        Effect.ensuring(
+                                                            changes
+                                                                ? (admitMetadata?.recheck() ?? Effect.void)
+                                                                : Effect.void,
+                                                        ),
+                                                    )
+                                                return
+                                            }
+                                            if (name === "cleanup") {
+                                                if (cleanup)
+                                                    yield* handleCleanupCommand(
+                                                        cleanup,
+                                                        config,
+                                                        parsedCleanup!,
+                                                        context,
+                                                        cleanupWorker,
+                                                    )
+                                                else
+                                                    yield* reply({
+                                                        content: notSetUp("Message cleanup"),
+                                                    })
+                                                return
+                                            }
+                                            if (name === "temprole") {
+                                                yield* handleTemporaryRoleCommand(
+                                                    temporaryRoles,
+                                                    roles,
+                                                    config,
+                                                    parsedTemporaryRole!,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (name === "voice") {
+                                                if (voice && voiceRooms)
+                                                    yield* handleVoiceCommand(
+                                                        voice,
+                                                        voiceRooms,
+                                                        config,
+                                                        parsedVoice!,
+                                                        context,
+                                                    )
+                                                else
+                                                    yield* reply({
+                                                        content: notSetUp("Temporary voice rooms"),
+                                                    })
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "remind") {
+                                                yield* handleRemindCommand(
+                                                    stores.reminders,
+                                                    config,
+                                                    parsedRemind!,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (!privateInvocation && name === "giveaway") {
+                                                yield* handleGiveawayCommand(
+                                                    stores.giveaways,
+                                                    () => wakers.giveaways?.() ?? Effect.void,
+                                                    config,
+                                                    parsedGiveaway!,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (name === "lfg") {
+                                                yield* handleLfgCommand(
+                                                    stores.lfg,
+                                                    voiceRooms,
+                                                    config,
+                                                    parsedLfg!,
+                                                    context,
+                                                )
+                                                return
+                                            }
+                                            if (name === "suggest") {
+                                                if (suggestions)
+                                                    yield* handleSuggestionCommand(
+                                                        suggestions,
+                                                        config,
+                                                        parsedSuggestion!,
+                                                        context,
+                                                        suggestionWorker,
+                                                    )
+                                                else
+                                                    yield* reply({
+                                                        content: notSetUp("Suggestions"),
+                                                    })
+                                                return
+                                            }
+                                            if (name === "milestone") {
+                                                if (milestones)
+                                                    yield* handleMilestoneCommand(
+                                                        milestones,
+                                                        publishing,
+                                                        config,
+                                                        parsedMilestone!,
+                                                        context,
+                                                        milestoneWorker,
+                                                    )
+                                                return
+                                            }
+                                            if (eventName) {
+                                                if (!events)
+                                                    yield* reply({
+                                                        content: notSetUp("Events"),
+                                                    })
+                                                else
+                                                    yield* handleEventCommand(
+                                                        events,
+                                                        publishing,
+                                                        config,
+                                                        parsedEvent!,
+                                                        context,
+                                                        eventWorker,
+                                                    )
+                                                return
+                                            }
+                                            if (levelName) {
+                                                if (!levels)
+                                                    yield* reply({
+                                                        content: notSetUp("Leveling"),
+                                                    })
+                                                else if (!command)
+                                                    yield* reply({
+                                                        content: `${syntaxProblem} Use ${invocationPrefix}${levelName === "level" ? "level help" : levelName} for examples`,
+                                                    })
+                                                else if (levelName === "level")
+                                                    yield* handleLevelCommand(
+                                                        levels,
+                                                        config,
+                                                        {
+                                                            name: "level",
+                                                            command: usage(parseLevelCommand(command.args)),
+                                                        },
+                                                        context,
+                                                        levelRewards,
+                                                        roles,
+                                                    ).pipe(Effect.ensuring(levelCredits?.recheck() ?? Effect.void))
+                                                else if (levelName === "rank")
+                                                    yield* handleLevelCommand(
+                                                        levels,
+                                                        config,
+                                                        {
+                                                            name: "rank",
+                                                            command: usage(parseRankCommand(command.args)),
+                                                        },
+                                                        context,
+                                                    )
+                                                else
+                                                    yield* handleLevelCommand(
+                                                        levels,
+                                                        config,
+                                                        {
+                                                            name: "leaderboard",
+                                                            command: usage(parseLeaderboardCommand(command.args)),
+                                                        },
+                                                        context,
+                                                    )
+                                                return
+                                            }
+                                            if (name === "ticket") {
+                                                if (!tickets)
+                                                    yield* reply({
+                                                        content: notSetUp("Tickets"),
+                                                    })
+                                                else
+                                                    yield* handleTicketCommand(
+                                                        tickets,
+                                                        publishing,
+                                                        config,
+                                                        parsedTicket!,
+                                                        context,
+                                                        ticketPanels,
+                                                    )
+                                                return
+                                            }
+                                            if (greetingName) {
+                                                if (!greetings)
+                                                    yield* reply({
+                                                        content: notSetUp("Welcome and goodbye"),
+                                                    })
+                                                else
+                                                    yield* handleGreetingsCommand(
+                                                        greetings,
+                                                        publishing,
+                                                        config,
+                                                        parsedGreeting!,
+                                                        context,
+                                                        greetingWorker,
+                                                    )
+                                                return
+                                            }
+                                            if (roleName) {
+                                                if (
+                                                    parsedRoles &&
+                                                    !("error" in parsedRoles) &&
+                                                    parsedRoles.type === "verification-review" &&
+                                                    roles
+                                                ) {
+                                                    if (!verification) {
                                                         yield* reply({
                                                             content: withPrefix(
-                                                                verificationLinkReplies[link],
+                                                                "Web verification is not set up on this NeonFlux",
                                                                 invocationPrefix!,
                                                             ),
                                                         })
                                                         return
                                                     }
-                                                    if (!roles)
-                                                        yield* reply({
-                                                            content: notSetUp(
-                                                                {
-                                                                    roles: "Reaction roles",
-                                                                    verify: "Rules verification",
-                                                                    autorole: "Autorole",
-                                                                }[roleName],
-                                                            ),
-                                                        })
-                                                    else
-                                                        yield* handleRoleCommand(
-                                                            roles,
-                                                            publishing,
-                                                            config,
-                                                            roleName,
-                                                            parsedRoles!,
-                                                            context,
-                                                            roleWorker,
-                                                            joinedAt,
-                                                        )
-                                                })
-                                            if (!own && !reconciled) return yield* respond()
-                                            const joinedAt = own
-                                                ? (yield* context.client.members.get({
-                                                      guildId: config.serverId,
-                                                      userId: message.author.id,
-                                                  }))?.joinedAt
-                                                : undefined
-                                            yield* memberRoleWork(
-                                                context.client,
-                                                config.serverId,
-                                                reconciled ?? message.author.id,
-                                                respond(joinedAt).pipe(
-                                                    Effect.catchCause((cause) =>
-                                                        Cause.hasInterrupts(cause)
-                                                            ? Effect.failCause(cause)
-                                                            : warnFailure(
-                                                                  "A role request could not be answered",
-                                                                  cause,
-                                                              ),
+                                                    const failure = yield* reviewVerificationRequest(
+                                                        verification,
+                                                        roles,
+                                                        config,
+                                                        context.client,
+                                                        parsedRoles.challengeId,
+                                                        message.author.id,
+                                                    ).pipe(
+                                                        Effect.as(undefined),
+                                                        // Any failed review is answered in the channel
+                                                        Effect.catchCause((cause) =>
+                                                            Cause.hasInterrupts(cause)
+                                                                ? Effect.failCause(cause)
+                                                                : warnFailure(
+                                                                      "A verification review could not be recorded",
+                                                                      cause,
+                                                                  ).pipe(
+                                                                      Effect.as(
+                                                                          verificationReviewFailure(
+                                                                              Cause.squash(cause),
+                                                                          ),
+                                                                      ),
+                                                                  ),
+                                                        ),
+                                                    )
+                                                    yield* reply({
+                                                        content: withPrefix(
+                                                            failure ??
+                                                                "Review recorded. The access role follows shortly",
+                                                            invocationPrefix!,
+                                                        ),
+                                                    })
+                                                    return
+                                                }
+                                                // A member's own role request, and a staff reconcile of a member, run in that member's line
+                                                // beside the event handlers, and say so first when they have to wait for the member's other role
+                                                // work
+                                                const lined =
+                                                    roles && parsedRoles && !("error" in parsedRoles)
+                                                        ? parsedRoles
+                                                        : undefined
+                                                const own = lined?.type === "verify" || lined?.type === "choose",
+                                                    reconciled =
+                                                        lined?.type === "member" && lined.operation === "reconcile"
+                                                            ? (lined.userId ?? message.author.id)
+                                                            : undefined
+                                                const respond = (joinedAt?: string) =>
+                                                    Effect.gen(function* () {
+                                                        const link =
+                                                            roleName === "verify" &&
+                                                            command?.args.length === 0 &&
+                                                            verification &&
+                                                            roles
+                                                                ? yield* answerVerificationLink(
+                                                                      verification,
+                                                                      roles,
+                                                                      config,
+                                                                      context.client,
+                                                                      message.author.id,
+                                                                  )
+                                                                : undefined
+                                                        if (link) {
+                                                            yield* reply({
+                                                                content: withPrefix(
+                                                                    verificationLinkReplies[link],
+                                                                    invocationPrefix!,
+                                                                ),
+                                                            })
+                                                            return
+                                                        }
+                                                        if (!roles)
+                                                            yield* reply({
+                                                                content: notSetUp(
+                                                                    {
+                                                                        roles: "Reaction roles",
+                                                                        verify: "Rules verification",
+                                                                        autorole: "Autorole",
+                                                                    }[roleName],
+                                                                ),
+                                                            })
+                                                        else
+                                                            yield* handleRoleCommand(
+                                                                roles,
+                                                                publishing,
+                                                                config,
+                                                                roleName,
+                                                                parsedRoles!,
+                                                                context,
+                                                                roleWorker,
+                                                                joinedAt,
+                                                            )
+                                                    })
+                                                if (!own && !reconciled) return yield* respond()
+                                                const joinedAt = own
+                                                    ? (yield* context.client.members.get({
+                                                          guildId: config.serverId,
+                                                          userId: message.author.id,
+                                                      }))?.joinedAt
+                                                    : undefined
+                                                yield* memberRoleWork(
+                                                    context.client,
+                                                    config.serverId,
+                                                    reconciled ?? message.author.id,
+                                                    respond(joinedAt).pipe(
+                                                        Effect.catchCause((cause) =>
+                                                            Cause.hasInterrupts(cause)
+                                                                ? Effect.failCause(cause)
+                                                                : warnFailure(
+                                                                      "A role request could not be answered",
+                                                                      cause,
+                                                                  ),
+                                                        ),
                                                     ),
-                                                ),
-                                                reply({
-                                                    content: own
-                                                        ? "Your other role changes finish first. NeonFlux replies here when this one is done"
-                                                        : "That member's other role changes finish first. NeonFlux replies here when this one is done",
-                                                }),
+                                                    reply({
+                                                        content: own
+                                                            ? "Your other role changes finish first. NeonFlux replies here when this one is done"
+                                                            : "That member's other role changes finish first. NeonFlux replies here when this one is done",
+                                                    }),
+                                                )
+                                                return
+                                            }
+                                            if (name === "publish") {
+                                                if (!publishing)
+                                                    yield* reply({
+                                                        content: notSetUp("Publishing"),
+                                                    })
+                                                else
+                                                    yield* handlePublishing(
+                                                        publishing,
+                                                        config,
+                                                        parsedPublishing!,
+                                                        context,
+                                                        schedules,
+                                                        scheduleWorker,
+                                                        events,
+                                                    )
+                                                return
+                                            }
+                                            if (safetyName) {
+                                                if (!moderation)
+                                                    yield* reply({
+                                                        content: notSetUp("Moderation"),
+                                                    })
+                                                else if (parsedSafety && "error" in parsedSafety)
+                                                    yield* reply({
+                                                        content: parsedSafety.error,
+                                                    })
+                                                else
+                                                    yield* handleSafetyCommand(
+                                                        moderation,
+                                                        config,
+                                                        safetyName,
+                                                        parsedSafety!,
+                                                        context,
+                                                        privateInvocation,
+                                                        stores.rights,
+                                                    )
+                                                return
+                                            }
+                                            if (name === "custom" || name === "auto") {
+                                                const parsed = command
+                                                    ? usage(parseManagement(name, command.args))
+                                                    : quotingError(`${name} help for examples`)
+                                                if ("error" in parsed || "help" in parsed) {
+                                                    yield* reply({
+                                                        content:
+                                                            "error" in parsed
+                                                                ? parsed.error
+                                                                : withPrefix(parsed.help, invocationPrefix!),
+                                                    })
+                                                } else if (responses) {
+                                                    // Forgotten once the change is done, whatever became of it, so no answer from before it is kept
+                                                    yield* handleManagement(
+                                                        responses,
+                                                        config.serverId,
+                                                        parsed,
+                                                        context,
+                                                    ).pipe(
+                                                        Effect.ensuring(
+                                                            Effect.sync(() => {
+                                                                if (name === "auto") autoTriggers.forget()
+                                                                // The prefix read also names the moderation words custom commands answer to
+                                                                else refreshPrefix(config.serverId)
+                                                            }),
+                                                        ),
+                                                    )
+                                                } else {
+                                                    yield* reply({
+                                                        content: notSetUp(
+                                                            name === "custom" ? "Custom commands" : "Autoresponders",
+                                                        ),
+                                                    })
+                                                }
+                                                return
+                                            }
+                                            // A prefixed message can only match the custom command of its name, so it is the member's own command
+                                            // and has no limit, and a prefix without a command name matches nothing. Other text is an autoresponder check, which has a
+                                            // limit and asks the backend only when the text fires the trigger of an enabled autoresponder. Text that starts like a prefix asks
+                                            // while there are any, since a prefix just changed on the website makes it a command. Limited or paused evaluation skips the hint too, since a custom command of that name may exist
+                                            const evaluated = !responses
+                                                ? true
+                                                : invocationPrefix
+                                                  ? name !== undefined && (yield* optional("custom"))
+                                                  : (autoTriggers.mayAnswer(content) ||
+                                                        (autoTriggers.any() && PREFIX_START.test(content))) &&
+                                                    (yield* optional("responses"))
+                                            const response =
+                                                responses && evaluated
+                                                    ? yield* handleResponse(
+                                                          responses,
+                                                          config.serverId,
+                                                          context,
+                                                          invocationPrefix ? undefined : autoTriggers,
+                                                      )
+                                                    : undefined
+                                            // An unknown command close to ones the member can use gets one hint. Other text after the prefix stays unanswered, so chat stays quiet
+                                            const suggestion =
+                                                evaluated && !response?.known && name && !privateInvocation
+                                                    ? yield* commandHint(
+                                                          config.serverId,
+                                                          name,
+                                                          response?.customNames ?? [],
+                                                          commandBody!.trim().split(/\s+/).length - 1,
+                                                          context,
+                                                          moderationHints?.settings()?.manualModerationEnabled ?? false,
+                                                      )
+                                                    : []
+                                            // The one command of help that stays silent in a server, unless a custom command has its name
+                                            if (
+                                                evaluated &&
+                                                !response?.known &&
+                                                name === "mydata" &&
+                                                !privateInvocation
                                             )
-                                            return
-                                        }
-                                        if (name === "publish") {
-                                            if (!publishing)
-                                                yield* reply({
-                                                    content: notSetUp("Publishing"),
-                                                })
-                                            else
-                                                yield* handlePublishing(
-                                                    publishing,
-                                                    config,
-                                                    parsedPublishing!,
-                                                    context,
-                                                    schedules,
-                                                    scheduleWorker,
-                                                    events,
-                                                )
-                                            return
-                                        }
-                                        if (safetyName) {
-                                            if (!moderation)
-                                                yield* reply({
-                                                    content: notSetUp("Moderation"),
-                                                })
-                                            else if (parsedSafety && "error" in parsedSafety)
-                                                yield* reply({
-                                                    content: parsedSafety.error,
-                                                })
-                                            else
-                                                yield* handleSafetyCommand(
-                                                    moderation,
-                                                    config,
-                                                    safetyName,
-                                                    parsedSafety!,
-                                                    context,
-                                                    privateInvocation,
-                                                    stores.rights,
-                                                )
-                                            return
-                                        }
-                                        if (name === "custom" || name === "auto") {
-                                            const parsed = command
-                                                ? usage(parseManagement(name, command.args))
-                                                : quotingError(`${name} help for examples`)
-                                            if ("error" in parsed || "help" in parsed) {
                                                 yield* reply({
                                                     content:
-                                                        "error" in parsed
-                                                            ? parsed.error
-                                                            : withPrefix(parsed.help, invocationPrefix!),
+                                                        "Send !mydata to NeonFlux in a direct message. It does not answer here, so nobody else sees your data",
                                                 })
-                                            } else if (responses) {
-                                                // Forgotten once the change is done, whatever became of it, so no answer from before it is kept
-                                                yield* handleManagement(
-                                                    responses,
-                                                    config.serverId,
-                                                    parsed,
-                                                    context,
-                                                ).pipe(
-                                                    Effect.ensuring(
-                                                        Effect.sync(() => {
-                                                            if (name === "auto") autoTriggers.forget()
-                                                            // The prefix read also names the moderation words custom commands answer to
-                                                            else refreshPrefix(config.serverId)
-                                                        }),
-                                                    ),
-                                                )
-                                            } else {
+                                            else if (suggestion.length)
                                                 yield* reply({
-                                                    content: notSetUp(
-                                                        name === "custom" ? "Custom commands" : "Autoresponders",
-                                                    ),
+                                                    content: `Did you mean ${anyOf(suggestion.map((known) => `${invocationPrefix}${known}`))}? Send ${invocationPrefix}help to list the commands you can use`,
                                                 })
-                                            }
-                                            return
-                                        }
-                                        // A prefixed message can only match the custom command of its name, so it is the member's own command
-                                        // and has no limit, and a prefix without a command name matches nothing. Other text is an autoresponder check, which has a
-                                        // limit and asks the backend only when the text fires the trigger of an enabled autoresponder. Text that starts like a prefix asks
-                                        // while there are any, since a prefix just changed on the website makes it a command. Limited or paused evaluation skips the hint too, since a custom command of that name may exist
-                                        const evaluated = !responses
-                                            ? true
-                                            : invocationPrefix
-                                              ? name !== undefined && (yield* optional("custom"))
-                                              : (autoTriggers.mayAnswer(content) ||
-                                                    (autoTriggers.any() && PREFIX_START.test(content))) &&
-                                                (yield* optional("responses"))
-                                        const response =
-                                            responses && evaluated
-                                                ? yield* handleResponse(
-                                                      responses,
-                                                      config.serverId,
-                                                      context,
-                                                      invocationPrefix ? undefined : autoTriggers,
-                                                  )
-                                                : undefined
-                                        // An unknown command close to ones the member can use gets one hint. Other text after the prefix stays unanswered, so chat stays quiet
-                                        const suggestion =
-                                            evaluated && !response?.known && name && !privateInvocation
-                                                ? yield* commandHint(
-                                                      config.serverId,
-                                                      name,
-                                                      response?.customNames ?? [],
-                                                      commandBody!.trim().split(/\s+/).length - 1,
-                                                      context,
-                                                      moderationHints?.settings()?.manualModerationEnabled ?? false,
-                                                  )
-                                                : []
-                                        // The one command of help that stays silent in a server, unless a custom command has its name
-                                        if (evaluated && !response?.known && name === "mydata" && !privateInvocation)
-                                            yield* reply({
-                                                content:
-                                                    "Send !mydata to NeonFlux in a direct message. It does not answer here, so nobody else sees your data",
-                                            })
-                                        else if (suggestion.length)
-                                            yield* reply({
-                                                content: `Did you mean ${anyOf(suggestion.map((known) => `${invocationPrefix}${known}`))}? Send ${invocationPrefix}help to list the commands you can use`,
-                                            })
-                                    }),
-                                ),
-                            ],
-                            { concurrency: 2 },
-                        )
-                        for (const outcome of [afkExit, responseExit])
-                            if (Exit.isFailure(outcome) && Cause.hasInterrupts(outcome.cause))
-                                return yield* Effect.failCause(outcome.cause)
-                        let cause: Cause.Cause<unknown> = Cause.empty
-                        for (const outcome of [pingExit, afkExit, responseExit]) {
-                            if (Exit.isFailure(outcome)) cause = Cause.combine(cause, outcome.cause)
-                        }
-                        if (cause.reasons.length) return yield* Effect.failCause(cause)
+                                        }),
+                                    ),
+                                ],
+                                { concurrency: 2 },
+                            )
+                            for (const outcome of [afkExit, responseExit])
+                                if (Exit.isFailure(outcome) && Cause.hasInterrupts(outcome.cause))
+                                    return yield* Effect.failCause(outcome.cause)
+                            let cause: Cause.Cause<unknown> = Cause.empty
+                            for (const outcome of [pingExit, afkExit, responseExit]) {
+                                if (Exit.isFailure(outcome)) cause = Cause.combine(cause, outcome.cause)
+                            }
+                            if (cause.reasons.length) return yield* Effect.failCause(cause)
+                        })
+                        // A command runs beside this path, so a slow one holds up nobody else. Other text joins it while a command of the member
+                        // still runs, so it never overtakes, for example, the !afk it should end
+                        yield* commandBody !== undefined ||
+                        helpMention ||
+                        askedBefore(context.client, config.serverId, message.author.id)
+                            ? besideHandlers(context.client, config.serverId, message.author.id, answer)
+                            : answer
                     }),
             },
             messageUpdate: {
@@ -3938,186 +3981,155 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     unlessOwnReaction(
                         client,
                         event.userId,
-                        Effect.gen(function* () {
-                            // Room controls cards read only memory on any other message
-                            if (
-                                voice &&
-                                voiceRooms &&
-                                (yield* handleVoicePanelReaction(
-                                    voice,
-                                    voiceRooms,
-                                    client,
-                                    config.serverId,
-                                    event,
-                                    event.userId,
-                                ))
-                            )
-                                return true
-                            // Then ticket panels. A reaction on a message that is no panel needs no member or backend read
-                            if (
-                                tickets &&
-                                ticketPanels &&
-                                (yield* handleTicketPanelReaction(
-                                    tickets,
-                                    ticketPanels,
-                                    config,
-                                    client,
-                                    event,
-                                    event.userId,
-                                ))
-                            )
-                                return true
-                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
-                            yield* liveRoleReaction(
-                                roles,
-                                config.serverId,
-                                client,
-                                { ...event, emojis: [event.emoji] },
-                                event.userId,
-                                syncPanel(client),
-                                (yield* panelIndex.mayBeVerification(event.id))
-                                    ? rulesReaction(client, event, event.userId)
-                                    : undefined,
-                                true,
-                            )
-                            return yield* panelIndex.isKnownPanel(event.id)
-                        }).pipe(
-                            Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
-                            Effect.flatMap((handled) =>
-                                handled
-                                    ? Effect.void
-                                    : reportReaction(event, event.userId).pipe(
-                                          Effect.andThen(suggestionReaction(event, client, true)),
-                                          Effect.andThen(lfgReaction(event, client, true)),
-                                          Effect.andThen(eventReaction(event, client, true)),
-                                      ),
-                            ),
-                            // A board reads only memory unless a board uses this emoji, and a failure before it never stops the count
-                            Effect.ensuring(boards?.reactionAdded(client, event, event.emoji) ?? Effect.void),
-                        ),
-                    ),
-            },
-            messageReactionAddMany: {
-                handler: ({ event: added, client }) =>
-                    client.users.getSelf().pipe(
-                        Effect.flatMap((self) => {
-                            const event = {
-                                ...added,
-                                reactions: added.reactions.filter((reaction) => reaction.userId !== self?.id),
-                            }
-                            if (event.reactions.length === 0) return Effect.void
-                            return Effect.gen(function* () {
-                                if (voice && voiceRooms?.panelRoom(event.id)) {
-                                    for (const reaction of event.reactions)
-                                        yield* handleVoicePanelReaction(
-                                            voice,
-                                            voiceRooms,
-                                            client,
-                                            config.serverId,
-                                            { ...event, emoji: reaction.emoji },
-                                            reaction.userId,
-                                        )
+                        // Beside the handlers like a command, so a slow card holds up nobody else's reaction
+                        besideHandlers(
+                            client,
+                            config.serverId,
+                            event.userId,
+                            Effect.gen(function* () {
+                                // Room controls cards read only memory on any other message
+                                if (
+                                    voice &&
+                                    voiceRooms &&
+                                    (yield* handleVoicePanelReaction(
+                                        voice,
+                                        voiceRooms,
+                                        client,
+                                        config.serverId,
+                                        event,
+                                        event.userId,
+                                    ))
+                                )
                                     return true
-                                }
+                                // Then ticket panels. A reaction on a message that is no panel needs no member or backend read
                                 if (
                                     tickets &&
                                     ticketPanels &&
-                                    event.guildId === config.serverId &&
-                                    (yield* ticketPanels.panel(event.id))
-                                ) {
-                                    for (const reaction of event.reactions)
-                                        yield* handleTicketPanelReaction(
-                                            tickets,
-                                            ticketPanels,
-                                            config,
-                                            client,
-                                            { ...event, emoji: reaction.emoji },
-                                            reaction.userId,
-                                        )
-                                    return true
-                                }
-                                if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
-                                const verificationPanel = yield* panelIndex.mayBeVerification(event.id)
-                                for (const userId of new Set(event.reactions.map((reaction) => reaction.userId)))
-                                    yield* liveRoleReaction(
-                                        roles,
-                                        config.serverId,
+                                    (yield* handleTicketPanelReaction(
+                                        tickets,
+                                        ticketPanels,
+                                        config,
                                         client,
-                                        {
-                                            ...event,
-                                            emojis: event.reactions.flatMap((reaction) =>
-                                                reaction.userId === userId ? [reaction.emoji] : [],
-                                            ),
-                                        },
-                                        userId,
-                                        syncPanel(client),
-                                        verificationPanel ? rulesReaction(client, event, userId) : undefined,
-                                        true,
-                                    )
+                                        event,
+                                        event.userId,
+                                    ))
+                                )
+                                    return true
+                                if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
+                                yield* liveRoleReaction(
+                                    roles,
+                                    config.serverId,
+                                    client,
+                                    { ...event, emojis: [event.emoji] },
+                                    event.userId,
+                                    syncPanel(client),
+                                    (yield* panelIndex.mayBeVerification(event.id))
+                                        ? rulesReaction(client, event, event.userId)
+                                        : undefined,
+                                    true,
+                                )
                                 return yield* panelIndex.isKnownPanel(event.id)
                             }).pipe(
                                 Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
                                 Effect.flatMap((handled) =>
                                     handled
                                         ? Effect.void
-                                        : Effect.forEach(
-                                              event.reactions,
-                                              (reaction) =>
-                                                  reportReaction(
-                                                      { ...event, emoji: reaction.emoji },
-                                                      reaction.userId,
-                                                  ).pipe(
-                                                      Effect.andThen(
-                                                          suggestionReaction(
-                                                              {
-                                                                  ...event,
-                                                                  userId: reaction.userId,
-                                                                  emoji: reaction.emoji,
-                                                              },
-                                                              client,
-                                                              true,
-                                                          ),
-                                                      ),
-                                                  ),
-                                              { discard: true },
-                                          ).pipe(
-                                              Effect.andThen(
-                                                  Effect.forEach(
-                                                      event.reactions,
-                                                      (reaction) =>
-                                                          lfgReaction(
-                                                              {
-                                                                  ...event,
-                                                                  userId: reaction.userId,
-                                                                  emoji: reaction.emoji,
-                                                              },
-                                                              client,
-                                                              true,
-                                                          ),
-                                                      { discard: true },
-                                                  ),
-                                              ),
-                                              Effect.andThen(
-                                                  Effect.forEach(
-                                                      event.reactions,
-                                                      (reaction) =>
-                                                          eventReaction(
-                                                              {
-                                                                  ...event,
-                                                                  userId: reaction.userId,
-                                                                  emoji: reaction.emoji,
-                                                              },
-                                                              client,
-                                                              true,
-                                                          ),
-                                                      { discard: true },
-                                                  ),
-                                              ),
+                                        : reportReaction(event, event.userId).pipe(
+                                              Effect.andThen(suggestionReaction(event, client, true)),
+                                              Effect.andThen(lfgReaction(event, client, true)),
+                                              Effect.andThen(eventReaction(event, client, true)),
                                           ),
                                 ),
+                            ),
+                        ).pipe(
+                            // A board reads only memory unless a board uses this emoji, and a failure before it never stops the count
+                            Effect.ensuring(boards?.reactionAdded(client, event, event.emoji) ?? Effect.void),
+                        ),
+                    ),
+            },
+            messageReactionAddMany: {
+                handler: ({ event, client }) =>
+                    client.users.getSelf().pipe(
+                        Effect.flatMap((self) => {
+                            const others = event.reactions.filter((reaction) => reaction.userId !== self?.id)
+                            // Each member's reactions run in their own line, beside those of the others
+                            return Effect.forEach(
+                                Map.groupBy(others, (reaction) => reaction.userId),
+                                ([userId, own]) =>
+                                    besideHandlers(
+                                        client,
+                                        config.serverId,
+                                        userId,
+                                        Effect.gen(function* () {
+                                            const emojis = own.map((reaction) => reaction.emoji)
+                                            if (voice && voiceRooms?.panelRoom(event.id)) {
+                                                for (const emoji of emojis)
+                                                    yield* handleVoicePanelReaction(
+                                                        voice,
+                                                        voiceRooms,
+                                                        client,
+                                                        config.serverId,
+                                                        { ...event, emoji },
+                                                        userId,
+                                                    )
+                                                return true
+                                            }
+                                            if (
+                                                tickets &&
+                                                ticketPanels &&
+                                                event.guildId === config.serverId &&
+                                                (yield* ticketPanels.panel(event.id))
+                                            ) {
+                                                for (const emoji of emojis)
+                                                    yield* handleTicketPanelReaction(
+                                                        tickets,
+                                                        ticketPanels,
+                                                        config,
+                                                        client,
+                                                        { ...event, emoji },
+                                                        userId,
+                                                    )
+                                                return true
+                                            }
+                                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
+                                            yield* liveRoleReaction(
+                                                roles,
+                                                config.serverId,
+                                                client,
+                                                { ...event, emojis },
+                                                userId,
+                                                syncPanel(client),
+                                                (yield* panelIndex.mayBeVerification(event.id))
+                                                    ? rulesReaction(client, event, userId)
+                                                    : undefined,
+                                                true,
+                                            )
+                                            return yield* panelIndex.isKnownPanel(event.id)
+                                        }).pipe(
+                                            Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
+                                            Effect.flatMap((handled) =>
+                                                handled
+                                                    ? Effect.void
+                                                    : Effect.forEach(
+                                                          own,
+                                                          ({ emoji }) => {
+                                                              const one = { ...event, userId, emoji }
+                                                              return reportReaction(one, userId).pipe(
+                                                                  Effect.andThen(suggestionReaction(one, client, true)),
+                                                                  Effect.andThen(lfgReaction(one, client, true)),
+                                                                  Effect.andThen(eventReaction(one, client, true)),
+                                                              )
+                                                          },
+                                                          { discard: true },
+                                                      ),
+                                            ),
+                                        ),
+                                    ),
+                                { discard: true },
+                            ).pipe(
                                 Effect.ensuring(
                                     Effect.forEach(
-                                        event.reactions,
+                                        others,
                                         (reaction) =>
                                             boards?.reactionAdded(client, event, reaction.emoji) ?? Effect.void,
                                         { discard: true },
@@ -4132,29 +4144,33 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     unlessOwnReaction(
                         client,
                         event.userId,
-                        Effect.gen(function* () {
-                            if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
-                            yield* liveRoleReaction(
-                                roles,
-                                config.serverId,
-                                client,
-                                { ...event, emojis: [event.emoji] },
-                                event.userId,
-                                syncPanel(client),
-                            )
-                            return yield* panelIndex.isKnownPanel(event.id)
-                        }).pipe(
-                            Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
-                            Effect.flatMap((handled) =>
-                                handled
-                                    ? Effect.void
-                                    : suggestionReaction(event, client, false).pipe(
-                                          Effect.andThen(lfgReaction(event, client, false)),
-                                          Effect.andThen(eventReaction(event, client, false)),
-                                      ),
+                        besideHandlers(
+                            client,
+                            config.serverId,
+                            event.userId,
+                            Effect.gen(function* () {
+                                if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
+                                yield* liveRoleReaction(
+                                    roles,
+                                    config.serverId,
+                                    client,
+                                    { ...event, emojis: [event.emoji] },
+                                    event.userId,
+                                    syncPanel(client),
+                                )
+                                return yield* panelIndex.isKnownPanel(event.id)
+                            }).pipe(
+                                Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
+                                Effect.flatMap((handled) =>
+                                    handled
+                                        ? Effect.void
+                                        : suggestionReaction(event, client, false).pipe(
+                                              Effect.andThen(lfgReaction(event, client, false)),
+                                              Effect.andThen(eventReaction(event, client, false)),
+                                          ),
+                                ),
                             ),
-                            Effect.ensuring(boards?.reactionRemoved(client, event, event.emoji) ?? Effect.void),
-                        ),
+                        ).pipe(Effect.ensuring(boards?.reactionRemoved(client, event, event.emoji) ?? Effect.void)),
                     ),
             },
             // Someone who clears a panel's message takes no role from anyone, so only NeonFlux's own reactions come back
@@ -4200,13 +4216,18 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             wakers[kind]?.(passes) ?? Effect.void,
         intakeReply: (context: BotEventContext<"messageCreate">, intakeNo: number) =>
             tickets
-                ? handleTicketCommand(
-                      tickets,
-                      publishing,
-                      config,
-                      { type: "intake-reply", intakeNo, text: context.message.content.trim() },
-                      context,
-                      ticketPanels,
+                ? besideHandlers(
+                      context.client,
+                      config.serverId,
+                      context.message.author.id,
+                      handleTicketCommand(
+                          tickets,
+                          publishing,
+                          config,
+                          { type: "intake-reply", intakeNo, text: context.message.content.trim() },
+                          context,
+                          ticketPanels,
+                      ),
                   )
                 : Effect.void,
         webhookPost: (message: Message, client: Client) => admitMetadata?.webhookPost(message, client) ?? Effect.void,

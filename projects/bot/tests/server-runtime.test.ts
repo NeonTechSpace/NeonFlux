@@ -1580,6 +1580,7 @@ test(
                         context,
                         reply: (body: { content?: string }) => Effect.sync(() => replies.push(body)),
                     } as never)
+                    yield* bot.idle()
                     assert.equal(replies.length, 1)
                     assert.match(
                         replies[0]!.content ?? "",

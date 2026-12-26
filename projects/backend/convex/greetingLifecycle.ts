@@ -28,6 +28,7 @@ import {
     GREETING_NATIVE,
     GREETING_MARGIN,
     GREETING_BATCH,
+    nextGreetingAt,
 } from "./greetingsDomain.ts"
 /** Greetings of a channel NeonFlux cannot post in that are put off together */
 const CHANNEL_BATCH = 100
@@ -274,7 +275,7 @@ export const dispatch = serviceMutation({
         )
             return denied
         if (now < settings.nextClaimAt) return denied
-        const nextClaimAt = now + Math.ceil(60000 / settings.config.claimsPerMinute)
+        const nextClaimAt = nextGreetingAt(now, settings.nextClaimAt, settings.config.claimsPerMinute)
         await ctx.db.patch(row._id, { claimedAt: now, claimToken: capability })
         await ctx.db.patch(settings._id, { nextClaimAt })
         return { claimed: true, dispatchExpiresAt: row.grant.dispatchExpiresAt, nativeDeadlineMs: 5000, nextClaimAt }

@@ -6,7 +6,7 @@ import { contained, warnFailure } from "./contained.ts"
 import { channelFix } from "./dashboard-fix.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { postServerNote } from "./install-note.ts"
-import { readAuthenticatedBotId } from "./safety-permissions.ts"
+import { readAuthenticatedBotId, shareServerReads } from "./safety-permissions.ts"
 import { WelcomePermissionError } from "./welcome-permissions.ts"
 import { startKeyedWorker } from "./signalled-worker.ts"
 
@@ -105,7 +105,9 @@ export function processGreetingsPass(
                 if (considered >= greetingsCandidateBudget)
                     return { considered, nextWakeAt: (yield* Clock.currentTimeMillis) + 60000 }
                 considered++
-                const result = yield* Effect.exit(processGreetingsCandidate(store, serverId, client, candidate))
+                const result = yield* Effect.exit(
+                    processGreetingsCandidate(store, serverId, client, candidate).pipe(shareServerReads),
+                )
                 if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause))
                     return yield* Effect.failCause(result.cause)
                 const channelId = candidate.channelId

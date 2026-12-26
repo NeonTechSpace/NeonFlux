@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Clock, Effect } from "effect"
+import { Clock, Deferred, Effect } from "effect"
 import { createBotOptions } from "../src/bot.ts"
-import { answerVerificationLink, processVerificationRequest, requestVerificationLink } from "../src/verification.ts"
+import {
+    answerVerificationLink,
+    processVerificationRequest,
+    requestVerificationLink,
+    startVerificationWorker,
+} from "../src/verification.ts"
 import { VerificationStoreError, type VerificationStore } from "../src/verification-store.ts"
 import { rolesBoundary } from "./roles-fixture.ts"
 import { RolesStoreError } from "../src/roles-store.ts"
@@ -308,6 +313,56 @@ test("accepted custom proof uses existing native role dispatch and preserves unr
                 )
                 yield* processVerificationRequest(verification.store, remote.store, config, bot.client, request)
                 assert.equal(native.add.requests().length, 1)
+            }),
+        ),
+    )
+})
+
+test("newcomers who pass at the same time do not wait for each other", async () => {
+    const remote = rolesBoundary(),
+        verification = verificationBoundary(),
+        other = Deferred.makeUnsafe<void>(),
+        settled: string[] = []
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-verification-native-token" }),
+                    native = nativeRoles(bot)
+                const member = yield* bot.client.members.fetch({
+                    guildId: bot.fixtures.ids.guild,
+                    userId: native.targetId,
+                })
+                // Both rejoined since, which settles their proofs with one answer
+                const proof = (challengeId: string, userId: string) => ({
+                    challengeId,
+                    userId,
+                    joinedAt: `${member.joinedAt}-earlier`,
+                    panelName: "rules",
+                    revision: 1,
+                    messageId: bot.fixtures.nextId(),
+                })
+                const store = {
+                    ...verification.store,
+                    ready: () =>
+                        Effect.succeed({
+                            requests: [proof("slow", native.targetId), proof("quick", bot.fixtures.ids.user)],
+                        }),
+                    delivery: ({ challengeId }: { challengeId: string }) =>
+                        Effect.gen(function* () {
+                            if (challengeId === "slow") yield* Deferred.await(other)
+                            settled.push(challengeId)
+                            if (challengeId === "quick") yield* Deferred.succeed(other, undefined)
+                        }),
+                } as unknown as VerificationStore
+                const worker = yield* startVerificationWorker(
+                    store,
+                    remote.store,
+                    { token, serverId: bot.fixtures.ids.guild },
+                    bot.client,
+                )
+                yield* worker.notify()
+                while (settled.length < 2) yield* Effect.sleep("1 millis")
+                assert.deepEqual(settled, ["quick", "slow"])
             }),
         ),
     )

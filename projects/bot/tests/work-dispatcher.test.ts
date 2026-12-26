@@ -12,6 +12,7 @@ import { createBotOptions } from "../src/bot.ts"
 import {
     createWorkNotices,
     startWorkDispatcher,
+    workBurst,
     workDelay,
     workKinds,
     workMinGapMs,
@@ -153,9 +154,8 @@ test("a changed signal after pages of rows no worker acts on reads every source 
             for (let page = 0; page < workPagesPerPass; page++) yield* backend.next
             // A new dashboard job changes the signal while the cursor still names only the unserved source
             yield* backend.signal(1)
-            yield* TestClock.adjust(workMinGapMs)
             const next = yield* backend.next
-            assert.deepEqual([sentAt(next), sentCursor(next)], [workMinGapMs, null])
+            assert.deepEqual([sentAt(next), sentCursor(next)], [0, null])
             assert.deepEqual(wakes, ["dashboard 30"])
         }),
     ))
@@ -175,31 +175,40 @@ test("a signal while the last page of a pass that woke servers is in flight stil
             }
             yield* startWorkDispatcher(backend.backend, () => Effect.void)
             for (let page = 0; page < workPagesPerPass; page++) yield* backend.next
-            yield* TestClock.adjust(workMinGapMs)
             const next = yield* backend.next
             assert.deepEqual(
                 [sentAt(next), sentCursor(next), sentHeld(next)],
-                [workMinGapMs, null, `cursor_${workPagesPerPass - 1}`],
+                [0, null, `cursor_${workPagesPerPass - 1}`],
             )
         }),
     ))
 
-test("a changed work signal dispatches at once, at most every three seconds, and an unchanged signal does nothing", () =>
+test("changed work signals dispatch at once up to the burst, then every three seconds, and an unchanged signal does nothing", () =>
     run(
         Effect.gen(function* () {
             const backend = yield* scripted([])
             yield* startWorkDispatcher(backend.backend, () => Effect.void)
             assert.equal(sentAt(yield* backend.next), 0)
-            // The first signal value counts as a change. The pass just ran, so it waits for the gap
-            yield* backend.signal(1)
-            yield* TestClock.adjust(1000)
-            yield* TestClock.adjust(workMinGapMs - 1000)
-            assert.equal(sentAt(yield* backend.next), workMinGapMs)
-            yield* backend.signal(1)
+            // Clicks in a row each run right away. The first signal value counts as a change
+            for (let version = 1; version < workBurst; version++) {
+                yield* TestClock.adjust(100)
+                yield* backend.signal(version)
+                assert.equal(sentAt(yield* backend.next), version * 100)
+            }
+            const last = (workBurst - 1) * 100
+            yield* backend.signal(workBurst - 1)
+            // A stream of changes goes on at the usual pace
+            yield* backend.signal(workBurst)
+            yield* TestClock.adjust(workMinGapMs - 1)
+            yield* TestClock.adjust(1)
+            assert.equal(sentAt(yield* backend.next), last + workMinGapMs)
+            yield* backend.signal(workBurst + 1)
             yield* TestClock.adjust(workMinGapMs)
-            // Once the gap has passed, a change dispatches without waiting
-            yield* backend.signal(2)
-            assert.equal(sentAt(yield* backend.next), 2 * workMinGapMs)
+            assert.equal(sentAt(yield* backend.next), last + 2 * workMinGapMs)
+            // After a quiet time the next change runs at once again
+            yield* TestClock.adjust(workBurst * workMinGapMs)
+            yield* backend.signal(workBurst + 2)
+            assert.equal(sentAt(yield* backend.next), last + (2 + workBurst) * workMinGapMs)
         }),
     ))
 

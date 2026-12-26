@@ -14,6 +14,14 @@ export const GREETING_WINDOW = 180000
 export const GREETING_NATIVE = 5000
 export const GREETING_MARGIN = 5000
 export const GREETING_BATCH = 32
+/** Greetings that go out at once after a quiet time, so a newcomer's welcome and direct message arrive together. A rush goes on at the set pace */
+export const GREETING_BURST = 5
+/** When the next greeting may go out after one that goes out now */
+export function nextGreetingAt(now: number, nextClaimAt: number, claimsPerMinute: number): number {
+    const gap = Math.ceil(60000 / claimsPerMinute),
+        burst = Math.min(GREETING_BURST, claimsPerMinute)
+    return Math.max(nextClaimAt, now - (burst - 1) * gap) + gap
+}
 /** How long a verified greeting waits between checks while rules verification is off, since only turning it on can change the answer */
 export const GREETING_HELD = 600000
 export const greetingRoutes: GreetingsRoute[] = ["welcome", "dm", "goodbye"]
