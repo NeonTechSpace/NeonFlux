@@ -243,4 +243,14 @@ A new feature or backend table usually has to be registered in several places. E
 | Public docs | A page or section in `site/content/docs/nightly/features/`, as [public docs](#public-docs) describes | Review only, since nothing checks that a new feature has a page |
 | Public feature pages | An entry in `FE` in `site/src/features.js` with its headline, search title and introduction, its picture in `OBJECTS` in `site/src/pictures.js`, its preview from `node scripts/previews.mjs` in `site/`, and an example in `site/src/components/examples/` and a script of the same name in `site/src/scripts/examples/` | Review only, since a feature need not have a page. `site/tests/home.test.mjs` then checks its picture, example and commands, and `site/tests/seo.test.mjs` its address, heading, preview and docs link |
 
+### How it feels in quick use
+
+People click, react and type several times in a row, and many of them at once. A feature is done when that works too, and a test that does one thing once does not show it:
+
+- **At once:** A page shows a choice right after the click and goes back with the reason when it is refused. A command that takes seconds says first that it started
+- **Side by side:** Nothing waits for a request it does not depend on, neither on the page nor in the bot, where one member's request never holds up another's. Reads from Fluxer that belong together go out together, and a burst of requests shares the reads of the server
+- **Limits:** A limit stays out of reach of someone who clicks as fast as they can. One that is hit says what to do and when, and loses nothing that was typed
+- **No lost work:** Leaving the page, a refusal or an ended sign-in keeps what someone wrote, and a run of several steps goes on
+- **Tests:** One test does the action many times in a row or for several members at once, and checks what is shown before the bot answers
+
 Document the feature's usable behavior and limits in [the bot guide](BOT.md), [the backend guide](BACKEND.md) or [the dashboard guide](WEB.md)
