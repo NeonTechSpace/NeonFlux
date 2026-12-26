@@ -6,7 +6,7 @@ This guide is for operators deploying NeonFlux's Convex backend and contributors
 
 ### Configure a Convex Cloud or self-hosted deployment
 
-NeonFlux pushes its functions (`projects/backend/convex/`) to either **Convex Cloud** or **self-hosted Convex** (`ghcr.io/get-convex/convex-backend:latest` and `ghcr.io/get-convex/convex-dashboard:latest`). No separate NeonFlux backend container exists. For full beginner walkthroughs covering Docker Compose, Portainer Stacks and managed cloud hosting, see [the self-hosting guide](SELF_HOSTING.md)
+NeonFlux pushes its functions (`projects/backend/convex/`) to either **Convex Cloud** or **self-hosted Convex** (`ghcr.io/convex/convex-backend:latest` and `ghcr.io/convex/convex-dashboard:latest`). No separate NeonFlux backend container exists. For full beginner walkthroughs covering Docker Compose, Portainer Stacks and managed cloud hosting, see [the self-hosting guide](SELF_HOSTING.md)
 
 **Option A: Convex Cloud**
 
@@ -17,7 +17,7 @@ NeonFlux pushes its functions (`projects/backend/convex/`) to either **Convex Cl
 
 **Option B: Self-hosted Convex**
 
-1. Start `ghcr.io/get-convex/convex-backend:latest` (ports `3210` API/WebSocket and `3211` HTTP actions, volume `/convex/data`, healthcheck `curl -f http://localhost:3210/version`) and `ghcr.io/get-convex/convex-dashboard:latest` (port `6791`, `NEXT_PUBLIC_DEPLOYMENT_URL`) using [projects/docker-compose.self-hosted.example.yml](../projects/docker-compose.self-hosted.example.yml) or Portainer
+1. Start `ghcr.io/convex/convex-backend:latest` (ports `3210` API/WebSocket and `3211` HTTP actions, volume `/convex/data`, healthcheck `curl -f http://localhost:3210/version`) and `ghcr.io/convex/convex-dashboard:latest` (port `6791`, `NEXT_PUBLIC_DEPLOYMENT_URL`) using [projects/docker-compose.self-hosted.example.yml](../projects/docker-compose.self-hosted.example.yml) or Portainer
 2. Generate the admin key inside the running container with `./generate_admin_key.sh`
 3. Copy [the backend environment example](../projects/backend/.env.example) to `projects/backend/.env.local`, delete or comment out `CONVEX_DEPLOY_KEY`, and set `CONVEX_SELF_HOSTED_URL` (for example `http://127.0.0.1:3210` or `https://convex.example.com`) and `CONVEX_SELF_HOSTED_ADMIN_KEY`
 

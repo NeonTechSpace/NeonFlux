@@ -43,8 +43,8 @@ The bot is now in the server's member list, still offline
 ```sh
 git clone https://github.com/NeonTechSpace/NeonFlux
 cd NeonFlux/projects
-docker pull ghcr.io/neontechspace/neonflux-bot:nightly
-git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:nightly)"
+docker pull ghcr.io/neontechspace/neonflux-bot:latest
+git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:latest)"
 cp docker-compose.self-hosted.example.yml docker-compose.yml
 ```
 
@@ -55,11 +55,12 @@ All later commands belong in this folder, `NeonFlux/projects`
 ## 3. Save the bot token
 
 ```sh
+umask 077
 printf 'Bot token: ' && read -r token &&
   printf '%s\n' "FLUXER_BOT_TOKEN=$token" CONVEX_URL=http://127.0.0.1:3210 "NEONFLUX_BOT_API_SECRET=$(openssl rand -hex 32)" > bot/.env
 ```
 
-It asks for the bot token from step 1. After Enter, the token is in the file `bot/.env`, together with a new random secret that only the bot and the database share. `cut -d= -f1 bot/.env` checks it and shows three names without their values
+It asks for the bot token from step 1. After Enter, the token is in the file `bot/.env`, together with a new random secret that only the bot and the database share. `cut -d= -f1 bot/.env` checks it and shows three names without their values. The first line keeps files made in this terminal private to the own account
 
 ## 4. Start the database
 
@@ -82,7 +83,7 @@ pnpm install --frozen-lockfile
 pnpm run deploy:prod
 ```
 
-It ends with `Deployed Convex functions to http://127.0.0.1:3210`
+It ends with `Deployed Convex functions to http://127.0.0.1:3210`. The note `Packages awaiting approval` from the first command needs nothing
 
 ## 5. Choose the server
 
@@ -109,7 +110,7 @@ After a few seconds the log says `NeonFlux started in single mode for server`. C
 
 ## When a step fails
 
-`docker compose logs --tail=30 bot` shows why the bot stopped. The log names settings, never their values
+`docker compose logs --tail=30 bot` shows why the bot stopped. The log names settings, never their values. Docker starts a stopped bot again and again, so `docker compose stop bot` comes first when the token is wrong, since Fluxer limits how often an address may ask
 
 | What shows                                                     | What to do                                                                                                                                                       |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,6 +125,8 @@ After a few seconds the log says `NeonFlux started in single mode for server`. C
 | `The backend refused the bot's key`                            | The shared secret differs. Repeat the first command of step 5, then run `docker compose restart bot`                                                             |
 | `The backend is not configured`                                | Something of step 5 is missing or wrong. `pnpm --dir backend exec convex logs --history 20` names the setting, and Ctrl C ends it                                |
 | `The backend could not be reached`                             | `docker compose ps -a` has to show `convex-backend` as `healthy`. Repeat step 4 if not                                                                           |
+| `NeonFlux is not in it yet`                                    | The database runs, but the last block of step 4 did not finish. Run it again, then `docker compose restart bot`                                                  |
+| `error from registry: denied` for `ghcr.io/get-convex`         | Convex moved its images. In `docker-compose.yml`, change `ghcr.io/get-convex/` to `ghcr.io/convex/` in both places                                               |
 | `Deploy the backend and the bot from the same version`         | Repeat the third and fourth command of step 2, then the last block of step 4                                                                                     |
 | `NeonFlux is not in server`                                    | The bot was not invited, or the server ID is another one. Repeat the last point of step 1 or the second command of step 5, then run `docker compose restart bot` |
 | The log looks right, but `!ping` gets no answer                | NeonFlux may lack a permission in that channel, see [First steps](../features/first-steps.md#when-neonflux-does-not-answer)                                      |
@@ -210,12 +213,12 @@ A running bot can still have a wrong token or server. [Check the installation](.
 
 ## What the Compose file starts
 
-| Service            | Image                                              | Port on `127.0.0.1`                    | Keeps                                           |
-| ------------------ | -------------------------------------------------- | -------------------------------------- | ----------------------------------------------- |
-| `convex-backend`   | `ghcr.io/get-convex/convex-backend:latest`         | 3210 for all calls, 3211 for callbacks | All data, in the volume `convex-data`           |
-| `convex-dashboard` | `ghcr.io/get-convex/convex-dashboard:latest`       | 6791                                   | Nothing                                         |
-| `bot`              | `ghcr.io/neontechspace/neonflux-bot:nightly`       | None                                   | An optional cache in the volume `bot-cache`     |
-| `dashboard`        | `ghcr.io/neontechspace/neonflux-dashboard:nightly` | 3000                                   | Nothing. Starts only with `--profile dashboard` |
+| Service            | Image                                             | Port on `127.0.0.1`                    | Keeps                                           |
+| ------------------ | ------------------------------------------------- | -------------------------------------- | ----------------------------------------------- |
+| `convex-backend`   | `ghcr.io/convex/convex-backend:latest`            | 3210 for all calls, 3211 for callbacks | All data, in the volume `convex-data`           |
+| `convex-dashboard` | `ghcr.io/convex/convex-dashboard:latest`          | 6791                                   | Nothing                                         |
+| `bot`              | `ghcr.io/neontechspace/neonflux-bot:latest`       | None                                   | An optional cache in the volume `bot-cache`     |
+| `dashboard`        | `ghcr.io/neontechspace/neonflux-dashboard:latest` | 3000                                   | Nothing. Starts only with `--profile dashboard` |
 
 - **Shared network:** `network_mode: "service:convex-backend"` puts the bot into the network of the database, so `127.0.0.1` reaches it. NeonFlux accepts only HTTPS addresses and `127.0.0.1` or `localhost`, never a container name
 - **Locked down:** The NeonFlux containers run as user 1000 with a read-only file system and `/tmp` in memory

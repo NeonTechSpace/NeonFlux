@@ -11,9 +11,9 @@ Two things need a hand now and then: updates and backups. After a crash or a res
 With Docker Compose, this block in `NeonFlux/projects` does everything. It downloads the new bot, picks the code that fits it, updates the database and only then replaces the running bot
 
 ```sh
-docker pull ghcr.io/neontechspace/neonflux-bot:nightly &&
+docker pull ghcr.io/neontechspace/neonflux-bot:latest &&
   git fetch origin &&
-  git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:nightly)" &&
+  git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:latest)" &&
   pnpm install --frozen-lockfile &&
   pnpm run deploy:prod &&
   docker compose up -d bot
@@ -24,7 +24,7 @@ docker pull ghcr.io/neontechspace/neonflux-bot:nightly &&
 With the dashboard, two more lines follow:
 
 ```sh
-docker pull ghcr.io/neontechspace/neonflux-dashboard:nightly &&
+docker pull ghcr.io/neontechspace/neonflux-dashboard:latest &&
   docker compose --profile dashboard up -d dashboard
 ```
 
@@ -34,11 +34,12 @@ docker pull ghcr.io/neontechspace/neonflux-dashboard:nightly &&
 - **One version for all.** Functions, bot and dashboard come from the same commit. When the last build of the bot and that of the dashboard name different commits, the update waits for the next build
 - **A failed step ends the update.** The lines after it are skipped, and the old bot keeps running. Once the cause is gone, the same block starts over
 - **Going back** is safe only while the new version has not changed how data is stored. Otherwise the backup from before belongs to the old code
-- **Convex itself** is updated separately, with `docker compose pull convex-backend` and `docker compose up -d`, after a backup
+- **Convex itself** is updated separately, with `docker compose pull convex-backend` and `docker compose up -d`, after a backup. If that ends with `denied`, `docker-compose.yml` still names `ghcr.io/get-convex/`, which moved to `ghcr.io/convex/`
 
 ## Back up the database
 
 ```sh
+umask 077
 pnpm --dir backend exec convex export \
   --include-file-storage --path "../neonflux-$(date +%F).zip"
 ```
@@ -112,16 +113,19 @@ A plain restart, `docker compose restart bot`, is right after a change of the se
 
 ## Container images
 
-| Image                                      | Tags today                                                         |
-| ------------------------------------------ | ------------------------------------------------------------------ |
-| `ghcr.io/neontechspace/neonflux-bot`       | `nightly` moves with each build, `sha-` and seven characters stays |
-| `ghcr.io/neontechspace/neonflux-dashboard` | The same                                                           |
+`ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard` exist for `linux/amd64` and `linux/arm64`, with the same tags
 
-Both exist for `linux/amd64` and `linux/arm64`. Stable versions will have tags such as `latest` and `1000.0.0`
+| Tag        | What it is                                                                   |
+| ---------- | ---------------------------------------------------------------------------- |
+| `latest`   | The newest stable version. This is the one the guides use                    |
+| `1000.0.0` | Exactly this stable version, which is never changed or removed               |
+| `1000.0`   | The newest fix of that version                                               |
+| `nightly`  | The newest code, built up to twice a day. It can break something at any time |
 
-- **New builds** are started by hand, so `nightly` can be older than the code on GitHub. Security updates of the system inside an image also come with a new build
+- **Nightly builds go away.** Each new one replaces the one before, also under its `sha-` tag and its digest. Only a stable version is safe to stay on
+- **Security updates** of the system inside an image come only with a new version, so an installation that never updates misses them
 - **The commit of an image** is in its label `org.opencontainers.image.revision`. The functions in the database come from the same commit
-- **A fixed version:** `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/neontechspace/neonflux-bot:nightly` prints the name with its digest. In `docker-compose.yml` in place of the name with `nightly`, it keeps the bot at that build until the line is changed
+- **A fixed version:** `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/neontechspace/neonflux-bot:latest` prints the name with its digest. In `docker-compose.yml` in place of the name with `latest`, it keeps the bot at that version until the line is changed. `1000.0.0` in place of `latest` does the same
 - **A checked pair:** Each build of both images on GitHub leaves a file `neonflux-release.json` with their digests and the commit. `node scripts/release-manifest.mjs check` and the path of that file compare it with the checkout and the registry
 - **The Convex images** are named `latest` in the Compose file and can be fixed to a digest the same way
 

@@ -125,6 +125,18 @@ test("a backend that is not reachable when the bot starts gets about a minute be
     }
 })
 
+test("a database without NeonFlux's functions is named at once instead of a lost connection", async () => {
+    const { scope: _scope, ...unscoped } = config
+    let asked = 0
+    respond = () => {
+        asked++
+        throw new Error("[Request ID: 0] Server Error\nCould not find public function for 'service:scope'")
+    }
+    const exit = await Effect.runPromise(Effect.exit(adoptBackendScope(unscoped)))
+    assert.match(JSON.stringify(exit), /The database answers.*deploy:prod/)
+    assert.equal(asked, 1)
+})
+
 test("every concrete adapter is immutable and scope denial retires only its runtime", async () => {
     let retired = 0,
         writes = 0

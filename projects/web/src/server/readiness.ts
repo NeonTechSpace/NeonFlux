@@ -10,28 +10,44 @@ export function readinessProbe(
         const client = new ConvexHttpClient(url, {
             fetch: (input, init) => globalThis.fetch(input, { ...init, signal }),
         })
-        const config = await client.query(dashboardApi.webConfig, {})
-        return Boolean(config.websiteUrl && config.clientId)
+        const config = await client.query(dashboardApi.webConfig, {}).catch((error: unknown) => {
+            throw new Error(
+                error instanceof Error && error.message.includes("Could not find public function")
+                    ? "The database answers, but NeonFlux is not in it yet. Run pnpm run deploy:prod in NeonFlux/projects"
+                    : "The database at CONVEX_URL does not answer",
+            )
+        })
+        if (!config.websiteUrl || !config.clientId)
+            throw new Error("Set NEONFLUX_WEBSITE_URL and FLUXER_CLIENT_ID in the Convex deployment")
     },
     clock = Date.now,
 ) {
-    let last: { url: string; ready: boolean; until: number } | undefined
+    let last: { url: string; problem: string | undefined; until: number } | undefined
+    // Health checks ask every few seconds, so a problem is logged once until it changes
+    let logged: string | undefined
     return async (env = runtimeEnv()) => {
         const headers = { "Cache-Control": "no-store" }
-        let ready = false
+        let problem: string | undefined
         try {
-            const { settings } = readWebSettings(env)
-            if (settings) {
+            const { settings, problems } = readWebSettings(env)
+            if (!settings) problem = problems.join(". ")
+            else {
                 const url = settings.convexUrl
-                if (last && last.url === url && last.until > clock()) ready = last.ready
-                else {
-                    ready = await check(url).catch(() => false)
-                    last = { url, ready, until: clock() + (ready ? 15000 : 3000) }
+                if (!last || last.url !== url || last.until <= clock()) {
+                    const found = await check(url).then(
+                        () => undefined,
+                        (error: unknown) => (error instanceof Error ? error.message : "The database check failed"),
+                    )
+                    last = { url, problem: found, until: clock() + (found ? 3000 : 15000) }
                 }
+                problem = last.problem
             }
-        } catch {
-            ready = false
+        } catch (error) {
+            problem = error instanceof Error ? error.message : "The settings could not be read"
         }
+        if (problem && problem !== logged) console.error(`The dashboard is not ready: ${problem}`)
+        logged = problem
+        const ready = !problem
         return Response.json({ ready }, { status: ready ? 200 : 503, headers })
     }
 }

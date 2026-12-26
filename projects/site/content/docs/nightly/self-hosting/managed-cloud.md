@@ -47,15 +47,15 @@ A bot for many servers has no server ID, see [Server modes](./server-modes.md). 
 
 ## 3. Load NeonFlux into the database
 
-1. Open [the bot's packages](https://github.com/NeonTechSpace/NeonFlux/pkgs/container/neonflux-bot). The version tagged `nightly` also has a tag that starts with `sha-`, such as `sha-1a2b3c4`. The part after `sha-` names the code it was built from
-2. Run the block below, with that part in place of `REVISION`
+1. Open [the releases of NeonFlux](https://github.com/NeonTechSpace/NeonFlux/releases). The newest one is marked **Latest** and has a version such as `v1000.0.0`
+2. Run the block below, with that version in place of `VERSION`
 3. Open `backend/.env.local` in a text editor, put the deploy key right after `CONVEX_DEPLOY_KEY=` and save
 4. Run the last block
 
 ```sh
 git clone https://github.com/NeonTechSpace/NeonFlux
 cd NeonFlux/projects
-git checkout REVISION
+git checkout VERSION
 cp backend/.env.example backend/.env.local
 ```
 
@@ -68,13 +68,13 @@ It ends with `Deployed Convex functions to` and the Deployment URL
 
 ## 4. Start the bot on Railway
 
-1. On [Railway](https://railway.com), choose **New Project**, **Deploy a Docker Image** and enter the image below, with the same part in place of `REVISION`
+1. On [Railway](https://railway.com), choose **New Project**, **Deploy a Docker Image** and enter the image below, with the same version in place of `VERSION`, but without the `v`
 2. In the service's **Variables**, add the three variables from the table
 3. In **Settings**, leave the public domain off, since nothing has to reach the bot from outside. A **Region** near the Convex deployment makes it answer faster
 4. Deploy, and open the logs of the deployment
 
 ```text
-ghcr.io/neontechspace/neonflux-bot:sha-REVISION
+ghcr.io/neontechspace/neonflux-bot:VERSION
 ```
 
 | Variable                  | Value                                        |
@@ -97,7 +97,7 @@ After a few seconds the logs say `NeonFlux started in single mode for server`. S
 | `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE` | These belong on Convex only. Remove them from Railway                                                                                                             |
 | `The backend refused the bot's key`                          | `NEONFLUX_BOT_API_SECRET` differs between Convex and Railway, or has a space around it                                                                            |
 | `The backend is not configured`                              | A variable of step 2 is missing or wrong. The **Logs** of the Convex deployment name it                                                                           |
-| `Deploy the backend and the bot from the same version`       | The two parts named `REVISION` differ. Use the same one in step 3 and step 4                                                                                      |
+| `Deploy the backend and the bot from the same version`       | The code of step 3 and the image of step 4 differ. Use the same version in step 3 and step 4                                                                      |
 | `NeonFlux is not in server`                                  | The bot was not invited, or the server ID on Convex is another one. Correct it and restart the service                                                            |
 | The logs look right, but `!ping` gets no answer              | NeonFlux may lack a permission in that channel, see [First steps](../features/first-steps.md#when-neonflux-does-not-answer)                                       |
 
@@ -140,14 +140,14 @@ Then `https://dashboard.example.com` offers to sign in with Fluxer and opens the
 
 ## Update
 
-1. Find the new `sha-` tag on [the bot's packages](https://github.com/NeonTechSpace/NeonFlux/pkgs/container/neonflux-bot), as in step 3
-2. In `NeonFlux/projects`, run the block below with it in place of `REVISION`
-3. On Railway, change the image to the new `sha-` tag and deploy
+1. Find the new version on [the releases of NeonFlux](https://github.com/NeonTechSpace/NeonFlux/releases), as in step 3
+2. In `NeonFlux/projects`, run the block below with it in place of `VERSION`
+3. On Railway, change the image to the new version without the `v` and deploy
 4. With a dashboard, run the two commands from above again
 
 ```sh
-git fetch origin
-git checkout REVISION
+git fetch origin --tags
+git checkout VERSION
 pnpm install --frozen-lockfile
 pnpm run deploy:prod
 ```
@@ -156,7 +156,7 @@ pnpm run deploy:prod
 
 ## Good to know
 
-- **Fixed images:** A `sha-` tag stays with one version, while `nightly` moves. An image can also be named by its digest, as `ghcr.io/neontechspace/neonflux-bot@sha256:` and the digest
+- **Fixed images:** A version such as `1000.0.0` is never changed or removed. `latest` moves with each release, so a restart on Railway could start a bot that is newer than its database
 - **Deploy key:** It belongs only in `backend/.env.local`, never into the variables of the deployment
 - **Test deployment:** The **Development** deployment of the project has an address, a deploy key and variables of its own, and `pnpm run deploy:dev` loads it
 - **Optional values:** `NEONFLUX_CUSTOM_STATUS` and `NEONFLUX_BACKUP_KEY` go into the variables on Railway, see [the bot's settings](./bot.md#settings)

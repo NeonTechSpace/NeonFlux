@@ -49,11 +49,16 @@ export function nightlyDay(version) {
 }
 
 /**
- * The repository paths a release ships: every file the Dockerfiles copy, and the database functions, which operators
- * deploy from the commit their image names
+ * The repository paths a release ships: every file the Dockerfiles copy, and what operators take from the commit
+ * their image names: the database functions and the Compose files
  */
 export function shippedPaths(read = (file) => readFileSync(join(workspace, file), "utf8")) {
-    const paths = new Set([".dockerignore", "backend/convex"])
+    const paths = new Set([
+        ".dockerignore",
+        "backend/convex",
+        "docker-compose.example.yml",
+        "docker-compose.self-hosted.example.yml",
+    ])
     for (const file of ["bot/Dockerfile", "web/Dockerfile"]) {
         paths.add(file)
         for (const [, copied] of read(file).matchAll(/^COPY (?!--from=)(.+)$/gm))

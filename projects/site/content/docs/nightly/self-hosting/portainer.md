@@ -36,7 +36,7 @@ The bot is now in the server's member list, still offline
 ```yaml
 services:
     convex-backend:
-        image: ghcr.io/get-convex/convex-backend:latest
+        image: ghcr.io/convex/convex-backend:latest
         stop_grace_period: 10s
         stop_signal: SIGINT
         ports:
@@ -55,7 +55,7 @@ services:
         restart: unless-stopped
 
     convex-dashboard:
-        image: ghcr.io/get-convex/convex-dashboard:latest
+        image: ghcr.io/convex/convex-dashboard:latest
         stop_grace_period: 10s
         stop_signal: SIGINT
         ports:
@@ -68,7 +68,7 @@ services:
         restart: unless-stopped
 
     bot:
-        image: ghcr.io/neontechspace/neonflux-bot:nightly
+        image: ghcr.io/neontechspace/neonflux-bot:latest
         network_mode: "service:convex-backend"
         environment:
             - FLUXER_BOT_TOKEN=${FLUXER_BOT_TOKEN}
@@ -89,7 +89,7 @@ services:
 
     # The web dashboard, see the optional step in the guide
     # dashboard:
-    #     image: ghcr.io/neontechspace/neonflux-dashboard:nightly
+    #     image: ghcr.io/neontechspace/neonflux-dashboard:latest
     #     ports:
     #         - "127.0.0.1:3000:3000"
     #     environment:
@@ -191,6 +191,8 @@ A bot for many servers has no server ID, see [Server modes](./server-modes.md)
 | `Remove NEONFLUX_SERVER_ID` or `Remove NEONFLUX_SERVER_MODE` | These belong into the database only, as in step 4. Remove them from the stack                                                                                        |
 | `The backend refused the bot's key`                          | The secret in the stack and the one from step 4 differ. Set the same one in both, without spaces around it                                                           |
 | `The backend is not configured`                              | Something of step 4 is missing. The logs on the Convex admin page name it                                                                                            |
+| `NeonFlux is not in it yet`                                  | The database runs, but step 3 did not finish. Repeat it, then restart the bot                                                                                        |
+| `error from registry: denied` for `ghcr.io/get-convex`       | Convex moved its images. In the stack, change `ghcr.io/get-convex/` to `ghcr.io/convex/` in both places                                                              |
 | `Deploy the backend and the bot from the same version`       | The code of step 3 does not fit the bot's image. Repeat step 3 from the label on                                                                                     |
 | `NeonFlux is not in server`                                  | The bot was not invited, or the server ID is another one. Correct it and restart the bot                                                                             |
 
@@ -230,7 +232,7 @@ pnpm --dir backend exec convex env set FLUXER_CLIENT_ID
 
 ## Update
 
-1. In **Images**, pull `ghcr.io/neontechspace/neonflux-bot:nightly`, and `ghcr.io/neontechspace/neonflux-dashboard:nightly` if the dashboard runs. The running containers keep the old image for now
+1. In **Images**, pull `ghcr.io/neontechspace/neonflux-bot:latest`, and `ghcr.io/neontechspace/neonflux-dashboard:latest` if the dashboard runs. The running containers keep the old image for now
 2. Open the new image and copy `org.opencontainers.image.revision` from its labels
 3. On the computer with Node.js, run the block below in `NeonFlux/projects`, with that value in place of `REVISION`
 4. Open the stack's **Editor** and choose **Update the stack**. The bot starts with the new image

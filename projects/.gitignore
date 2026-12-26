@@ -5,3 +5,6 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Backups of the database, which hold private data
+/neonflux-*.zip

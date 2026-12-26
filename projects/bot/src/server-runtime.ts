@@ -9,7 +9,7 @@ import {
 } from "@neonflux/contracts/service"
 import type { BackendConfig, BotConfig, BotRootConfig } from "./config.ts"
 import type { DeploymentScope } from "./server-scope.ts"
-import { createBackendRequest, type BackendRequestError } from "./backend-http.ts"
+import { createBackendRequest, NOT_DEPLOYED, type BackendRequestError } from "./backend-http.ts"
 import { createAfkStore } from "./afk-store.ts"
 import { createResponseStore } from "./responses-store.ts"
 import { createModerationStore } from "./moderation-store.ts"
@@ -69,13 +69,15 @@ export function configScope(config: BotRootConfig): DeploymentScope {
 const unavailable = (error: BackendRequestError) =>
     new ServerScopeError({
         message:
-            error.status === 401
-                ? "The backend refused the bot's key. Set the same NEONFLUX_BOT_API_SECRET in the bot and the Convex deployment, then restart"
-                : error.status === 503
-                  ? "The backend is not configured. The Convex deployment's logs name the variable to fix"
-                  : error.status === null
-                    ? "The backend could not be reached. Check CONVEX_URL and the connection, then restart"
-                    : "The backend refused the startup request. Deploy the backend and the bot from the same version",
+            error.code === NOT_DEPLOYED
+                ? "The database answers, but NeonFlux is not in it yet. Run `pnpm run deploy:prod` in NeonFlux/projects, then restart the bot"
+                : error.status === 401
+                  ? "The backend refused the bot's key. Set the same NEONFLUX_BOT_API_SECRET in the bot and the Convex deployment, then restart"
+                  : error.status === 503
+                    ? "The backend is not configured. The Convex deployment's logs name the variable to fix"
+                    : error.status === null
+                      ? "The backend could not be reached. Check CONVEX_URL and the connection, then restart"
+                      : "The backend refused the startup request. Deploy the backend and the bot from the same version",
     })
 // The pauses between the tries of a startup request that never reached the backend, about a minute together, so a backend that starts
 // with the bot or is slow for a moment does not end it
@@ -87,7 +89,7 @@ const untilReached = <A>(
     request.pipe(
         Effect.catch((error) => {
             const pause = startupPausesMs[tries]
-            if (error.status !== null || pause === undefined) return Effect.fail(error)
+            if (error.status !== null || error.code === NOT_DEPLOYED || pause === undefined) return Effect.fail(error)
             return Effect.logWarning(
                 `The backend could not be reached. The bot tries again in ${pause / 1000} seconds`,
             ).pipe(

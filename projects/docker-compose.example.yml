@@ -3,7 +3,7 @@
 # `docker compose --profile dashboard up -d`
 services:
     bot:
-        image: ghcr.io/neontechspace/neonflux-bot:nightly
+        image: ghcr.io/neontechspace/neonflux-bot:latest
         env_file:
             - ./bot/.env
         volumes:
@@ -16,7 +16,7 @@ services:
         restart: unless-stopped
 
     dashboard:
-        image: ghcr.io/neontechspace/neonflux-dashboard:nightly
+        image: ghcr.io/neontechspace/neonflux-dashboard:latest
         profiles:
             - dashboard
         env_file:

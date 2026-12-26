@@ -13,6 +13,8 @@ export class BackendRequestError extends Data.TaggedError("BackendRequestError")
     /** The sentence of a REFUSED refusal, written for members */
     readonly reason?: string
 }> {}
+/** The code of a request to a deployment that answers but lacks the function, since NeonFlux was never deployed there */
+export const NOT_DEPLOYED = "NOT_DEPLOYED"
 
 /** What a store keeps of a failed request: the status, the reason code and the sentence of a REFUSED refusal */
 export function failureFields(error: object) {
@@ -97,7 +99,11 @@ function backendTransport(config: BackendConfig): BackendRequest {
                             : await client.mutation(backendFunction(path), args, signal)
                 } catch (error) {
                     const failure = reported(error)
-                    if (!failure) throw error
+                    if (!failure) {
+                        if (error instanceof Error && error.message.includes("Could not find public function"))
+                            throw new BackendRequestError({ status: null, code: NOT_DEPLOYED })
+                        throw error
+                    }
                     if (failure.status === 403 && failure.code === "NEONFLUX_SCOPE_DENIED") config.onScopeDenied?.()
                     throw new BackendRequestError({
                         status: failure.status,

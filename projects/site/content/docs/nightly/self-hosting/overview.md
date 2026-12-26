@@ -42,7 +42,7 @@ This website with its guides is not part of an installation
 
 - **Addresses:** `CONVEX_URL` is an HTTPS address, or `http://127.0.0.1` or `http://localhost` with a port. A container name such as `http://convex-backend:3210` stops the bot
 - **Secrets:** Each one is random, used for one thing only and kept private. [Keys and secrets](./keeping-it-running.md#keep-keys-and-secrets) lists where each belongs
-- **Versions:** Only nightly builds exist today. `nightly` moves with each build, while a `sha-` tag or a digest stays with one version, see [Container images](./keeping-it-running.md#container-images)
+- **Versions:** `latest` is the newest stable version, and a number such as `1000.0.0` stays with one, see [Container images](./keeping-it-running.md#container-images)
 - **One server or many:** The bot serves one server unless [multi mode](./server-modes.md) is on
 - **Costs on Convex Cloud:** [A call budget](./optional-services.md#bill-guard-budget) pauses optional work before a limit of the provider stops everything
 

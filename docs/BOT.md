@@ -52,7 +52,7 @@ Process environment variables take precedence over the file. Missing or invalid 
 
 ### Start and stop
 
-To run the published GHCR container image (`ghcr.io/neontechspace/neonflux-bot:nightly`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux`, no HTTP port unless `NEONFLUX_HEALTH_PORT` opens one inside) instead of building from source, follow [the self-hosting guide](SELF_HOSTING.md) for Docker Compose, Portainer Stacks or Railway. Only `:nightly` and `:sha-<7>` exist today, while `:latest` and Stable tags publish once Stable releases begin
+To run the published GHCR container image (`ghcr.io/neontechspace/neonflux-bot:latest`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux`, no HTTP port unless `NEONFLUX_HEALTH_PORT` opens one inside) instead of building from source, follow [the self-hosting guide](SELF_HOSTING.md) for Docker Compose, Portainer Stacks or Railway.
 
 From a source checkout in `projects/`, run:
 

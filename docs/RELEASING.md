@@ -35,7 +35,7 @@ Public documentation folders (`projects/site/content/docs/<VERSION>/`) and OCI v
 | No change, and the newest nightly is at least 7 days old | Builds both images again, because system packages get security updates only with a build |
 | No change | Nothing |
 
-- **Shipped files:** Every file the two Dockerfiles copy, the Dockerfiles themselves, `projects/.dockerignore` and `projects/backend/convex/`. The database functions count because operators deploy them from the commit their image names. Tests, repository docs and the public site do not count
+- **Shipped files:** Every file the two Dockerfiles copy, the Dockerfiles themselves, `projects/.dockerignore`, `projects/backend/convex/` and the two Compose example files. The database functions and the examples count because operators take them from the commit their image names. Tests, repository docs and the public site do not count
 - **Checks first:** The run waits up to 20 minutes for the CI run of its commit and fails without publishing when CI did not pass
 - **One at a time:** Only one run publishes at once, Stable releases included. A newer run replaces a waiting one, which GitHub then shows as cancelled
 - **Older nightlies:** After both images are published, [image-cleanup.mjs](../projects/scripts/image-cleanup.mjs) removes older nightlies with their platform images, signatures and attestations. The new nightly, the build caches, every Stable and everything a Stable uses stay. Whatever it does not recognize stays too. `GH_TOKEN=... node scripts/image-cleanup.mjs --dry-run` in [projects/](../projects/) lists what would go

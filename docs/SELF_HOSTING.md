@@ -9,9 +9,9 @@ No prior Docker, Portainer, Convex, Railway or Cloudflare background is assumed:
 | Piece | What it does | Required | Runtime |
 | --- | --- | --- | --- |
 | Fluxer application and bot token | The bot's account in Fluxer and the private password that signs the bot in | Yes | Created in Fluxer developer settings |
-| Convex backend | Database and server-side functions storing settings, moderation cases, schedules and queues with live updates. No NeonFlux backend container exists: NeonFlux pushes `projects/backend/convex/` to Convex with `pnpm run deploy:prod` | Yes | Self-hosted Convex (`ghcr.io/get-convex/convex-backend:latest` and `ghcr.io/get-convex/convex-dashboard:latest`) or Convex Cloud |
-| Bot (`@neonflux/bot`) | Always-on process connected to Fluxer that answers commands and applies dashboard changes | Yes | `ghcr.io/neontechspace/neonflux-bot:nightly` (non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, `/var/cache/neonflux`, no HTTP port) or Node.js 26 |
-| Dashboard (`@neonflux/web`) | Browser settings UI, member role picker and the web check of verification | Optional (chat commands work without it, except verification) | `ghcr.io/neontechspace/neonflux-dashboard:nightly` (port `3000`, `HOST=0.0.0.0`, `PORT=3000`, read-only rootfs with `tmpfs: [/tmp]`), Cloudflare Workers or Node.js 26 behind HTTPS |
+| Convex backend | Database and server-side functions storing settings, moderation cases, schedules and queues with live updates. No NeonFlux backend container exists: NeonFlux pushes `projects/backend/convex/` to Convex with `pnpm run deploy:prod` | Yes | Self-hosted Convex (`ghcr.io/convex/convex-backend:latest` and `ghcr.io/convex/convex-dashboard:latest`) or Convex Cloud |
+| Bot (`@neonflux/bot`) | Always-on process connected to Fluxer that answers commands and applies dashboard changes | Yes | `ghcr.io/neontechspace/neonflux-bot:latest` (non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, `/var/cache/neonflux`, no HTTP port) or Node.js 26 |
+| Dashboard (`@neonflux/web`) | Browser settings UI, member role picker and the web check of verification | Optional (chat commands work without it, except verification) | `ghcr.io/neontechspace/neonflux-dashboard:latest` (port `3000`, `HOST=0.0.0.0`, `PORT=3000`, read-only rootfs with `tmpfs: [/tmp]`), Cloudflare Workers or Node.js 26 behind HTTPS |
 | Public site (`@neonflux/site`) | Static marketing homepage and documentation pages | No | Not needed to run a bot |
 
 ## Which route to pick
@@ -25,7 +25,7 @@ No prior Docker, Portainer, Convex, Railway or Cloudflare background is assumed:
 
 ## Rules to know before starting
 
-- **Container image tags today:** Only `:nightly` (and commit tags `:sha-<7>`) are published on GHCR right now. `:latest` and versioned Stable tags such as `:1000.0.0` publish once Stable releases begin. From then on `:nightly` [moves by itself](RELEASING.md#automatic-nightlies), up to twice a day, and older nightlies with their commit tags are removed. A deployment that updates itself should follow `:latest`, because the database functions have to be deployed [from the image's commit](#code-that-fits-the-image) first
+- **Container image tags:** `:latest` is the newest Stable, `:1000.0.0` exactly one Stable and `:nightly` the newest build of `main`, which [moves by itself](RELEASING.md#automatic-nightlies) up to twice a day. A new nightly replaces the one before, also under its commit tag and digest, so only a Stable is safe to pin. The database functions have to be deployed [from the image's commit](#code-that-fits-the-image) first, so nothing should update the bot alone
 - **Backend owns server scope and website origin:** `NEONFLUX_SERVER_ID`, `NEONFLUX_SERVER_MODE`, `NEONFLUX_WEBSITE_URL`, `FLUXER_CLIENT_ID` and `NEONFLUX_SESSION_ENCRYPTION_KEY` live only in Convex. The bot reads them at startup and exits with code 1 if `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE` is set in the bot environment
 - **`CONVEX_URL` address rule:** `parseOrigin()` in [service.ts](../projects/contracts/src/service.ts) permits only `https://...` or loopback `http://127.0.0.1:...` and `http://localhost:...`. Plain container names such as `http://convex-backend:3210` stop the bot with exit code 1. For local or bot-only Docker setups with no domain, attach `bot` with `network_mode: "service:convex-backend"` and `CONVEX_URL=http://127.0.0.1:3210`. For a public VPS with a domain and optional dashboard, put Caddy, Nginx Proxy Manager, Traefik or Cloudflare Tunnel with HTTPS and WebSockets in front of `:3210` (`https://convex.example.com`) and `:3000` (`https://dashboard.example.com`, forwarding `Host` and `X-Forwarded-Proto: https`) and set `CONVEX_URL=https://convex.example.com` everywhere
 - **Fluxer invite link:** Replace `<application ID>` and invite the bot to the target server before starting it:
@@ -39,9 +39,9 @@ https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permiss
 The database code has to come from the commit the bot image was built from. A newer database can answer in a way the older bot does not know, and the bot then stops with a message about different versions. The image names its commit in the label `org.opencontainers.image.revision`, so this runs in `projects/` before the first `pnpm run deploy:prod` and before each one of an update:
 
 ```sh
-docker pull ghcr.io/neontechspace/neonflux-bot:nightly
+docker pull ghcr.io/neontechspace/neonflux-bot:latest
 git fetch origin
-git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:nightly)"
+git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:latest)"
 ```
 
 ## Generate private secrets
@@ -116,7 +116,7 @@ See [the Portainer guide](../projects/site/content/docs/nightly/self-hosting/por
 See [the Managed cloud guide](../projects/site/content/docs/nightly/self-hosting/managed-cloud.md) for the full step-by-step walkthrough:
 
 1. **Convex Cloud (`dashboard.convex.dev`):** Create a deployment, copy the `.convex.cloud` Deployment URL (never `.convex.site`), set `NEONFLUX_BOT_API_SECRET` and `NEONFLUX_SERVER_ID` (or `NEONFLUX_SERVER_MODE=multi`, plus dashboard variables if used) in **Settings -> Environment Variables**, put the Deploy Key in `projects/backend/.env.local` as `CONVEX_DEPLOY_KEY` only, check out [the code the bot image was built from](#code-that-fits-the-image), and run `pnpm install --frozen-lockfile && pnpm run deploy:prod` (or `pnpm run deploy:dev` for a development deploy key) from `projects/`
-2. **Railway (Bot):** Click **New Project -> Deploy a Docker Image**, enter `ghcr.io/neontechspace/neonflux-bot:nightly`, choose a region close to Convex Cloud (for example US East Virginia), leave public domains disabled and add `FLUXER_BOT_TOKEN`, `CONVEX_URL` (`.convex.cloud`) and `NEONFLUX_BOT_API_SECRET` in **Variables** (never `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE`)
+2. **Railway (Bot):** Click **New Project -> Deploy a Docker Image**, enter `ghcr.io/neontechspace/neonflux-bot:latest`, choose a region close to Convex Cloud (for example US East Virginia), leave public domains disabled and add `FLUXER_BOT_TOKEN`, `CONVEX_URL` (`.convex.cloud`) and `NEONFLUX_BOT_API_SECRET` in **Variables** (never `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE`)
 3. **Cloudflare Workers (Optional dashboard):** Register `https://<dashboard-domain>/auth/fluxer/callback` in Fluxer OAuth, build from `projects/` with `pnpm --filter @neonflux/web run build:cloudflare` and deploy with `pnpm --dir web dlx wrangler deploy` (or configure Cloudflare Workers Git integration with root `projects`, build command `pnpm --filter @neonflux/web run build:cloudflare` and deploy command `pnpm --dir web dlx wrangler deploy`), set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optional `TURNSTILE_SITE_KEY` (verification works without it), and add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*`
 
 > **Warning:** Never run `convex env set --from-file` on `projects/backend/.env.local`, because the whole file would become application environment variables. The Convex CLI leaves out its own deploy and admin keys, but nothing else
@@ -184,7 +184,7 @@ docker build -f projects/web/Dockerfile -t neonflux-dashboard projects
 - **Single vs multi mode:** Single mode serves `NEONFLUX_SERVER_ID` and keeps data forever. Multi mode serves every server the bot joins and purges departed servers after 30 days
 - **Self-hosted Convex backups:** Back up the `convex-data` Docker volume (`/convex/data`) regularly and keep the Convex admin UI on port `6791` private on `127.0.0.1`
 - **CI and contributor scaling:** `pnpm run check` scales worker concurrency automatically for host core count, with optional `NEONFLUX_TEST_CONCURRENCY`, `NEONFLUX_LINT_THREADS` and `NEONFLUX_TSC_THREADS` overrides
-- **Container images:** Published on GHCR as `ghcr.io/neontechspace/neonflux-bot:nightly` and `ghcr.io/neontechspace/neonflux-dashboard:nightly` (non-root UID 1000 and read-only rootfs with `tmpfs: [/tmp]`, with `:latest` and Stable tags once Stable releases begin)
+- **Container images:** Published on GHCR as `ghcr.io/neontechspace/neonflux-bot:latest` and `ghcr.io/neontechspace/neonflux-dashboard:latest` (non-root UID 1000 and read-only rootfs with `tmpfs: [/tmp]`)
 
 ### Deep-dive documentation
 

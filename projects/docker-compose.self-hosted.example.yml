@@ -9,7 +9,7 @@
 #   docker compose --profile dashboard up -d
 services:
     convex-backend:
-        image: ghcr.io/get-convex/convex-backend:latest
+        image: ghcr.io/convex/convex-backend:latest
         stop_grace_period: 10s
         stop_signal: SIGINT
         ports:
@@ -32,7 +32,7 @@ services:
         restart: unless-stopped
 
     convex-dashboard:
-        image: ghcr.io/get-convex/convex-dashboard:latest
+        image: ghcr.io/convex/convex-dashboard:latest
         stop_grace_period: 10s
         stop_signal: SIGINT
         ports:
@@ -46,7 +46,7 @@ services:
         restart: unless-stopped
 
     bot:
-        image: ghcr.io/neontechspace/neonflux-bot:nightly
+        image: ghcr.io/neontechspace/neonflux-bot:latest
         # Shares convex-backend's loopback network so CONVEX_URL=http://127.0.0.1:3210
         # passes NeonFlux's HTTPS-or-loopback origin check with zero TLS setup
         # Public HTTPS URLs such as https://convex.example.com also work unchanged
@@ -67,7 +67,7 @@ services:
         restart: unless-stopped
 
     dashboard:
-        image: ghcr.io/neontechspace/neonflux-dashboard:nightly
+        image: ghcr.io/neontechspace/neonflux-dashboard:latest
         profiles:
             - dashboard
         env_file:
