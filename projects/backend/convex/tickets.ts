@@ -118,6 +118,13 @@ async function escalate(
             q.eq("serverId", identity.serverId).eq("requesterId", requesterId).eq("active", true),
         )
         .take(3)
+    const open = own.find((ticket) => ticket.escalatedFrom === postId)
+    if (open)
+        fail(
+            409,
+            `This post already continues in ticket #${open.ticketNo}${open.channelId ? `, <#${open.channelId}>` : ""}`,
+            "REFUSED",
+        )
     if (own.length >= 3) fail(429, "Requester active ticket limit")
     await protectTicketRoles(ctx, identity.serverId, category.supportRoleIds, "nativeOwnershipRefs", 1)
     await protectTicketRoles(ctx, identity.serverId, category.supportRoleIds, "privateBodyRefs", 1)

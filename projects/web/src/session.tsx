@@ -55,6 +55,32 @@ export function SessionProvider({
         </SessionBootstrapContext.Provider>
     )
 }
+/** How long a tab waits for another one, so a tab that hangs never keeps the others signed out */
+const TAB_TURN_MS = 10_000
+/**
+ * Lets one tab at a time renew the sign-in. Every tab sends the same cookie and Fluxer takes each refresh token only once, so of two
+ * renewals at the same moment one would fail and end the session
+ */
+async function oneTabAtATime<T>(locks: LockManager, work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    const waiting = new AbortController(),
+        stop = () => waiting.abort(),
+        timer = setTimeout(stop, TAB_TURN_MS)
+    signal.addEventListener("abort", stop, { once: true })
+    let started = false
+    try {
+        return await locks.request("neonflux-session", { signal: waiting.signal }, () => {
+            started = true
+            clearTimeout(timer)
+            return work()
+        })
+    } catch (error) {
+        if (started || signal.aborted) throw error
+        return work()
+    } finally {
+        clearTimeout(timer)
+        signal.removeEventListener("abort", stop)
+    }
+}
 // Read access lasts five minutes per refresh while the tab is visible. Background tabs stop polling to avoid
 // re-running live Convex queries, and visibility/focus listeners re-verify immediately when the user returns
 export function useSession() {
@@ -62,7 +88,9 @@ export function useSession() {
         queryKey: ["session"],
         queryFn: async ({ signal }) => {
             for (let attempt = 0; attempt < 6; attempt++) {
-                const response = await fetch("/api/session", { method: "POST", credentials: "same-origin", signal })
+                const renew = () => fetch("/api/session", { method: "POST", credentials: "same-origin", signal }),
+                    locks = navigator.locks as LockManager | undefined
+                const response = await (locks ? oneTabAtATime(locks, renew, signal) : renew())
                 if (response.status === 401) return null
                 if (response.status === 503 && attempt < 5) {
                     const retryAfter = Number(response.headers.get("retry-after"))

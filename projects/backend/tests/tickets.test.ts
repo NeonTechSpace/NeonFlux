@@ -2509,9 +2509,16 @@ test("Staff escalate a help post into a ticket for its author, and staff run its
     // The introduction links back to the post, and the ticket counts against the author's three active tickets
     assert.equal(created.grant.content.content.includes("<#700>"), true)
     assert.equal(created.ticket.requesterId, "20")
-    await read(await escalate(support))
-    await read(await escalate(support))
-    await status(await escalate(support), 429)
+    // Staff who send it twice, or two at once, are pointed to the ticket that is open
+    const again = await escalate(support)
+    assert.equal(again.status, 409)
+    assert.equal(
+        (await again.json()).error,
+        `This post already continues in ticket #${g.ticketNo}, <#${channel.channelId}>`,
+    )
+    await read(await escalate(support, { postId: "701" }))
+    await read(await escalate(support, { postId: "702" }))
+    await status(await escalate(support, { postId: "703" }), 429)
 })
 
 test("An escalated ticket is not created once the staff member lost the support role", async (test) => {

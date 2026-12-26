@@ -17,6 +17,10 @@ const { render, fireEvent, cleanup, act } = await import("@testing-library/react
 const { focusManager, notifyManager, defaultScheduler } = await import("@tanstack/react-query")
 const { SessionProvider, SignIn, sessionBootstrapUpdatedAt, useSession } = await import("../src/session.tsx")
 const { Dashboard } = await import("../src/dashboard.tsx")
+// Node shares real locks between threads, which answer at their own time. Only the test about two tabs needs them, and it brings its own
+const withLocks = (locks: unknown) =>
+    Object.defineProperty(globalThis.navigator, "locks", { value: locks, configurable: true })
+withLocks(undefined)
 afterEach(() => {
     cleanup()
     window.history.replaceState(null, "", "/")
@@ -414,4 +418,61 @@ test("sessionBootstrapUpdatedAt is immune to server-client clock skew and useSes
     focusManager.setFocused(true)
     await act(() => new Promise((resolve) => setImmediate(resolve)))
     assert.equal(calls, 0)
+})
+
+test("Two tabs renew the sign-in one after the other, and a tab that hangs keeps the other waiting only for a moment", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    // The browser's locks, which every tab of a site shares
+    let last: Promise<unknown> = Promise.resolve()
+    const request = (_name: string, options: { signal: AbortSignal }, work: () => Promise<unknown>) => {
+        const turn = last.then(() => {
+            if (options.signal.aborted) throw new DOMException("Aborted", "AbortError")
+            return work()
+        })
+        last = turn.catch(() => undefined)
+        return Promise.race([
+            turn,
+            new Promise((_, reject) =>
+                options.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+            ),
+        ])
+    }
+    withLocks({ request })
+    context.after(() => withLocks(undefined))
+    const answers: (() => void)[] = []
+    context.mock.method(
+        globalThis,
+        "fetch",
+        () =>
+            new Promise<Response>((resolve) =>
+                answers.push(() =>
+                    resolve(
+                        Response.json({
+                            sessionToken: "synthetic-session",
+                            convexUrl: "https://synthetic.invalid",
+                            expiresAt: 1,
+                            user: { id: "1", name: "Synthetic user" },
+                            mode: "single",
+                            servers: [],
+                        } satisfies WebSession),
+                    ),
+                ),
+            ),
+    )
+    const tab = () => render(createElement(SessionProvider, null, createElement(Probe)))
+    const first = tab(),
+        second = tab()
+    await until(() => answers.length === 1)
+    answers[0]!()
+    await until(() => first.container.textContent === "Synthetic user" && answers.length === 2)
+    // The second tab's answer never comes, and a third one goes on without it
+    const third = tab()
+    await act(() => new Promise((resolve) => setImmediate(resolve)))
+    assert.equal(answers.length, 2)
+    context.mock.timers.tick(10000)
+    await until(() => answers.length === 3)
+    answers[2]!()
+    await until(() => third.container.textContent === "Synthetic user")
+    assert.equal(second.container.textContent, "none")
 })

@@ -30,7 +30,8 @@ import { RolesStoreError, type RolesStore } from "./roles-store.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { replyPrefix } from "./general-settings.ts"
 import { code } from "./reply-style.ts"
-import { warnFailure } from "./contained.ts"
+import { contained, passingNote, warnFailure } from "./contained.ts"
+import { refusedReason } from "./backend-http.ts"
 
 export class RoleHandlingError extends Data.TaggedError("RoleHandlingError")<{
     readonly stage: "identity" | "eligibility" | "snapshot" | "claim" | "panel"
@@ -717,6 +718,7 @@ export function liveRoleReaction(
     userId: string,
     syncPending?: (panel: RolesPanel) => Effect.Effect<unknown, unknown>,
     handled: Effect.Effect<boolean, unknown> = Effect.succeed(false),
+    added = false,
 ) {
     return Effect.gen(function* () {
         // The SDK keeps the member Fluxer attached to the reaction in its cache before the event arrives
@@ -727,7 +729,7 @@ export function liveRoleReaction(
             userId,
             Effect.gen(function* () {
                 if (yield* handled) return
-                yield* roleReaction(store, serverId, client, target, userId, joinedAt, undefined, syncPending)
+                yield* roleReaction(store, serverId, client, target, userId, joinedAt, undefined, syncPending, added)
             }).pipe(
                 Effect.catchCause((cause) =>
                     Cause.hasInterrupts(cause)
@@ -736,6 +738,57 @@ export function liveRoleReaction(
                 ),
             ),
         )
+    })
+}
+
+/** How long a member can read why a pick was refused, and how many of these notes one server shows at once */
+export const refusedPickNoteMs = 15000
+const REFUSED_PICK_NOTES = 5
+const refusedPickNotes = new WeakMap<Client, Map<string, Set<string>>>()
+/**
+ * Takes back a reaction whose role the member may not have and says why in the panel's channel for a moment, since nothing else would
+ * tell them. The refusal can also be about another reaction they hold on the panel, so one whose role they have now stays
+ */
+function explainRefusedPick(
+    client: Client,
+    serverId: string,
+    target: MessageReference,
+    userId: string,
+    pick: { emoji: ReactionEmoji; roleId: string | undefined; error: RolesStoreError },
+) {
+    return Effect.gen(function* () {
+        const { emoji, roleId, error } = pick
+        if (!roleId) return
+        const { member } = yield* readNativeMember(client, serverId, userId, { allowAbsent: true })
+        if (!member || member.roleIds.includes(roleId)) return
+        yield* client.messages
+            .removeUserReaction(target, emoji, userId, { timeoutMs: 5000 })
+            .pipe(Effect.catch(() => Effect.void))
+        let servers = refusedPickNotes.get(client)
+        if (!servers) refusedPickNotes.set(client, (servers = new Map()))
+        let shown = servers.get(serverId)
+        if (!shown) servers.set(serverId, (shown = new Set()))
+        const notes = shown
+        if (notes.has(userId) || notes.size >= REFUSED_PICK_NOTES) return
+        const reason =
+            refusedReason(error) ??
+            (error.code === "MEMBER_NOT_READY"
+                ? "Roles open once you accepted the rules of this server. If you did, ask staff"
+                : "NeonFlux cannot give that role right now, so let staff know")
+        const gone = Effect.sync(() => void notes.delete(userId))
+        notes.add(userId)
+        yield* passingNote(
+            client,
+            target.channelId,
+            {
+                content: `${format.userMention(userId)} ${reason}`,
+                allowedMentions: { users: [userId], roles: [], everyone: false },
+            },
+            refusedPickNoteMs,
+            roleLine(client, serverId).scope,
+            undefined,
+            gone,
+        ).pipe(Effect.onError(() => gone))
     })
 }
 
@@ -748,6 +801,7 @@ function roleReaction(
     expectedJoinedAt?: string,
     job?: { binding: RolesReactionJobBinding; source: RolesSource },
     syncPending?: (panel: RolesPanel) => Effect.Effect<unknown, unknown>,
+    added = false,
 ) {
     return Effect.gen(function* () {
         if (target.guildId !== undefined && target.guildId !== serverId) return false
@@ -863,6 +917,18 @@ function roleReaction(
                 job?.binding,
                 fresh,
             ).pipe(
+                Effect.tapError((error) =>
+                    added && emoji && error instanceof RolesStoreError && error.status === 403
+                        ? contained(
+                              explainRefusedPick(client, serverId, target, userId, {
+                                  emoji,
+                                  roleId: snapshot.mappings.find((x) => sameEmoji(x.emoji, emoji))?.roleId,
+                                  error,
+                              }),
+                              "A member could not be told why a role was refused",
+                          )
+                        : Effect.void,
+                ),
                 Effect.catch((error) =>
                     error instanceof RolesStoreError && error.status === 409 && error.code === "PANEL_CHANGED"
                         ? Effect.succeed(undefined)

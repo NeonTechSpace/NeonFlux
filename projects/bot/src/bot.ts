@@ -3668,6 +3668,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 event.userId,
                                 syncPanel(client),
                                 link?.pipe(Effect.map((sent) => sent !== undefined)),
+                                true,
                             )
                             return yield* panelIndex.isKnownPanel(event.id)
                         }).pipe(

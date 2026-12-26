@@ -57,7 +57,7 @@ There is no reminder when the post is closed, locked or deleted, or when anyone 
 
 ## Continue in a private ticket
 
-`!escalate help` in a post opens a [ticket](./tickets.md) in the category `help` for the post's author. Both link to each other, and the author is notified. It needs tickets to be on, and a support role of that category or an Administrator
+`!escalate help` in a post opens a [ticket](./tickets.md) in the category `help` for the post's author. Both link to each other, and the author is notified. It needs tickets to be on, and a support role of that category or an Administrator. While that ticket is open, a second `!escalate` in the post only names it
 
 ## Avoid the thread limit
 

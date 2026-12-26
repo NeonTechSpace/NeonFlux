@@ -27,7 +27,7 @@ import {
     verifyRolePanel,
     withRoleMember,
 } from "../src/roles.ts"
-import { handleRoleReaction } from "../src/roles.ts"
+import { handleRoleReaction, refusedPickNoteMs } from "../src/roles.ts"
 import { RolesStoreError } from "../src/roles-store.ts"
 import { boundary, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
@@ -3551,6 +3551,74 @@ test("verification acknowledgement does not report access completion while the r
                 assert.equal(bot.failures().length, 0)
             }),
         ),
+    )
+})
+
+test("a reaction for a role the member may not have is taken back with a note that goes away, and one for a role they have stays", async () => {
+    const f = createFixtures(),
+        remote = rolesBoundary(),
+        moderation = boundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild },
+                        { moderation: moderation.store, roles: remote.store },
+                    ),
+                )
+                const p = nativeRoles(bot),
+                    panel = savedPanel(bot, p, remote)
+                panel.mappings.push({ emoji: "🔵", roleId: p.second.id, prerequisiteRoleIds: [], exclusionRoleIds: [] })
+                panel.published!.mappings = structuredClone(panel.mappings)
+                remote.current.panelsEnabled = true
+                p.roleIds.add(p.role.id)
+                let refusal: { code: string; reason?: string } = {
+                    code: "REFUSED",
+                    reason: "You need a role this choice requires",
+                }
+                remote.store.evaluate = () =>
+                    Effect.fail(new RolesStoreError({ operation: "evaluate", status: 403, ...refusal }))
+                bot.rest.respond((r) => new URL(r.url).pathname.endsWith("/users"), {
+                    body: { items: [{ id: p.targetId, username: "Reactor" }], has_more: false, next_after: null },
+                })
+                const taken = bot.rest.respond("DELETE /channels/:id/messages/:id/reactions/:emoji/:userId", {
+                    status: 204,
+                })
+                const cleared = bot.rest.respond("DELETE /channels/:id/messages/:id", { status: 204 })
+                yield* bot.ready()
+                const react = (emoji: string, event: "ADD" | "REMOVE" = "ADD") =>
+                    bot
+                        .emit(`MESSAGE_REACTION_${event}`, {
+                            guild_id: f.ids.guild,
+                            channel_id: f.ids.channel,
+                            message_id: panel.published!.messageId,
+                            user_id: p.targetId,
+                            emoji: { name: emoji },
+                        })
+                        .pipe(Effect.andThen(bot.idle()))
+                const notes = () => p.send.requests().map((r) => (r.body as { content: string }).content)
+                yield* react("🔵")
+                assert.deepEqual(notes(), [`<@${p.targetId}> You need a role this choice requires`])
+                assert.deepEqual(
+                    taken.requests().map((r) => [decodeURIComponent(r.path.split("/")[6]!), r.path.split("/")[7]]),
+                    [["🔵", p.targetId]],
+                )
+                // Another try while the note stands takes the reaction back without a second note, and taking one off says nothing
+                yield* react("🔵")
+                yield* react("🔵", "REMOVE")
+                assert.equal(notes().length, 1)
+                assert.equal(cleared.requests().length, 0)
+                yield* TestClock.adjust(`${refusedPickNoteMs} millis`)
+                assert.equal(cleared.requests().length, 1)
+                // The refusal can be about another reaction the member holds
+                yield* react(panel.mappings[0]!.emoji)
+                assert.equal(taken.requests().length, 2)
+                refusal = { code: "MEMBER_NOT_READY" }
+                yield* react("🔵")
+                assert.match(notes()[1]!, /accepted the rules/)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
     )
 })
 

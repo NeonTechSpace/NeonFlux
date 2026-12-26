@@ -11,6 +11,7 @@ import {
     type Client,
 } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
+import { refusedReason } from "./backend-http.ts"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { answerHelp, helpDeskHelp, parseAnswerCommand, parseHelpDeskCommand } from "./helpdesk-command.ts"
@@ -80,6 +81,8 @@ function describe(error: unknown) {
         return "The help desk is unavailable right now. Try again shortly"
     }
     if (error instanceof TicketStoreError) {
+        const refused = refusedReason(error)
+        if (refused) return refused
         if (error.status === 404) return "No ticket category has that name. Check !ticket categories"
         if (error.status === 429) return "The post's author already has three open tickets"
         if (error.status === 409) return "That ticket category is turned off"

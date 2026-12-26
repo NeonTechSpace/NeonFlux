@@ -1,4 +1,4 @@
-import { errors } from "@neontechspace/fluxerly/effect"
+import { errors, ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Effect, type Context, type Scope } from "effect"
 import { codes, errorTags, operations, reasons, routes, stages } from "./cause-fields.ts"
 
@@ -74,6 +74,33 @@ export const contained = <A, E, R>(effect: Effect.Effect<A, E, R>, warning: stri
             Cause.hasInterrupts(cause) ? Effect.failCause(cause) : warnFailure(warning, cause),
         ),
     )
+
+/** Posts a short note in a channel and deletes it again after a while, beside the work that posted it. gone runs once it was deleted */
+export const passingNote = (
+    client: Client,
+    channelId: string,
+    message: Parameters<Client["messages"]["send"]>[1],
+    showMs: number,
+    scope: Scope.Scope | undefined,
+    services: Context.Context<never> | undefined,
+    gone: Effect.Effect<void> = Effect.void,
+) =>
+    client.messages
+        .send(channelId, message, { timeoutMs: 5000 })
+        .pipe(
+            Effect.flatMap((sent) =>
+                forkContained(
+                    Effect.sleep(`${showMs} millis`).pipe(
+                        Effect.andThen(client.messages.delete(sent, { timeoutMs: 5000 })),
+                        ignoreNotFound(),
+                        Effect.ensuring(gone),
+                    ),
+                    "A short note could not be deleted",
+                    scope,
+                    services,
+                ),
+            ),
+        )
 
 /** Starts a contained effect in the runtime's scope with its services, or detached before the runtime started */
 export const forkContained = <E, R>(

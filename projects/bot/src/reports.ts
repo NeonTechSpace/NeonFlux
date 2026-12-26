@@ -29,7 +29,7 @@ import {
 import { Clock, Context, Data, Effect, Scope, Semaphore } from "effect"
 import { actionPermission } from "./action-executor.ts"
 import type { BotConfig } from "./config.ts"
-import { contained, forkContained, warnFailure } from "./contained.ts"
+import { contained, forkContained, passingNote, warnFailure } from "./contained.ts"
 import { replyPrefix, serverReplyStyle } from "./general-settings.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { messageRevisionsOf } from "./message-revisions.ts"
@@ -176,21 +176,7 @@ export function createReportRuntime(store: ReportStore, moderation: ModerationSt
     })
     /** A short note in a channel, which NeonFlux deletes again */
     const note = (native: Client, target: string, content: string) =>
-        native.messages
-            .send(target, { content, allowedMentions: NO_MENTIONS }, { timeoutMs: 5000 })
-            .pipe(
-                Effect.flatMap((sent) =>
-                    forkContained(
-                        Effect.sleep(`${reportNoteMs} millis`).pipe(
-                            Effect.andThen(native.messages.delete(sent, { timeoutMs: 5000 })),
-                            ignoreNotFound(),
-                        ),
-                        "A short note could not be deleted",
-                        scope,
-                        services,
-                    ),
-                ),
-            )
+        passingNote(native, target, { content, allowedMentions: NO_MENTIONS }, reportNoteMs, scope, services)
     /**
      * Answers a member by DM. Closed DMs leave a note in the channel, which says only that something waits for them, since everyone there
      * can read it
