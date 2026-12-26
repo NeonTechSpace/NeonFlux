@@ -4041,6 +4041,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                           ),
                                 ),
                             ),
+                            "reaction",
                         ).pipe(
                             // A board reads only memory unless a board uses this emoji, and a failure before it never stops the count
                             Effect.ensuring(boards?.reactionAdded(client, event, event.emoji) ?? Effect.void),
@@ -4124,6 +4125,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                       ),
                                             ),
                                         ),
+                                        "reaction",
                                     ),
                                 { discard: true },
                             ).pipe(
@@ -4170,6 +4172,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                           ),
                                 ),
                             ),
+                            "reaction",
                         ).pipe(Effect.ensuring(boards?.reactionRemoved(client, event, event.emoji) ?? Effect.void)),
                     ),
             },

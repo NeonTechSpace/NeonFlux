@@ -15,12 +15,13 @@ import type {
 } from "@neonflux/contracts/roles"
 import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Clock, Deferred, Effect, Fiber, Logger, References, type Types } from "effect"
+import { Clock, Deferred, Effect, Fiber, Logger, Redacted, References, type Types } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { parseRoleCommand } from "../src/role-command.ts"
 import {
     backgroundRoleWork,
+    besideHandlers,
     evaluateRoleRequest,
     memberRoleWork,
     performRoleGrant,
@@ -4505,6 +4506,37 @@ test("Rules verification cannot be posted or turned on without a website, and !v
                 yield* emit(bot, "!verify module off")
                 assert.equal(replies().at(-1)!.content, "Rules verification is off")
                 assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("A rush of reactions leaves commands their own places", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    slow = Deferred.makeUnsafe<void>(),
+                    done: string[] = []
+                for (let index = 0; index < 20; index++)
+                    yield* besideHandlers(
+                        bot.client,
+                        bot.fixtures.ids.guild,
+                        `member ${index}`,
+                        Deferred.await(slow).pipe(Effect.andThen(Effect.sync(() => done.push("reaction")))),
+                        "reaction",
+                    )
+                yield* besideHandlers(
+                    bot.client,
+                    bot.fixtures.ids.guild,
+                    "staff",
+                    Effect.sync(() => done.push("command")),
+                )
+                for (let tries = 0; !done.length && tries < 200; tries++) yield* Effect.sleep("1 millis")
+                assert.deepEqual(done, ["command"])
+                yield* Deferred.succeed(slow, undefined)
+                yield* bot.idle()
+                assert.equal(done.length, 21)
             }),
         ),
     )

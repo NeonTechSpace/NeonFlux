@@ -165,7 +165,8 @@ export function memberRoleWork(
         ),
     )
 }
-/** Requests of one server that run beside its event handlers at once */
+/** Requests of one server that run beside its event handlers at once. Commands and reactions have places of their own, so a rush on a card
+ *  never holds back a command of staff */
 const REQUESTS_AT_ONCE = 8
 const requestLine = (serverId: string, userId: string) => `asked:${serverId}:${userId}`
 /**
@@ -177,9 +178,10 @@ export function besideHandlers(
     serverId: string,
     userId: string,
     work: Effect.Effect<unknown, unknown>,
+    kind: "command" | "reaction" = "command",
 ) {
     return lineWork(client, serverId, requestLine(serverId, userId), (turn) =>
-        turn.take.pipe(Effect.andThen(inLine(client, `asked:${serverId}`, work, REQUESTS_AT_ONCE))),
+        turn.take.pipe(Effect.andThen(inLine(client, `${kind}:${serverId}`, work, REQUESTS_AT_ONCE))),
     )
 }
 /** Whether something the member asked for still runs or waits */
