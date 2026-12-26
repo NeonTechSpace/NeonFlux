@@ -204,6 +204,14 @@ export function createEventsStore(config: BackendConfig): EventsStore {
                         (v.cursor === undefined || v.cursor !== op.cursor) &&
                         new Set(v.cards.map((card) => card.messageId)).size === v.cards.length
                     )
+                // Only members the bot asked about are named
+                if (op.type === "card-missed")
+                    return (
+                        v.type === "card-missed" &&
+                        v.userIds.every((userId) => op.held.some((held) => held.userId === userId))
+                    )
+                if (op.type === "card-answers")
+                    return v.type === "card-answers" && (v.cursor === undefined || v.cursor !== op.cursor)
                 if (op.type !== "claim") return v.type === "progress"
                 return (
                     v.type === "head" &&

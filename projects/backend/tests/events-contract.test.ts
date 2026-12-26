@@ -848,6 +848,43 @@ test("events adapter atomically round trips protected card ownership before disp
     }
 })
 
+test("events adapter names the reactions the bot missed and the answers a card holds", async (t) => {
+    const f = await fixture(t)
+    await f.enable()
+    const event = await f.open("missed-reactions")
+    const index = await f.work({ type: "card-index" })
+    assert(index.type === "card-index")
+    const { messageId, cardChannelId } = index.cards[0]!,
+        card = { eventNo: event.eventNo, messageId }
+    const answered = await f.run<EventsRsvpResult>(
+        f.store.rsvp({
+            serverId: "1",
+            messageId,
+            createdAt: f.now(),
+            context: f.context(actor, member()),
+            eventNo: event.eventNo,
+            choice: "going",
+            reaction: { cardChannelId },
+        }),
+    )
+    assert.equal(answered.accepted, true)
+    assert.deepEqual(
+        await f.work({
+            type: "card-missed",
+            ...card,
+            held: [
+                { userId: actor.userId, choice: "going" },
+                { userId: "21", choice: "maybe" },
+            ],
+        }),
+        { type: "card-missed", userIds: ["21"] },
+    )
+    assert.deepEqual(await f.work({ type: "card-answers", ...card }), {
+        type: "card-answers",
+        answers: [{ userId: actor.userId, choice: "going" }],
+    })
+})
+
 test("events adapter reserves due timer work with a shortened publishing window and retains unknown outcomes", async (t) => {
     const f = await fixture(t),
         event = await f.open("timer-window", null, [60])
