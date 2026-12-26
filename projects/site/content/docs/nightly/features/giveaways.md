@@ -31,7 +31,7 @@ Rin reacts with 🎉
 Alex reacts with 🎉
 
 (a day later)
-#events: The card names Rin and Alex as winners
+#events: The card names Rin and Alex as winners, and a reply to it mentions both
 NeonFlux (DM to Rin): Says that Rin won the game key
 ```
 
@@ -39,7 +39,7 @@ NeonFlux (DM to Rin): Says that Rin won the game key
 
 `!giveaway role @Regular` lets only members with that role win. On the dashboard, that is **Role needed to win**. It counts for giveaways started from then on, and `!giveaway role none` removes it
 
-Members without the role can still react, but are left out of the draw
+Members without the role can still react, but are left out of the draw. When the role is deleted, the draw waits until staff send `!giveaway end 1`, which draws without the role, or cancel it. Until another role or `none` is set, no new giveaway can start
 
 ## Draw early, again or not at all
 
@@ -47,7 +47,7 @@ Members without the role can still react, but are left out of the draw
 - `!giveaway reroll 1` draws again, and leaves out everyone who won it before. A number at the end, as in `!giveaway reroll 1 2`, draws that many
 - `!giveaway cancel 1` ends it without winners, and the card says so
 
-On the dashboard, the same is in the giveaway's row
+On the dashboard, the same is in the giveaway's row. Each of them needs a tick first, since none can be taken back
 
 ## How winners are drawn
 
@@ -55,7 +55,7 @@ On the dashboard, the same is in the giveaway's row
 2. It shuffles them with the kind of random numbers used for encryption
 3. It takes the first ones who are still members and have the role, if one is needed
 
-The card then names the winners. The mentions there notify nobody, so NeonFlux sends every winner a DM. `!giveaway show 1` names those a DM did not reach. When Fluxer does not answer during a draw, NeonFlux tries again later, so nobody loses their entry
+The card then names the winners, a reply to the card mentions them, and every winner gets a DM. `!giveaway show 1` names those a DM did not reach. When Fluxer does not answer during a draw, NeonFlux tries again later, so nobody loses their entry
 
 ## Commands
 
@@ -75,6 +75,7 @@ Changes, starts, draws and cancels are listed on the dashboard in **Run**, **His
 
 ## Limits
 
+- Clearing the reactions of a card clears its entries too. NeonFlux puts its 🎉 back, so members can enter again
 - NeonFlux needs View channel, Send messages, Add reactions and Read message history in the channel, which has to be a text or announcement channel
 - Up to 25 at once, each with 1 to 20 winners and a length from 1 minute to 60 days
 - A prize has up to 256 characters on one line. A prize the [automod](./automod.md) word rules would catch is refused

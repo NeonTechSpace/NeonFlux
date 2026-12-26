@@ -5,9 +5,8 @@ import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { docsTargets } from "./docs/versions.js"
 
-const repoRoot = fileURLToPath(new URL("../../..", import.meta.url))
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
-const lastmodPaths = ["projects/site/src", "projects/site/content/docs"]
+const datedPaths = [":/projects/site/src", ":/projects/site/content/docs"]
 // The files that hold a page's words. A search engine stops trusting dates that move with every change of the looks
 const homeSourceFiles = [
     "projects/site/src/pages/index.astro",
@@ -66,17 +65,16 @@ export function buildRedirects(targets = docsTargets()) {
 
 function newestDate(fileDates, files) {
     if (!fileDates) return undefined
-    const isMap = fileDates instanceof Map
     let best = ""
     for (const file of files) {
-        const date = isMap ? fileDates.get(file) : Object.hasOwn(fileDates, file) ? fileDates[file] : undefined
+        const date = fileDates.get(file)?.last
         if (isValidIsoDate(date) && date > best) best = date
     }
     return best || undefined
 }
 
 export function routeLastmodResolver(fileDates, defaultDocsFolder, fallback) {
-    if (!fileDates || (fileDates instanceof Map && fileDates.size === 0)) return () => fallback
+    if (!fileDates?.size) return () => fallback
     return (pathname) => {
         const clean = pathname.replace(/^\/|\/$/g, "")
         if (!clean) return newestDate(fileDates, homeSourceFiles) ?? fallback
@@ -146,12 +144,24 @@ export function appendDocsNoindexHeaders(headersText, prefixes = nonDefaultDocsP
     return base ? `${base}\n\n${blocks.join("\n\n")}\n` : `${blocks.join("\n\n")}\n`
 }
 
-// Collect the latest commit date (YYYY-MM-DD) for tracked files under the site source and docs paths
-// in one fast git pass, returning null on shallow checkouts or git errors
+// The build loads this file twice, for its configuration and for its pages, and both share what one git pass found
+const datesKey = Symbol.for("neonflux.gitFileDates")
+
+/**
+ * The first and the last commit date (YYYY-MM-DD) of every tracked file under the site source and docs paths, as
+ * { first, last } by its path in the repository. Null on shallow checkouts or git errors
+ */
+export function gitFileDates() {
+    if (globalThis[datesKey] === undefined) globalThis[datesKey] = readGitFileDates()
+    return globalThis[datesKey]
+}
+
 function readGitFileDates(warn = console.warn) {
     try {
+        // This file moves when the pages are built, so git finds the repository from where the build runs
+        const cwd = process.cwd()
         const isShallow = execFileSync("git", ["rev-parse", "--is-shallow-repository"], {
-            cwd: repoRoot,
+            cwd,
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
         }).trim()
@@ -159,8 +169,8 @@ function readGitFileDates(warn = console.warn) {
             warn("Sitemap lastmod: Shallow git checkout, falling back to build date")
             return null
         }
-        const log = execFileSync("git", ["log", "HEAD", "--format=DATE:%cs", "--name-only", "--", ...lastmodPaths], {
-            cwd: repoRoot,
+        const log = execFileSync("git", ["log", "HEAD", "--format=DATE:%cs", "--name-only", "--", ...datedPaths], {
+            cwd,
             encoding: "utf8",
             maxBuffer: 16 * 1024 * 1024,
             stdio: ["ignore", "pipe", "pipe"],
@@ -172,8 +182,9 @@ function readGitFileDates(warn = console.warn) {
             if (!line) continue
             if (line.startsWith("DATE:")) {
                 current = line.slice(5)
-            } else if (isValidIsoDate(current) && !dates.has(line)) {
-                dates.set(line, current)
+            } else if (isValidIsoDate(current)) {
+                // The newest commit comes first
+                dates.set(line, { first: current, last: dates.get(line)?.last ?? current })
             }
         }
         if (!dates.size) {
@@ -243,7 +254,7 @@ export function extractEarlyHintLinks(html) {
         } else if (
             rel === "preload" &&
             readHtmlAttr(attrs, "as").toLowerCase() === "font" &&
-            /^\/fonts\/[^/]+\.woff2$/.test(href)
+            /^\/_astro\/[^/]+\.woff2$/.test(href)
         ) {
             add(fonts, `<${href}>; rel=preload; as=font; type=font/woff2; crossorigin`)
         } else if (
@@ -334,7 +345,7 @@ export default function searchFiles() {
                 const listedPathnames = pageChecks.filter((pathname) => pathname !== null)
                 const forcedDate = isValidIsoDate(process.env.SITE_BUILD_DATE) ? process.env.SITE_BUILD_DATE : undefined
                 const fallback = forcedDate ?? new Date().toISOString().slice(0, 10)
-                const fileDates = forcedDate ? null : readGitFileDates()
+                const fileDates = forcedDate ? null : gitFileDates()
                 const targets = docsTargets()
                 const defaultDocsFolder = targets.find((target) => target.isDefault)?.folder ?? "nightly"
                 const nonDefaultPrefixes = nonDefaultDocsPrefixes(targets)

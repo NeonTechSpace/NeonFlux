@@ -9,9 +9,6 @@
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
 
-/fonts/*
-  Cache-Control: public, max-age=31536000, immutable
-
 /art/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
@@ -36,6 +33,9 @@
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /og-image.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/previews/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /site.webmanifest

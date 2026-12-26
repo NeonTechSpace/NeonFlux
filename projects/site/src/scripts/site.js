@@ -1,10 +1,8 @@
-// The top bar, the features menu and the animations switch, shared by the homepage and the feature pages
+// The top bar and the features menu, shared by the homepage and the feature pages
 import { wakeConductor } from "./conductor.js"
+import { isStill, startMotion } from "./motion.js"
 
 const $ = (id) => document.getElementById(id)
-const root = document.documentElement
-
-export const isStill = () => root.hasAttribute("data-still")
 
 /**
  * The first rounded box with a gradient makes Chrome compile a program for it, which holds the screen still for about 150 ms. That would hit
@@ -28,8 +26,7 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
     const top = $("top"),
         button = $("fmb"),
         panel = $("fmp"),
-        shade = $("fms"),
-        motion = $("tog")
+        shade = $("fms")
 
     /* ---------- the bar leaves while reading down and returns on the way up ---------- */
     let lastY = scrollY,
@@ -119,13 +116,13 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
             event.preventDefault()
             setMenu(false, true)
         }
-        const links = [...panel.querySelectorAll("a")]
         if (event.target === button && event.key === "ArrowDown") {
             event.preventDefault()
             setMenu(true)
-            links[0].focus()
+            panel.querySelector("a").focus()
             return
         }
+        const links = [...panel.querySelectorAll("a")].filter((link) => link.offsetParent)
         const at = links.indexOf(document.activeElement)
         const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: links.length - 1 }[event.key]
         if (at < 0 || to === undefined) return
@@ -133,20 +130,7 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
         links[(to + links.length) % links.length].focus()
     })
 
-    /* ---------- the animations switch, one choice remembered for the whole site ---------- */
-    const showMotion = () => motion.setAttribute("aria-checked", String(!isStill()))
-    showMotion()
-    motion.addEventListener("click", () => {
-        const still = !isStill()
-        root.toggleAttribute("data-still", still)
-        try {
-            localStorage.setItem("nf.motion", still ? "off" : "on")
-        } catch {
-            // Storage is blocked, the choice lasts for this page
-        }
-        showMotion()
-        onMotion?.()
-    })
+    const showMotion = startMotion(onMotion)
 
     /* ---------- the picked object travels to its own page ---------- */
     document.addEventListener("click", (event) => {
@@ -155,9 +139,7 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
         for (const old of document.querySelectorAll(".f-art")) old.style.viewTransitionName = "none"
         picture.style.viewTransitionName = "object"
     })
-    // Another page may have changed the switch before the browser's page cache brought this one back
-    addEventListener("pageshow", (event) => event.persisted && showMotion())
     syncBar()
     wakeConductor()
-    return { syncBar, showMotion, menuOpen }
+    return { showMotion }
 }

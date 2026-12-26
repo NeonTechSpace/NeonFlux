@@ -28,7 +28,7 @@ Dashboard:  Review changes, then Save changes
 
 - Drag a row before, after or into another one. **Move up** and **Move down**, or Alt+Up and Alt+Down, move it too
 - **Category** beside the list puts a channel into another category, or into none
-- **Undo** takes back the last change, × in the list of unsaved changes takes back one row, and **Discard all** drops everything
+- **Undo** takes back the last change, × in the list of unsaved changes takes back one row, and **Discard all** asks once more and drops everything
 - **Changes only** hides rows that stay as they are, and **Search channels** finds one
 - **Show closed threads** loads a channel's 100 most recently closed threads, to look at. Threads cannot be moved
 

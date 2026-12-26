@@ -283,6 +283,30 @@ test("Rendered docs tables wrap in a named region container and mark numeric col
     assert.deepEqual(bodyCells[2].properties.className, ["num"])
 })
 
+test("Tables under the same heading get names of their own", () => {
+    const el = (tagName, children = [], properties = {}) => ({ type: "element", tagName, properties, children })
+    const txt = (value) => ({ type: "text", value })
+    const table = (first) => el("table", [el("thead", [el("tr", [el("th", [txt(first)])])]), el("tbody")])
+    const tree = el("div", [
+        el("h2", [txt("Who may do what")]),
+        table("Command"),
+        table("Group"),
+        table("Group"),
+        el("h2", [txt("Limits")]),
+        table("Group"),
+    ])
+    rehypeTables()(tree)
+    assert.deepEqual(
+        tree.children.flatMap((node) => node.properties.ariaLabel ?? []),
+        [
+            "Who may do what table",
+            "Who may do what table, by Group",
+            "Who may do what table, by Group 2",
+            "Limits table",
+        ],
+    )
+})
+
 test("Guide shortcuts resolve against the active version, including commands with arguments", () => {
     const pages = [
         "moderation",

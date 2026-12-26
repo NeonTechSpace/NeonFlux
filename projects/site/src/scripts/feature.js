@@ -1,9 +1,11 @@
 // A feature page: The shared bar, its one working example, copy buttons on the commands, and the current in the color of
 // the page's area, which runs past the object and on to the example
+import { copyOnClick } from "./copy.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
+import { isStill } from "./motion.js"
 import { keepPlace } from "./place.js"
 import { startExamples } from "./scenes.js"
-import { isStill, startSite } from "./site.js"
+import { startSite } from "./site.js"
 
 const page = document.querySelector(".f-page")
 const color = page.dataset.rgb.split(" ").map((part) => part / 255),
@@ -53,10 +55,11 @@ let flux = null
 const start = async () => {
     read()
     flux = await startFlux(document.getElementById("flux"), { paint })
-    if (flux) pauseUnderMenu(flux)
-    else document.documentElement.setAttribute("data-still", "")
+    if (flux) return pauseUnderMenu(flux)
+    document.documentElement.setAttribute("data-still", "")
+    showMotion()
 }
-startSite({
+const { showMotion } = startSite({
     onMotion: () => {
         if (flux) flux.pause(isStill())
         else if (!isStill()) void start()
@@ -67,12 +70,6 @@ keepPlace()
 if (!isStill()) void start()
 
 for (const button of document.querySelectorAll("[data-copy]"))
-    button.addEventListener("click", () => {
-        void navigator.clipboard.writeText(button.dataset.copy).then(
-            () => {
-                button.textContent = "Copied"
-                setTimeout(() => (button.textContent = "Copy"), 1400)
-            },
-            () => {},
-        )
+    copyOnClick(button, button.dataset.copy, button.previousElementSibling, (word) => {
+        button.textContent = word ?? "Copy"
     })

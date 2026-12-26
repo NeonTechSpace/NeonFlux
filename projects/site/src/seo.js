@@ -6,10 +6,20 @@ export const siteUrl = "https://neonflux.neontechspace.com"
 
 export const shareImage = {
     path: "/og-image.png",
+    type: "image/png",
     width: 1280,
     height: 640,
     alt: "NeonFlux, an open-source Fluxer bot for moderation, automod, roles, tickets, levels and voice",
 }
+
+/** The preview of a feature's page and of its guides. scripts/previews.mjs draws them from the feature's own art and headline */
+export const featureShare = (feature) => ({
+    path: `/previews/${feature.d}.jpg`,
+    type: "image/jpeg",
+    width: 1280,
+    height: 640,
+    alt: `${feature.h}, a feature of NeonFlux`,
+})
 
 const absolute = (path) => new URL(path, siteUrl).href
 
@@ -152,7 +162,7 @@ export function docsIndexGraph({ title, description, path = "/docs/" }) {
 }
 
 /** Structured TechArticle node and shared site entities for docs pages */
-export function techArticleGraph({ title, description, path, datePublished, dateModified }) {
+export function techArticleGraph({ title, description, path, datePublished, dateModified, share = shareImage }) {
     const url = absolute(path)
     return [
         {
@@ -161,7 +171,7 @@ export function techArticleGraph({ title, description, path, datePublished, date
             description,
             url,
             mainEntityOfPage: { "@type": "WebPage", "@id": url },
-            image: absolute(shareImage.path),
+            image: absolute(share.path),
             inLanguage: "en",
             ...(datePublished ? { datePublished } : {}),
             ...(dateModified ? { dateModified } : {}),
@@ -175,13 +185,13 @@ export function techArticleGraph({ title, description, path, datePublished, date
 }
 
 /** Structured WebPage, BreadcrumbList and shared site entities for a feature page */
-export function featurePageGraph({ name, title, description, path }) {
+export function featurePageGraph({ name, title, description, path, share = shareImage }) {
     const webPage = {
         "@type": "WebPage",
         name: title,
         description,
         url: absolute(path),
-        image: absolute(shareImage.path),
+        image: absolute(share.path),
         inLanguage: "en",
         isPartOf: { "@id": website["@id"] },
         about: { "@id": software["@id"] },

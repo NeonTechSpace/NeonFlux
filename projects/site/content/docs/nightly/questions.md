@@ -26,7 +26,7 @@ Yes. The bot answers only while it runs. After a restart it picks up waiting wor
 
 ## Why does NeonFlux not answer?
 
-Most often it lacks a permission in that channel, or the server uses another prefix. [First steps](./features/first-steps.md#when-neonflux-does-not-answer) goes through the reasons
+Most often it lacks a permission in that channel, or the server uses another prefix. [First steps](./features/first-steps.md#when-neonflux-does-not-answer) goes through the reasons. Commands belong in the server's channels, so a direct message that is no command gets one short answer a day
 
 ## Are there slash commands?
 
@@ -38,7 +38,7 @@ Yes. The [dashboard](./self-hosting/dashboard.md) has the same settings, and a c
 
 ## Does it do anything right after joining?
 
-Very little. It posts one short note, and most features start off. `!setup` shows which ones are on and what the others need. Automod and anti-nuke begin in dry run, so they record what they would have done before they are allowed to act
+Very little. It posts one short note, and most features start off. `!setup` shows which ones are on and what the others need. Automod and anti-nuke begin on watch only, so they record what they would have done before they are allowed to act
 
 ## What does it keep about members?
 

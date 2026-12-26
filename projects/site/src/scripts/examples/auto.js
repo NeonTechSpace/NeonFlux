@@ -72,7 +72,7 @@ export default function start(root) {
             await wait(80)
             verdict.textContent = stopped
                 ? `Case #${caseNumber++}: Message deletion, Automod ${rule}`
-                : `Case #${caseNumber++}: Log only, Automod ${rule} (dry run)`
+                : `Case #${caseNumber++}: Log only, Automod ${rule} (watch only)`
             verdict.dataset.kind = stopped ? "stopped" : "dry"
             restart(verdict, "new")
         })

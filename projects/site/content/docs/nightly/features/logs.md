@@ -34,7 +34,7 @@ Edited and deleted messages and departures now post to `#message-log`. Joins do 
 
 ## Topics
 
-Each topic can have a channel of its own. On the dashboard, **A channel for each topic** shows one field for each
+Each topic can have a channel of its own. On the dashboard, **A channel for each topic** shows one field for each, and the first channel saved there turns logs on too
 
 | Topic        | Name on the dashboard, and what it holds                                                                                                                                        |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,6 +63,7 @@ Each topic can have a channel of its own. On the dashboard, **A channel for each
 
 - An edit shows the author, a link, and the text before and after. A deletion shows the author, the text and the attachments
 - A changed member, role, channel or server shows each value before and after
+- A change posts once, with who made it, when Fluxer's audit log says so right away and both go to the same channel
 - Mentions notify nobody, and times appear in each reader's own timezone
 - Values whose names look like tokens, secrets or passwords are left out
 - Each topic has its own color, and the darkest shade marks something destructive
@@ -71,7 +72,7 @@ The earlier text of an edited message shows only when NeonFlux still knows the m
 
 ## Audit log
 
-The dashboard lists every change made to NeonFlux in **Run**, **History**, **Changes**, newest first, whether it came from the dashboard, chat, an AI assistant, a preset, a backup or NeonFlux itself. An entry says who changed what and when, and opens to show each value before and after. Filters narrow the list to one kind, one feature, one source or up to a date
+The dashboard lists every change made to NeonFlux in **Run**, **History**, **Changes**, newest first, whether it came from the dashboard, chat, an AI assistant, a preset, a backup or NeonFlux itself. An entry says who changed what and when, and opens to show each value before and after. Filters narrow the list to one kind, one feature, one source or everything up to a day
 
 It also records moderation cases, views of private cases, saved channel orders, downloads of the server's data, restores, and when a member deletes their own data. Cases show without the member and the reason until someone who may read them selects **Show private cases**. A member's deletion shows only features and counts. Entries are kept for 180 days
 
@@ -79,6 +80,7 @@ It also records moderation cases, views of private cases, saved channel orders, 
 
 - A post that could not be sent for a known reason, such as Fluxer's rate limit, is tried again, up to three times in all. One with an unknown result is never sent again, and `!logs delivery reconcile <record>` checks it
 - When a log channel is deleted, its posts fail until the topic or event gets another channel
+- When NeonFlux may not post in a log channel, its posts wait and **Run**, **History**, **Problems** on the dashboard names the channel. They follow within half an hour after the permission is back
 - Turning logs off keeps what is stored, and turning them on again can deliver what waited
 - At DEFCON 1, posts wait
 - Each log channel has a responsible admin, called the owner in chat. That is whoever sent the command, or the server owner on the dashboard. That person must be able to view the channel, send messages and read its history

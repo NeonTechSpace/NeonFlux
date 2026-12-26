@@ -1,46 +1,4 @@
 /* The docs: A quiet page to read, a list of guides by area on the left and this page's parts on the right */
-@font-face {
-    font-family: "Bricolage";
-    src: url("/fonts/bricolage.woff2") format("woff2");
-    font-weight: 200 800;
-    font-display: swap;
-}
-@font-face {
-    font-family: "Bricolage Fallback";
-    src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
-    ascent-override: 94%;
-    descent-override: 26%;
-    line-gap-override: 0%;
-    size-adjust: 102%;
-}
-@font-face {
-    font-family: "Atkinson";
-    src: url("/fonts/atkinson.woff2") format("woff2");
-    font-weight: 400 800;
-    font-display: swap;
-}
-@font-face {
-    font-family: "Atkinson Fallback";
-    src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
-    ascent-override: 92%;
-    descent-override: 24%;
-    line-gap-override: 0%;
-    size-adjust: 100%;
-}
-@font-face {
-    font-family: "JetBrains Mono";
-    src: url("/fonts/jetbrains-mono.woff2") format("woff2");
-    font-weight: 400 800;
-    font-display: swap;
-}
-@font-face {
-    font-family: "JetBrains Mono Fallback";
-    src: local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono");
-    ascent-override: 102%;
-    descent-override: 30%;
-    line-gap-override: 0%;
-    size-adjust: 100%;
-}
 :root {
     color-scheme: dark;
     --ground: #0a0b16;
@@ -1166,6 +1124,9 @@ html:not([data-bar-hidden]) .narrow {
     color: var(--soft);
     font-size: calc(20px * var(--fs));
 }
+.none:empty {
+    margin: 0;
+}
 
 /* ---------- examples as conversations ---------- */
 .chat {
@@ -1379,9 +1340,21 @@ html:not([data-bar-hidden]) .narrow {
     box-decoration-break: clone;
     transition: background-color 160ms ease;
 }
-.prose .takes[data-state="copied"] {
+.prose .takes[data-said] {
+    position: relative;
     background: #1d6a53;
     color: #fff;
+}
+.prose .takes[data-said]::after {
+    content: attr(data-said);
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 4px);
+    padding: 0.2em 0.6em;
+    border-radius: 8px;
+    background: #1d6a53;
+    font-family: var(--body);
+    pointer-events: none;
 }
 @media (hover: hover) {
     .prose .takes:hover {
@@ -1810,8 +1783,18 @@ html:not([data-bar-hidden]) .narrow {
     .shelf ul {
         columns: 2;
     }
+    /* What has no room in the bar stands below the list */
     .bar :is(.out, .cta) {
         display: none;
+    }
+    .side-links {
+        display: flex;
+        gap: 22px;
+        padding: 10px 0;
+    }
+    .scroll {
+        max-height: calc(100dvh - var(--bar) - 66px);
+        padding-bottom: 20px;
     }
 }
 @media (max-width: 860px) {
@@ -1964,11 +1947,6 @@ html:not([data-bar-hidden]) .narrow {
         padding-top: 18px;
         overscroll-behavior: contain;
     }
-    .side-links {
-        display: flex;
-        gap: 6px;
-        padding: 10px 0;
-    }
     .prose h2 {
         margin-top: 52px;
     }
@@ -2045,7 +2023,6 @@ html:not([data-bar-hidden]) .narrow {
     .bar .menu,
     .bar .here,
     .bar .out,
-    .side-links,
     .tog span,
     .find kbd,
     .ver-one {
@@ -2082,11 +2059,12 @@ html:not([data-bar-hidden]) .narrow {
     main {
         padding-bottom: calc(env(viewport-segment-height 0 1) + 60px);
     }
-    .bar .menu,
-    .side-links {
+    .bar .menu {
         display: none;
     }
     .side {
+        display: flex;
+        flex-direction: column;
         position: fixed;
         inset: env(viewport-segment-top 0 1) 0 0;
         align-self: stretch;
@@ -2100,7 +2078,8 @@ html:not([data-bar-hidden]) .narrow {
         visibility: visible;
     }
     .scroll {
-        height: 100%;
+        flex: 1;
+        min-height: 0;
         max-height: none;
         padding-block: 14px;
         columns: 2;

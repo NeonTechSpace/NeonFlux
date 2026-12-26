@@ -1,31 +1,17 @@
 import { enableLongCode } from "../docs/long-code.mjs"
 import { directGuide, matchCommands } from "../docs/search.js"
 import { wakeConductor } from "./conductor.js"
+import { copyOnClick } from "./copy.js"
 import { startDocsCurrent } from "./docs-current.js"
+import { isStill, startMotion } from "./motion.js"
 import { keepPlace } from "./place.js"
 
 const $ = (id) => document.getElementById(id)
 const root = document.documentElement
-const still = () => root.hasAttribute("data-still")
 
 keepPlace()
-const syncCurrent = startDocsCurrent(still)
+startMotion(startDocsCurrent())
 wakeConductor()
-
-/* ---------- the same animations switch as the homepage, and the same remembered choice ---------- */
-const tog = $("tog")
-tog.setAttribute("aria-checked", String(!still()))
-tog.addEventListener("click", () => {
-    const off = !still()
-    root.toggleAttribute("data-still", off)
-    tog.setAttribute("aria-checked", String(!off))
-    void syncCurrent()
-    try {
-        localStorage.setItem("nf.motion", off ? "off" : "on")
-    } catch {
-        // Storage is blocked, the choice lasts for this page
-    }
-})
 
 /* ---------- the top bar leaves while reading down and returns on the way back up ---------- */
 const bar = $("bar")
@@ -110,11 +96,17 @@ const fits = (row, words) => {
     return words.every((word) => text.includes(word))
 }
 const wordsOf = (input) => input.value.toLowerCase().split(/\s+/).filter(Boolean)
+const noCommand = "No command fits that"
 const pageFind = document.querySelector(".cmd-find input")
-pageFind?.addEventListener("input", () => {
-    const words = wordsOf(pageFind)
-    for (const row of document.querySelectorAll(".prose .cmds > li")) row.hidden = !fits(row, words)
-})
+if (pageFind) {
+    const rows = [...document.querySelectorAll(".prose .cmds > li")],
+        none = document.querySelector(".prose [data-none]")
+    pageFind.addEventListener("input", () => {
+        const words = wordsOf(pageFind)
+        for (const row of rows) row.hidden = !fits(row, words)
+        none.textContent = rows.every((row) => row.hidden) ? noCommand : ""
+    })
+}
 const commandList = document.querySelector("[data-commands]")
 if (commandList) {
     const field = commandList.querySelector("input"),
@@ -140,7 +132,7 @@ if (commandList) {
             any ||= shown > 0
         }
         for (const area of areas) area.hidden = !area.querySelector("details:not([hidden])")
-        none.hidden = any
+        none.textContent = any ? "" : noCommand
         scheduleMeasure()
     }
     const choose = (value) => {
@@ -230,20 +222,9 @@ for (const code of document.querySelectorAll(".prose ol code")) {
     take.className = "takes"
     take.title = "Copy"
     take.textContent = code.textContent
-    let timer = 0
-    take.addEventListener("click", () => {
-        navigator.clipboard
-            .writeText(code.textContent)
-            .then(() => {
-                take.dataset.state = "copied"
-                take.title = "Copied"
-                clearTimeout(timer)
-                timer = setTimeout(() => {
-                    delete take.dataset.state
-                    take.title = "Copy"
-                }, 1200)
-            })
-            .catch(() => getSelection().selectAllChildren(take))
+    copyOnClick(take, code.textContent, take, (word) => {
+        if (word) take.dataset.said = word
+        else delete take.dataset.said
     })
     code.replaceWith(take)
 }
@@ -256,32 +237,10 @@ for (const pre of document.querySelectorAll(".prose pre")) {
     button.type = "button"
     button.className = "copy"
     button.textContent = "Copy"
-    let copyTimer = 0
-    let copyGen = 0
-    button.addEventListener("click", () => {
-        const gen = ++copyGen
-        clearTimeout(copyTimer)
-        navigator.clipboard
-            .writeText(code)
-            .then(() => {
-                if (gen !== copyGen) return
-                button.textContent = "Copied"
-                button.dataset.state = "copied"
-            })
-            .catch(() => {
-                if (gen !== copyGen) return
-                button.textContent = "Select it"
-                button.dataset.state = "error"
-            })
-            .finally(() => {
-                if (gen !== copyGen) return
-                clearTimeout(copyTimer)
-                copyTimer = setTimeout(() => {
-                    if (gen !== copyGen) return
-                    button.textContent = "Copy"
-                    delete button.dataset.state
-                }, 1500)
-            })
+    copyOnClick(button, code, pre, (word) => {
+        button.textContent = word ?? "Copy"
+        if (word === "Copied") button.dataset.state = "copied"
+        else delete button.dataset.state
     })
     const wrap = document.createElement("div")
     wrap.className = "code"
@@ -403,7 +362,7 @@ if (outline) {
     let activeSettle = null
     outline.addEventListener("click", (event) => {
         const link = event.target instanceof Element ? event.target.closest("a") : null
-        if (!link || still()) return
+        if (!link || isStill()) return
         clearTimeout(outlineTimer)
         if (activeSettle) window.removeEventListener("scrollend", activeSettle)
         // Set for this one move, so arriving at a heading from another page never scrolls slowly into place
@@ -438,7 +397,7 @@ const keepInPlace = (anchor, change) => {
 const slidingCodes = new WeakSet()
 const slideCode = (frame, more, open) => {
     if (slidingCodes.has(frame)) return
-    if (still()) {
+    if (isStill()) {
         keepInPlace(more, () => setCodeOpen(frame, open))
         measureScrollMetrics()
         return
@@ -499,7 +458,8 @@ const dialog = $("search"),
     input = $("q"),
     hits = $("hits"),
     state = $("state"),
-    version = document.body.dataset.version
+    version = document.body.dataset.version,
+    noSearch = "Search could not load right now. Reload the page and try again"
 let engine,
     activeHit = -1,
     lastPx = NaN,
@@ -556,7 +516,7 @@ const openSearch = () => {
     input.select()
     if (!input.value.trim()) showStart()
     void loadCommands()
-    loadEngine().catch(() => (state.textContent = "Search could not load right now. Reload the page and try again"))
+    loadEngine().catch(() => (state.textContent = noSearch))
 }
 $("find").addEventListener("click", openSearch)
 document.addEventListener("keydown", (event) => {
@@ -665,12 +625,14 @@ const guides = [...side.querySelectorAll("nav a[href]")].map((link) => {
 })
 const guideAt = (path) => guides.find((guide) => guide.url === path)
 let commandRows = null
-// The command list is only fetched once someone searches
+// The command list is only fetched once someone searches, and again after it could not load
 const loadCommands = () =>
-    (commandRows ??= fetch("/docs/commands.json").then(
-        (answer) => (answer.ok ? answer.json() : []),
-        () => [],
-    ))
+    (commandRows ??= fetch("/docs/commands.json")
+        .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error("No command list"))))
+        .catch(() => {
+            commandRows = null
+            return []
+        }))
 let latest = 0
 let renderedQuery = ""
 let pendingEnter = false
@@ -741,16 +703,13 @@ const pageHit = (data) => {
         style: guide?.style ?? "",
     }
 }
-const showResults = async (query) => {
-    const turn = ++latest
-    const trimmed = query.trim()
-    if (!trimmed) return showStart()
-    const [api, rows] = await Promise.all([loadEngine(), loadCommands()])
+/** The pages whose text fits, as { pages, count }, or undefined once something newer was typed */
+const searchPages = async (trimmed, words, turn) => {
+    const api = await loadEngine()
     const found = await api.debouncedSearch(trimmed.replace(/^!/, ""), { filters: { version } }, 120)
     if (!found || turn !== latest) return
     let results = found.results.slice(0, 8)
     // Few pages hold every word of a longer question, so its single words get a say too
-    const words = trimmed.split(/\s+/).filter((word) => word.length > 3)
     if (results.length < 4 && words.length > 1) {
         const more = await Promise.all(words.map((word) => api.search(word, { filters: { version } })))
         const known = new Set(results.map((result) => result.id))
@@ -761,11 +720,26 @@ const showResults = async (query) => {
         }
     }
     const data = await Promise.all(results.map((result) => result.data()))
-    if (turn !== latest) return
-    const pages = data.map(pageHit)
+    return { pages: data.map(pageHit), count: found.results.length }
+}
+const showResults = async (query) => {
+    const turn = ++latest
+    const trimmed = query.trim()
+    if (!trimmed) return showStart()
+    const words = trimmed.split(/\s+/).filter((word) => word.length > 3)
+    let failed = false
+    const [found, rows] = await Promise.all([
+        searchPages(trimmed, words, turn).catch(() => {
+            failed = true
+            return { pages: [], count: 0 }
+        }),
+        loadCommands(),
+    ])
+    if (!found || turn !== latest) return
+    const { pages, count } = found
     const direct =
         directGuide(trimmed, guides) ??
-        (found.results.length < 4 ? words.map((word) => directGuide(word, guides)).find(Boolean) : undefined)
+        (count < 4 ? words.map((word) => directGuide(word, guides)).find(Boolean) : undefined)
     if (direct) {
         const at = pages.findIndex((hit) => hit.path === direct.url)
         const known = at >= 0 ? pages.splice(at, 1)[0] : { html: "" }
@@ -783,7 +757,11 @@ const showResults = async (query) => {
     const list = asCommand
         ? [...commands, ...pages.slice(0, 4)]
         : [...pages.slice(0, 1), ...commands, ...pages.slice(1, 7)]
-    state.textContent = list.length ? "" : `Nothing found for "${trimmed}"`
+    if (failed)
+        state.textContent = list.length
+            ? "Only guide names and commands show, since the full search could not load"
+            : noSearch
+    else state.textContent = list.length ? "" : `Nothing found for "${trimmed}"`
     showHits(list)
     if (pendingEnter) {
         pendingEnter = false
@@ -792,8 +770,5 @@ const showResults = async (query) => {
 }
 input.addEventListener("input", () => {
     pendingEnter = false
-    showResults(input.value).catch(() => {
-        pendingEnter = false
-        state.textContent = "Search could not load right now. Reload the page and try again"
-    })
+    void showResults(input.value)
 })

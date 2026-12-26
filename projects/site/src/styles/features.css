@@ -77,8 +77,10 @@
     line-height: 1.35;
 }
 .none {
-    margin-top: 30px;
     color: var(--soft);
+}
+.none:not(:empty) {
+    margin-top: 30px;
 }
 @media (hover: hover) {
     @container nf (min-width: 1121px) {

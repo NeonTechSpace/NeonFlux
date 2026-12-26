@@ -2,6 +2,9 @@
 export const still = () => document.documentElement.hasAttribute("data-still")
 export const wait = (ms) => (still() ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)))
 
+/** The same sums the bot uses: Level N starts at 100 * N² XP */
+export const levelFor = (xp) => Math.floor(Math.sqrt(xp / 100))
+
 const HUES = { Riley: 200, Mia: 280, Ben: 220, Lea: 300, Sam: 230, Alex: 190, Support: 265, Mod: 265, xX_deals: 340 }
 
 /** Builds a chat line. Text is always set as text, so whatever a visitor types stays text */

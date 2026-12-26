@@ -61,15 +61,14 @@ Three more live [in the database](./backend.md#settings): `NEONFLUX_WEBSITE_URL`
 
 `https://dashboard.example.com/api/readyz` answers `{"ready":true}` once the settings are complete and the database can be reached
 
-| What shows                                                  | What to do                                                                                                                                                                                            |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Sign-in is not set up right on this site`                  | A setting is missing or wrong. The log of the dashboard names its own ones, and the logs of Convex the others. A `FLUXER_CLIENT_SECRET` of another application than `FLUXER_CLIENT_ID` shows this too |
-| `Website authentication is not configured`                  | The same, as the answer of `/auth/fluxer`                                                                                                                                                             |
-| `Invalid website origin`                                    | The address in the browser differs from `NEONFLUX_WEBSITE_URL` in the database, or the web server in front does not pass on the `Host` header                                                         |
-| Fluxer refuses the redirect                                 | The address with `/auth/fluxer/callback` is not among the application's **Redirect URIs**, or differs in a letter                                                                                     |
-| The page opens but keeps loading or says that it is offline | The browser does not reach `CONVEX_URL`. The web server in front has to allow WebSockets for that name, and the address must be the public one                                                        |
-| The container stays `unhealthy`                             | From inside the container, the public name of Convex has to lead to the server too. Some home routers refuse the way out and back in, which an entry for the name in the local DNS solves             |
-| Links from the bot lack the dashboard or lead elsewhere     | The bot was not restarted after `NEONFLUX_WEBSITE_URL` changed                                                                                                                                        |
+| What shows                                                  | What to do                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Sign-in is not set up right on this site`                  | A setting is missing or wrong. The log of the dashboard names its own ones, and the logs of Convex the others. A `FLUXER_CLIENT_SECRET` of another application than `FLUXER_CLIENT_ID` shows this too                                      |
+| `Sign-in works only at the dashboard's own address`         | It was opened at another address than `NEONFLUX_WEBSITE_URL` in the database, and signing in goes on at the right one. When it comes back every time, that address is wrong, or the web server in front does not pass on the `Host` header |
+| Fluxer refuses the redirect                                 | The address with `/auth/fluxer/callback` is not among the application's **Redirect URIs**, or differs in a letter                                                                                                                          |
+| The page opens but keeps loading or says that it is offline | The browser does not reach `CONVEX_URL`. The web server in front has to allow WebSockets for that name, and the address must be the public one                                                                                             |
+| The container stays `unhealthy`                             | From inside the container, the public name of Convex has to lead to the server too. Some home routers refuse the way out and back in, which an entry for the name in the local DNS solves                                                  |
+| Links from the bot lack the dashboard or lead elsewhere     | The bot was not restarted after `NEONFLUX_WEBSITE_URL` changed                                                                                                                                                                             |
 
 ## Behind a web server
 
@@ -80,6 +79,8 @@ dashboard.example.com {
     reverse_proxy 127.0.0.1:3000
 }
 ```
+
+Browsers remember for a year that this address needs HTTPS. Other names below it are not affected
 
 - **Finished image:** `ghcr.io/neontechspace/neonflux-dashboard`, with [either Compose file](./docker-compose.md#what-the-compose-file-starts) as `docker compose --profile dashboard up -d`
 - **From the source:** `pnpm --filter @neonflux/web run build`, then `pnpm --filter @neonflux/web run start`. It reads `web/.env`

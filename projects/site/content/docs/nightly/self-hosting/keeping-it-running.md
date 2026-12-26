@@ -119,6 +119,7 @@ A plain restart, `docker compose restart bot`, is right after a change of the se
 
 Both exist for `linux/amd64` and `linux/arm64`. Stable versions will have tags such as `latest` and `1000.0.0`
 
+- **New builds** are started by hand, so `nightly` can be older than the code on GitHub. Security updates of the system inside an image also come with a new build
 - **The commit of an image** is in its label `org.opencontainers.image.revision`. The functions in the database come from the same commit
 - **A fixed version:** `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/neontechspace/neonflux-bot:nightly` prints the name with its digest. In `docker-compose.yml` in place of the name with `nightly`, it keeps the bot at that build until the line is changed
 - **A checked pair:** Each build of both images on GitHub leaves a file `neonflux-release.json` with their digests and the commit. `node scripts/release-manifest.mjs check` and the path of that file compare it with the checkout and the registry

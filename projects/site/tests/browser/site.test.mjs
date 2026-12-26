@@ -1,0 +1,232 @@
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { createRequire } from "node:module"
+import { extname, join } from "node:path"
+import { after, before, test } from "node:test"
+import { FE, featurePath } from "../../src/features.js"
+
+// Runs the scripts of the built site in a browser, so build it first. The browser is the one of the dashboard's journeys
+const { chromium } = createRequire(new URL("../../../web/package.json", import.meta.url))("playwright")
+const dist = new URL("../../dist/", import.meta.url).pathname
+const types = {
+    ".html": "text/html",
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".woff2": "font/woff2",
+    ".wasm": "application/wasm",
+}
+const PHONE = { width: 390, height: 844 },
+    TABLET = { width: 1000, height: 800 },
+    DESKTOP = { width: 1440, height: 900 }
+let server, browser, origin
+
+before(async () => {
+    // The page's own rule for scripts applies here too, except that this address has no HTTPS
+    const policy = /Content-Security-Policy: (.*)/
+        .exec(await readFile(join(dist, "_headers"), "utf8"))[1]
+        .replace(/;? upgrade-insecure-requests/, "")
+    const answer = async (request, response) => {
+        const { pathname } = new URL(request.url, "http://localhost")
+        const file = join(dist, pathname.endsWith("/") ? `${pathname}index.html` : pathname)
+        const body = await readFile(file).catch(() => null)
+        if (!body) return response.writeHead(404).end()
+        response
+            .writeHead(200, {
+                "content-type": types[extname(file)] ?? "application/octet-stream",
+                "content-security-policy": policy,
+            })
+            .end(body)
+    }
+    server = createServer((request, response) => void answer(request, response)).listen(0, "127.0.0.1")
+    await new Promise((ready) => server.once("listening", ready))
+    origin = `http://127.0.0.1:${server.address().port}`
+    browser = await chromium.launch({
+        args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    })
+})
+after(async () => {
+    await browser?.close()
+    server?.close()
+    server?.closeAllConnections()
+})
+
+/** Opens a page and fails the test at its end when a script of the page threw. `still` turns the animations off first */
+async function open(t, path, viewport, { still = true, routes = {} } = {}) {
+    const context = await browser.newContext({ viewport, reducedMotion: still ? "reduce" : "no-preference" }),
+        page = await context.newPage(),
+        errors = []
+    page.setDefaultTimeout(15_000)
+    page.on("pageerror", (error) => errors.push(error.message))
+    for (const [pattern, handler] of Object.entries(routes)) await page.route(pattern, handler)
+    await page.goto(origin + path)
+    t.after(async () => {
+        await context.close()
+        assert.deepEqual(errors, [], path)
+    })
+    return page
+}
+const isStill = (page) => page.evaluate(() => document.documentElement.hasAttribute("data-still"))
+const switchSays = (page) => page.locator("#tog").getAttribute("aria-checked")
+
+test("The search finds a command by its name on a phone and on a desktop, and Enter opens its guide", async (t) => {
+    for (const viewport of [PHONE, DESKTOP]) {
+        const page = await open(t, "/docs/", viewport)
+        await page.locator("#find").click()
+        await page.locator("#q").fill("!temprole add")
+        await page.locator("#hits code").first().waitFor()
+        assert.match(await page.locator("#hits a").first().textContent(), /!temprole add/)
+        await page.keyboard.press("Enter")
+        await page.waitForURL("**/docs/features/roles/**")
+    }
+})
+
+test("The search still finds commands without its text index, and asks again for a command list that failed", async (t) => {
+    let asked = 0
+    const page = await open(t, "/docs/", DESKTOP, {
+        routes: {
+            "**/pagefind/**": (route) => route.abort(),
+            "**/docs/commands.json": (route) => (asked++ ? route.continue() : route.abort()),
+        },
+    })
+    await page.keyboard.press("/")
+    await page.locator("#q").fill("!jail")
+    await page.waitForFunction(() => document.getElementById("state").textContent)
+    await page.locator("#q").fill("!jail s")
+    await page.locator("#hits code").first().waitFor()
+    assert.equal(asked, 2)
+    assert.notEqual(await page.locator("#state").textContent(), "")
+})
+
+test("A pressed command is copied and says so, and is selected where the browser refuses", async (t) => {
+    for (const [path, button, shown] of [
+        ["/docs/features/roles/", ".prose .takes:visible", "data-said"],
+        ["/features/roles/", "[data-copy]", null],
+    ])
+        for (const allowed of [true, false]) {
+            const page = await open(t, path, PHONE)
+            await page.evaluate((fine) => {
+                const writeText = (text) => {
+                    globalThis.taken = text
+                    return fine ? Promise.resolve() : Promise.reject(new Error("Not allowed"))
+                }
+                Object.defineProperty(navigator, "clipboard", { value: { writeText } })
+            }, allowed)
+            if (shown) await page.evaluate(() => document.querySelector('.ways-to input[value="chat"]').click())
+            const target = page.locator(button).first(),
+                word = allowed ? "Copied" : "Selected"
+            await target.click()
+            await page.locator("body > [role=status]", { hasText: allowed ? "Copied" : "selected" }).waitFor({
+                state: "attached",
+            })
+            assert.equal(shown ? await target.getAttribute(shown) : await target.textContent(), word)
+            const taken = await page.evaluate(() => globalThis.taken)
+            assert.match(taken, /^!/)
+            if (!allowed) assert.equal(await page.evaluate(() => getSelection().toString().trim()), taken)
+        }
+})
+
+test("A search that fits no command says so, in a guide, on the page with all commands and among the features", async (t) => {
+    for (const [path, field] of [
+        ["/docs/features/moderation/", ".cmd-find input"],
+        ["/docs/commands/", ".narrow input"],
+        ["/features/", "[data-finder] input"],
+    ]) {
+        const page = await open(t, path, PHONE)
+        const said = page.locator("[data-none]")
+        assert.equal(await said.getAttribute("role"), "status")
+        await page.locator(field).fill("zzz")
+        assert.notEqual(await said.textContent(), "", path)
+        await page.locator(field).fill("a")
+        assert.equal(await said.textContent(), "", path)
+    }
+})
+
+test("The way to the dashboard is in the bar, and in the menu where the bar has no room for it", async (t) => {
+    for (const viewport of [PHONE, TABLET, DESKTOP]) {
+        const small = viewport !== DESKTOP
+        for (const path of ["/", "/features/tickets/"]) {
+            const page = await open(t, path, viewport)
+            assert.equal(await page.locator(".top .cta").isVisible(), !small)
+            await page.locator("#fmb").click()
+            assert.equal(await page.locator(".fmp-dashboard").isVisible(), small)
+        }
+        const page = await open(t, "/docs/features/tickets/", viewport)
+        assert.equal(await page.locator("#bar .cta").isVisible(), !small)
+        if (viewport === PHONE) await page.locator("#menu").click()
+        assert.equal(await page.locator(".side-links a").last().isVisible(), small)
+    }
+})
+
+test("The animations switch keeps its choice, also on a page the browser brings back", async (t) => {
+    // A small window, since the moving light is drawn without a graphics card here
+    const check = async (path) => {
+        const page = await open(t, path, PHONE, { still: false })
+        assert.equal(await switchSays(page), "true")
+        await page.locator("#tog").press("Enter")
+        assert.equal(await isStill(page), true)
+        await page.reload()
+        assert.deepEqual([await isStill(page), await switchSays(page)], [true, "false"])
+        // Another page turned them on again, and Back shows this one as it was left
+        await page.evaluate(() => {
+            localStorage.setItem("nf.motion", "on")
+            dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+        })
+        assert.deepEqual([await isStill(page), await switchSays(page)], [false, "true"], path)
+    }
+    await Promise.all(["/docs/questions/", "/features/tickets/", "/404.html"].map(check))
+})
+
+test("The homepage opens its box, shows pictures while the browser has taken its canvas and moves again after", async (t) => {
+    const page = await open(t, "/", PHONE, { still: false })
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    await page.locator("#box").click()
+    await page.waitForFunction(() => scrollY > 40)
+    const picture = page.locator("#things img").first()
+    assert.equal(await picture.isVisible(), false)
+    await page.evaluate(() => {
+        globalThis.taken = document.getElementById("flux").getContext("webgl2").getExtension("WEBGL_lose_context")
+        globalThis.taken.loseContext()
+    })
+    await picture.waitFor({ state: "visible" })
+    // The switch cannot bring the drawing back, so the pictures stay
+    await page.locator("#tog").press("Enter")
+    assert.equal(await picture.isVisible(), true)
+    await page.evaluate(() => globalThis.taken.restoreContext())
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    assert.deepEqual([await isStill(page), await switchSays(page)], [false, "true"])
+})
+
+test("Whoever writes in the evening's chat gets the level the bot would give", async (t) => {
+    const page = await open(t, "/", DESKTOP)
+    const text = page.locator("#evening [data-text]")
+    await text.scrollIntoViewIfNeeded()
+    // The chat's own script arrives when the page nears it
+    await page.locator("#evening .typing").waitFor({ state: "attached" })
+    for (const words of ["one", "two", "three", "four", "five", "six", "!rank"]) {
+        await text.fill(words)
+        await text.press("Enter")
+    }
+    await page.locator("#evening .say", { hasText: "level 1 with 105 XP" }).waitFor()
+})
+
+test("Every example on a feature page answers to its first button", async (t) => {
+    for (const feature of FE) {
+        const page = await open(t, featurePath(feature), PHONE)
+        const example = page.locator("[data-ex]"),
+            button = example.locator('button:not([aria-pressed="true"]):enabled').first()
+        await button.scrollIntoViewIfNeeded()
+        const first = await example.innerHTML()
+        // The example's own script arrives a moment later
+        for (let tries = 0; (await example.innerHTML()) === first; tries++) {
+            assert.ok(tries < 50, `${feature.d} does nothing`)
+            await button.press("ArrowRight")
+            await button.click()
+            await page.waitForTimeout(100)
+        }
+        await page.context().close()
+    }
+})

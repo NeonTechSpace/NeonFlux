@@ -21,7 +21,7 @@ NeonFlux does very little when it joins, because most features start off. A welc
 3. Send `!welcome preview` to see the greeting
 4. Send `!setup` to see what else there is, sorted by what is on, what still needs a step and what is off
 
-`!setup tickets`, or any other feature in place of tickets, names the next step for that feature
+`!setup tickets`, or any other feature in place of tickets, names the next step for that feature and the permissions it lacks
 
 ## Example
 
@@ -77,7 +77,14 @@ Commands start with `!` until it is changed, for example with `!prefix ?`. A pre
 | Manage community                                                                                              | Commands such as `!setup`, `!health`, `!recovery` and `!stats`            |
 | Server owner and Administrators                                                                               | Every command                                                             |
 
-In chat, changing settings usually needs the server owner or an Administrator, and each guide names the exceptions. On the dashboard, Manage community is enough for most settings. The owner or an Administrator is needed there too for the DEFCON level, staff and support roles, anti-nuke, jail, the newcomer checklist, presets and the action of a security alert. Only the owner gives [bot-only staff rights](./staff-rights.md)
+In chat, changing settings usually needs the server owner or an Administrator, and each guide names the exceptions. On the dashboard, Manage community is enough for most changes. These need the owner or an Administrator there too:
+
+- The DEFCON level, staff and support roles, anti-nuke, jail, the newcomer checklist, presets and the action of a security alert
+- Posting or removing a ticket message, and taking back the roles of a role message or of autorole
+- Changing, checking or forgetting a message that was sent, and forgetting a schedule
+- Answering or deleting a suggestion, changing XP, moving one date of an event, deleting an ended event, taking a channel out of cleanup and resetting the member list order
+
+Only the owner gives [bot-only staff rights](./staff-rights.md) and chooses which role may open cases
 
 ## The dashboard
 
@@ -87,6 +94,8 @@ In chat, changing settings usually needs the server owner or an Administrator, a
 - Every other change to settings waits in the bar at the bottom until **Save**. The text of the bar opens a list of what changes
 - Creating, sending and deleting have a button of their own
 - Unsaved changes stay in the browser tab, for up to 50 forms. The bar warns when an edit would be lost
+- A change NeonFlux could not make shows under the settings with the reason, until a later try works or the line is closed
+- **Sign out everywhere** in the account menu also ends the sign-ins on other devices
 
 Chat and dashboard hold the same settings, and a change made in either place shows in the other
 

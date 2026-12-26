@@ -3,8 +3,7 @@ import { restart } from "./kit.js"
 export default function start(root) {
     const input = root.querySelector("[data-name-in]"),
         verdict = root.querySelector("[data-verdict]"),
-        steps = [...root.querySelectorAll(".ticks-list button")],
-        scene = root.closest("[data-door]") ?? root
+        steps = [...root.querySelectorAll(".ticks-list button")]
     // The role comes once and stays, also when a member drops the role that ticked a step. Another name is another member
     let finished = false
     const show = () => {
@@ -15,7 +14,6 @@ export default function start(root) {
         input.parentElement.dataset.grow = input.value || " "
         verdict.textContent = finished ? `${name} got the Settled role` : ""
         verdict.dataset.kind = finished ? "good" : ""
-        scene.style.setProperty("--open", String(done / steps.length))
     }
     input.addEventListener("input", () => {
         finished = false

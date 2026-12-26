@@ -1,7 +1,7 @@
 ---
 // The footer of every page, docs included: The box and the conductor of Fluxerly.js stand on the horizon, and the current of each
 // area runs down to what belongs to it
-import { AREAS, areaStyle } from "../areas.js"
+import { AREAS, areaStyle, RUN_LINKS } from "../areas.js"
 import { dashboardLabel, dashboardUrl } from "../dashboard-url.js"
 import { FE, featurePath, repoUrl } from "../features.js"
 import BrandMark from "./BrandMark.astro"
@@ -11,11 +11,6 @@ import Picture from "./Picture.astro"
 
 // `hero` is the homepage, whose last part already puts everyone on the ground
 const { current, hero = false } = Astro.props
-const runLinks = [
-    ["/docs/features/analytics/", "Statistics"],
-    ["/docs/features/backup/", "Backups"],
-    ["/docs/features/your-data/", "Your data"],
-]
 ---
 
 <footer class="foot">
@@ -37,7 +32,7 @@ const runLinks = [
                         <nav aria-label={area.name} style={areaStyle(area)}>
                             <h2>{area.name}</h2>
                             <ul>
-                                {(own.length ? own : runLinks).map(([href, name, key]) => (
+                                {(own.length ? own : RUN_LINKS).map(([href, name, key]) => (
                                     <li><a href={href} aria-current={key && key === current ? "page" : undefined}>{name}</a></li>
                                 ))}
                             </ul>

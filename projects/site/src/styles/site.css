@@ -1,46 +1,4 @@
-/* The frame every page of the homepage and the feature pages shares: Type, colors, buttons and the menu */
-@font-face {
-    font-family: "Bricolage";
-    src: url("/fonts/bricolage.woff2") format("woff2");
-    font-weight: 200 800;
-    font-display: swap;
-}
-@font-face {
-    font-family: "Bricolage Fallback";
-    src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
-    ascent-override: 94%;
-    descent-override: 26%;
-    line-gap-override: 0%;
-    size-adjust: 102%;
-}
-@font-face {
-    font-family: "Atkinson";
-    src: url("/fonts/atkinson.woff2") format("woff2");
-    font-weight: 400 800;
-    font-display: swap;
-}
-@font-face {
-    font-family: "Atkinson Fallback";
-    src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
-    ascent-override: 92%;
-    descent-override: 24%;
-    line-gap-override: 0%;
-    size-adjust: 100%;
-}
-@font-face {
-    font-family: "JetBrains Mono";
-    src: url("/fonts/jetbrains-mono.woff2") format("woff2");
-    font-weight: 400 800;
-    font-display: swap;
-}
-@font-face {
-    font-family: "JetBrains Mono Fallback";
-    src: local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono");
-    ascent-override: 102%;
-    descent-override: 30%;
-    line-gap-override: 0%;
-    size-adjust: 100%;
-}
+/* The frame every page of the homepage and the feature pages shares: Colors, buttons and the menu */
 html,
 body {
     margin: 0;
@@ -445,14 +403,17 @@ html {
     pointer-events: none;
     transition: opacity 0.2s ease;
 }
-.nf .fmp .all {
+.fmp-ways {
     grid-column: 1 / -1;
-    justify-self: start;
-    display: inline-flex;
-    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+}
+.fmp .fmp-ways a {
     min-height: 44px;
-    padding-inline: 12px;
-    font-weight: 600;
+}
+.fmp :is(.fmp-dashboard, .fmp-code) {
+    display: none;
 }
 .fms.on {
     opacity: 1;
@@ -516,6 +477,9 @@ html {
     .top .cta {
         display: none;
     }
+    .fmp .fmp-dashboard {
+        display: flex;
+    }
 }
 @container nf (max-width: 680px) {
     .top {
@@ -530,6 +494,9 @@ html {
     .top .opt:not(.keep),
     .tog span {
         display: none;
+    }
+    .fmp .fmp-code {
+        display: flex;
     }
     .logo {
         gap: 7px;
@@ -578,6 +545,9 @@ html {
     .top .cta,
     .tog span {
         display: none;
+    }
+    .fmp .fmp-dashboard {
+        display: flex;
     }
     .fmp {
         left: calc(var(--fold-l) + var(--fold-gap) + var(--fold-pad));

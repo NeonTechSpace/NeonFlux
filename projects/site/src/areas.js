@@ -103,6 +103,12 @@ export const AREAS = [
     },
 ]
 
+/** What the menu and the footer list for the last area, which has guides and no feature pages */
+export const RUN_LINKS = ["analytics", "backup", "your-data"].map((slug) => [
+    `/docs/features/${slug}/`,
+    AREAS.at(-1).guides.find(([guide]) => guide === slug)[1],
+])
+
 /** The area a feature guide belongs to, from its address such as "tickets" */
 export const areaOfGuide = (guide) => AREAS.find((area) => area.guides.some(([slug]) => slug === guide))
 export const areaById = (id) => AREAS.find((area) => area.id === id)

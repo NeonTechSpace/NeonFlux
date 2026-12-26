@@ -33,6 +33,7 @@ Rin:   !mydata delete 1 confirm
 - Ticket drafts, event replies and suggestion votes
 - Places in open groups, and closed suggestions
 - Reports the member sent, while the staff card stays
+- The member's XP in backup checks NeonFlux still holds. A backup file the owner saved keeps it, and a restore leaves it out
 - Board posts of the member's messages, as far as they can still be removed, and their ID among the winners of giveaways
 - Log records of the member's edited and deleted messages, joins, departures and changes, and records of Fluxer's activity log about the member
 
@@ -47,7 +48,7 @@ NeonFlux explains each item in its answer:
 - Moderation cases, corrections and appeals protect the server. They stay for the time the server chose, or until the owner erases their text
 - A reported message stays with its report until 30 days after the last one, without the name of who sent it. Staff can keep a member blocked from reporting
 - Tickets are shared with staff. A closed ticket's private content expires after the time the server chose, 30 days by default
-- Roles NeonFlux gave stay on record while the member may still hold them
+- Roles NeonFlux gave stay on record while the member is in the server. That goes 30 days after they left, or right away when they ask after leaving
 - A running [jail](./jail.md) keeps the roles the member gets back, until the release
 - A voice room, an open group or a running giveaway of the member stays until it ends
 - An open suggestion stays while staff review it. `!suggest withdraw` ends that, and deleting again removes it

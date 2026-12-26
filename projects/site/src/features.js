@@ -66,20 +66,20 @@ export const FE = [
         intro: "As a Fluxer automod bot, NeonFlux deletes messages, warns or times out when a rule catches spam, scam links or blocked words. At first it only records, so staff see what it would have done",
         area: "protect",
         l: "Catches spam, scam links and banned words",
-        desc: "Fluxer automod that stops spam, mention floods, scam links, raid waves and blocked words, with dry-run testing before enforcement",
+        desc: "Fluxer automod that stops spam, mention floods, scam links, raid waves and blocked words, and can watch first before it acts",
         d: "automod",
         say: "Scams stop at the shield",
         type: [
             ['!automod create links domains delete "spam.example"', "A rule that deletes links to that site"],
-            ["!automod module on", "Automod is on, in dry run, so it only records"],
+            ["!automod module on", "Automod is on, watch only, so it only records"],
             ["!mod list", "Lists the cases, with what the rules would have caught"],
             ["!automod mode enforce", "From now on the rules act"],
         ],
         click: ["Protect", "Moderation"],
         know: [
             [
-                "It starts in dry run",
-                "Every catch is logged as a case marked as a dry run, and nobody is touched. Staff switch to enforce once the rules catch the right messages",
+                "It starts on watch only",
+                "Every catch is logged as a case marked watch only, and nobody is touched. Staff switch to enforce once the rules catch the right messages",
             ],
             [
                 "Tricks are stripped out",
@@ -120,7 +120,7 @@ export const FE = [
             ["security-alerts", "Security alerts guide"],
         ],
         type: [
-            ["!antinuke module on", "Bursts of deletions and bans are recorded, in dry run"],
+            ["!antinuke module on", "Bursts of deletions and bans are recorded, watch only"],
             ["!antinuke mode enforce", "The account loses its dangerous roles"],
             ["!lockdown on Raid in progress", "The everyone role stops posting in every public channel"],
             ["!jail setup", "Makes the jail role and its channel"],
@@ -193,7 +193,7 @@ export const FE = [
             "A panel holds up to 20 emojis, and the website menus up to 1,000 roles together",
             "A reaction can ask for another role first, or be closed to members who hold one",
             "A role can be reserved for someone who has not joined yet",
-            "Roles on joining wait until verification is done",
+            "Roles on joining wait until verification is done, and !autorole catchup gives them to members who were there before",
             "A timed role waits for a member who left, and comes back if they rejoin before it ends",
         ],
         links: [
@@ -282,7 +282,7 @@ export const FE = [
             "The text can use the member's name, a mention and the server's name, or be a saved message with an embed",
             "Turning greetings on does not greet people who are already there, and bots are never greeted",
             "A bot that was offline greets nobody late, only joins of the last 15 minutes",
-            "Greetings wait while the server is on alert, and at most ten go out a minute unless staff change that",
+            "Members who join while the server is on alert are not greeted, and at most ten greetings go out a minute unless staff change that",
             "!goodbye set #departures {user.name} left says goodbye the same way",
             "!onboarding shows members what is left on their checklist",
         ],
@@ -417,7 +417,7 @@ export const FE = [
             "XP can be limited to some channels, or switched off for channels and roles",
             "A call counts while at least two people in it are neither muted nor deafened, up to 4 hours a day unless staff change that",
             "A member who leaves and returns keeps their XP",
-            "!leaderboard lists everyone, and members with the same XP share a rank",
+            "!leaderboard lists everyone in the server, and members with the same XP share a rank",
             "The owner or an Administrator can start a new season, after a preview",
         ],
         source: "projects/bot/src/leveling.ts",
@@ -451,12 +451,15 @@ export const FE = [
                 "Everyone reads their own time",
                 "Staff set one time zone. Each member sees the date in theirs, including when clocks change",
             ],
-            ["Plans can move", "Changing the time edits the card and sends a DM to everyone who said going or maybe"],
+            [
+                "Plans can move",
+                "A new time or a cancellation changes the card and sends a DM to everyone who said going or maybe",
+            ],
         ],
         f: [
             "Events can repeat every day or every week, and one date can move on its own",
-            "The waitlist moves up by itself when a seat frees",
-            "Reminders are posted a day and an hour before, unless staff choose otherwise",
+            "The waitlist moves up by itself when a seat frees, and the member hears of it by DM",
+            "Reminders are posted a day and an hour before and mention who is going, unless staff choose otherwise",
             "Each event can open its own discussion thread, which closes when the event is over",
             "!giveaway draws winners from the reactions on a card and tells them by DM",
             "Birthday posts are opt-in and never show an age",
@@ -493,7 +496,7 @@ export const FE = [
             ],
             [
                 "Automod reads it first",
-                "Profile and showcase text has to pass the server's word, link and invite rules before anyone sees it, even while automod is in dry run",
+                "Profile and showcase text has to pass the server's word, link and invite rules before anyone sees it, even while automod is on watch only",
             ],
             [
                 "The post follows the edit",
@@ -544,12 +547,12 @@ export const FE = [
             ],
             [
                 "Nobody is pinged by accident",
-                "Mentions in published posts and alerts notify no one, whatever a video title says",
+                "Mentions in published posts notify no one, whatever a video title says. An alert can mention one role when staff choose it",
             ],
         ],
         f: [
             "One message holds up to 2,000 characters and an embed with 25 fields",
-            "A server follows up to ten YouTube channels, ten Twitch streamers and ten Bluesky accounts",
+            "A server follows up to ten YouTube channels and ten Twitch streamers, and ten Bluesky accounts, X accounts and game stores together",
             "Games that are free to keep on Epic and Steam are announced with their deadline",
             "A link to X, TikTok, Instagram, Reddit or Bluesky that shows no preview gets one",
             "A sticky message stays at the bottom of a busy channel",
@@ -595,7 +598,7 @@ export const FE = [
             ],
             [
                 "A full group gets a room",
-                "In looking for group, members join a card with a reaction. When every seat is taken, a private room opens for exactly those people",
+                "In looking for group, members join a card with a reaction. When every seat is taken, a private room opens for exactly those people, or five minutes before the time the group planned",
             ],
         ],
         f: [

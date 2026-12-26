@@ -1,11 +1,9 @@
 ---
-import { execFileSync } from "node:child_process"
-import { existsSync } from "node:fs"
-import { dirname, resolve } from "node:path"
 import { AREAS, areaOfGuide, areaStyle } from "../areas.js"
 import BrandMark from "../components/BrandMark.astro"
 import CommandIndex from "../components/CommandIndex.astro"
 import DocsHome from "../components/DocsHome.astro"
+import Fonts from "../components/Fonts.astro"
 import InstallPlan from "../components/InstallPlan.astro"
 import Seo from "../components/Seo.astro"
 import { dashboardAction, dashboardUrl, dashboardLabel } from "../dashboard-url.js"
@@ -17,49 +15,14 @@ import { HOME_PARTS } from "../docs/home.js"
 import { GUIDE_ART } from "../pictures.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
 import { FE, featurePath, repoUrl } from "../features.js"
-import { nonDefaultDocsPrefixes } from "../search-files.mjs"
-import { docsIndexGraph, pageGraph, techArticleGraph } from "../seo.js"
+import { gitFileDates, nonDefaultDocsPrefixes } from "../search-files.mjs"
+import { docsIndexGraph, featureShare, pageGraph, techArticleGraph } from "../seo.js"
 import travel from "../scripts/travel.js?raw"
+import "../styles/fonts.css"
 import "../styles/stream.css"
 import "../styles/foot.css"
 import "../styles/travel.css"
 import "../styles/docs.css"
-
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
-const docDateCache = (globalThis[Symbol.for("neonflux.docDates")] ??= new Map())
-
-function readDocDates(folder, pageSlug) {
-    const key = `${folder}/${pageSlug}`
-    const cached = docDateCache.get(key)
-    if (cached) return cached
-    const rel = `content/docs/${folder}/${pageSlug === "index" ? "index" : pageSlug}.md`
-    const filePath = [
-        resolve(process.cwd(), rel),
-        resolve(process.cwd(), "site", rel),
-        resolve(process.cwd(), "projects/site", rel),
-    ].find((candidate) => existsSync(candidate))
-    let result = { datePublished: undefined, dateModified: undefined }
-    if (filePath) {
-        try {
-            const raw = execFileSync("git", ["log", "--format=%cs", "--", filePath], {
-                cwd: dirname(filePath),
-                encoding: "utf8",
-                stdio: ["ignore", "pipe", "pipe"],
-            })
-            const dates = raw
-                .split(/\r?\n/)
-                .map((line) => line.trim())
-                .filter((line) => isoDate.test(line))
-            if (dates.length > 0) {
-                result = { datePublished: dates.at(-1), dateModified: dates[0] }
-            }
-        } catch {
-            // Git is unavailable or not a repository, so omit article dates cleanly
-        }
-    }
-    docDateCache.set(key, result)
-    return result
-}
 
 const { title, searchTitle = title, description, headings, target, targets, slug, nav, slugsByFolder, commands = [] } = Astro.props
 
@@ -88,7 +51,15 @@ const crumbs = [
     ...(onHome ? [] : [{ name: title, path: pageHref(target, slug) }]),
 ]
 const trail = pageGraph(crumbs)
-const { datePublished, dateModified } = onHome ? {} : readDocDates(target.folder, slug)
+const { first: datePublished, last: dateModified } =
+    (!onHome && gitFileDates()?.get(`projects/site/content/docs/${target.folder}/${slug}.md`)) || {}
+const docFeatureSlug = slug.startsWith("features/") ? slug.slice("features/".length) : undefined
+const matchingFeature = docFeatureSlug
+    ? FE.find((feature) =>
+          feature.docs ? feature.docs.some(([docSlug]) => docSlug === docFeatureSlug) : feature.d === docFeatureSlug,
+      )
+    : undefined
+const share = matchingFeature && featureShare(matchingFeature)
 const graph = onHome
     ? [...docsIndexGraph({ title: seoTitle, description, path: pageHref(target, slug) }), ...trail]
     : [
@@ -98,15 +69,10 @@ const graph = onHome
               path: pageHref(target, slug),
               datePublished,
               dateModified,
+              share,
           }),
           ...trail,
       ]
-const docFeatureSlug = slug.startsWith("features/") ? slug.slice("features/".length) : undefined
-const matchingFeature = docFeatureSlug
-    ? FE.find((feature) =>
-          feature.docs ? feature.docs.some(([docSlug]) => docSlug === docFeatureSlug) : feature.d === docFeatureSlug,
-      )
-    : undefined
 // The page wears the color of its area, and its own object floats at its head
 const area = areaOfGuide(docFeatureSlug)
 const object = GUIDE_ART[slug] && `/art/${GUIDE_ART[slug]}`
@@ -134,9 +100,7 @@ const speculation = {
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
-        <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
-        <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin />
+        <Fonts code />
         <script is:inline>
             // Read before the first paint. The switch's choice is shared with the homepage, and with no choice the
             // system's setting decides
@@ -163,6 +127,7 @@ const speculation = {
             type={onHome ? "website" : "article"}
             publishedTime={datePublished}
             modifiedTime={dateModified}
+            {share}
             {graph}
         />
         <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />

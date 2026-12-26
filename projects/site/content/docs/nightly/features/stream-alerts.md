@@ -45,23 +45,33 @@ When the page or the command says so, whoever hosts NeonFlux has to [set it up](
 
 ## What is announced
 
-- **YouTube:** Every new video, and also livestreams, premieres and Shorts. Streams planned for later are not announced
-- **Twitch:** The start of a live stream
+- **YouTube:** Every new video, and also livestreams, premieres and Shorts. YouTube can report a stream or premiere when it is planned, so a card can come before it starts
+- **Twitch:** The start of a live stream. When a stream drops and starts again, Twitch counts it as a new one, so a second card follows
 - Videos and streams from before the follow are not posted, so a streamer who is live already is announced next time
 - A new title or another change to a video brings no second card
 - Titles notify nobody. In a forum channel, every card becomes a post of its own
+
+## Mention a role
+
+Each followed channel can mention one role with its cards. On the dashboard, choose the **Role to mention**. In chat, name it after the channel:
+
+- `!twitch add examplestreamer #live @Stream fans` mentions the role with every card
+- `!twitch add examplestreamer #live none` stops that
+
+`!youtube add` takes the same. Fluxer notifies the members only when anyone may mention the role, or when NeonFlux has **Mention everyone** in the channel. A test card mentions nobody
 
 ## Move, stop and restart alerts
 
 - `!twitch add examplestreamer #new-channel` moves the alerts of a streamer the server follows already. For YouTube, `!youtube add` does the same, and takes the channel's name as well
 - `!twitch remove examplestreamer` stops them. On the dashboard, that is **Stop following** in the row
-- If the channel was deleted or NeonFlux may not post there, the alerts turn off, and a note goes to the server's system channel. **Start again** in the row or the `add` command brings them back
+- If the channel was deleted, or NeonFlux cannot see it or post there, the alerts turn off, and a note goes to the server's system channel. **Start again** in the row or the `add` command brings them back
 
 ## An alert is missing
 
 `!twitch status` and `!youtube status` show whether alerts are on. With a name, they also show the last notice from the site, the last card and any problem. On the dashboard, that is **Is something missing?** in the row
 
 - The first alert of a YouTube channel can take a few minutes, because YouTube confirms the follow first
+- When YouTube knows no channel with the ID, the status says so. Remove that one and add the right ID
 - NeonFlux only knows what YouTube and Twitch report. It never searches the sites itself
 - Alerts wait while [DEFCON](./moderation.md) is below 3. A stream is dropped after two hours and a video after a day
 - A video that was published more than seven days earlier is not announced
@@ -71,16 +81,18 @@ When the page or the command says so, whoever hosts NeonFlux has to [set it up](
 
 `!twitch` and `!youtube` take the same forms. A name is the one the site shows, in upper or lower case
 
-| Command                               | What it does                                                |
-| ------------------------------------- | ----------------------------------------------------------- |
-| `!twitch add <name-or-link> #channel` | Follows a streamer, or moves and restarts the alerts        |
-| `!youtube add <channel-ID> #channel`  | Follows a YouTube channel, or moves and restarts the alerts |
-| `!twitch status [name]`               | Shows the followed streamers, or one in detail              |
-| `!youtube status [name]`              | Shows the followed YouTube channels, or one in detail       |
-| `!twitch test <name>`                 | Posts a test card now                                       |
-| `!youtube test <name>`                | Posts a test card now                                       |
-| `!twitch remove <name>`               | Stops following a streamer                                  |
-| `!youtube remove <name>`              | Stops following a YouTube channel                           |
+| Command                                     | What it does                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------ |
+| `!twitch add <name-or-link> #channel`       | Follows a streamer, or moves and restarts the alerts               |
+| `!youtube add <channel-ID> #channel`        | Follows a YouTube channel, or moves and restarts the alerts        |
+| `!twitch add <name-or-link> #channel @role` | The same, and mentions the role with every card. `none` stops that |
+| `!youtube add <channel-ID> #channel @role`  | The same for a YouTube channel                                     |
+| `!twitch status [name]`                     | Shows the followed streamers, or one in detail                     |
+| `!youtube status [name]`                    | Shows the followed YouTube channels, or one in detail              |
+| `!twitch test <name>`                       | Posts a test card now                                              |
+| `!youtube test <name>`                      | Posts a test card now                                              |
+| `!twitch remove <name>`                     | Stops following a streamer                                         |
+| `!youtube remove <name>`                    | Stops following a YouTube channel                                  |
 
 ## Limits
 

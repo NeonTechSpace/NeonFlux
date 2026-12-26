@@ -97,7 +97,7 @@ The warning limit times a member out after repeated warnings. It is off by defau
 | `!mod warn-limit 5 14 2h` | Sets 5 warnings in 14 days with a 2 hour timeout, and turns it on |
 | `!mod warn-limit off`     | Turns it off                                                      |
 
-It acts only while [automod](./automod.md) is set to act, even when automod itself is off. `!automod mode enforce` sets that. Until then it only opens a case that ends in `(dry run)`
+It acts only while [automod](./automod.md) is set to act, even when automod itself is off. `!automod mode enforce` sets that. Until then it only opens a case that ends in `(watch only)`
 
 - Warnings by automod count too. Voided warnings do not
 - Only a new warning is checked, so turning it on acts on nobody at once
@@ -124,7 +124,11 @@ Members write in a DM with the bot, and banned members can too when Fluxer deliv
 | `!appeal status`                                          | Staff    | Shows whether appeals are on and how many wait |
 | `!appeal module on\|off`                                  | Admins   | Turns appeals on or off                        |
 
+A new appeal is announced in the staff log, without its text. The member gets one DM with the decision and its reason
+
 Approving an appeal does not undo the punishment. Staff undo it with the command the approval names
+
+Nobody but the server owner can decide their own appeal, or void or reword a case about themselves
 
 ## DEFCON
 
@@ -136,14 +140,15 @@ DEFCON is an emergency level that limits who can use NeonFlux during trouble. It
 | 2     | Staff only       | Only staff commands, appeals and [reports](./reports.md) work                   |
 | 1     | Emergency        | Only the controls the owner and Administrators need to recover, and posts pause |
 
-`!defcon set 2` changes it, and `!defcon status` shows it. On the dashboard, it is **Emergency level** at the top of **Protect**, **Moderation**. Changing it needs the owner or an Administrator. Below level 3, what NeonFlux posts by itself waits, such as scheduled posts, stream alerts and reminders, and new members get no greeting
+`!defcon set 2` changes it, and `!defcon status` shows it. On the dashboard, it is **Emergency level** at the top of **Protect**, **Moderation**. Changing it needs the owner or an Administrator. At level 1, `!lock`, `!lockdown on` and setting automod or the join checks to watch only still work for them, and staff who send a command the level stops are told so. Below level 3, what NeonFlux posts by itself waits, such as scheduled posts, stream alerts and reminders, and new members get no greeting
 
 ## How it works
 
 - The DM for a kick or ban goes out right before the action, since a member who left may not be reachable. An action never waits more than 5 seconds for a DM, and the reply says whether the DM arrived
 - A quarantine is a timeout for a suspected raider, and sends no DM. Bots get none either
-- `!lock` stops the everyone role from writing in the channel and its threads. `!unlock` gives back exactly what the lock took. A role with its own permission to write there still can
-- If Fluxer does not confirm an action, NeonFlux never repeats it. `!mod recover <case>` checks what happened
+- `!lock` stops the everyone role from writing in the channel and its threads. `!unlock` gives back exactly what the lock took, and leaves alone what someone changed in Fluxer since. A role with its own permission to write there still can
+- A command acts on one member. `!kick @Alex @Sam` does nothing and asks for one command each, so nobody named second is missed
+- If Fluxer does not confirm an action, NeonFlux never repeats it. `!mod recover <case>` checks what happened and marks the case as done or failed when Fluxer shows it
 - A command that could not be read is explained only to staff
 
 `!purge 20 @user` deletes at once, from the newest 500 messages of the channel it is sent in. `!purge 20` without a member only shows what would happen. Sending the same message again with `confirm` at the end, within 2 minutes, deletes the newest 20 messages of everyone

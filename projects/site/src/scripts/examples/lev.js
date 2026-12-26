@@ -1,7 +1,5 @@
-import { restart, still, wait } from "./kit.js"
+import { levelFor, restart, still, wait } from "./kit.js"
 
-// The same sums the bot uses: Level N starts at 100 * N² XP
-const levelFor = (xp) => Math.floor(Math.sqrt(xp / 100))
 const startOf = (level) => 100 * level * level
 const openers = ["Same time this week?", "Bringing the snacks", "Who is hosting?", "Count me in"]
 

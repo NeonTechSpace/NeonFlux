@@ -15,7 +15,7 @@ const people = Object.entries(WHO)
             {people.map(([key, label]) => <button type="button" id={key} value={key} aria-pressed="false" data-who={key}>{label}</button>)}
         </div>
     </div>
-    <p class="none" data-none hidden>No command fits that</p>
+    <p class="none" role="status" data-none></p>
     {
         commandAreas(commands).map((area) => (
             <section id={area.anchor} style={area.color ? areaStyle(area) : undefined}>

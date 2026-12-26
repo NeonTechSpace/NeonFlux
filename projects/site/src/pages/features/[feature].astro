@@ -12,9 +12,9 @@ import {
     featureSource,
     featureTitle,
 } from "../../features.js"
-import { dashboardUrl } from "../../dashboard-url.js"
+import { dashboardAction, dashboardUrl } from "../../dashboard-url.js"
 import Home from "../../layouts/Home.astro"
-import { featurePageGraph } from "../../seo.js"
+import { featurePageGraph, featureShare } from "../../seo.js"
 
 export const getStaticPaths = () => FE.map((feature) => ({ params: { feature: feature.d }, props: { feature } }))
 
@@ -28,15 +28,17 @@ const at = order.findIndex((item) => item.k === feature.k)
 const previous = order[(at - 1 + order.length) % order.length]
 const next = order[(at + 1) % order.length]
 const guides = featureDocs(feature)
+const share = featureShare(feature)
 const graph = featurePageGraph({
     name: feature.n,
     title: featureTitle(feature),
     description: featureDescription(feature),
     path: featurePath(feature),
+    share,
 })
 ---
 
-<Home title={featureTitle(feature)} description={featureDescription(feature)} {graph} current={feature.k}>
+<Home title={featureTitle(feature)} description={featureDescription(feature)} {graph} {share} current={feature.k}>
     <canvas id="flux" class="flux" aria-hidden="true"></canvas>
     <div class="f-page" style={areaStyle(area)} data-rgb={area.rgb}>
         <Stream class="still-run" />
@@ -57,7 +59,10 @@ const graph = featurePageGraph({
         <section class="f-type pad">
             <div class="tell">
                 <h2>In chat</h2>
-                <p><a class="go" href={dashboardUrl}>On the dashboard: {feature.click.join(", ")}</a></p>
+                <p>
+                    <span>On the dashboard: {feature.click.join(", ")}</span>
+                    <a class="go" href={dashboardUrl}>{dashboardAction}</a>
+                </p>
             </div>
             <ol>
                 {

@@ -6,7 +6,7 @@ description: MCP access that connects AI assistants to a server's NeonFlux setti
 
 An AI assistant can look at a server's NeonFlux settings and change them, with a key that says what it may do. No assistant has access until someone who manages the server creates a key
 
-The assistant connects over MCP, the protocol many assistants use to reach other tools. It needs version `2026-07-28` over Streamable HTTP, and older versions do not work
+The assistant connects over MCP, the protocol many assistants use to reach other tools. It needs version `2026-07-28` over Streamable HTTP. An assistant with an older version is refused with a note to update it, and connects once that is done
 
 ## Set it up
 
@@ -124,4 +124,4 @@ There is no handshake and no session. A client calls `server/discover`, `tools/l
 
 - Up to 10 working keys per server, for 90 days at most
 - Up to 100 channels and categories in a key's list
-- 60 requests a minute per address and 120 per key, with up to 128 KiB each
+- 60 requests a minute per address, or per home network with IPv6, and 120 per key, with up to 128 KiB each

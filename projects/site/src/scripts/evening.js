@@ -1,7 +1,7 @@
 // The evening goes on: People talk, someone new arrives, and NeonFlux does its work in between. It plays while it is on
 // screen, waits while the visitor writes, and never starts over: Every round has another guest, another game and other words
 import { areaLight } from "./home-current.js"
-import { line, still } from "./examples/kit.js"
+import { levelFor, line, still } from "./examples/kit.js"
 
 const AREA = { welcome: [0.75, 0.58, 1], protect: [0.48, 0.65, 1], talk: [0.26, 0.86, 0.78], play: [0.96, 0.54, 0.84] }
 const GUESTS = [
@@ -21,6 +21,7 @@ const CHATTER = [
     ["Lea", "New record is out, side B is the good one"],
     ["Mia", "Someone water the office plant"],
 ]
+const XP_PER_MESSAGE = 15
 const RISING = ["Ben", "Lea", "Mia"]
 const HUES = { Mia: 280, Ben: 220, Lea: 300, Support: 265, You: 45 }
 
@@ -282,7 +283,8 @@ export function startEvening(section) {
             if (lower === "!ping") return say("NeonFlux", "Pong!")
             if (/^!(rank|level)\b/.test(lower)) {
                 areaLight(AREA.play)
-                return say("NeonFlux", `@You are at level 0 with ${said * 15} XP`)
+                const xp = said * XP_PER_MESSAGE
+                return say("NeonFlux", `@You are at level ${levelFor(xp)} with ${xp} XP`)
             }
             if (/^!help\b/.test(lower)) return say("NeonFlux", "!rank, !ticket open, !event list, !profile, !mydata")
             if (/^!ticket\b/.test(lower)) {

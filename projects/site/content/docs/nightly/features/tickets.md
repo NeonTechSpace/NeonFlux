@@ -55,9 +55,14 @@ A member reacts with 🎫 on the ticket message or sends `!ticket open` in any c
 - Before the first question and again at the end, NeonFlux says who will be able to read the conversation
 - A member who does not accept DMs from the server gets no ticket. After a reaction, the 🎫 disappears so they can react again later
 - A request that is not sent within a day is dropped
+- When someone clears the reactions of the ticket message, NeonFlux puts its 🎫 back
+- Reacting again before the ticket is open sends the current question once more
+- Up to 10 people who reacted while NeonFlux was away get their questions once it is back. It takes back the reactions of the others, so they can react again
 - If tickets do not open, `!setup tickets` names the permission NeonFlux is missing
 
 ## Work in a ticket
+
+The first message in a ticket names the member and the category, and mentions the support roles. Fluxer notifies them when the role allows mentions, or when NeonFlux has Mention everyone. `!ticket category set help mention off` stops that, as **Mention the team in a new ticket** does on the dashboard
 
 Staff write in the ticket's channel like in any other. Commands sent there need no ticket number
 
@@ -65,6 +70,8 @@ Staff write in the ticket's channel like in any other. Commands sent there need 
 - `!ticket priority high` marks what is urgent
 - `!ticket reply We are looking into it` answers in NeonFlux's name
 - `!ticket close` takes away the member's send access, and `!ticket reopen` gives it back. The member who opened the ticket can do both too
+- `!ticket intake 12` shows the answers the member gave before ticket 12 opened, in a DM with NeonFlux or in a channel only the support roles can see
+- `!ticket list` shows the open tickets first, and `!ticket list closed` only the closed ones. In a channel, both leave out tickets that others there may not see, and `!ticket show` follows the same rule
 - `!ticket note 12 add Paid twice, waiting for the bank` keeps a note about ticket 12 that the member never sees. Notes work in a DM with NeonFlux or in a channel only the support roles can see
 
 ## Ready answers
@@ -80,6 +87,8 @@ In a ticket, `!ticket reply canned refund` posts it. An edit of the saved messag
 
 A category is `private` or `public`. In a private one, only the member, the support roles, the owner and Administrators see the channel. In a public one, everyone does. The answers to the questions never appear in the channel
 
+To let someone else into a private ticket, add their role to the category's support roles. While a channel permission lets another person or role see the ticket, NeonFlux does not reply in it, close it or save its transcript, and names who it is
+
 Support roles belong to tickets alone and are separate from [moderation staff roles](./moderation.md). In a category without any, only the owner and Administrators answer. A change to a category reaches new tickets, not those already open
 
 ## Transcripts
@@ -88,7 +97,7 @@ Every close saves what was written in the ticket's channel and its public thread
 
 `!ticket transcript 12 file` sends the transcript of ticket 12 as a text file. It answers in a DM, in the private ticket channel, or in a channel only the people of that ticket can see
 
-A transcript that cannot be saved is tried again every 10 minutes, six times in all. After that, `!ticket show` names the fix
+A transcript that cannot be saved is tried again every 10 minutes, six times in all. After that, `!ticket show` names the fix and `!recovery` lists the ticket. Deleting its channel then needs `!ticket delete 12 confirm anyway`, since the conversation is lost with it
 
 ## Commands
 
@@ -97,7 +106,7 @@ For members:
 | Command                                                | What it does                                                   |
 | ------------------------------------------------------ | -------------------------------------------------------------- |
 | `!ticket open [category]`                              | Opens a ticket. With one category on, its name can be left out |
-| `!ticket list [next]`                                  | Lists the tickets the member can see                           |
+| `!ticket list [closed] [next]`                         | Lists the tickets the member can see, open ones first          |
 | `!ticket categories [next]`                            | Lists the kinds of tickets                                     |
 | `!ticket show [ticket]`                                | Shows a ticket's state, people, channel and transcript         |
 | `!ticket close [ticket]`, `!ticket reopen [ticket]`    | Closes a ticket or opens it again                              |
@@ -133,6 +142,7 @@ For the owner and Administrators:
 | `!ticket category set <name> visibility private\|public`                       | Admins | Sets who sees new tickets                                           |
 | `!ticket category set <name> parent #category\|none`                           | Admins | Sets where its channels go                                          |
 | `!ticket category set <name> staff @roles...\|none`                            | Admins | Sets its support roles                                              |
+| `!ticket category set <name> mention on\|off`                                  | Admins | Sets whether a new ticket mentions the support roles                |
 | `!ticket category set <name> enabled on\|off`                                  | Admins | Turns a category on or off                                          |
 | `!ticket question <category> add <question>`                                   | Admins | Adds a question                                                     |
 | `!ticket question <category> set <1-25> <question>`                            | Admins | Changes a question                                                  |
@@ -141,7 +151,7 @@ For the owner and Administrators:
 | `!ticket canned <category> remove <name>\|list [next]`                         | Admins | Removes or lists ready answers                                      |
 | `!ticket panel <category> #channel\|remove`, `!ticket panels [next]`           | Admins | Posts, removes or lists the messages members react to               |
 | `!ticket retention <1-365>`                                                    | Admins | Sets how many days a closed ticket's text is kept                   |
-| `!ticket delete <ticket> confirm`                                              | Admins | Deletes a closed ticket's channel                                   |
+| `!ticket delete <ticket> confirm [anyway]`                                     | Admins | Deletes a closed ticket's channel                                   |
 | `!ticket erase <ticket> confirm`                                               | Admins | Erases the stored answers, notes and transcripts                    |
 | `!ticket abandon <ticket>`                                                     | Admins | Frees the member's place when an opening was never confirmed        |
 
@@ -157,7 +167,8 @@ On the dashboard, Manage community is enough for everything except support roles
 - A closed ticket's text is kept for 30 days unless changed, counted from the close. After that, or after an erase, the ticket cannot be reopened
 - Erasing and the end of that time remove stored copies only. The channel stays until an Administrator deletes it
 - NeonFlux needs Manage channels and Manage roles to open tickets. In the channel with the ticket message it needs View channel, Send messages, Add reactions and Read message history
-- Closing is refused while another role or member is allowed to write in that ticket's threads or channel. Staff have to remove that permission first
+- Closing is refused while another role or member is allowed to write in that ticket's threads or channel. The answer names them, and staff have to remove that permission first
+- Deleting a ticket's channel in Fluxer closes the ticket. If NeonFlux was offline at that moment, `!ticket reconcile` does it
 - NeonFlux never repeats a close, reopen or opening whose result Fluxer did not confirm. `!ticket reconcile` checks the channel and records what it finds
 - At [DEFCON](./moderation.md) 2, members cannot use tickets. At 1, only the owner and Administrators can close, reopen, delete or erase them
 - A member who is timed out or quarantined cannot open tickets, and a [jailed](./jail.md) member can open only private ones

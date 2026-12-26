@@ -52,6 +52,7 @@ The author gets a DM about a change someone else made. A completed or declined s
 - A vote sent as a command stays until the member sends `clear` or reacts again
 - Authors can vote for their own idea, and votes stay when the voter leaves
 - The card shows totals. Nobody can list who voted
+- When a vote is refused, a note under the card says why and goes after 15 seconds
 - A reaction changed while NeonFlux was offline counts at the member's next reaction there, or when an Administrator sends `!suggest recount 12`
 
 ## Use a forum
@@ -65,6 +66,8 @@ Members open a new post, and NeonFlux replies there with the card. They can also
 - When a post is deleted, its suggestion stays without a card until `!suggest replace 12` creates a new post
 - To allow only the command, take Send messages in the forum away from members and leave Send messages in threads
 - The idea is the title and first message together, up to 2,000 characters. Posts by bots and webhooks are left alone
+- When a post cannot become a suggestion, NeonFlux replies there with the reason
+- Posts made while NeonFlux was offline become suggestions once it is back, for up to 23 hours
 
 ## Commands
 

@@ -6,7 +6,6 @@ import { join, relative } from "node:path"
 import { test } from "node:test"
 import {
     buildIndexNowPayload,
-    changedUrlsFromFiles,
     indexNowEndpoint,
     indexNowKey,
     parseIndexNowArgs,
@@ -97,11 +96,11 @@ test("The sitemap lists the homepage, every feature page and the docs, with last
 
 test("Per-route lastmod resolution, redirects, noindex headers and version disallow prefixes stay accurate across releases", () => {
     const dates = new Map([
-        ["projects/site/src/pages/index.astro", "2026-11-10"],
-        ["projects/site/src/layouts/Home.astro", "2026-11-28"],
-        ["projects/site/src/features.js", "2026-11-25"],
-        ["projects/site/content/docs/nightly/index.md", "2026-11-20"],
-        ["projects/site/content/docs/nightly/features/moderation.md", "2026-11-18"],
+        ["projects/site/src/pages/index.astro", { last: "2026-11-10" }],
+        ["projects/site/src/layouts/Home.astro", { last: "2026-11-28" }],
+        ["projects/site/src/features.js", { last: "2026-11-25" }],
+        ["projects/site/content/docs/nightly/index.md", { last: "2026-11-20" }],
+        ["projects/site/content/docs/nightly/features/moderation.md", { first: "2026-11-01", last: "2026-11-18" }],
     ])
     const resolve = routeLastmodResolver(dates, "nightly", "2026-11-30")
     const xml = buildSitemap(
@@ -127,7 +126,7 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
 
     // New words move a page's date, new looks do not, and the overview of the features never takes the day of the build
     const dated = (path, file) =>
-        routeLastmodResolver(new Map([...dates, [file, "2026-12-02"]]), "nightly", "2026-11-30")(path)
+        routeLastmodResolver(new Map([...dates, [file, { last: "2026-12-02" }]]), "nightly", "2026-11-30")(path)
     for (const file of ["src/pages/index.astro", "src/areas.js", "src/components/Evening.astro"])
         assert.equal(dated("/", `projects/site/${file}`), "2026-12-02", file)
     for (const file of ["src/styles/home-critical.css", "src/scripts/flux/box.js", "src/layouts/Home.astro"])
@@ -138,7 +137,7 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
     assert.deepEqual(
         extractEarlyHintLinks(
             `<!doctype html><html><head>
-                <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+                <link rel="preload" href="/_astro/bricolage.woff2" as="font" type="font/woff2" crossorigin>
                 <link rel="stylesheet" href="/_astro/conditional.css" media="print, (max-aspect-ratio: 20/51)">
                 <link rel="preload" href="/art/hero-cube.webp" as="image" type="image/webp" fetchpriority="high">
                 <script type="module" src="/_astro/home.abc123.js"></script>
@@ -147,7 +146,7 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
             </head><body><script type="module" src="/_astro/body.xyz789.js"></script></body></html>`,
         ),
         [
-            "</fonts/bricolage.woff2>; rel=preload; as=font; type=font/woff2; crossorigin",
+            "</_astro/bricolage.woff2>; rel=preload; as=font; type=font/woff2; crossorigin",
             "</art/hero-cube.webp>; rel=preload; as=image",
             "</_astro/home.abc123.js>; rel=preload; as=script; crossorigin",
         ],
@@ -156,13 +155,13 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
         extractEarlyHintLinks(
             `<!doctype html><html><head>
                 <link id="rest-css" rel="stylesheet" href="/_astro/rest.def456.css" media="all">
-                <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+                <link rel="preload" href="/_astro/bricolage.woff2" as="font" type="font/woff2" crossorigin>
                 <script type="module" src="/_astro/home.abc123.js"></script>
             </head></html>`,
         ),
         [
             "</_astro/rest.def456.css>; rel=preload; as=style",
-            "</fonts/bricolage.woff2>; rel=preload; as=font; type=font/woff2; crossorigin",
+            "</_astro/bricolage.woff2>; rel=preload; as=font; type=font/woff2; crossorigin",
             "</_astro/home.abc123.js>; rel=preload; as=script; crossorigin",
         ],
     )
@@ -227,8 +226,25 @@ test("Every listed page has its own title, a clean description, its own address 
         )
         assert.doesNotMatch(description, /[\u2014;]|\.$/, `${address} description violates prose rules`)
         assert.equal(content(html, /<link rel="canonical" href="([^"]*)"/), address)
-        assert.match(html, /<meta property="og:image" content="https:\/\/neonflux\.neontechspace\.com\/og-image\.png"/)
+        const picture = new URL(content(html, /<meta property="og:image" content="([^"]*)"/)).pathname
+        assert.ok(existsSync(join(dist, picture)), `${address} is shared with ${picture}, which is missing`)
+        assert.equal(content(html, /<meta name="twitter:image" content="([^"]*)"/), `${site}${picture}`)
         assert.doesNotMatch(html, /name="robots"/)
+    }
+})
+
+test("Every feature is shared with a picture of its own, and so are its guides", () => {
+    const shared = (path) => content(pageOf(`${site}${path}`), /<meta property="og:image" content="([^"]*)"/)
+    const pictures = new Set(FE.map((feature) => shared(featurePath(feature))))
+    assert.equal(pictures.size, FE.length, "Two features share one picture")
+    for (const feature of FE)
+        for (const [guide] of featureDocs(feature)) assert.equal(shared(guide), shared(featurePath(feature)))
+    // A preview drawn for another size is cut off in chats
+    for (const file of pictures) {
+        const jpeg = readFileSync(join(dist, new URL(file).pathname))
+        let at = 2
+        while (jpeg[at + 1] < 0xc0 || jpeg[at + 1] > 0xc3) at += 2 + jpeg.readUInt16BE(at + 2)
+        assert.deepEqual([jpeg.readUInt16BE(at + 7), jpeg.readUInt16BE(at + 5)], [1280, 640], file)
     }
 })
 
@@ -338,7 +354,6 @@ test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, cach
         }
     }
     assert.match(headers, /\/_astro\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
-    assert.match(headers, /\/fonts\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/)
     assert.match(headers, /\/art\/\*\n\s+Cache-Control: [^\n]*stale-while-revalidate/)
     const pagefindBlock = headerBlock(headers, "/pagefind/*")
     assert.ok(pagefindBlock, "Missing /pagefind/* block in _headers")
@@ -509,18 +524,11 @@ test("IndexNow verification file, offline notification payload and CLI modes mat
         /does not match/,
     )
 
-    assert.deepEqual(parseIndexNowArgs([]), { dryRun: false, urls: undefined, changedSince: undefined })
+    assert.deepEqual(parseIndexNowArgs([]), { dryRun: false, urls: undefined })
     assert.deepEqual(parseIndexNowArgs(["--dry-run", "--urls", "/,/docs/"]), {
         dryRun: true,
         urls: ["/", "/docs/"],
-        changedSince: undefined,
     })
-    assert.deepEqual(parseIndexNowArgs(["--changed-since=HEAD~1"]), {
-        dryRun: false,
-        urls: undefined,
-        changedSince: "HEAD~1",
-    })
-    assert.throws(() => parseIndexNowArgs(["--urls", "/", "--changed-since", "HEAD~1"]), /not both/)
     assert.throws(() => parseIndexNowArgs(["--unknown"]), /Unknown IndexNow argument/)
 
     const urls = parseSitemapUrls(sitemap)
@@ -573,35 +581,6 @@ test("IndexNow verification file, offline notification payload and CLI modes mat
     assert.equal(customResult.status, 202)
     assert.equal(customResult.urlCount, 2)
     assert.deepEqual(customSent.urlList, [`${site}/`, `${site}/docs/features/moderation/`])
-
-    assert.deepEqual(
-        changedUrlsFromFiles(
-            [
-                "projects/site/content/docs/nightly/features/moderation.md",
-                "projects/site/src/pages/index.astro",
-                "projects/site/tests/seo.test.mjs",
-            ],
-            listed,
-            site,
-            "nightly",
-        ),
-        [`${site}/`, `${site}/docs/features/moderation/`],
-    )
-
-    let skippedCalled = false
-    const skipped = await submitIndexNow(
-        { distDir: dist, changedSince: "HEAD~1" },
-        {
-            readChangedFiles: () => ["projects/site/tests/seo.test.mjs"],
-            fetch: async () => {
-                skippedCalled = true
-                return { status: 200, text: async () => "" }
-            },
-        },
-    )
-    assert.equal(skippedCalled, false)
-    assert.equal(skipped.skipped, true)
-    assert.equal(skipped.urlCount, 0)
 })
 
 test("The homepage and feature pages each have one h1 and a skip link to main", () => {

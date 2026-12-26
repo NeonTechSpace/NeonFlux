@@ -48,6 +48,8 @@ The owner can use reactions, commands or a web page. All three do the same
 | 🔽       | Makes room for one less                 | Owner, staff       |
 | 👑       | Takes over the room once its owner left | Anyone in the room |
 
+When a reaction is refused, a note under the card says why and goes after 15 seconds
+
 **Commands:** `!voice rename Study hall`, `!voice limit 5`, `!voice lock`, `!voice hide`, `!voice allow @Sam` and the others [below](#commands)
 
 **Web page:** Members sign in on the dashboard and open **Your voice room**. Staff find it as **Control my voice room** at the end of **Play**, **Voice rooms**
@@ -64,14 +66,14 @@ The two are separate. `!voice unlock` leaves a hidden room hidden, and `!voice s
 - **Name:** `!voice generator set #join-to-create template "{owner}'s table"` turns Rin's rooms into Rin's table. `{owner}` is the member's name in the server
 - **Size:** `!voice generator set #join-to-create limit 5` lets five people in
 - **Place:** `!voice generator set #join-to-create category 123456789012345678` puts rooms in the channel category with that ID
-- **Region:** `!voice generator set #join-to-create region auto` lets Fluxer choose the voice server
+- **Region:** `!voice generator set #join-to-create region auto` lets Fluxer choose the voice server. On the dashboard, **More options** lists the regions Fluxer offers
 - **Card:** `!voice generator set #join-to-create panel off` leaves out the card
 
 On the dashboard, open the channel in the list for the same settings. They reach rooms made from then on. A server can have several such channels with settings of their own, and `!voice generator attach #lounge` uses a voice channel that exists already
 
 ## How it works
 
-- A room is deleted after it has been empty for 45 seconds, together with its chat. NeonFlux deletes only rooms it made
+- A room is deleted after it has been empty for 45 seconds, together with its chat. NeonFlux deletes only rooms it made. When Fluxer refuses, it tries again as long as the room stays empty
 - A member owns one room at a time. Joining the channel again moves them back to it
 - When the owner leaves, the room stays while somebody is inside. `!voice claim` takes it over, and `!voice transfer @member` hands it to someone in it
 - Fluxer lets no bot move the server owner or members ranked at or above it. Their room is made all the same, and a link to it appears in the chat of the channel they joined
@@ -115,7 +117,7 @@ Staff are the server owner, Administrators and members who have both a moderatio
 
 ## Limits
 
-- Up to 10 channels that open rooms and 50 rooms at once. When all are taken, a note appears in the chat of the channel
+- Up to 10 channels that open rooms and 50 rooms at once. When all are taken, a note appears in the chat of the channel, for the same member at most once in five minutes
 - Names have up to 100 characters
 - Region IDs are Fluxer's own. A wrong one is refused, and the reply for a room-opening channel lists the right ones
 - The owner of a room and NeonFlux cannot be blocked

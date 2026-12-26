@@ -41,17 +41,21 @@ Full games that stay in the library after claiming them. Steam has two more choi
 
 The deadline shows in each reader's own time. NeonFlux corrects the card when the deadline moves, and marks it once the offer is over
 
+To mention a role with every new card, choose the **Role to mention** on the dashboard, or send `!feed add epic DE #free-games @Gamers`. `none` in its place stops that. Fluxer notifies the members only when anyone may mention the role, or when NeonFlux has **Mention everyone** in the channel
+
 ## Change or stop a store
 
-- `!feed remove steam DE` stops a store. On the dashboard, that is **Remove store** under **Stop or change the country**
+- `!feed add steam DE #new-channel` moves a store. Games that are still free get a new card there, and the old cards stay as they are
+- `!feed remove steam` stops a store. On the dashboard, that is **Remove store** under **Stop or change the country**
 - A store can be followed for one country at a time. To change it, remove the store and follow it again
-- If the channel was deleted or NeonFlux may not post there, the alerts stop. **Start again** in the store's row brings them back
+- Germany and the United States are the only countries to choose from. Servers elsewhere pick one of them, and the card then shows the price and the deadline of that country's store
+- If the channel was deleted, or NeonFlux cannot see it or post there, the alerts stop. **Start again** in the store's row brings them back
 
 Cards that were posted stay in the channel
 
 ## No game appears
 
-`!feed status steam DE` shows the last check and how many full games are free right now. There can be none. `!feed test epic DE` posts a test card
+`!feed status steam` shows the last check and how many full games are free right now. There can be none. `!feed test epic` posts a test card
 
 - NeonFlux looks every 15 minutes, and tries again by itself when a store does not answer
 - Cards wait while [DEFCON](./moderation.md) is below 3
@@ -63,9 +67,9 @@ Cards that were posted stay in the channel
 | Command                                 | What it does                                         |
 | --------------------------------------- | ---------------------------------------------------- |
 | `!feed add epic\|steam DE\|US #channel` | Follows a store, or moves and restarts its alerts    |
-| `!feed status epic\|steam DE\|US`       | Shows the last check, the free games and any problem |
-| `!feed test epic\|steam DE\|US`         | Posts a test card now                                |
-| `!feed remove epic\|steam DE\|US`       | Stops following a store                              |
+| `!feed status epic\|steam`              | Shows the last check, the free games and any problem |
+| `!feed test epic\|steam`                | Posts a test card now                                |
+| `!feed remove epic\|steam`              | Stops following a store                              |
 
 ## Limits
 

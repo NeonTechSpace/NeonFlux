@@ -56,7 +56,7 @@ const list = (rows) =>
 
 const finder = {
     type: "html",
-    value: '<label class="cmd-find" data-pagefind-ignore><span class="sr-only">Find a command on this page</span><input type="search" placeholder="Find a command" autocomplete="off" /></label>',
+    value: '<label class="cmd-find" data-pagefind-ignore><span class="sr-only">Find a command on this page</span><input type="search" placeholder="Find a command" autocomplete="off" /></label><p class="none" role="status" data-none></p>',
 }
 
 export default function remarkCommands() {

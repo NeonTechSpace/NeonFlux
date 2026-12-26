@@ -1,11 +1,13 @@
 ---
 // A missing page, told in the homepage's language: Its sealed box stands open with nothing inside, and the robot has come to
 // look. The words say plainly what happened and where to go. Search engines skip the page
+import Fonts from "../components/Fonts.astro"
 import Seo from "../components/Seo.astro"
 import Picture from "../components/Picture.astro"
 import SiteFooter from "../components/SiteFooter.astro"
 import SiteNav from "../components/SiteNav.astro"
 import Stream from "../components/Stream.astro"
+import fontCss from "../styles/fonts.css?inline"
 import footCss from "../styles/foot.css?inline"
 import siteCss from "../styles/site.css?inline"
 import streamCss from "../styles/stream.css?inline"
@@ -22,9 +24,8 @@ const sides = ["front", "right", "back", "left"]
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <Seo title="Page not found | NeonFlux" description="This page does not exist" noindex />
-        <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
-        <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
-        <style is:inline set:html={siteCss + streamCss + footCss + travelCss} />
+        <Fonts />
+        <style is:inline set:html={fontCss + siteCss + streamCss + footCss + travelCss} />
         <script is:inline>
             // Read before the first paint, with the same remembered choice as the homepage and docs
             ;(() => {

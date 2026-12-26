@@ -60,6 +60,7 @@ NeonFlux gives the role when the member reaches the level. It needs Manage roles
 - NeonFlux takes away only roles it gave itself
 - When the role of a level is deleted, that level gives nothing until it gets another role
 - When a role moves above NeonFlux's own, move it back below. Members who waited get it within an hour
+- A member who still has to accept the [rules](./verification.md), or is in jail, gets the role soon after that is over
 - Turning levels off leaves the roles in place
 - A member who leaves and comes back keeps the XP. The role returns with the next message, or with `!level reconcile @member`
 
@@ -123,6 +124,7 @@ Members use the first two. The others need the owner or an Administrator
 ## Limits
 
 - Members with the same XP share a rank, so ranks can run 1, 2, 2, 4. Without XP there is no rank
+- Members who left are not in the leaderboard or the ranks. They are back with their XP when they return
 - Up to 500 channels in each list, 250 roles without XP and 250 roles for levels. A long list is easier on the dashboard
 - While [DEFCON](./moderation.md) is below 3, calls earn nothing and roles for new levels wait
 - After a restart, messages and minutes that were not counted yet are lost

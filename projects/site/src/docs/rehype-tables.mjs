@@ -75,7 +75,19 @@ const annotateNumericColumns = (table) => {
 }
 
 export default function rehypeTables() {
-    let lastHeading = ""
+    let lastHeading = "",
+        named = new Set()
+    // Two tables under one heading, or under two headings with the same words, would sound alike in a list of regions
+    const nameFor = (table) => {
+        const start = lastHeading ? `${lastHeading} table` : "Data table",
+            [first] = cellsOf(rowsOf(findChild(table, "thead"))[0]),
+            column = textOf(first).trim()
+        const own = named.has(start) && column ? `${start}, by ${column}` : start
+        let name = own
+        for (let number = 2; named.has(name); number++) name = `${own} ${number}`
+        named.add(name)
+        return name
+    }
     const visit = (parent) => {
         if (!Array.isArray(parent?.children)) return
         parent.children = parent.children.map((child) => {
@@ -85,11 +97,10 @@ export default function rehypeTables() {
             }
             if (child.type === "element" && child.tagName === "table") {
                 annotateNumericColumns(child)
-                const label = lastHeading ? `${lastHeading} table` : "Data table"
                 return {
                     type: "element",
                     tagName: "div",
-                    properties: { className: ["table-wrap"], role: "region", ariaLabel: label },
+                    properties: { className: ["table-wrap"], role: "region", ariaLabel: nameFor(child) },
                     children: [child],
                 }
             }
@@ -99,6 +110,7 @@ export default function rehypeTables() {
     }
     return (tree) => {
         lastHeading = ""
+        named = new Set()
         visit(tree)
     }
 }

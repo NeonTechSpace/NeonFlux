@@ -6,9 +6,38 @@ import { contextOptions, programs } from "./gl.js"
  * Starts the current behind the page. `paint` runs for every frame with everything it needs to know, and
  * answers false while nothing of it is on the screen. The current flows as soon as
  * it can, and `sources` get ready meanwhile: Once they are, `setup` gets the context and `made` holds them. Resolves to null when
- * the browser cannot draw the current, and the page keeps its still picture
+ * the browser cannot draw the current, and the page keeps its still picture.
+ * A phone takes the graphics memory from a page that waits long in the background. `onLost` hears of it, and `onBack` once the
+ * browser gave it back and the current flows again
  */
-export async function startFlux(canvas, { sources, setup, paint }) {
+export async function startFlux(canvas, { onLost, onBack, ...scene }) {
+    let flux = await flow(canvas, scene),
+        paused = false
+    if (!flux) return null
+    canvas.addEventListener("webglcontextlost", (event) => {
+        // Without this the browser never gives it back
+        event.preventDefault()
+        flux?.end()
+        flux = null
+        onLost?.()
+    })
+    canvas.addEventListener("webglcontextrestored", async () => {
+        flux = await flow(canvas, scene)
+        if (!flux) return
+        flux.pause(paused)
+        onBack?.()
+    })
+    return {
+        /** Stops drawing while something covers the page, and goes on from the same moment */
+        pause(on) {
+            paused = on
+            flux?.pause(on)
+        },
+    }
+}
+
+/** One run of the current, from the first shader until the canvas loses its context */
+async function flow(canvas, { sources, setup, paint }) {
     const gl = canvas.getContext("webgl2", contextOptions)
     if (!gl) return null
     const get = (group) =>
@@ -21,6 +50,8 @@ export async function startFlux(canvas, { sources, setup, paint }) {
     const made = await first
     if (!made) return null
     let running = true
+    const ended = new AbortController(),
+        { signal } = ended
     const current = createCurrent(gl, made)
     void more?.then(async (extra) => {
         if (!extra) return
@@ -54,11 +85,12 @@ export async function startFlux(canvas, { sources, setup, paint }) {
             if (!pointer.here && pointer.on < 0.02) Object.assign(pointer, { x: event.clientX, y: event.clientY })
             pointer.here = true
         },
-        { passive: true },
+        { passive: true, signal },
     )
-    document.documentElement.addEventListener("pointerleave", () => (pointer.here = false))
+    document.documentElement.addEventListener("pointerleave", () => (pointer.here = false), { signal })
     addEventListener("pointerdown", (event) => Object.assign(ripple, { x: event.clientX, y: event.clientY, age: 0 }), {
         passive: true,
+        signal,
     })
 
     /* ---------- the loop ---------- */
@@ -103,20 +135,24 @@ export async function startFlux(canvas, { sources, setup, paint }) {
     const wake = () => {
         frame ||= requestAnimationFrame(draw)
     }
-    document.addEventListener("visibilitychange", () => {
-        last = 0
-        wake()
-    })
+    document.addEventListener(
+        "visibilitychange",
+        () => {
+            last = 0
+            wake()
+        },
+        { signal },
+    )
     const look = () => resting && wake()
-    addEventListener("scroll", look, { passive: true })
-    addEventListener("resize", look)
-    canvas.addEventListener("webglcontextlost", () => {
-        running = false
-        document.documentElement.classList.remove("flows", "boxed")
-    })
+    addEventListener("scroll", look, { passive: true, signal })
+    addEventListener("resize", look, { signal })
     wake()
     return {
-        /** Stops drawing while something covers the page, and goes on from the same moment */
+        end() {
+            running = false
+            ended.abort()
+            document.documentElement.classList.remove("flows", "boxed")
+        },
         pause(on) {
             if (running === !on || gl.isContextLost()) return
             running = !on

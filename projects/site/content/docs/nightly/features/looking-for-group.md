@@ -45,14 +45,21 @@ NeonFlux: @Rin @Sam @Alex @Kai Your group for Deep Rock is ready in Deep Rock
 - ✅ on the card joins, and taking it away leaves. `!lfg join 1` and `!lfg leave 1` do the same
 - Someone who reacts while NeonFlux is offline joins once it is back, if it has Manage messages. Taking ✅ away meanwhile does not leave, but `!lfg leave 1` does
 - The member who posted the group cannot leave it, but can end it with `!lfg cancel 1`
+- Posting and joining need read access to the channel and, where the server has a [rules panel](./verification.md), accepted rules
+- When ✅ does not count, NeonFlux takes it back and says why under the card for 15 seconds
+- A member who leaves the server gives their place back, and a group closes when its host leaves
 
 ## When a group starts
 
-It starts by itself with the last free place, or earlier when its host sends `!lfg start 1`. NeonFlux makes a voice room with the name of the game, lets the group in, hides it from everyone else and mentions the members once
+Without a start time, it starts by itself with the last free place. A full group with a start time waits for it: Its card says that it is full, and the room opens five minutes before the time. Its host can start any group earlier with `!lfg start 1`
 
-The room belongs to the host, who can use all [voice room commands](./voice.md), such as `!voice show` to open it to everyone. It waits 10 minutes for the first member and is deleted once it has been empty for 45 seconds. A host who already has a room keeps it, and the group is let in there
+NeonFlux makes a voice room with the name of the game, lets the group in, hides it from everyone else and mentions the members once
+
+The room belongs to the host, who can use all [voice room commands](./voice.md), such as `!voice show` to open it to everyone. It waits for the first member until 10 minutes after the group started, or after the start time, and is deleted once it has been empty for 45 seconds. A host who already has a room keeps it, and the group is let in there
 
 The voice channel chosen in the setup decides the category, the region and the size of the room. The room is never smaller than the group
+
+When no room can open, the card says why. `!lfg start 1` tries again once that is fixed
 
 A group that does not fill up closes after an hour, or an hour after its start time, and its card says so
 
@@ -63,7 +70,7 @@ A group that does not fill up closes after an hour, or an hour after its start t
 | `!lfg <activity> <size> [in <time>] [note]` | Members        | Posts a group                                             |
 | `!lfg join <group>`, `!lfg leave <group>`   | Members        | Joins or leaves a group                                   |
 | `!lfg list [next]`                          | Members        | Shows the open groups, 10 at a time                       |
-| `!lfg start <group>`                        | Host, managers | Starts a group before it is full                          |
+| `!lfg start <group>`                        | Host, managers | Starts a group before it is full, or before its time      |
 | `!lfg cancel <group>`                       | Host, managers | Ends a group                                              |
 | `!lfg config`                               | Managers       | Shows the settings                                        |
 | `!lfg config on\|off`                       | Managers       | Turns looking for group on or off                         |

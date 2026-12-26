@@ -1,11 +1,13 @@
 ---
 // The page frame of the homepage and of every feature page: Head, top bar, content and footer.
 // The homepage passes `hero`, so its opening styles are inlined and the rest of its stylesheet loads after the first paint
+import Fonts from "../components/Fonts.astro"
 import Seo from "../components/Seo.astro"
 import SiteFooter from "../components/SiteFooter.astro"
 import SiteNav from "../components/SiteNav.astro"
 import { nonDefaultDocsPrefixes } from "../search-files.mjs"
 import heroCss from "../styles/home-critical.css?inline"
+import fontCss from "../styles/fonts.css?inline"
 import footCss from "../styles/foot.css?inline"
 import siteCss from "../styles/site.css?inline"
 import streamCss from "../styles/stream.css?inline"
@@ -15,7 +17,7 @@ import featureCssUrl from "../styles/feature.css?url"
 import indexCssUrl from "../styles/features.css?url"
 import homeCssUrl from "../styles/home.css?url"
 
-const { title, description, graph, hero = false, index = false, current } = Astro.props
+const { title, description, graph, share, hero = false, index = false, current } = Astro.props
 const restCssUrl = hero ? homeCssUrl : index ? indexCssUrl : featureCssUrl
 const oldVersions = nonDefaultDocsPrefixes().map((prefix) => `${prefix}*`)
 // The page under the pointer prefetches ahead, excluding nofollow links and non-default docs versions
@@ -40,13 +42,12 @@ const speculation = {
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
-        <link rel="preload" href="/fonts/atkinson.woff2" as="font" type="font/woff2" crossorigin />
+        <Fonts />
         {hero && <link rel="preload" href="/art/box-shut.avif" as="image" type="image/avif" fetchpriority="high" />}
         {hero && <script src="../scripts/home.js"></script>}
         {index && <script src="../scripts/features.js"></script>}
         {!hero && !index && <script src="../scripts/feature.js"></script>}
-        <style is:inline set:html={siteCss + streamCss + footCss + travelCss + (hero ? heroCss : "")} />
+        <style is:inline set:html={fontCss + siteCss + streamCss + footCss + travelCss + (hero ? heroCss : "")} />
         <link id="rest-css" rel="stylesheet" href={restCssUrl} media={hero ? "print" : "all"} />
         {hero && <noscript><link rel="stylesheet" href={restCssUrl} /></noscript>}
         <script is:inline>
@@ -74,7 +75,7 @@ const speculation = {
             })()
         </script>
         <script is:inline set:html={travel} />
-        <Seo {title} {description} {graph} />
+        <Seo {title} {description} {graph} {share} />
         <script is:inline type="speculationrules" set:html={JSON.stringify(speculation)} />
     </head>
     <body>

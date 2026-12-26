@@ -1,17 +1,12 @@
 ---
 // The top bar and its features menu, one column per area. A feature page marks its own entry
-import { AREAS, areaStyle } from "../areas.js"
+import { AREAS, areaStyle, RUN_LINKS } from "../areas.js"
 import { dashboardAction, dashboardUrl } from "../dashboard-url.js"
 import { FE, featurePath, repoUrl } from "../features.js"
 import Art from "./Art.astro"
 import BrandMark from "./BrandMark.astro"
 
 const { current } = Astro.props
-const runLinks = [
-    ["/docs/features/analytics/", "Statistics"],
-    ["/docs/features/backup/", "Backups"],
-    ["/docs/features/your-data/", "Your data"],
-]
 ---
 
 <nav class="top" id="top" aria-label="Main">
@@ -40,7 +35,7 @@ const runLinks = [
                                 </li>
                             ))}
                             {own.length === 0 &&
-                                runLinks.map(([href, name]) => (
+                                RUN_LINKS.map(([href, name]) => (
                                     <li><a href={href}>{name}</a></li>
                                 ))}
                         </ul>
@@ -48,7 +43,12 @@ const runLinks = [
                 )
             })
         }
-        <a class="all" href="/features/">All features</a>
+        {/* The last two only show while the bar has no room for them */}
+        <div class="fmp-ways">
+            <a href="/features/">All features</a>
+            <a class="fmp-dashboard" href={dashboardUrl}>{dashboardAction}</a>
+            <a class="fmp-code" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
+        </div>
     </div>
 </nav>
 <div class="fms" id="fms" aria-hidden="true"></div>

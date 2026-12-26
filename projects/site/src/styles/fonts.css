@@ -1,0 +1,44 @@
+/* The three typefaces of every page, and stand-ins that take the same room until they arrive. The build names each file after its content,
+   so browsers may keep it for good */
+@font-face {
+    font-family: "Bricolage";
+    src: url("../fonts/bricolage.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Bricolage Fallback";
+    src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
+    ascent-override: 94%;
+    descent-override: 26%;
+    line-gap-override: 0%;
+    size-adjust: 102%;
+}
+@font-face {
+    font-family: "Atkinson";
+    src: url("../fonts/atkinson.woff2") format("woff2");
+    font-weight: 400 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Atkinson Fallback";
+    src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
+    ascent-override: 92%;
+    descent-override: 24%;
+    line-gap-override: 0%;
+    size-adjust: 100%;
+}
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("../fonts/jetbrains-mono.woff2") format("woff2");
+    font-weight: 400 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: "JetBrains Mono Fallback";
+    src: local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono");
+    ascent-override: 102%;
+    descent-override: 30%;
+    line-gap-override: 0%;
+    size-adjust: 100%;
+}

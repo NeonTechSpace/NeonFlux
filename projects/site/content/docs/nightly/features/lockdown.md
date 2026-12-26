@@ -54,6 +54,8 @@ A lockdown can do more, and each of these starts off:
 
 Lifting the lockdown brings invites and DMs back when the lockdown paused them. An ended stage does not come back
 
+Turning the pause of invites or DMs on or off takes effect at once when a lockdown is on. A pause or its end that Fluxer refuses gets up to five tries, and `!lockdown status` names what is left. `!lockdown on` or `!lockdown off` tries it again
+
 ## How it works
 
 - The lockdown takes Send messages from the everyone role, and the permissions to write in and start threads where NeonFlux holds them itself. A role with its own permission to write in a channel can still write there, and the reply counts those channels
@@ -75,7 +77,7 @@ While channels of the last lockdown are not back to normal, a new one is refused
 
 ## Commands
 
-The server owner, Administrators and the `security` [staff area](./moderation.md#who-may-do-what) with Manage roles can use these. At DEFCON 1, `!lockdown off` and `!lockdown status` still work for the owner and Administrators
+The server owner, Administrators and the `security` [staff area](./moderation.md#who-may-do-what) with Manage roles can use these. At DEFCON 1, `!lockdown on`, `!lockdown off` and `!lockdown status` still work for the owner and Administrators
 
 | Command                                 | What it does                                                    |
 | --------------------------------------- | --------------------------------------------------------------- |

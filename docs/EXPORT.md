@@ -73,13 +73,13 @@ An export from the dashboard is always one file. A chat export larger than about
 | `onboarding` | Newcomer checklist `settings` |
 | `lfg` | Looking for group `settings` |
 | `showcase`, `profile` | `settings` and the `access` lists |
-| `youtube` | Followed YouTube channel `subscriptions`, each with its YouTube channel ID, alert channel, whether alerts are on, the problem that turned them off and when it was added |
+| `youtube` | Followed YouTube channel `subscriptions`, each with its YouTube channel ID, alert channel, the role its alerts mention, whether alerts are on, the problem that turned them off and when it was added |
 | `lockdown` | The lockdown `settings`, with the exempt channels |
 | `antinuke` | Anti-nuke `settings`, with the mode, limits, response and trusted accounts |
 | `jail` | Jail `settings`, with whether it is on, the role and the channel. Jailed members are moderation records, not settings |
 | `rights` | Bot-only staff rights `settings`, with whether they are on, which roles hold which rights and each right's limit. Backups leave these out |
-| `twitch` | Followed Twitch broadcaster `subscriptions`, each with its Twitch broadcaster ID, alert channel, whether alerts are on, the problem that turned them off and when it was added |
-| `feeds` | Followed Bluesky and X account `subscriptions`, each with its service, account ID, post channel, whether posts are on, the problem that turned them off and when it was added |
+| `twitch` | Followed Twitch broadcaster `subscriptions`, each with its Twitch broadcaster ID, alert channel, the role its alerts mention, whether alerts are on, the problem that turned them off and when it was added |
+| `feeds` | Followed Bluesky and X accounts and free game stores as `subscriptions`, each with its service (`bluesky`, `x`, `epic` or `steam`), account ID, or country for a store, post channel, the role its posts mention, whether posts are on, the problem that turned them off and when it was added |
 | `counters` | Counter channels `enabled` and `counters`, each with its channel, kind, counted role, name template, whether it is on, the problem that turned it off and when it was added |
 | `boards` | Boards `enabled` and `boards`, each with its name, emoji, channel, threshold, whether an author's reaction and messages of bots count, ignored channels, the problem that stopped it and when it was created |
 | `links` | Link preview `settings`: Whether they are on, the host of each platform or `null` for one left alone, and the ignored channels |
@@ -130,8 +130,8 @@ Each entry is a showcase that still exists, with the text as the member wrote it
 | --- | --- |
 | `caseNo` | The case number in this server |
 | `action` | The action, such as `warn`, `timeout`, `kick`, `ban` or `log` |
-| `origin` | What created the case: `manual`, `automod`, `security`, or `penalty` for the warning limit |
-| `incident` | Present for security cases: `join-burst`, `honeypot` or `watchlist` |
+| `origin` | What created the case: `manual`, `automod`, `security`, `penalty` for the warning limit, or `jail` for the end of a jail |
+| `incident` | Present for security cases: `join-burst`, `honeypot`, `watchlist`, `alt-guard` for very new accounts, `probation` for new members, or `raid-wave` for one text from many accounts |
 | `actorId` | The staff member who acted, when one did |
 | `targetId` | The member the case concerns, when there is one |
 | `channelId` | The channel involved, when there is one |

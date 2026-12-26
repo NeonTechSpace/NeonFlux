@@ -64,7 +64,7 @@ Greetings, tickets and birthdays always use the latest version of a template. `!
 ### In chat
 
 1. Save the message first, such as `news`
-2. Send `!publish schedule create weekly draft news #announcements 2030-11-01T18:00 Europe/Berlin reject weekly 1`, with the date, time and time zone it should start at
+2. Send `!publish schedule create weekly draft news #announcements 2030-11-01T18:00 Europe/Berlin weekly 1`, with the date, time and time zone it should start at
 3. Send `!publish schedule module on`
 4. Send `!publish schedule enable weekly`. A schedule made in chat waits until this command
 
@@ -84,14 +84,15 @@ NeonFlux first checks that the message still says what it last sent. Forgetting 
 - A schedule keeps its own copy of the message. An edit of the saved message reaches it only after `!publish schedule update weekly content draft news`, or after the message is chosen again on the dashboard
 - A schedule never catches up on dates it missed while it was off
 - A message that comes due while NeonFlux is offline goes out late, until midnight of that day in the schedule's time zone
-- When clocks change, a time that does not exist is skipped. For a time that comes twice, `reject` skips it, and `earlier` or `later` chooses one of the two
+- A message that waits because NeonFlux cannot post in its channel shows in **Run**, **History**, **Problems** on the dashboard, and for a week after that day when it was never sent
+- When clocks change, a time that does not exist is skipped. A time that comes twice is skipped too, unless `earlier` or `later` after the time zone chooses one of the two
 
 ## Commands
 
 | Command                                                                       | What it does                                                                                               |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `!publish create <name>`                                                      | Starts a draft                                                                                             |
-| `!publish set <name> content\|title\|description "text"`                      | Writes it. The quotes are needed                                                                           |
+| `!publish set <name> content\|title\|description <text>`                      | Writes it, with its line breaks. Quotes are not needed                                                     |
 | `!publish preview <name>`                                                     | Shows it in the current channel                                                                            |
 | `!publish send <name> #channel`                                               | Posts it                                                                                                   |
 | `!publish edit <post-number> <name>`                                          | Replaces a sent post with a draft                                                                          |
@@ -101,7 +102,7 @@ NeonFlux first checks that the message still says what it last sent. Forgetting 
 | `!publish template create\|show\|set\|preview\|send\|clone\|delete\|list ...` | The same commands for templates                                                                            |
 | `!publish template clone <name> <new-name> draft`                             | Makes a draft from a template                                                                              |
 | `!publish set <name> color #RRGGBB`                                           | Sets the color of the embed                                                                                |
-| `!publish set <name> url\|timestamp "value"`                                  | Sets the link of the title, or the date in the footer                                                      |
+| `!publish set <name> url <link>`, `!publish set <name> timestamp <time>`      | Sets the link of the title, or the date in the footer, such as `2030-01-31T18:00:00Z`                      |
 | `!publish set <name> author "name" ["URL"\|none] ["icon URL"\|none]`          | Sets the author line                                                                                       |
 | `!publish set <name> footer "text" ["icon URL"]`                              | Sets the footer                                                                                            |
 | `!publish set <name> image\|thumbnail "URL" ["description"]`                  | Sets a picture from a web address                                                                          |
@@ -116,21 +117,21 @@ NeonFlux first checks that the message still says what it last sent. Forgetting 
 
 For scheduled messages:
 
-| Command                                                                                                                                                                             | What it does                                               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `!publish schedule create <name> draft\|template <source> #channel <YYYY-MM-DDTHH:mm> <zone> reject\|earlier\|later [daily\|weekly <every> [<posts>\|until <YYYY-MM-DD>\|ongoing]]` | Plans a message, once or on a repeat                       |
-| `!publish schedule enable\|disable <name>`                                                                                                                                          | Starts or pauses a schedule                                |
-| `!publish schedule cancel <name>`                                                                                                                                                   | Ends a schedule for good                                   |
-| `!publish schedule list [next]`                                                                                                                                                     | Lists the schedules                                        |
-| `!publish schedule show\|preview <name>`                                                                                                                                            | Shows a schedule, or the message it sends                  |
-| `!publish schedule dates <name> [next]`                                                                                                                                             | Lists the upcoming dates                                   |
-| `!publish schedule update <name> content draft\|template <source>`                                                                                                                  | Replaces the message                                       |
-| `!publish schedule update <name> time <YYYY-MM-DDTHH:mm> <zone> reject\|earlier\|later [repeat]`                                                                                    | Changes the time. The repeat is written as in `create`     |
-| `!publish schedule update <name> destination #channel`                                                                                                                              | Changes the channel                                        |
-| `!publish schedule status [<name> [next]]`                                                                                                                                          | Shows whether scheduling is on, or the past posts of one   |
-| `!publish schedule reconcile <name> <post-number>`                                                                                                                                  | Checks a post that was not confirmed                       |
-| `!publish schedule forget <name> [date-number ...] [confirm]`                                                                                                                       | Removes finished dates from the history. The messages stay |
-| `!publish schedule module on\|off`                                                                                                                                                  | Turns scheduled messages on or off for the server          |
+| Command                                                                                                                                                                       | What it does                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `!publish schedule create <name> draft\|template <source> #channel <YYYY-MM-DDTHH:mm> <zone> [earlier\|later] [daily\|weekly <every> [<posts>\|until <YYYY-MM-DD>\|ongoing]]` | Plans a message, once or on a repeat                       |
+| `!publish schedule enable\|disable <name>`                                                                                                                                    | Starts or pauses a schedule                                |
+| `!publish schedule cancel <name>`                                                                                                                                             | Ends a schedule for good                                   |
+| `!publish schedule list [next]`                                                                                                                                               | Lists the schedules                                        |
+| `!publish schedule show\|preview <name>`                                                                                                                                      | Shows a schedule, or the message it sends                  |
+| `!publish schedule dates <name> [next]`                                                                                                                                       | Lists the upcoming dates                                   |
+| `!publish schedule update <name> content draft\|template <source>`                                                                                                            | Replaces the message                                       |
+| `!publish schedule update <name> time <YYYY-MM-DDTHH:mm> <zone> [earlier\|later] [repeat]`                                                                                    | Changes the time. The repeat is written as in `create`     |
+| `!publish schedule update <name> destination #channel`                                                                                                                        | Changes the channel                                        |
+| `!publish schedule status [<name> [next]]`                                                                                                                                    | Shows whether scheduling is on, or the past posts of one   |
+| `!publish schedule reconcile <name> <post-number>`                                                                                                                            | Checks a post that was not confirmed                       |
+| `!publish schedule forget <name> [date-number ...] [confirm]`                                                                                                                 | Removes finished dates from the history. The messages stay |
+| `!publish schedule module on\|off`                                                                                                                                            | Turns scheduled messages on or off for the server          |
 
 In chat, these commands need the server owner or an Administrator. On the dashboard, Manage community is enough, except to change, check or forget a message that was sent and to forget a schedule
 

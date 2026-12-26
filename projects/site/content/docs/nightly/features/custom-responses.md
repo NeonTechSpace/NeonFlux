@@ -85,7 +85,7 @@ A change in chat works at once. A prefix or reply style from the dashboard can t
 
 ## Away status
 
-`!afk Lunch` tells everyone who mentions the member that they are away, and why. Without a reason, it says `Away`. The member's next message ends it
+`!afk Lunch` tells everyone who mentions the member that they are away, and why. Without a reason, it says `Away`. The member's next message ends it. A channel hears about the same person at most every five minutes
 
 ## Commands
 

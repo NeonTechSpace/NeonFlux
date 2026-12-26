@@ -45,7 +45,7 @@ test("Dashboard links use the configured address or the public setup guide", () 
 })
 
 test("Every art and font file the page names is in the build", () => {
-    const files = new Set(built.match(/\/(?:art|fonts)\/[\w./-]+\.(?:webp|avif|woff2)/g))
+    const files = new Set(built.match(/\/(?:art|_astro)\/[\w./-]+\.(?:webp|avif|woff2)/g))
     assert.ok(files.size > 0)
     for (const file of files) assert.ok(existsSync(join(dist, file)), `${file} is missing`)
 })
@@ -151,8 +151,13 @@ test("The homepage avoids eager hidden art fetches, never preloads the things in
     const docsPage = readFileSync(join(dist, "docs/index.html"), "utf8")
     const lostPage = readFileSync(join(dist, "404.html"), "utf8")
     for (const html of [page, docsPage, lostPage]) {
-        assert.match(html, /<link rel="preload" href="\/fonts\/bricolage\.woff2" as="font"/)
-        assert.match(html, /<link rel="preload" href="\/fonts\/atkinson\.woff2" as="font"/)
+        const asked = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map(([, href]) => href)
+        assert.ok(asked.length >= 2)
+        // A browser only profits when the styles name the same file, and only a name made from its content may be kept for good
+        for (const href of asked) {
+            assert.match(href, /^\/_astro\//)
+            assert.ok(`${html}\n${cssAssets}`.includes(`url(${href})`), `${href} is asked for and not used`)
+        }
     }
     assert.doesNotMatch(built, /href=\\?["']#f-/)
     assert.doesNotMatch(built, /\.toDataURL\(/)

@@ -40,7 +40,7 @@ NeonFlux needs one more permission to count roles: Manage roles, Manage communit
 
 - NeonFlux checks every 10 minutes and right after a change, and renames a channel only when the number is different
 - When it cannot read a number, the channel keeps the name it has
-- If the channel is gone or NeonFlux may not rename it, the counter turns off, and a note goes to the server. `!counter set` or **Save and turn on** brings it back
+- If the channel or the counted role is gone, or NeonFlux may not rename the channel, the counter turns off, and a note goes to the server. `!counter set` or **Save and turn on** brings it back
 - Counters go on at every [DEFCON](./moderation.md) level, and their renames stay out of the [logs](./logs.md)
 - Removing a counter leaves the channel with its last name
 

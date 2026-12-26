@@ -1,10 +1,11 @@
 // The current in the docs: It comes in behind the bar and gathers in a pool under the page's object, in the color of the page's
 // area, and it flows on into the footer. Between the two nothing is drawn, so reading costs nothing and nothing moves beside the text
 import { startFlux } from "./flux/page.js"
+import { isStill } from "./motion.js"
 
 const VIOLET = [0.62, 0.46, 1]
 
-export function startDocsCurrent(still) {
+export function startDocsCurrent() {
     const color = getComputedStyle(document.body)
         .getPropertyValue("--c-rgb")
         .split(" ")
@@ -66,14 +67,14 @@ export function startDocsCurrent(still) {
         return seen
     }
     const sync = async () => {
-        if (still()) return flux?.pause(true)
+        if (isStill()) return flux?.pause(true)
         if (asked) return flux?.pause(false)
         asked = true
         read()
         new ResizeObserver(read).observe(document.body)
         document.querySelector(".who-am-i")?.addEventListener("change", read)
         flux = await startFlux(document.getElementById("flux"), { paint })
-        if (still()) flux?.pause(true)
+        if (isStill()) flux?.pause(true)
     }
     void sync()
     return sync

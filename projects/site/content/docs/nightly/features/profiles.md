@@ -47,7 +47,7 @@ Members sign in on the dashboard, choose the server and open **Your profile** or
 | Up to 3 links. The first picture among them shows | A color                        |
 
 - The picture has to be a link that starts with `https://` and leads to a PNG, JPEG, GIF or WebP file. NeonFlux stores no files
-- Members change and delete their showcases on the website, and the post in the channel follows
+- Members change and delete their showcases on the website, and the post in the channel follows. A text that is not saved yet waits in the browser tab
 - A profile also shows the member's [level](./leveling.md) and rank while levels are on. A member who signed up for a [birthday post](./birthdays.md) can choose to show the day and month, never a year or age
 
 In a forum or media channel, every showcase becomes a post of its own
@@ -60,9 +60,11 @@ In a forum or media channel, every showcase becomes a post of its own
 
 There is no limit and no wait until one is set
 
+Where [rules](./verification.md) have to be accepted first, that comes before a showcase or a profile. Members in quarantine cannot change theirs
+
 ## Texts nobody wants to read
 
-The server's [automod](./automod.md) rules for words, addresses, invites and deceptive links check a showcase or profile before it appears, also while automod is only in dry run. A text that breaks a rule is refused, and the website tells the member which rule it was. They can correct it without starting over
+The server's [automod](./automod.md) rules for words, addresses, invites and deceptive links check a showcase or profile before it appears, also while automod is on watch only. A text that breaks a rule is refused, and the website tells the member which rule it was. They can correct it without starting over
 
 NeonFlux notifies nobody with these texts, whatever is written in them
 
@@ -71,7 +73,7 @@ NeonFlux notifies nobody with these texts, whatever is written in them
 | Command                                                                        | Who      | What it does                                                 |
 | ------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------ |
 | `!profile [@member]`                                                           | Everyone | Shows a profile                                              |
-| `!showcase list [@member]`                                                     | Everyone | Lists the showcases, or those of one member                  |
+| `!showcase list [@member] [next]`                                              | Everyone | Lists the showcases, or those of one member                  |
 | `!profile on\|off`, `!showcase on\|off`                                        | Managers | Turns profiles or showcases on or off                        |
 | `!profile status`, `!showcase`                                                 | Managers | Shows the settings                                           |
 | `!profile cooldown <time>\|none`                                               | Managers | Sets the wait between two `!profile` commands, up to an hour |

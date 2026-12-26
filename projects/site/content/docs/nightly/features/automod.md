@@ -1,7 +1,7 @@
 ---
 title: Automod
 searchTitle: Set up automod on Fluxer
-description: Rules that catch spam, mention floods, bad links and blocked words, with a dry run to test them first
+description: Rules that catch spam, mention floods, bad links and blocked words, and that can watch first without touching anyone
 ---
 
 Automod reads every message and deletes it, warns the author or times them out when a rule catches it. It starts off, and it can first only write down what it would do
@@ -14,7 +14,7 @@ Automod reads every message and deletes it, warns the author or times them out w
 2. Choose what to stop, such as **Too many messages**, and select **Add filter**. The filter is in the list
 3. Choose **Act** next to **Spam and link filters** and select **Save** in the bar at the bottom. The filter works from then on
 
-**Only watch** in place of **Act** writes catches down and touches nobody
+**Watch only** in place of **Act** writes catches down and touches nobody
 
 ### In chat
 
@@ -45,7 +45,7 @@ A rule has a name, a type and an action. The dashboard calls rules filters
 | Type              | Name on the dashboard, and what it catches                                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `spam`            | **Too many messages**: Many messages by one member, 5 in 10 seconds by default                                            |
-| `repeat`          | **Repeated messages**: The same message again and again, 3 in 30 seconds by default                                       |
+| `repeat`          | **Repeated messages**: The same text, files or stickers again, 3 in 30 seconds by default                                 |
 | `channel-burst`   | **Many channels at once**: One member writing in many channels, 4 in 15 seconds by default                                |
 | `raid-wave`       | **Many accounts, one message**: The same text or file from several accounts. By default 4 accounts in 20 seconds          |
 | `mentions`        | **Mentions in one message**: 5 mentions in one message by default. `@everyone` and `@here` are always caught              |
@@ -57,7 +57,9 @@ A rule has a name, a type and an action. The dashboard calls rules filters
 | `words`           | **Words**: Listed words or phrases, also when invisible characters hide in them                                           |
 | `attachments`     | **Files**: Dangerous files such as `exe`, `bat`, `apk` or `iso`, plus listed file types. Or every type that is not listed |
 
-The actions are `log`, which only writes a case, `delete`, `warn` and `timeout`. A timeout lasts 10 minutes unless `!automod update <name> duration 1h` changes it. `warn` leaves the message in place
+The actions are `log`, which only writes a case, `delete`, `warn` and `timeout`. A timeout lasts 10 minutes unless `!automod update <name> duration 1h` changes it. It deletes the message too, while `warn` leaves the message in place
+
+A rule that counts acts from the message that reaches its number, and what came before stays. With `raid-wave` at its default, the first three accounts keep their messages
 
 `words`, `domains` and `invites` need a list. The dashboard starts an invite filter with the usual invite links, and in chat they are written out, as in `!automod create no-invites invites delete "fluxer.gg/" "discord.gg/"`
 
@@ -67,7 +69,8 @@ The actions are `log`, which only writes a case, `delete`, `warn` and `timeout`.
 - In `words` rules, an entry matches whole words, so `bad` catches `that is bad!` but not `badge`
 - A `*` at the start or end lifts that edge, so `cat*` also catches `cats` and `*cat` catches `bobcat`
 - Words in scripts written without spaces, such as Chinese, Japanese and Thai, match inside text
-- In `domains` rules, a site includes its subdomains. `!automod update <name> domain-mode allow` turns the list around, so every other site is caught. For `attachments`, the same setting lets only the listed file types through
+- A link counts the same in bold, struck through, as a spoiler or in quotes
+- In `domains` rules, a site includes its subdomains. On the dashboard, a pasted link becomes the name of its site. `!automod update <name> domain-mode allow` turns the list around, so every other site is caught. For `attachments`, the same setting lets only the listed file types through
 - In `deceptive-links` rules, the list holds the server's own sites to protect from copies. They always pass
 - NeonFlux never opens a link
 
@@ -83,30 +86,33 @@ A **Files** filter also has **Try it** under **More options**, which shows what 
 
 ## When someone joins
 
-These checks watch new members and trap channels. They sit under **When someone joins** in **Protect**, **Moderation**, with their own choice of **Off**, **Only watch** and **Act**, and a switch for each check. In chat, `!security module on` and `!security mode enforce` do that, and each check has its own `module on`
+These checks watch new members and trap channels. They sit under **When someone joins** in **Protect**, **Moderation**, with their own choice of **Off**, **Watch only** and **Act**, and a switch for each check. In chat, `!security module on` and `!security mode enforce` do that, and each check has its own `module on`
 
 | Check                                                 | What it does                                                                                                                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Many people at once**, `!security joins`            | Opens a case when 10 people join within 10 seconds. Once the checks act, it can also pause invites and raise [DEFCON](./moderation.md#defcon) to 2 |
 | **Suspicious accounts**, `!security alt`              | Looks for signs of a fake account, and writes them down, times the member out or [jails](./jail.md) them                                           |
-| **Limits right after joining**, `!security probation` | Stops links, server invites, files and forwarded messages in the first 30 minutes. The message is deleted, or the author timed out                 |
-| **Trap channels for spam bots**, `!security honeypot` | Times out whoever writes in a chosen channel, for 15 minutes                                                                                       |
+| **Limits right after joining**, `!security probation` | Stops links, server invites, files and forwarded messages in the first 30 minutes. The message is deleted, and the author can be timed out too     |
+| **Trap channels for spam bots**, `!security honeypot` | Deletes what is written in a chosen channel and times its author out for 15 minutes                                                                |
 | **Watchlist**, `!security watchlist`                  | Opens a case when a listed user joins. An entry lasts a year                                                                                       |
 
 For example, `!security honeypot add #do-not-write`, `!security honeypot module on`, `!security module on` and `!security mode enforce` set a trap
 
 - The signs of a fake account are an account younger than 24 hours, Fluxer's own spammer mark, a name like a member banned or jailed in the last 7 days, and hidden letters or bait in the name. A missing profile picture can count too. Bots are not checked
-- Invites that the check paused stay paused until someone turns them on again in Fluxer. Pausing needs Manage community for NeonFlux
-- A timeout or jail by the check for suspicious accounts lasts one hour, unless `!security alt duration <length>` changes it, from a minute to a week
+- Invites that the check paused stay paused until someone turns them on again in Fluxer, and DEFCON stays at 2 until someone sets it back. The case says which of the two happened. Pausing needs Manage community for NeonFlux
+- NeonFlux keeps the names of banned and jailed members only while it runs, so a restart or an update forgets them. A member who was unbanned or released no longer counts
+- A watchlist case names the command that shows why the member is listed, since only the `security` staff may read the reason
+- A timeout or jail by the check for suspicious accounts lasts one hour, unless `!security alt duration <length>` changes it, from a minute to a week. Someone already jailed who comes back stays jailed as before
 - Staff are never caught, and up to 20 roles can be left out of the limits right after joining
 
 ## How it works
 
-- A message gets at most one automatic action, also when several rules and join checks match. The rule with the highest priority goes first, then the name in alphabetical order
-- Every catch opens a [case](./moderation.md). While automod only watches, its reason ends in `(dry run)`
-- When NeonFlux lacks the permission or ranks below the author, it opens a case that says so and does nothing else
-- Messages a member sent right before a timeout took hold open cases that only write them down, and the member gets one DM
-- Edited messages are checked again for words, links, files and mentions, and do not count toward an amount over time
+- A message gets at most one automatic action, also when several rules and join checks match. Rules that act go before rules that only log. Among those, the highest priority goes first, then the name in alphabetical order
+- A catch opens a [case](./moderation.md). While automod is on watch only, its reason ends in `(watch only)`
+- What the same rule catches from the same member within its window joins that case, which counts the messages. A burst is one case and one post in the staff log that way, and every message is still deleted. A warning always is a case of its own
+- When NeonFlux lacks the permission or ranks below the author, it opens a case that says so and does nothing else. When it may not time the author out, it still deletes the message where it can
+- Messages a member sent right before a timeout took hold are deleted too, and the member gets one DM
+- Edited messages are checked again for words, links, files and mentions, and do not count toward an amount over time. A message that a rule only logged can still be deleted after an edit
 - Forwarded messages are read like the message itself, and a rule for a channel covers its threads
 - Warnings by automod count toward the [warning limit](./moderation.md#warning-limit)
 
@@ -127,7 +133,7 @@ The [presets](./first-steps.md) `relaxed`, `balanced` and `strict` set up rules,
 | `!automod update <name> channels\|exempt-channels\|exempt-roles <mentions or IDs>...\|all`  | Staff  | Sets where the rule applies and who it skips |
 | `!automod status`                                                                           | Staff  | Shows whether automod is on and its mode     |
 | `!automod module on\|off`                                                                   | Admins | Turns automod on or off                      |
-| `!automod mode dry-run\|enforce`                                                            | Admins | Only writes catches down, or acts            |
+| `!automod mode dry-run\|enforce`                                                            | Admins | Watches only, or acts                        |
 | `!automod bots on\|off`                                                                     | Admins | Checks webhook and bot messages too          |
 
 Staff here means the `automod` staff area. The checks for new members have their own commands, where staff means the `security` area:

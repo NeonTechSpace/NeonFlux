@@ -33,12 +33,14 @@ Jo passes the check and receives the Member role
 
 ## What a member does
 
-1. They react to the rules, open the private link they get, sign in and select **Start**. `!verify` sends a new link
+1. They react to the rules, open the private link they get, sign in and select **Start**. `!verify` sends a new link, and so does taking the reaction off and adding it again
 2. A glowing spark lies in a whirl of turning dots. Once it is taken, with a mouse, a finger, a pen or the arrow keys, the whirl wanders off
 3. They keep the spark in the whirl until its light is full, which takes about nine seconds. Outside the whirl the light drains fast, and without light the try is over
 4. The role arrives, and the page says so
 
 A link lasts ten minutes and works only for the account that got it. After **Start** there are 90 seconds and two tries, and reloading does not restart them
+
+When the link cannot reach them, such as with closed direct messages, a note under the rules says what to do and goes away after 15 seconds
 
 ## When someone cannot do it
 
@@ -55,20 +57,22 @@ This is recommended, since Cloudflare also spots programs that steer a browser. 
 
 ## Change the rules
 
-Sending `!verify set` again with `confirm` at the end posts a new message with the new text, role, emoji or channel. Every member then accepts the rules again, because an acceptance belongs to the exact text the member saw
+Sending the command again with `confirm` after `set`, as in `!verify set confirm #rules @Member ✅ "Read the new rules"`, posts a new message with the new text, role, emoji or channel. Every member then accepts the rules again, because an acceptance belongs to the exact text the member saw
 
 For rules with an embed, write a [saved message](./messages.md) first:
 
 1. Send `!publish create rules` and `!publish set rules title "Rules of the server"`
 2. Send `!verify configure @Member ✅`
-3. Send `!verify publish #rules rules`, and `!verify module on` if verification is off
+3. Send `!verify publish #rules rules`, and `!verify on` if verification is off
 
 ## How it works
 
 - Until a member accepts the rules, role grants, temporary roles, events and birthdays wait for them. That holds from the moment the panel has a role or a posted message, even with verification off
 - [Roles given on joining](./roles.md#autorole) wait for the rules too
+- Nobody can verify while [DEFCON](./moderation.md#defcon) is below 3, and a flood of joins can lower it by itself. Members read that verification is not open. Once it is 3 again, they send `!verify`, or take their reaction off and add it again
 - `!verify status` tells a member whether the acceptance was saved and the role arrived
-- NeonFlux gives only ordinary roles, never the everyone role or a staff role. It needs Manage roles and a role above the access role
+- NeonFlux gives only ordinary roles, never the everyone role or a staff role. It needs Manage roles and a role above the access role. When it cannot give the access role any more, one note in the server names the fix
+- Someone who reacted while NeonFlux was away gets the link once it is back, if they joined within the last day
 
 ## Commands
 
@@ -76,8 +80,8 @@ For rules with an embed, write a [saved message](./messages.md) first:
 | ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
 | `!verify`                                   | Everyone | Says what is left: react, open the link or nothing                                                      |
 | `!verify status`                            | Everyone | Shows whether the acceptance was saved and the role arrived                                             |
-| `!verify set #channel @role <emoji> "text"` | Admins   | Posts the rules and turns verification on. A final `confirm` replaces a posted message                  |
-| `!verify module on\|off`                    | Admins   | Turns verification on or off                                                                            |
+| `!verify set #channel @role <emoji> "text"` | Admins   | Posts the rules and turns verification on. `confirm` after `set` replaces a posted message              |
+| `!verify on\|off`                           | Admins   | Turns verification on or off                                                                            |
 | `!verify cloudflare on\|off`                | Admins   | Asks Cloudflare too, or not, where the host set it up                                                   |
 | `!verify review <reference>`                | Admins   | Lets in a member who cannot do the web check                                                            |
 | `!verify configure @role <emoji>`           | Admins   | Chooses the role and the emoji without posting                                                          |
@@ -88,6 +92,7 @@ For rules with an embed, write a [saved message](./messages.md) first:
 
 ## Limits
 
-- Each server hands out at most 500 new web check links an hour
+- A member gets a new link at most once a minute and five times an hour. After the fifth, they have to wait
+- Each server hands out at most 500 new web check links an hour. One note in the server says when they are used up
 - A role change Fluxer does not confirm is never repeated, so staff check it with `!verify reconcile`
 - `!health` warns when a role feature is on without verification while the server has a Fluxer verification level, since Fluxer skips that level for any member who holds a role

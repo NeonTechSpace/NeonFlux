@@ -1,0 +1,15 @@
+---
+// The files of the typefaces a page needs first, so the browser asks for them before it has read any style
+import atkinson from "../fonts/atkinson.woff2?url"
+import bricolage from "../fonts/bricolage.woff2?url"
+import mono from "../fonts/jetbrains-mono.woff2?url"
+
+// `code` adds the one for commands and code
+const { code = false } = Astro.props
+---
+
+{
+    [bricolage, atkinson, ...(code ? [mono] : [])].map((href) => (
+        <link rel="preload" {href} as="font" type="font/woff2" crossorigin />
+    ))
+}

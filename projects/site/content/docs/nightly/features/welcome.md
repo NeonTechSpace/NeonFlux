@@ -22,7 +22,7 @@ NeonFlux greets new members in a channel or by DM, and says goodbye when someone
 1. Send `!welcome set #welcome Hi {user.mention}, welcome to {server.name}`. The welcome is on
 2. Send `!welcome preview` in a staff channel to see it with the sender's own name
 
-`!welcome dm set <text>` does the same by DM, and `!goodbye set #departures <text>` when a member leaves. Sending a command again changes the text, and `!welcome module off` turns the welcome off
+`!welcome dm set <text>` does the same by DM, and `!goodbye set #departures <text>` when a member leaves. Sending a command again changes the text, and `!welcome off` turns the welcome off
 
 ## Example
 
@@ -74,17 +74,17 @@ Up to five steps at the end of the welcome show new members where to start. Each
 | `menu <name>`          | Holds a role from that role picker menu                                     |
 | `link #channel "line"` | Needs no finishing. Points to a channel with a line of up to 100 characters |
 
-A step whose panel, menu or rules are off is left out until they are back
+A step whose panel, menu or rules are off is left out until they are back, and one whose channel was deleted for good. `!onboarding status` names that one, and says when the greeting that carries the checklist is off
 
 ## Greet after the rules
 
-A welcome can wait until the member accepted the rules and holds the access role, see [Verification](./verification.md). On the dashboard, choose **After verification** instead of **On joining**
+A welcome can wait until the member accepted the rules and holds the access role, see [Verification](./verification.md). On the dashboard, choose **After verification** instead of **On joining**. While nobody can verify yet, nobody gets such a greeting, and the page says why
 
 In chat, the text comes from a [saved message](./messages.md), which may also hold an embed:
 
 1. Write it with `!publish template create arrival` and `!publish template set arrival title "Welcome to {server.name}"`
 2. Choose the message, the channel and the moment with `!welcome configure arrival #welcome verified`
-3. Turn it on with `!welcome module on` if it is still off
+3. Turn it on with `!welcome on` if it is still off. The reply says when nobody can accept the rules yet
 
 ## How it works
 
@@ -93,8 +93,8 @@ In chat, the text comes from a [saved message](./messages.md), which may also ho
 - A goodbye cannot tell a member who left from one who was kicked or banned
 - There is no greeting or goodbye while DEFCON is below 3, or for a member who is quarantined or [jailed](./jail.md). A new member who is timed out gets none either
 - During a flood of joins, or for a new member the [join checks](./automod.md#when-someone-joins) flagged, no greeting goes out. DMs pause for about five minutes after a flood
-- When NeonFlux may not post in the greeting's channel, or the channel was deleted, one note in the server names the fix. Greetings of the last 24 hours go out once it is fixed
-- A greeting whose outcome Fluxer did not confirm is never sent again
+- When NeonFlux may not post in the greeting's channel, or the channel was deleted, one note in the server names the fix. Greetings of the last 24 hours go out within an hour after it is fixed
+- A greeting whose outcome Fluxer did not confirm is never sent again. One that cannot reach a member with closed direct messages counts as not sent, and `!recovery` leaves it out
 
 Every greeting keeps its text as a [saved message](./messages.md), which the commands call a template. An edit to it reaches the next greeting. If it is deleted, or an edit makes it invalid for that greeting, NeonFlux sends the copy saved when the greeting was set up
 
@@ -109,7 +109,7 @@ Each of `!welcome`, `!welcome dm` and `!goodbye` takes the same forms
 | `!welcome set #channel <text>`                          | Saves the text, picks the channel and turns the welcome on          |
 | `!welcome dm set <text>`                                | The same for the DM greeting                                        |
 | `!goodbye set #channel <text>`                          | The same for the goodbye                                            |
-| `!welcome module on\|off`                               | Turns a greeting on or off. Same form for `dm` and `!goodbye`       |
+| `!welcome on\|off`                                      | Turns a greeting on or off. Same form for `dm` and `!goodbye`       |
 | `!welcome preview`                                      | Sends a sample in the current channel                               |
 | `!welcome configure <template> #channel join\|verified` | Uses a saved template and chooses when the welcome goes out         |
 | `!welcome dm configure <template> join\|verified`       | The same for the DM greeting                                        |
@@ -133,6 +133,7 @@ The newcomer checklist has its own:
 | `!onboarding remove <position>`                               | Admins   | Removes a step                                    |
 | `!onboarding delivery welcome\|dm`                            | Admins   | Chooses the greeting that carries it              |
 | `!onboarding role @role\|none`                                | Admins   | Sets or clears the role for everyone who finishes |
+| `!onboarding reconcile @user`                                 | Admins   | Checks that role after an unconfirmed change      |
 
 In chat, owners and Administrators set up greetings and the checklist. On the dashboard, Manage community is enough for greetings, while the checklist still needs the owner or an Administrator
 

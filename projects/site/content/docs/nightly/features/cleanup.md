@@ -48,7 +48,9 @@ Pin a message to keep it. These stay too:
 - An age is one hour to 365 days, written like `60m`, `1h30m`, `30d` or `2w`
 - A message that has just passed the age can wait up to about 15 minutes
 - Active threads of the channel are cleaned too. An archived thread is left alone until a new message makes it active again
-- A message pinned a moment before a pass can still be deleted
+- A message pinned a moment before a pass can still be deleted, and one that is unpinned later goes within a day
+- When NeonFlux cannot clean a channel, it tries again after a minute and then less often, up to every 30 minutes. **Run**, **History**, **Problems** says what is missing
+- When a channel was deleted or hidden from NeonFlux, its cleanup turns off and NeonFlux posts one note in the server
 - A deletion Fluxer did not confirm is never tried again. It shows in **Run**, **History**, **Problems** on the dashboard for a week, so staff can check the message
 - Cleanup keeps only IDs, authors, times and outcomes for 30 days, never the text or attachments
 

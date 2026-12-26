@@ -82,6 +82,7 @@ At [DEFCON](./moderation.md) 1, these commands are refused
 - Up to five sticky messages, one per channel, in text or announcement channels
 - The text has up to 2,000 characters. Mentions in it notify nobody
 - NeonFlux needs View channel and Send messages in the channel
+- When NeonFlux may no longer post in the channel, or the channel was deleted, the message stops. NeonFlux posts one note in the server, and the message starts again once it is saved again
 - An old copy that could not be deleted is tried again with the next post. After a restart, one can stay behind and has to be deleted by hand
 - A bot that reaches its [usage limit](../self-hosting/optional-services.md#bill-guard-budget) pauses sticky messages first, together with other optional work
 - Fluxer changes the member list role by role. After an interruption, `!memberlist` shows how far it came

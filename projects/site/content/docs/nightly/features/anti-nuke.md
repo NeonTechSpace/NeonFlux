@@ -24,11 +24,11 @@ When a hacked account deletes channels, bans people or hands out dangerous roles
 
 ```text
 Sam: !antinuke module on
-NeonFlux: Anti-nuke on in test mode
+NeonFlux: Anti-nuke is on, watch only
 
 (A hacked helper deletes five channels in half a minute)
 Sam: !antinuke incidents
-NeonFlux: (lists incident #1: Channels deleted at machine speed. Test mode, recorded only)
+NeonFlux: (lists incident #1: Channels deleted at machine speed. Watch only, nothing was done)
 
 Sam: !antinuke mode enforce
 NeonFlux: Anti-nuke now acts: strip. It cannot stop the owner or anyone ranked above NeonFlux
@@ -91,6 +91,7 @@ The numbers come from test cases, not from real servers, which is a reason to wa
 ## How it works
 
 - One incident acts once. Another by the same account within five minutes does nothing more
+- When Fluxer refuses the kick, ban or role change, staff hear of it at once and the next thing the account does counts again. NeonFlux tries up to five times within five minutes
 - When Fluxer does not confirm a kick, ban or role change, NeonFlux never repeats it. `!antinuke incident <number>` reads the member and settles it
 - Bans, kicks and unbans a moderator makes through NeonFlux count against that moderator, and so does everything done through a bot-only right
 - A slow attack alerts at most once per account each half hour. A bot that works faster than one action every 15 seconds is stopped even then
@@ -103,7 +104,7 @@ The server owner and Administrators can use these. At DEFCON 1, turning anti-nuk
 | ---------------------------------------------------------------- | ------------------------------------------ |
 | `!antinuke status`                                               | Shows the settings                         |
 | `!antinuke module on\|off`                                       | Turns it on or off                         |
-| `!antinuke mode dry-run\|enforce`                                | Only records and alerts, or acts           |
+| `!antinuke mode dry-run\|enforce`                                | Watches only, or acts                      |
 | `!antinuke incidents [next]`, `!antinuke incident <number>`      | Lists what it found, or shows one          |
 | `!antinuke restore @member`                                      | Gives roles back                           |
 | `!antinuke trust add\|remove @member`                            | Chooses accounts it only alerts about      |

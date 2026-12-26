@@ -6,9 +6,10 @@ import { mix, pictureTexture, smooth } from "./flux/gl.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
 import { drawRing, ringSources } from "./flux/ring.js"
 import { drawDust, drawThing, fieldFor, float, lanes, thingSources } from "./flux/things.js"
+import { isStill, remembered } from "./motion.js"
 import { movedTo } from "./moved.js"
 import { keepPlace } from "./place.js"
-import { isStill, startSite } from "./site.js"
+import { startSite } from "./site.js"
 import { startSteps } from "./steps.js"
 
 const $ = (id) => document.getElementById(id),
@@ -323,10 +324,31 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
 }
 
 /* ---------- start ---------- */
+let flux = null,
+    lost = false,
+    moves = false,
+    pinned = pin.offsetHeight
+/** Shows the page without its drawing, or with it again, and leaves the remembered choice alone */
+function stand(still) {
+    root.toggleAttribute("data-still", still)
+    moveOrStand()
+    showMotion()
+}
 async function start() {
     flux = await startFlux($("flux"), {
         sources: { ...boxSources, ...ringSources, ...thingSources },
         paint,
+        // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
+        onLost() {
+            lost = true
+            moves = !isStill()
+            for (const thing of things) thing.texture = null
+            if (moves) stand(true)
+        },
+        onBack() {
+            lost = false
+            if (moves && remembered() !== "off") stand(false)
+        },
         async setup(gl) {
             await document.fonts.load('700 104px "Bricolage"').catch(() => {})
             words = pictureTexture(gl, wordsPicture(), true)
@@ -340,30 +362,37 @@ async function start() {
         },
     })
     if (flux) pauseUnderMenu(flux)
-    else root.setAttribute("data-still", "")
+    else stand(true)
 }
-let flux = null,
+function moveOrStand() {
+    // The switch cannot bring back a drawing the browser took. The page moves again as soon as it can
+    if (lost && !isStill()) {
+        moves = true
+        root.setAttribute("data-still", "")
+    }
+    // The stage is taller while it moves, and the reader stays where they were below it
+    const grown = pin.offsetHeight - pinned
+    if (scrollY > layout.start + pinned - 80) scrollBy({ top: grown, behavior: "instant" })
+    read()
+    if (isStill()) {
+        flux?.pause(true)
+        root.classList.remove("flows", "boxed")
+        for (const thing of things) {
+            thing.link.style.cssText = thing.link.dataset.still
+            thing.box = null
+        }
+        claim.style.cssText = answer.style.cssText = ""
+    } else if (flux) {
+        flux.pause(false)
+        root.classList.add("flows")
+    } else void start()
     pinned = pin.offsetHeight
-startSite({
+    steps.bind()
+}
+const { showMotion } = startSite({
     // Once the stage lets go, its things would pass behind the names in the bar, so the bar leaves with it
     covers: (y) => y < layout.start + pin.offsetHeight - innerHeight + 40,
-    onMotion: () => {
-        // The stage is taller while it moves, and the reader stays where they were below it
-        const grown = pin.offsetHeight - pinned
-        if (scrollY > layout.start + pinned - 80) scrollBy({ top: grown, behavior: "instant" })
-        read()
-        if (isStill()) {
-            flux?.pause(true)
-            root.classList.remove("flows", "boxed")
-            for (const { link } of things) link.style.cssText = link.dataset.still
-            claim.style.cssText = answer.style.cssText = ""
-        } else if (flux) {
-            flux.pause(false)
-            root.classList.add("flows")
-        } else void start()
-        pinned = pin.offsetHeight
-        steps.bind()
-    },
+    onMotion: moveOrStand,
 })
 keepPlace({ skip: () => !isStill() && scrollY < layout.start + layout.travel })
 if (!isStill()) void start()

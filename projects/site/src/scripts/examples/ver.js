@@ -13,6 +13,8 @@ export default function start(root) {
         field = root.querySelector("[data-field]"),
         spark = root.querySelector("[data-spark]"),
         verdict = root.querySelector("[data-verdict]"),
+        other = root.querySelector("[data-other]"),
+        askStaff = other.textContent,
         paint = field.getContext("2d")
     let wide = 0,
         high = 0,
@@ -55,7 +57,9 @@ export default function start(root) {
     // Every dot drifts on its own way, and those inside the whirl turn with it instead. A still picture shows no difference
     function scatter() {
         const box = river.getBoundingClientRect(),
-            ratio = window.devicePixelRatio || 1
+            ratio = window.devicePixelRatio || 1,
+            across = box.width / wide,
+            down = box.height / high
         wide = box.width
         high = box.height
         reach = Math.max(52, Math.min(72, wide * 0.12))
@@ -69,7 +73,14 @@ export default function start(root) {
             y: Math.random() * high,
             way: Math.random() * Math.PI * 2,
         }))
-        wait()
+        if (phase === "done") {
+            // A passed check keeps its light where it stood
+            for (const point of [at, whirl]) {
+                point.x *= across
+                point.y *= down
+            }
+            place()
+        } else wait()
         draw()
     }
     function move(seconds) {
@@ -145,6 +156,7 @@ export default function start(root) {
             light = 1
             river.classList.add("done")
             tell("Member role given", "good")
+            other.textContent = "Start over"
         } else if (light <= 0) {
             tries--
             tell(tries ? "The spark went out. Try again" : "No tries left. The rules message gives a new link", "dry")
@@ -207,14 +219,19 @@ export default function start(root) {
     })
     spark.addEventListener("keyup", (event) => pressed.delete(event.key))
     spark.addEventListener("blur", () => pressed.clear())
-    root.querySelector("[data-help]").addEventListener("click", () =>
-        tell("For an administrator of the server: !verify review k57example", "good"),
-    )
+    other.addEventListener("click", () => {
+        if (phase !== "done") return tell("For an administrator of the server: !verify review k57example", "good")
+        river.classList.remove("done")
+        other.textContent = askStaff
+        tries = TRIES
+        tell("", "")
+        wait()
+        draw()
+        if (!still()) run()
+    })
     new ResizeObserver(() => {
         const box = river.getBoundingClientRect()
-        if (box.width === wide && box.height === high) return
-        if (phase === "done") return
-        scatter()
+        if (box.width !== wide || box.height !== high) scatter()
     }).observe(river)
     new IntersectionObserver(([entry]) => {
         near = entry.isIntersecting

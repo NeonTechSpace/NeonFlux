@@ -40,7 +40,7 @@ The answer comes by direct message. When a member's direct messages are closed, 
 
 ## The staff card
 
-Each reported message has one card with its text, a link, its author, who reported it and why, and how many cases the author already has. More reports of the same message update that card, which names the newest five members and counts the rest
+Each reported message has one card with its text, a link, its author, who reported it and why, and how many cases the author already has. More reports of the same message update that card, which names the newest five members and counts the rest. A new report of a message that is marked handled opens it again with a new card
 
 | Reaction | What it does                             |
 | -------- | ---------------------------------------- |
@@ -48,7 +48,7 @@ Each reported message has one card with its text, a link, its author, who report
 | ⏳       | Times the author out for 1 hour          |
 | ✅       | Marks the report handled, without a case |
 
-🗑️ and ⏳ open a [moderation](./moderation.md) case and work like the commands: Moderation has to be on, and the staff member needs the `moderation` staff role and the same Fluxer permission and rank. ✅ needs the staff role and Manage messages. NeonFlux takes back a reaction it cannot follow and says why
+🗑️ and ⏳ open a [moderation](./moderation.md) case of the author and work like the commands: Moderation has to be on, and the staff member needs the `moderation` staff role and the same Fluxer permission and rank. ✅ needs the staff role and Manage messages. NeonFlux takes back a reaction it cannot follow and says why
 
 ## Who can be reported
 
@@ -60,7 +60,9 @@ Messages of members, other bots and webhooks can be reported. A report about the
 
 ## When a report cannot reach staff
 
-A card names who reported, so NeonFlux never posts one where everyone can read it. When the staff channel becomes public later, or NeonFlux cannot post there, reports are kept and get their cards once that is fixed. Until then, the member is asked to tell staff directly. The dashboard's **Home**, `!setup` and `!report status` show the problem to staff
+A card names who reported, so a channel can be chosen only when staff alone can read it. That means every role that sees it holds a staff permission, as for a [lockdown](./lockdown.md#which-channels-are-locked), or is named with `!mod staff`. A channel opened to other members later keeps working, and `!report status` and `!health` say so
+
+NeonFlux never posts a card where everyone can read it. When the staff channel becomes public later, or NeonFlux cannot post there, reports are kept and get their cards once that is fixed. Until then, the member is asked to tell staff directly. The dashboard's **Home**, `!setup` and `!report status` show the problem to staff
 
 NeonFlux needs View channel, Send messages, Embed links, Read message history and Add reactions in the staff channel, and Manage messages where members chat
 

@@ -175,7 +175,9 @@ test("event grammar names events in any case, takes no revisions and pages lists
         /^!event rsvp <name> \[date\] going\|maybe\|not-going\|none: Answer for the next open date, or one date by its number$/m,
     )
     assert.match(eventHelpAll.join("\n"), /^!event mine: Your Going and Maybe answers for events here$/m)
-    assert.match(eventHelp(), /Europe\/Berlin/)
+    // Somebody copies the example, so its time must still be to come
+    const example = /such as (\S+) Europe\/Berlin/.exec(eventHelp())?.[1]
+    assert.ok(Date.parse(`${example}Z`) > Date.now(), example)
     assert.match(eventHelpAll.join("\n"), /^!event reminders /m)
     assert.doesNotMatch([eventHelp(), ...eventHelpAll].join("\n"), /revision|page|tracked|frozen|UTC/)
 })

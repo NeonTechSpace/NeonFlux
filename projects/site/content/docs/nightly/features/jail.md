@@ -60,13 +60,13 @@ Some things a jail cannot close:
 
 ## Use an own role or channel
 
-`!jail setup #channel` uses a channel the server already has, and `!jail role @role` a role. The role must rank below NeonFlux, carry no permissions and not be a staff role. It cannot change while someone is jailed
+`!jail setup #channel` uses a channel the server already has, and `!jail role @role` a role. The role must rank below NeonFlux, carry no permissions and not be a staff role. It cannot change while someone is jailed. After a change of the channel, NeonFlux closes the earlier one to the jail role
 
 ## How it works
 
 - A jail is a moderation action like the others: It opens a case, reaches the staff log, sends a DM and can be appealed
 - A length is optional and uses the same units as a timeout, from a minute to a year. When it ends, NeonFlux releases the member
-- Jailing someone again changes only the length and the reason, never the stored roles
+- Jailing someone again changes only the length and the reason, never the stored roles. Without a length the jail has no end from then on, and the reply says so
 - A role deleted meanwhile, or now ranked above NeonFlux, does not come back, and the reply names it
 - With Move members, a jail also disconnects the member from voice. Without it they stay until they leave
 - Turning jail off stops new jails only. Members already jailed stay held

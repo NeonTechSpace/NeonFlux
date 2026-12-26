@@ -49,13 +49,16 @@ Own posts of the account, also when they quote someone. Left out are:
 
 Each card links to the post and shows the author, the start of the text and the first picture. Names in the text notify nobody. In a forum channel, every card becomes a post of its own
 
+To mention a role with every card, choose the **Role to mention** on the dashboard, or name it after the channel, as in `!feed add bluesky example.bsky.social #announcements @News`. `none` in its place stops that. Fluxer notifies the members only when anyone may mention the role, or when NeonFlux has **Mention everyone** in the channel
+
 ## A post is missing
 
 `!feed status example.bsky.social` shows the last check, the last post and any problem
 
 - Bluesky is checked every 5 minutes and X every 30. When NeonFlux follows many accounts, it takes longer
-- If the channel was deleted or NeonFlux may not post there, the account stops, and a note goes to the server's system channel. The `add` command or **Start again** on the dashboard brings it back
+- If the channel was deleted, or NeonFlux cannot see it or post there, the account stops, and a note goes to the server's system channel. The `add` command or **Start again** on the dashboard brings it back
 - After an outage, at most the 5 newest posts of an account follow, and none older than a day. What an account wrote while its follow was stopped is not posted later
+- After a longer outage of a service, NeonFlux waits up to six hours between its checks. Adding the account again checks it at once, unless the service asked to wait
 - Cards wait while [DEFCON](./moderation.md) is below 3
 - A card whose sending was not confirmed is not sent again. [`!publish reconcile`](./messages.md) checks it
 - A bot that reaches its [usage limit](../self-hosting/optional-services.md#bill-guard-budget) stops checking for a while. X accounts also wait for the next month once the paid reads of a month are used up
@@ -66,6 +69,7 @@ Each card links to the post and shows the author, the start of the text and the 
 | ------------------------------------------- | ---------------------------------------------------------- |
 | `!feed add bluesky <name-or-link> #channel` | Follows a Bluesky account, or moves and restarts its posts |
 | `!feed add x <name-or-link> #channel`       | The same for an X account                                  |
+| `!feed add <service> <name> #channel @role` | The same, and mentions the role. `none` stops that         |
 | `!feed status [name]`                       | Shows the followed accounts, or one in detail              |
 | `!feed test <name>`                         | Posts a test card, with the latest post NeonFlux knows     |
 | `!feed remove <name>`                       | Stops following an account                                 |
