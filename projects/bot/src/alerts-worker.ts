@@ -20,9 +20,9 @@ import {
     type InviteDeleteEvent,
     type InviteMetadata,
 } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect, Exit, Schema } from "effect"
+import { Cause, Clock, Effect, Exit, Schema, type Scope } from "effect"
 import type { AlertsStore } from "./alerts-store.ts"
-import { contained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, warnFailure } from "./contained.ts"
 import { namesLookAlike } from "./alerts-names.ts"
 import type { MetadataLogsStore } from "./metadata-log-store.ts"
 import { createMetadataObservationSession, metadataWebhookName } from "./metadata-log-projector.ts"
@@ -135,7 +135,9 @@ export function createSecurityAlerts(
     const invitesSnapshot = new Map<string, { uses: number; maxUses: number; inviterId?: string; channelId: string }>()
     let snapshotSeeded = false,
         inviteRefreshing = false,
-        lastInviteRefreshAt = Number.NEGATIVE_INFINITY
+        lastInviteRefreshAt = Number.NEGATIVE_INFINITY,
+        // Somebody joined whose invite was never compared
+        joinsUncompared = false
     let recentJoinTimestamps: number[] = []
     const observation = createMetadataObservationSession()
 
@@ -144,6 +146,8 @@ export function createSecurityAlerts(
         settings = (yield* store.get({ serverId })).settings
         loaded = true
     })
+    const lastingRead = createLastingRead()
+    let runtimeScope: Scope.Scope | undefined
     const ensureLoaded = Effect.gen(function* () {
         if (!loaded && (yield* Clock.currentTimeMillis) - lastLoadAt >= loadRetryMs)
             yield* contained(
@@ -421,6 +425,10 @@ export function createSecurityAlerts(
                 const now = yield* Clock.currentTimeMillis
                 recentJoinTimestamps = recentJoinTimestamps.filter((at) => now - at <= INVITE_BURST_WINDOW_MS)
                 recentJoinTimestamps.push(now)
+                // The use of a member nobody compared shows up at the next comparison, which must not credit it to somebody else. Until
+                // this one is through, that holds for this member too
+                const uncompared = joinsUncompared
+                joinsUncompared = true
                 // Active join bursts skip invite refreshes so raids never cause REST storms
                 if (recentJoinTimestamps.length >= INVITE_BURST_THRESHOLD) return
                 if (inviteRefreshing || now - lastInviteRefreshAt < INVITE_REFRESH_COOLDOWN_MS) return
@@ -432,7 +440,13 @@ export function createSecurityAlerts(
                 if (!authority.botPermissionAuthorized) return
                 inviteRefreshing = true
                 lastInviteRefreshAt = now
+                joinsUncompared = false
                 const list = yield* client.invites.fetchForGuild(serverId, { timeoutMs: 5000 }).pipe(
+                    Effect.tapCause(() =>
+                        Effect.sync(() => {
+                            joinsUncompared = true
+                        }),
+                    ),
                     Effect.ensuring(
                         Effect.sync(() => {
                             inviteRefreshing = false
@@ -440,7 +454,8 @@ export function createSecurityAlerts(
                     ),
                 )
                 const increased: InviteMetadata[] = []
-                let ambiguous = false
+                // A member who joined while Fluxer answered may be in the list already
+                let ambiguous = uncompared || joinsUncompared
                 for (const invite of list) {
                     const uses = invite.uses ?? 0
                     const previous = invitesSnapshot.get(invite.code)
@@ -476,6 +491,7 @@ export function createSecurityAlerts(
         serverId,
         start: () =>
             Effect.gen(function* () {
+                runtimeScope = yield* Effect.scope
                 alertRuntimes.set(serverId, runtime)
                 yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
@@ -492,7 +508,7 @@ export function createSecurityAlerts(
                         ),
                         contained(observeActions, "Unfinished security alert actions could not be checked"),
                     ),
-                    yield* Effect.scope,
+                    runtimeScope,
                 )
             }),
         /** After a chat or dashboard change the bot applied */
@@ -506,7 +522,8 @@ export function createSecurityAlerts(
                     recentJoinTimestamps = []
                 }
             }),
-        reload: () => contained(load, "Security alert settings could not be refreshed"),
+        reload: () =>
+            lastingRead(load, "Security alert settings could not be refreshed. They are read again", runtimeScope),
         settings: () => settings,
         memberAdd: (member: GuildMember, client: Client) =>
             Effect.gen(function* () {

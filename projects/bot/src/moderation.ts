@@ -1,4 +1,4 @@
-import type { AppealMemberResult, AppealStaffResult } from "@neonflux/contracts/appeal"
+import type { Appeal, AppealMemberResult, AppealStaffResult } from "@neonflux/contracts/appeal"
 import type {
     ModerationActionContext,
     ModerationActionGrant,
@@ -44,6 +44,7 @@ import {
     appealListCard,
     caseResult,
     manageConfirmation,
+    newAppealCard,
     queryCard,
     reasonText,
     type SafetyCommandText,
@@ -79,12 +80,15 @@ import {
     type Card,
 } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { recordRecentBanName } from "./security-memory.ts"
-import { warnFailure } from "./contained.ts"
+import { forgetRecentBanName, recordRecentBanName } from "./security-memory.ts"
+import { contained, warnFailure } from "./contained.ts"
 
 class ModerationHandlingError extends Data.TaggedError("ModerationHandlingError")<{
     readonly stage: "permissions" | "snapshot" | "outcome" | "private-delivery" | "input"
+    /** The sentence for whoever sent the command, where the stage alone would not name the reason */
+    readonly said?: string
 }> {}
+const closedDms = "NeonFlux could not send you a DM. Allow DMs from this server, then send the command again"
 export function moderationActor(authority: SafetyAuthority): ModerationActor {
     return {
         originServerId: authority.guild.id,
@@ -241,6 +245,23 @@ function sendNotice(
         return Exit.isSuccess(sent) ? sent.value.outcome : ("uncertain" as const)
     })
 }
+/** Tells a member once what became of their appeal. It never fails, since the decision is saved whatever becomes of the DM */
+export function sendAppealDecision(client: Client, serverId: string, appeal: Appeal, multi: boolean) {
+    return Effect.gen(function* () {
+        const name = yield* serverLabel(client, serverId)
+        const card: Card = {
+            title: `Your appeal #${appeal.appealNo} in ${name} was ${appeal.status}`,
+            description: appeal.erased ? "The reason was erased" : reasonText(appeal.decisionReason ?? ""),
+            fields: [["Case", `Case #${appeal.caseNo}`]],
+            ...(appeal.status === "accepted" ? { footer: "Staff undo the action separately" } : {}),
+        }
+        const [body] = renderCard(card, serverReplyStyle(serverId))
+        const { outcome } = yield* sendOutcome(
+            client.directMessages.send(appeal.userId, multi ? serverReply(body!, name) : body!, { timeoutMs: 5000 }),
+        )
+        return outcome
+    }).pipe(Effect.catch(() => Effect.succeed("uncertain" as const)))
+}
 /** Records a sent notice's outcome once. A failure leaves it pending, which the next start marks not confirmed */
 function recordNotice(store: ModerationStore, serverId: string, notice: ModerationNoticeGrant, sent: NoticeDelivery) {
     return Effect.gen(function* () {
@@ -332,12 +353,14 @@ function performGrant(
                     const fallback = authority?.target
                         ? [authority.target.username, authority.target.user?.displayName, authority.target.nickname]
                         : undefined
-                    recordRecentBanName(serverId, grant.targetId, fallback, yield* Clock.currentTimeMillis)
+                    recordRecentBanName(serverId, grant.targetId, fallback, yield* Clock.currentTimeMillis, "jail")
                 } else if (executed.outcome === "uncertain") confineOnly(serverId, grant.targetId)
             }
             if (grant.action === "unjail") {
-                if (executed.outcome === "succeeded") letJailedGo(serverId, grant.targetId)
-                else if (executed.outcome === "uncertain") confineOnly(serverId, grant.targetId)
+                if (executed.outcome === "succeeded") {
+                    letJailedGo(serverId, grant.targetId)
+                    forgetRecentBanName(serverId, grant.targetId, "jail")
+                } else if (executed.outcome === "uncertain") confineOnly(serverId, grant.targetId)
                 else holdJailed(serverId, grant.targetId)
             }
         }
@@ -347,7 +370,13 @@ function performGrant(
         if (fed && executed.outcome !== "failed")
             yield* antiNukeRuntimes.get(serverId)?.observeBotAction(actorId, fed, client) ?? Effect.void
         if (early) yield* recordNotice(store, serverId, early.notice, early.sent)
-        const result = yield* store.outcome({ serverId, actionId: grant.actionId, caseNo: grant.caseNo, ...recorded })
+        const result = yield* store.outcome({
+            serverId,
+            actionId: grant.actionId,
+            caseNo: grant.caseNo,
+            ...recorded,
+            logsUncertain: true,
+        })
         if (!result.recorded) return yield* Effect.fail(new ModerationHandlingError({ stage: "outcome" }))
         // Staff type the log post's commands in the server, which needs no selector
         const command: SafetyCommandText = (feature, rest) => `${replyPrefix(serverId, serverId)}${feature} ${rest}`
@@ -532,15 +561,38 @@ function validateReferences(
             channelIds.push(...(rule.channelIds ?? []), ...(rule.exemptChannelIds ?? []))
             roleIds.push(...(rule.exemptRoleIds ?? []))
         }
-        if (roleIds.some((id) => !authority.roles.some((role) => role.id === id && role.guildId === serverId)))
-            return yield* Effect.fail(new ModerationHandlingError({ stage: "input" }))
+        const unknownRole = roleIds.find(
+            (id) => !authority.roles.some((role) => role.id === id && role.guildId === serverId),
+        )
+        if (unknownRole)
+            return yield* Effect.fail(
+                new ModerationHandlingError({
+                    stage: "input",
+                    said: `This server has no role with the ID ${unknownRole}. Check it and send the command again`,
+                }),
+            )
         const ids = [...new Set(channelIds)]
-        const channels = yield* readChannels(client, serverId, ids)
+        const missing = new ModerationHandlingError({
+            stage: "input",
+            said:
+                ids.length === 1
+                    ? `This server has no channel with the ID ${ids[0]}. Check it and send the command again`
+                    : "One of those channels is not in this server. Check them and send the command again",
+        })
+        const channels = yield* readChannels(client, serverId, ids).pipe(
+            Effect.catchIf(
+                (error) =>
+                    error instanceof SafetyPermissionError ? error.notFound === true : errors.isNotFound(error),
+                () => Effect.fail(missing),
+            ),
+        )
         if (channels.some((channel, index) => channel.id !== ids[index] || channel.guildId !== serverId))
-            return yield* Effect.fail(new ModerationHandlingError({ stage: "input" }))
+            return yield* Effect.fail(missing)
     }).pipe(
         Effect.timeout("5 seconds"),
-        Effect.mapError(() => new ModerationHandlingError({ stage: "input" })),
+        Effect.mapError((error) =>
+            error instanceof ModerationHandlingError ? error : new ModerationHandlingError({ stage: "input" }),
+        ),
     )
 }
 
@@ -720,10 +772,30 @@ export function handleSafetyCommand(
                 requesterId: message.author.id,
                 originServerId: config.serverId,
                 privateChannelVerified: true,
+                postsAppeals: true,
                 ...source,
                 operation: startAt(command.operation, position),
             })
             if (result.duplicate) return
+            // An appeal waits for staff, so they hear of it where they read about cases
+            if (result.type === "appeal" && result.logChannelId) {
+                const staffText: SafetyCommandText = (feature, rest) =>
+                    `${replyPrefix(config.serverId, config.serverId)}${feature} ${rest}`
+                yield* contained(
+                    client.messages.send(
+                        result.logChannelId,
+                        {
+                            ...renderCard(
+                                newAppealCard(result.appeal, staffText),
+                                serverReplyStyle(config.serverId),
+                            )[0]!,
+                            allowedMentions: NO_MENTIONS,
+                        },
+                        { timeoutMs: 5000 },
+                    ),
+                    "Staff could not be told about a new appeal",
+                )
+            }
             const card =
                 result.type === "appeal"
                     ? appealCard(result.appeal, false, commandText)
@@ -887,15 +959,27 @@ export function handleSafetyCommand(
                 : staffChannel
                   ? { originServerId: config.serverId, staffChannelRoleIds: viewers! }
                   : {}
+        // What only this member may read. Closed DMs get a sentence of their own, since nothing else would name them
+        const sendPrivately = (channelId: string, card: Card) =>
+            sendCard(client, channelId, config, card).pipe(
+                Effect.catchIf(
+                    (error) => errors.classifyWrite(error) === "rejected",
+                    () => Effect.fail(new ModerationHandlingError({ stage: "private-delivery", said: closedDms })),
+                ),
+            )
+        const openPrivately = privateChannel(
+            client,
+            message.author.id,
+            privateInvocation ? message.channelId : undefined,
+        ).pipe(
+            Effect.catchIf(
+                (error) => !(error instanceof SafetyPermissionError) && errors.classifyWrite(error) === "rejected",
+                () => Effect.fail(new ModerationHandlingError({ stage: "private-delivery", said: closedDms })),
+            ),
+        )
         if (command.kind === "query" || command.kind === "history") {
             const dm =
-                (command.kind === "history" || command.private) && !staffChannel
-                    ? yield* privateChannel(
-                          client,
-                          message.author.id,
-                          privateInvocation ? message.channelId : undefined,
-                      )
-                    : undefined
+                (command.kind === "history" || command.private) && !staffChannel ? yield* openPrivately : undefined
             const operation =
                 command.kind === "history"
                     ? startAt({ type: "case-history" as const, caseNo: command.caseNo }, position)
@@ -913,52 +997,63 @@ export function handleSafetyCommand(
                 text,
             )
             if (dm) {
-                yield* sendCard(client, dm, config, card)
+                yield* sendPrivately(dm, card)
                 if (!privateInvocation) yield* respond(sentByDm)
             } else yield* replyCard(context, config.serverId, card)
             return
         }
         if (command.kind === "staff-appeal") {
-            const dm = yield* privateChannel(
-                client,
-                message.author.id,
-                privateInvocation ? message.channelId : undefined,
-            )
+            const dm = yield* openPrivately
             const result = yield* store.staffAppeal({
                 serverId: config.serverId,
                 actor,
                 originServerId: config.serverId,
                 privateChannelVerified: true,
+                namesCase: true,
                 ...source,
                 operation: startAt(command.operation, position),
             })
             if (result.duplicate) return
-            yield* sendCard(
-                client,
+            const details = sendPrivately(
                 dm,
-                config,
                 continued(
                     result.type === "appeal"
-                        ? appealCard(result.appeal, true, dmText)
+                        ? appealCard(result.appeal, true, dmText, result.caseAction)
                         : appealListCard(result.appeals, true, dmText, command.operation.type === "queue"),
                     result,
                     dmText,
                 ),
             )
-            if (!privateInvocation)
-                yield* respond(
-                    result.type === "appeals"
-                        ? "Appeal list sent by DM"
-                        : command.operation.type === "decide"
-                          ? `Appeal #${result.appeal.appealNo} ${result.appeal.status}. Details sent by DM`
-                          : `Appeal #${result.appeal.appealNo} details sent by DM`,
-                )
+            if (result.type === "appeals" || command.operation.type !== "decide") {
+                yield* details
+                if (!privateInvocation)
+                    yield* respond(
+                        result.type === "appeals"
+                            ? "Appeal list sent by DM"
+                            : `Appeal #${result.appeal.appealNo} details sent by DM`,
+                    )
+                return
+            }
+            // The decision is saved, so it is confirmed whatever becomes of the two DMs about it
+            const told = yield* sendAppealDecision(
+                client,
+                config.serverId,
+                result.appeal,
+                config.scope?.mode === "multi",
+            )
+            const shown = yield* details.pipe(
+                Effect.as(true),
+                Effect.catch((error) =>
+                    warnFailure("The details of a decided appeal could not be sent", error).pipe(Effect.as(false)),
+                ),
+            )
+            yield* respond(
+                `Appeal #${result.appeal.appealNo} ${result.appeal.status}. ${told === "sent" ? "The member was told by DM" : told === "failed" ? "The member takes no DMs, so tell them yourself" : "The member's DM may not have arrived"}${privateInvocation ? "" : shown ? ". Details sent by DM" : ". Allow DMs from this server to get the details too"}`,
+            )
             return
         }
         if (command.kind === "recover") {
-            const dm = staffChannel
-                ? undefined
-                : yield* privateChannel(client, message.author.id, privateInvocation ? message.channelId : undefined)
+            const dm = staffChannel ? undefined : yield* openPrivately
             const record = yield* store.query({
                 serverId: config.serverId,
                 actor,
@@ -966,12 +1061,20 @@ export function handleSafetyCommand(
                 operation: { type: name === "security" ? "recovery-case" : "case-show", caseNo: command.caseNo },
             })
             if (record.type !== "case") return yield* Effect.fail(new ModerationHandlingError({ stage: "input" }))
-            const recoveryAuthority = yield* readSafetyAuthority(client, config.serverId, message.author.id, {
-                ...(actionPermission(record.case.action) !== undefined
-                    ? { permission: actionPermission(record.case.action)! }
-                    : {}),
-                ...(record.case.channelId ? { channelId: record.case.channelId } : {}),
-            })
+            const readRecoveryAuthority = (channelId?: string) =>
+                readSafetyAuthority(client, config.serverId, message.author.id, {
+                    ...(actionPermission(record.case.action) !== undefined
+                        ? { permission: actionPermission(record.case.action)! }
+                        : {}),
+                    ...(channelId ? { channelId } : {}),
+                })
+            // A channel deleted since has no permissions of its own left, and that it is gone is what the check should find out
+            const recoveryAuthority = yield* readRecoveryAuthority(record.case.channelId).pipe(
+                Effect.catchIf(
+                    (error) => error.operation === "channel" && error.notFound === true,
+                    () => readRecoveryAuthority(),
+                ),
+            )
             if (!recoveryAuthority.nativePermissionAuthorized)
                 return yield* Effect.fail(new ModerationHandlingError({ stage: "permissions" }))
             const observation = yield* observeAction(client, config.serverId, record.case)
@@ -985,8 +1088,10 @@ export function handleSafetyCommand(
             })
             if (!result.recorded) return yield* Effect.fail(new ModerationHandlingError({ stage: "outcome" }))
             // The member as read settles a jail or unjail in doubt, so memory follows it
-            if (result.jailHeld !== undefined && record.case.targetId)
-                (result.jailHeld ? holdJailed : letJailedGo)(config.serverId, record.case.targetId)
+            if (result.jailHeld !== undefined && record.case.targetId) {
+                ;(result.jailHeld ? holdJailed : letJailedGo)(config.serverId, record.case.targetId)
+                if (!result.jailHeld) forgetRecentBanName(config.serverId, record.case.targetId, "jail")
+            }
             if (!dm) {
                 yield* replyCard(
                     context,
@@ -995,12 +1100,7 @@ export function handleSafetyCommand(
                 )
                 return
             }
-            yield* sendCard(
-                client,
-                dm,
-                config,
-                queryCard({ type: "case", case: result.case }, name, dmText, config.serverId),
-            )
+            yield* sendPrivately(dm, queryCard({ type: "case", case: result.case }, name, dmText, config.serverId))
             if (!privateInvocation)
                 yield* respond(`Case #${result.case.caseNo} checked. Nothing was done again. ${sentByDm}`)
             return
@@ -1146,7 +1246,9 @@ export function handleSafetyCommand(
             const length =
                 lasting && ["ban", "timeout", "quarantine", "jail"].includes(c.action)
                     ? ` for ${duration(lasting)}`
-                    : ""
+                    : c.action === "jail"
+                      ? " with no end"
+                      : ""
             // A void is saved with its log case, which only the log delivery can fail
             if (operation.type === "case-void") {
                 yield* answer(context, `Case #${c.linkedCaseNo} voided. Logged as case #${c.caseNo}${logged}`)
@@ -1170,10 +1272,12 @@ export function handleSafetyCommand(
             answer(
                 context,
                 error instanceof ModerationHandlingError
-                    ? "NeonFlux couldn't check permissions, the current state or your DMs, so nothing was retried"
+                    ? (error.said ??
+                          "NeonFlux couldn't check permissions, the current state or your DMs, so nothing was retried")
                     : error instanceof ModerationStoreError
                       ? (refused && moderationFix(error.code, refused.authority, refused.action, context.client)) ||
-                        moderationErrorMessage(error)
+                        // The backend writes its commands with the ! every server starts with
+                        withPrefix(moderationErrorMessage(error), replyPrefix(config.serverId, context.message.guildId))
                       : error instanceof SafetyPermissionError && error.operation === "target" && error.notFound
                         ? // The read before the action found no such member. A ban, an unban and an unjail need none
                           "That member is not in this server, so nothing was done. Only a ban works on someone who left, with their ID"

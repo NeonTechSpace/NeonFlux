@@ -47,6 +47,10 @@ const LEASE_MS = 300000
 const RETRY_MS = 10000,
     WRITE_TRIES = 5
 
+type ToggleField = "pausedToggles" | "failedToggles" | "togglePhase" | "toggleDue" | "toggleCheckAt" | "toggleTries"
+/** undefined clears a field */
+type ToggleFields = { [K in ToggleField]?: Doc<"lockdowns">[K] | undefined }
+const isOn = (row: Pick<Doc<"lockdowns">, "state">) => row.state === "locking" || row.state === "active"
 const anyChannelLeft = (row: Pick<Doc<"lockdowns">, "counts">) => row.counts.queued + row.counts.writing > 0
 function requestedToggles(
     settings: Pick<LockdownSettings, "pauseInvites" | "pauseMemberDms">,
@@ -55,6 +59,68 @@ function requestedToggles(
         ...(settings.pauseInvites ? (["INVITES_DISABLED"] as const) : []),
         ...(settings.pauseMemberDms ? (["MEMBER_DMS_DISABLED"] as const) : []),
     ]
+}
+
+/**
+ * What a lockdown still owes the server's invites and member DMs: While it is on, what its settings ask for now, and afterwards everything
+ * it paused goes back
+ */
+function toggleStep(
+    row: Pick<Doc<"lockdowns">, "state" | "pausedToggles">,
+    settings: Pick<LockdownSettings, "pauseInvites" | "pauseMemberDms">,
+): LockdownWorkResult["toggleAction"] {
+    const wanted = isOn(row) ? requestedToggles(settings) : [],
+        paused = row.pausedToggles ?? []
+    const back = paused.filter((toggle) => !wanted.includes(toggle))
+    if (back.length) return { phase: "restore", toggles: back }
+    const missing = wanted.filter((toggle) => !paused.includes(toggle))
+    return missing.length ? { phase: "lock", toggles: missing } : undefined
+}
+/** The fields of a toggle step that is due at a time, or of none */
+const toggleOwed = (phase: "lock" | "restore" | undefined, at = 0, tries = 0) => ({
+    togglePhase: phase,
+    toggleDue: phase ? (true as const) : undefined,
+    toggleCheckAt: phase ? at : undefined,
+    toggleTries: phase && tries ? tries : undefined,
+})
+/** A step that did not work, which goes again like a channel's write and is left to staff after as many tries */
+const toggleAgain = (row: ToggleFields, phase: "lock" | "restore", now: number) => {
+    const tries = (row.toggleTries ?? 0) + 1
+    return tries >= WRITE_TRIES ? toggleOwed(undefined) : toggleOwed(phase, now + RETRY_MS * 2 ** (tries - 1), tries)
+}
+/** What the report of a toggle step leaves owed. Settings and the lockdown may have changed while it ran */
+function toggled(
+    row: Doc<"lockdowns">,
+    settings: LockdownSettings,
+    report: {
+        phase: "lock" | "restore"
+        applied: readonly LockdownFeatureToggle[]
+        failed?: readonly LockdownFeatureToggle[]
+    },
+    now: number,
+): ToggleFields {
+    const applied = new Set(report.applied),
+        before = row.pausedToggles ?? []
+    const paused =
+        report.phase === "lock"
+            ? [...new Set([...before, ...applied])]
+            : before.filter((toggle) => !applied.has(toggle))
+    const failed = report.phase === "lock" ? [...new Set(report.failed ?? [])] : (row.failedToggles ?? [])
+    const next = toggleStep({ state: row.state, pausedToggles: paused }, settings)
+    return {
+        pausedToggles: paused.length ? paused : undefined,
+        failedToggles: isOn(row) && failed.length ? failed : undefined,
+        ...(next?.phase === "restore"
+            ? report.phase === "restore"
+                ? toggleAgain(row, "restore", now)
+                : toggleOwed("restore", now)
+            : // Invites somebody else had paused before are no part of the lockdown, so only what failed goes again
+              report.phase === "lock" && next && failed.length
+              ? toggleAgain(row, "lock", now)
+              : report.phase === "restore" && next
+                ? toggleOwed("lock", now)
+                : toggleOwed(undefined)),
+    }
 }
 
 /** Admits the record of a finished lockdown */
@@ -71,7 +137,9 @@ async function closingFields(ctx: MutationCtx, row: Doc<"lockdowns">) {
 }
 /** The next state once no channel is queued or being written and no guild feature toggle step is pending */
 async function settled(ctx: MutationCtx, row: Doc<"lockdowns">): Promise<{ ended?: boolean; admitted?: boolean }> {
-    if (anyChannelLeft(row) || row.togglePhase !== undefined) return {}
+    // A pause Fluxer refused goes again later, which says nothing about the channels
+    if (anyChannelLeft(row) || (row.togglePhase !== undefined && !(row.state === "locking" && row.toggleTries)))
+        return {}
     if (row.state === "locking") {
         await ctx.db.patch(row._id, { state: "active" })
         return {}
@@ -94,22 +162,29 @@ async function startLockdown(
 ) {
     const current = await readLockdown(ctx, serverId),
         now = Date.now()
-    if (current?.state === "locking" || current?.state === "active") {
+    if (current && isOn(current)) {
         const failed = await lockdownChannelsIn(ctx, serverId, "failed").take(LOCKDOWN_CHANNEL_LIMIT)
-        if (!failed.length) return { refused: "already-on" as const }
+        const togglesAgain = current.failedToggles?.length ? toggleOwed("lock", now) : undefined
+        if (!failed.length) {
+            if (!togglesAgain) return { refused: "already-on" as const }
+            await ctx.db.patch(current._id, togglesAgain)
+            return { requeued: 0 }
+        }
         let counts = current.counts
         for (const row of failed) {
             await ctx.db.patch(row._id, { state: "queued", active: true, nextCheckAt: now, tries: undefined })
             counts = movedCounts(counts, "failed", "queued")
         }
-        await ctx.db.patch(current._id, { counts, state: "locking" })
+        await ctx.db.patch(current._id, { counts, state: "locking", ...togglesAgain })
         return { requeued: failed.length }
     }
     if (current?.state === "restoring") return { refused: "restoring" as const }
     if (current && current.counts.failed + current.counts.uncertain > 0) return { refused: "unrestored" as const }
     const settings = publicLockdownSettings(await readLockdownSettings(ctx, serverId))
     const exempt = new Set(settings.exemptChannelIds)
-    const togglePhase = requestedToggles(settings).length ? ("lock" as const) : undefined
+    // Invites or member DMs the last lockdown could not give back stay on this one's record, so its end gives them back
+    const pausedToggles = current?.pausedToggles
+    const togglePhase = toggleStep({ state: "locking", ...(pausedToggles ? { pausedToggles } : {}) }, settings)?.phase
     for (const state of ["locked", "skipped", "restored", "failed", "uncertain", "queued", "writing"] as const)
         for (const row of await lockdownChannelsIn(ctx, serverId, state).take(LOCKDOWN_CHANNEL_LIMIT))
             await ctx.db.delete(row._id)
@@ -140,7 +215,8 @@ async function startLockdown(
         startedAt: now,
         counts,
         notesDue: ["started" as const],
-        ...(togglePhase ? { togglePhase } : {}),
+        ...(pausedToggles ? { pausedToggles } : {}),
+        ...(togglePhase ? { togglePhase, toggleDue: true as const, toggleCheckAt: now } : {}),
     }
     if (current) await ctx.db.replace(current._id, fields)
     else await ctx.db.insert("lockdowns", fields)
@@ -163,7 +239,11 @@ async function endLockdown(ctx: MutationCtx, serverId: string, end: { actorId: s
     const current = await readLockdown(ctx, serverId),
         now = Date.now()
     if (!current) return { refused: "not-on" as const }
-    if (current.state === "ended" && current.counts.failed + current.counts.uncertain === 0)
+    if (
+        current.state === "ended" &&
+        current.counts.failed + current.counts.uncertain === 0 &&
+        !current.pausedToggles?.length
+    )
         return { refused: "not-on" as const }
     let counts = current.counts
     const move = async (from: LockdownChannelState, to: LockdownChannelState, active: boolean) => {
@@ -178,7 +258,7 @@ async function endLockdown(ctx: MutationCtx, serverId: string, end: { actorId: s
             counts = movedCounts(counts, from, to)
         }
     }
-    if (current.state === "locking" || current.state === "active")
+    if (isOn(current))
         for (const row of await lockdownChannelsIn(ctx, serverId, "queued").take(LOCKDOWN_CHANNEL_LIMIT)) {
             // A channel an earlier try reached may hold NeonFlux's own allow, so the worker reads it. Others hold nothing of this lockdown
             if (row.attempted) {
@@ -191,24 +271,15 @@ async function endLockdown(ctx: MutationCtx, serverId: string, end: { actorId: s
     await move("locked", "queued", true)
     await move("failed", "queued", true)
     await move("uncertain", "queued", true)
-    const togglePhase = current.pausedToggles?.length ? ("restore" as const) : undefined
-    const { togglePhase: _previousTogglePhase, ...currentBase } = current
-    const next: Doc<"lockdowns"> = {
-        ...currentBase,
-        counts,
-        state: "restoring" as const,
-        endedBy: end.actorId,
-        endReason: end.reason,
-        ...(togglePhase ? { togglePhase } : {}),
-    }
     await ctx.db.patch(current._id, {
         counts,
         state: "restoring",
         endedBy: end.actorId,
         endReason: end.reason,
-        togglePhase,
+        failedToggles: undefined,
+        ...toggleOwed(current.pausedToggles?.length ? "restore" : undefined, now),
     })
-    return settled(ctx, next)
+    return settled(ctx, (await ctx.db.get(current._id))!)
 }
 
 const refusals: Record<LockdownRefusal, string> = {
@@ -259,6 +330,17 @@ export async function applyLockdownManagement(
         }
         if (row) await ctx.db.patch(row._id, fields)
         else await ctx.db.insert("lockdownSettings", { serverId, exemptChannelIds: [], ...fields })
+        // A lockdown that is on follows at once, since staff change this in the middle of a raid
+        const lockdown = await readLockdown(ctx, serverId)
+        if (lockdown && isOn(lockdown)) {
+            const settings = publicLockdownSettings(await readLockdownSettings(ctx, serverId)),
+                wanted = requestedToggles(settings),
+                failed = lockdown.failedToggles?.filter((toggle) => wanted.includes(toggle))
+            await ctx.db.patch(lockdown._id, {
+                failedToggles: failed?.length ? failed : undefined,
+                ...toggleOwed(toggleStep(lockdown, settings)?.phase, Date.now()),
+            })
+        }
     }
     // A website job has no reply to carry a refusal, so the job fails with the sentence
     if (origin === "dashboard" && outcome.refused) fail(409, refusals[outcome.refused], "REFUSED")
@@ -282,8 +364,13 @@ export const manage = serviceMutation({
             identity = source(input, Date.now()),
             who = actor(input.actor),
             op = input.operation
-        // The same rule as !security lock. Lifting stays reachable for an Administrator at DEFCON 1
-        authorize(who, moderationConfig(await readModeration(ctx, identity.serverId)), "security", op.type === "off")
+        // The same rule as !security lock. Starting and lifting one stay reachable for an Administrator at DEFCON 1
+        authorize(
+            who,
+            moderationConfig(await readModeration(ctx, identity.serverId)),
+            "security",
+            op.type === "on" || op.type === "off",
+        )
         return changeConfiguration(
             ctx,
             identity.serverId,
@@ -403,32 +490,16 @@ export const work = serviceMutation({
             return { rows: rows.map(workRow), notes: [] }
         }
         let rows: LockdownWorkRow[] = []
-        let togglePhase = lockdown.togglePhase
-        let pausedToggles = lockdown.pausedToggles
-        let toggleChanged = false
+        let toggles: ToggleFields | undefined
         let toggleAction: LockdownWorkResult["toggleAction"]
+        const settings = publicLockdownSettings(await readLockdownSettings(ctx, serverId))
         if (input.type === "report") {
             for (const { channelId, outcome } of input.rows) {
                 const row = await readLockdownChannel(ctx, serverId, channelId)
                 if (row && (row.state === "writing" || row.state === "uncertain")) await update(row, outcome)
             }
         } else if (input.type === "toggles") {
-            const applied = [...new Set(input.applied)]
-            if (input.phase === "lock") {
-                if (lockdown.togglePhase === "lock") {
-                    pausedToggles = applied.length ? applied : undefined
-                    togglePhase = undefined
-                    toggleChanged = true
-                } else if (lockdown.state === "restoring" && applied.length) {
-                    pausedToggles = applied
-                    togglePhase = "restore"
-                    toggleChanged = true
-                }
-            } else if (input.phase === "restore" && lockdown.togglePhase === "restore") {
-                pausedToggles = undefined
-                togglePhase = undefined
-                toggleChanged = true
-            }
+            toggles = toggled(lockdown, settings, input, now)
         } else {
             const expired = await ctx.db
                 .query("lockdownChannels")
@@ -448,39 +519,17 @@ export const work = serviceMutation({
                 counts = movedCounts(counts, "queued", "writing")
             }
             rows = due.map(workRow)
-            if (togglePhase === "lock") {
-                const toggles = requestedToggles(publicLockdownSettings(await readLockdownSettings(ctx, serverId)))
-                if (toggles.length) toggleAction = { phase: "lock", toggles }
-                else {
-                    togglePhase = undefined
-                    toggleChanged = true
-                }
-            } else if (togglePhase === "restore") {
-                if (pausedToggles?.length) toggleAction = { phase: "restore", toggles: pausedToggles }
-                else {
-                    togglePhase = undefined
-                    toggleChanged = true
-                }
+            // Handed out once, and again only when its report never came
+            if (lockdown.togglePhase && (lockdown.toggleCheckAt ?? 0) <= now) {
+                toggleAction = toggleStep(lockdown, settings)
+                toggles = toggleOwed(toggleAction?.phase, now + LEASE_MS, lockdown.toggleTries)
             }
         }
-        if (counts !== lockdown.counts || toggleChanged) {
-            await ctx.db.patch(lockdown._id, {
-                ...(counts !== lockdown.counts ? { counts } : {}),
-                ...(toggleChanged ? { pausedToggles, togglePhase } : {}),
-            })
-        }
-        const { pausedToggles: _prevPaused, togglePhase: _prevPhase, ...lockdownBase } = lockdown
-        const nextLockdown: Doc<"lockdowns"> = {
-            ...lockdownBase,
-            counts,
-            ...(pausedToggles ? { pausedToggles } : {}),
-            ...(togglePhase ? { togglePhase } : {}),
-        }
-        const { admitted } = await settled(ctx, nextLockdown)
+        if (counts !== lockdown.counts || toggles)
+            await ctx.db.patch(lockdown._id, { ...(counts !== lockdown.counts ? { counts } : {}), ...toggles })
+        const { admitted } = await settled(ctx, (await ctx.db.get(lockdown._id))!)
         const endLiveStages =
-            input.type === "claim" &&
-            rows.some((row) => row.phase === "lock") &&
-            (await readLockdownSettings(ctx, serverId))?.endLiveStages === true
+            input.type === "claim" && rows.some((row) => row.phase === "lock") && settings.endLiveStages === true
         return {
             rows,
             notes: await takeNotes(ctx, serverId),

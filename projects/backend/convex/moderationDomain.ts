@@ -198,16 +198,40 @@ export function wordMatches(folded: string, pattern: string) {
     }
     return false
 }
-/** The links in a message, parsed the way a browser reads them */
+// Markup and quotes that can stand right behind an address without a space, such as **https://example.com** or ||https://example.com||.
+// None of them can be part of a host that resolves
+const behindHost = /[*~|"'`()[\]{}!$&+,;=^\u201c\u201d\u201e\u2018\u2019\u00ab\u00bb]/
+const parsed = (raw: string) => {
+    try {
+        return new URL(/^www\./i.test(raw) ? `https://${raw}` : raw)
+    } catch {
+        // Malformed local text is not a URL
+        return undefined
+    }
+}
+/**
+ * The links in a message, parsed the way a browser reads them. A host ends at Markdown marks and quotes, and an _ behind its ending is one too.
+ * What stands before an @ can hold such a mark, so there both readings count: The address up to the mark and the whole one
+ */
 export function links(content: string): URL[] {
     const result: URL[] = []
-    for (const match of content.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>]+/gi)) {
-        try {
-            const raw = match[0].replace(/[),.!?;]+$/, "")
-            result.push(new URL(/^www\./i.test(raw) ? `https://${raw}` : raw))
-        } catch {
-            /* Malformed local text is not a URL */
+    for (const [match] of content.matchAll(/(?<![a-z0-9])(?:https?:\/\/|www\.)[^\s<>]+/gi)) {
+        const raw = match.replace(/[),.!?;]+$/, ""),
+            start = /^www\./i.test(raw) ? 0 : raw.indexOf("//") + 2,
+            authority = /^[^/?#\\]*/.exec(raw.slice(start))![0],
+            at = authority.lastIndexOf("@") + 1
+        const until = (from: number) => {
+            const mark = authority.slice(from).search(behindHost),
+                host = (mark === -1 ? authority : authority.slice(0, from + mark)).replace(/_[^.@]*$/, "")
+            // An address in brackets, such as [::1], starts with what elsewhere ends one
+            return authority[from] === "[" || host.length === authority.length
+                ? raw
+                : raw.slice(0, start) + host.replace(/[.:]+$/, "")
         }
+        const whole = parsed(until(at)),
+            marked = at > 0 && behindHost.test(authority.slice(0, at)) ? parsed(until(0)) : undefined
+        if (whole) result.push(whole)
+        if (marked && marked.hostname !== whole?.hostname) result.push(marked)
     }
     return result
 }

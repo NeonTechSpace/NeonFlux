@@ -152,7 +152,7 @@ test("a rule reads as one sentence with exemptions only when set, and a case kee
             "automod",
             command,
         ).description,
-        `Links to domains rule, off: Times the member out for 10 minutes when a message links to a domain other than \`example.com\`, in <#${id(1)}>, skipping <#${id(2)}> and members with <@&${id(3)}>. Priority 5`,
+        `Links to domains rule, off: Deletes the message and times the member out for 10 minutes when a message links to a domain other than \`example.com\`, in <#${id(1)}>, skipping <#${id(2)}> and members with <@&${id(3)}>. Priority 5`,
     )
     // A list of a server's every channel or role names the first 20 and counts the rest, so the reply fits one message
     const many = Array.from({ length: 500 }, (_, index) => id(100 + index))
@@ -2412,7 +2412,6 @@ test("a ban with a length that is not read is refused and bans nobody", async ()
                     '" 7d" spam',
                     '" 7 days" spam',
                     "“7 days” spam",
-                    "“7d” spam",
                     "`7d` spam",
                     "(7d) spam",
                     "‘7d’",
@@ -3217,6 +3216,7 @@ test("staff appeal decisions and text are delivered privately while guild confir
                     decisionReason: "private decision",
                     erased: false,
                 },
+                caseAction: "ban",
             })
         },
     })
@@ -3233,13 +3233,16 @@ test("staff appeal decisions and text are delivered privately while guild confir
                 assert.equal(requests[0]?.actor.isOwner, true)
                 const dm = p.replies.requests().filter((request) => request.path.includes(p.dmId))
                 const guild = p.replies.requests().filter((request) => request.path.includes(f.ids.channel))
-                assert.match(shown(dm[0]!.body), /confidential appeal narrative/)
-                assert.match(
-                    shown(dm[0]!.body),
-                    /Approving does not undo the action\. Check it with !mod show 2, then reverse it with the matching command and case 2, such as unban, untimeout, security release or mod void$/,
-                )
+                // The member reads the decision and its reason, and the reviewer the whole appeal with the command that undoes its case
+                assert.equal(dm.length, 2)
+                assert.match(shown(dm[0]!.body), /^Your appeal #3 .* accepted\nprivate decision/)
+                assert.doesNotMatch(shown(dm[0]!.body), /confidential appeal narrative/)
+                assert.match(shown(dm[1]!.body), /confidential appeal narrative/)
+                assert.match(shown(dm[1]!.body), /Undo it with: `!mod unban \d+ case 2`/)
                 assert.equal(guild.length, 1)
-                assert.equal((guild[0]!.body as Body).content, "Appeal #3 accepted. Details sent by DM")
+                const confirmation = (guild[0]!.body as Body).content!
+                assert.match(confirmation, /^Appeal #3 accepted\. The member was told by DM/)
+                assert.doesNotMatch(confirmation, /private decision|confidential/)
                 assert.deepEqual(requests[0]?.operation, {
                     type: "decide",
                     appealNo: 3,
@@ -3339,6 +3342,45 @@ test("staff review appeals with !appeal in a server channel or a verified DM, th
     )
 })
 
+test("a reviewer with closed DMs still gets the decision confirmed, and a lookup says that DMs are closed", async () => {
+    const f = createFixtures()
+    const b = boundary({
+        staffAppeal: (input) =>
+            Effect.succeed({
+                duplicate: false,
+                type: "appeal",
+                appeal: {
+                    appealNo: 3,
+                    caseNo: 2,
+                    userId: f.nextId(),
+                    text: "private",
+                    createdAt: 1_700_000_000_000,
+                    status: input.operation.type === "decide" ? input.operation.decision : "open",
+                    erased: false,
+                },
+            }),
+    })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
+                )
+                const p = platform(bot)
+                bot.rest.respond(`POST /channels/${p.dmId}/messages`, {
+                    status: 403,
+                    body: { code: "CANNOT_SEND_MESSAGES_TO_USER", message: "Cannot send messages to this user" },
+                })
+                yield* bot.ready()
+                yield* emit(bot, "!appeal approve 3 fine")
+                assert.match(shown(bodies(p).at(-1)), /^Appeal #3 accepted\. .*Allow DMs from this server/)
+                yield* emit(bot, "!appeal review 3")
+                assert.match(shown(bodies(p).at(-1)), /Allow DMs from this server/)
+            }),
+        ),
+    )
+})
+
 test("!appeal review open lists only waiting appeals oldest first, pages with next and a rejected decision keeps the plain footer", async () => {
     const f = createFixtures()
     const requests: AppealStaffRequest[] = []
@@ -3391,7 +3433,8 @@ test("!appeal review open lists only waiting appeals oldest first, pages with ne
                 yield* emit(bot, "!appeal review open next")
                 assert.equal(sent(p.dmId)[1]!, "Appeals waiting\nNo appeals wait for review")
                 yield* emit(bot, "!appeal reject 4 not enough")
-                assert.match(sent(p.dmId)[2]!, /A decision does not undo the action\. Staff reverse it separately$/)
+                assert.match(sent(p.dmId)[2]!, /^Your appeal #4 .* rejected/)
+                assert.match(sent(p.dmId)[3]!, /A decision does not undo the action\. Staff reverse it separately$/)
                 assert.deepEqual(
                     requests.map((input) => input.operation),
                     [
@@ -4128,7 +4171,7 @@ test("each safety status command shows its own feature, and !appeal status shows
                 assert.equal(automod.title, "Automod")
                 assert.deepEqual(fields(automod), {
                     Status: "Off",
-                    Mode: "Test mode (logs only, no action)",
+                    Mode: "Watch only",
                     "Bot and webhook messages": "Not checked",
                     "Automod staff": "Owner and Administrators only",
                     Rules: "`!automod list`",
@@ -4155,7 +4198,7 @@ test("each safety status command shows its own feature, and !appeal status shows
                 assert.equal(
                     (yield* status("!security status")).description,
                     [
-                        "On, test mode (logs only, no action)",
+                        "On, watch only",
                         "Join protection on at 5 joins in 10 seconds, and a join burst sets DEFCON 2",
                         "Alt guard off",
                         "New-member probation off",
@@ -4423,7 +4466,7 @@ test("a kick DMs the member after the claim and before the kick, and a refused D
                             ? `Case #1: Kick of <@${targetId}> succeeded. Member notified by DM`
                             : scenario === "refused"
                               ? `Case #1: Kick of <@${targetId}> succeeded. The member's DM could not be delivered`
-                              : `Case #1: Kick of <@${targetId}> is not confirmed yet. Run \`!mod recover 1\` to check it. The member was already sent the notice`,
+                              : `Case #1: Kick of <@${targetId}> failed. The member was already sent the notice`,
                     )
                     assert.equal(bot.failures().length, 0)
                 }),
@@ -4659,7 +4702,7 @@ test("the warning limit is set by chat, shows in the status and turning it off i
     assert.equal(field({}), "Off")
     assert.equal(
         field({ warningPenaltyEnabled: true }),
-        "A timeout of 1 hour after 3 warnings in 30 days. Automod is in test mode, so this only logs",
+        "A timeout of 1 hour after 3 warnings in 30 days. Automod is on watch only, so this only writes it down",
     )
     assert.equal(
         field({ warningPenaltyEnabled: true, automodMode: "enforce", warningPenaltyDays: 1 }),

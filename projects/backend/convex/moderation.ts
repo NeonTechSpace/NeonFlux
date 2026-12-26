@@ -20,11 +20,13 @@ import {
     type ModerationLogOutcomeResult,
     type ModerationManageResult,
     type ModerationObserveResult,
+    type ModerationOutcome,
     type ModerationOutcomeResult,
     type ModerationQueryResult,
     type ModerationReconcileResult,
     type ModerationSettings,
     type ModerationWarningPenaltyResult,
+    type ProviderObservation,
     type ModerationNoticeGrant,
     type StaffClass,
     type StaffLogGrant,
@@ -81,8 +83,10 @@ import { jailHolds, readJailRecord, readJailSettings, settleJail } from "./jailS
 import { rightFor, RIGHTS_SUSPENDED, rightStillStands, spendRight } from "./rightsStore.ts"
 
 function criticalOperation(op: ModerationManageOperation) {
-    if (op.type === "action") return ["release", "unlock", "untimeout", "unban", "unjail"].includes(op.action.type)
-    // Lowering DEFCON or switching protections off stays available in a lockdown
+    // Closing a channel is what DEFCON 1 is set for, so it stays available beside what undoes an action
+    if (op.type === "action")
+        return ["release", "lock", "unlock", "untimeout", "unban", "unjail"].includes(op.action.type)
+    // Lowering DEFCON, switching protections off or letting them only watch stays available in a lockdown
     const switches = [
         "manualModerationEnabled",
         "automodEnabled",
@@ -102,6 +106,7 @@ function criticalOperation(op: ModerationManageOperation) {
             ([key, value]) =>
                 key === "defcon" ||
                 (switches.includes(key) && value === false) ||
+                ((key === "automodMode" || key === "securityMode") && value === "dry-run") ||
                 (key === "reportChannelId" && value === null),
         )
     return false
@@ -156,8 +161,11 @@ export async function applyCaseReasonOrVoid(
 ) {
     const { serverId, sourceId, settings, who, operation: op, now } = input
     const row = await caseByNo(ctx, serverId, op.caseNo)
-    if (row.erased) fail(409, "Case cannot be corrected")
-    if (op.type === "case-void" && row.voided) fail(409, "Case already voided")
+    // Nobody corrects what was held against them. The owner answers to nobody in the server
+    if (row.targetId === who.userId && !who.isOwner)
+        fail(403, `Case #${row.caseNo} is about you, so another member of staff has to change it`, "REFUSED")
+    if (row.erased) fail(409, `The text of case #${row.caseNo} was erased, so it can't be changed`, "REFUSED")
+    if (op.type === "case-void" && row.voided) fail(409, `Case #${row.caseNo} is already voided`, "REFUSED")
     if (op.type === "case-void" && row.action !== "warn")
         fail(409, "Only a warning can be voided. Case " + row.caseNo + " is not one", "REFUSED")
     const reason = op.type === "case-reason" ? op.reason : row.reason
@@ -311,7 +319,7 @@ export const manage = serviceMutation({
                 ...op.action,
                 ...(op.action.messageIds ? { messageIds: [...new Set(op.action.messageIds)] } : {}),
             }
-            if (!settings.manualModerationEnabled && !critical && !["quarantine", "lock"].includes(action.type))
+            if (!settings.manualModerationEnabled && !critical && action.type !== "quarantine")
                 fail(403, "Manual moderation is off. The server owner or an Administrator can turn it on", "REFUSED")
             if (action.linkedCaseNo) {
                 const linked = await caseByNo(ctx, identity.serverId, action.linkedCaseNo)
@@ -319,7 +327,11 @@ export const manage = serviceMutation({
                     (action.targetId && linked.targetId !== action.targetId) ||
                     (action.channelId && linked.channelId !== action.channelId)
                 )
-                    fail(409, "Linked case target mismatch")
+                    fail(
+                        409,
+                        `Case #${linked.caseNo} is about another ${action.targetId ? "member" : "channel"}, so it can't be linked`,
+                        "REFUSED",
+                    )
             }
             // Going over a limit commits its record and suspension, so it answers instead of throwing
             const refused = via && (await spendRight(ctx, identity.serverId, who.userId, via, now))
@@ -567,6 +579,76 @@ async function boundCase(ctx: MutationCtx, input: { serverId: string; caseNo: nu
     if (!row || row.serverId !== input.serverId || row.caseNo !== input.caseNo) fail(409, "Action changed")
     return row
 }
+/** What an action's outcome does to the timeout, lock or ban record it opened or ends, and to the older ones it replaces */
+async function settleRecovery(
+    ctx: MutationCtx,
+    row: Doc<"moderationCases">,
+    result: { outcome: ModerationOutcome; timeoutUntil?: string | null; banExpiresAt?: string | null },
+) {
+    if (row.recoveryId) {
+        const recovery = await ctx.db.get(row.recoveryId)
+        if (recovery && recovery.generation === row.caseNo) {
+            if (result.outcome === "succeeded") {
+                if (["release", "unlock"].includes(row.action)) await retireRecovery(ctx, recovery)
+                else if (recovery.type === "timeout") {
+                    const actual = result.timeoutUntil
+                    if (!actual) fail(400, "Timeout outcome required")
+                    const owned = actual !== recovery.previousTimeoutUntil
+                    if (owned)
+                        await ctx.db.patch(recovery._id, {
+                            expectedTimeoutUntil: actual,
+                            knownDeadline: Date.parse(actual),
+                            status: "active",
+                        })
+                    else await retireRecovery(ctx, recovery)
+                    if (owned && row.targetId) {
+                        const older = await ctx.db
+                            .query("securityRecoveries")
+                            .withIndex("by_server_target_type", (q) =>
+                                q
+                                    .eq("serverId", row.serverId)
+                                    .eq("targetId", row.targetId)
+                                    .eq("type", "timeout")
+                                    .lt("generation", recovery.generation),
+                            )
+                            .take(1001)
+                        for (const old of older) await retireRecovery(ctx, old)
+                    }
+                } else {
+                    const banExpiry = result.banExpiresAt
+                    await ctx.db.patch(recovery._id, {
+                        status: "active",
+                        ...(recovery.type === "ban" && banExpiry ? { knownDeadline: Date.parse(banExpiry) } : {}),
+                    })
+                }
+            } else if (
+                result.outcome === "failed" &&
+                ["release", "unlock"].includes(row.action) &&
+                recovery.reversalState
+            ) {
+                await ctx.db.patch(recovery._id, {
+                    status: recovery.reversalState.status,
+                    reversalState: undefined,
+                })
+            } else if (result.outcome === "failed") await retireRecovery(ctx, recovery)
+            else await ctx.db.patch(recovery._id, { status: "uncertain" })
+        }
+    }
+    if (result.outcome === "succeeded" && ["unban", "untimeout"].includes(row.action) && row.targetId) {
+        const recoveryType = row.action === "unban" ? "ban" : "timeout"
+        const recoveries = await ctx.db
+            .query("securityRecoveries")
+            .withIndex("by_server_target_type", (q) =>
+                q
+                    .eq("serverId", row.serverId)
+                    .eq("targetId", row.targetId)
+                    .eq("type", recoveryType)
+                    .lt("generation", row.caseNo),
+            )
+            .take(1001)
+        for (const recovery of recoveries) await retireRecovery(ctx, recovery)
+    }
+}
 // The same route records a dispatch claim and an outcome
 const OutcomeRequest = Schema.Union([ModerationDispatchRequest, ModerationOutcomeRequest])
 export const outcome = serviceMutation({
@@ -596,69 +678,7 @@ export const outcome = serviceMutation({
         } = { recorded: true }
         await ctx.db.patch(row._id, { outcome: input.outcome })
         await settleJail(ctx, row, input.outcome, Date.now())
-        if (row.recoveryId) {
-            const recovery = await ctx.db.get(row.recoveryId)
-            if (recovery && recovery.generation === row.caseNo) {
-                if (input.outcome === "succeeded") {
-                    if (["release", "unlock"].includes(row.action)) await retireRecovery(ctx, recovery)
-                    else if (recovery.type === "timeout") {
-                        const actual = input.timeoutUntil
-                        if (!actual) fail(400, "Timeout outcome required")
-                        const owned = actual !== recovery.previousTimeoutUntil
-                        if (owned)
-                            await ctx.db.patch(recovery._id, {
-                                expectedTimeoutUntil: actual,
-                                knownDeadline: Date.parse(actual),
-                                status: "active",
-                            })
-                        else await retireRecovery(ctx, recovery)
-                        if (owned && row.targetId) {
-                            const older = await ctx.db
-                                .query("securityRecoveries")
-                                .withIndex("by_server_target_type", (q) =>
-                                    q
-                                        .eq("serverId", row.serverId)
-                                        .eq("targetId", row.targetId)
-                                        .eq("type", "timeout")
-                                        .lt("generation", recovery.generation),
-                                )
-                                .take(1001)
-                            for (const old of older) await retireRecovery(ctx, old)
-                        }
-                    } else {
-                        const banExpiry = input.banExpiresAt
-                        await ctx.db.patch(recovery._id, {
-                            status: "active",
-                            ...(recovery.type === "ban" && banExpiry ? { knownDeadline: Date.parse(banExpiry) } : {}),
-                        })
-                    }
-                } else if (
-                    input.outcome === "failed" &&
-                    ["release", "unlock"].includes(row.action) &&
-                    recovery.reversalState
-                ) {
-                    await ctx.db.patch(recovery._id, {
-                        status: recovery.reversalState.status,
-                        reversalState: undefined,
-                    })
-                } else if (input.outcome === "failed") await retireRecovery(ctx, recovery)
-                else await ctx.db.patch(recovery._id, { status: "uncertain" })
-            }
-        }
-        if (input.outcome === "succeeded" && ["unban", "untimeout"].includes(row.action) && row.targetId) {
-            const recoveryType = row.action === "unban" ? "ban" : "timeout"
-            const recoveries = await ctx.db
-                .query("securityRecoveries")
-                .withIndex("by_server_target_type", (q) =>
-                    q
-                        .eq("serverId", row.serverId)
-                        .eq("targetId", row.targetId)
-                        .eq("type", recoveryType)
-                        .lt("generation", row.caseNo),
-                )
-                .take(1001)
-            for (const recovery of recoveries) await retireRecovery(ctx, recovery)
-        }
+        await settleRecovery(ctx, row, input)
         const destination = await resolveModerationLogChannel(ctx, row.serverId)
         if (destination?.mode === "bus") {
             const admitted = await admitMetadata(
@@ -675,7 +695,12 @@ export const outcome = serviceMutation({
                         changedFields: [],
                         count: 1,
                         ...(row.channelId ? { channelId: row.channelId } : {}),
-                        outcome: input.outcome === "failed" ? "failed" : "accepted",
+                        outcome:
+                            input.outcome === "failed"
+                                ? "failed"
+                                : input.outcome === "uncertain" && input.logsUncertain
+                                  ? "uncertain"
+                                  : "accepted",
                         details: {
                             caseNo: row.caseNo,
                             action: row.action,
@@ -756,7 +781,7 @@ export const warningPenalty = serviceMutation({
             Object.values(settings.staffRoleIds).some((list) => list.some((id) => input.roleIds.includes(id)))
         const note =
             settings.automodMode !== "enforce"
-                ? " (dry run)"
+                ? " (watch only)"
                 : protectedMember
                   ? " (protected member)"
                   : !context.botActionAuthorized || !context.botCanManageTarget || until === undefined
@@ -818,11 +843,14 @@ export const reconcile = serviceMutation({
         const scope = row.recoveryId ? recoveryScope(row) : "cases"
         authorize(who, settings, scope, true)
         privateRead(input, settings, scope)
-        // The read server and member are evidence for this check only and are not kept
+        // The read server and member, their roles and what is gone are evidence for this check only and are not kept
         const {
             originServerId: _origin,
             memberUserId: _member,
             roleIds: observedRoles,
+            joinedAt: _joined,
+            messageGone: _message,
+            channelGone,
             ...observation
         } = input.observation
         const observedAt = observation.observedAt
@@ -836,65 +864,151 @@ export const reconcile = serviceMutation({
         if (claim.duplicate || (row.observation?.observedAt ?? -1) >= observedAt)
             return { recorded: false, case: publicCase(row) }
         await ctx.db.patch(row._id, { observation })
-        if (row.recoveryId) {
-            const recovery = await ctx.db.get(row.recoveryId)
-            if (recovery && recovery.generation === row.caseNo && recovery.status !== "pending") {
-                const timeoutEnded =
-                    recovery.type === "timeout" &&
-                    Object.hasOwn(observation, "timeoutUntil") &&
-                    (observation.timeoutUntil === null ||
-                        observation.timeoutUntil !== recovery.expectedTimeoutUntil ||
-                        Date.parse(observation.timeoutUntil!) <= now)
-                const ended =
-                    (recovery.type === "ban" && observation.banned === false) ||
-                    timeoutEnded ||
-                    (recovery.type === "lock" &&
-                        observation.overwrite &&
-                        recovery.expectedOverwrite &&
-                        !ownedOverwriteEqual(observation.overwrite, recovery.expectedOverwrite, lockMask(recovery)))
-                if (ended) await retireRecovery(ctx, recovery)
-                else if (recovery.type === "ban" && observation.banExpiresAt)
-                    await ctx.db.patch(recovery._id, { knownDeadline: Date.parse(observation.banExpiresAt) })
-            }
+        const jail = await reconcileJail(ctx, row, input.observation.memberPresent, observedRoles)
+        const proven =
+            row.outcome === "uncertain" ? (jail.outcome ?? provenOutcome(row, input.observation, now)) : undefined
+        if (proven) {
+            await ctx.db.patch(row._id, { outcome: proven })
+            await settleRecovery(ctx, row, { ...observation, outcome: proven })
         }
-        const jailHeld = await reconcileJail(ctx, row, input.observation.memberPresent, observedRoles)
+        const recovery = !proven && row.recoveryId ? await ctx.db.get(row.recoveryId) : null
+        if (recovery && recovery.generation === row.caseNo && recovery.status !== "pending") {
+            const timeoutEnded =
+                recovery.type === "timeout" &&
+                Object.hasOwn(observation, "timeoutUntil") &&
+                (observation.timeoutUntil === null ||
+                    observation.timeoutUntil !== recovery.expectedTimeoutUntil ||
+                    Date.parse(observation.timeoutUntil!) <= now)
+            const ended =
+                (recovery.type === "ban" && observation.banned === false) ||
+                timeoutEnded ||
+                (recovery.type === "lock" &&
+                    (channelGone ||
+                        (observation.overwrite &&
+                            recovery.expectedOverwrite &&
+                            !ownedOverwriteEqual(
+                                observation.overwrite,
+                                recovery.expectedOverwrite,
+                                lockMask(recovery),
+                            ))))
+            if (ended) await retireRecovery(ctx, recovery)
+            else if (recovery.type === "ban" && observation.banExpiresAt)
+                await ctx.db.patch(recovery._id, { knownDeadline: Date.parse(observation.banExpiresAt) })
+        }
         return {
             recorded: true,
             case: publicCase((await ctx.db.get(row._id))!),
-            ...(jailHeld !== undefined ? { jailHeld } : {}),
+            ...(jail.held !== undefined ? { jailHeld: jail.held } : {}),
         }
     },
 })
+/** How far the end of a timeout Fluxer shows may lie from the case's own count, since Fluxer counts from when the request reached it */
+const TIMEOUT_EARLY_MS = 5000,
+    TIMEOUT_LATE_MS = 60000
+/** What a read of Fluxer proves about an action whose answer was lost, or undefined when it proves neither */
+function provenOutcome(
+    row: Doc<"moderationCases">,
+    read: ProviderObservation,
+    now: number,
+): "succeeded" | "failed" | undefined {
+    const grant = row.grant,
+        ends = grant?.durationSeconds ? row.createdAt + grant.durationSeconds * 1000 : undefined,
+        said = (done: boolean) => (done ? "succeeded" : "failed")
+    switch (row.action) {
+        // Nothing goes to Fluxer for these, so the case is all there is to do
+        case "log":
+        case "warn":
+            return "succeeded"
+        case "ban":
+            // A temporary ban that would have ended by now left nothing to see
+            return read.banned === undefined || (!read.banned && ends !== undefined && ends <= now)
+                ? undefined
+                : said(read.banned)
+        case "unban":
+            return read.banned === undefined ? undefined : said(!read.banned)
+        case "kick":
+            // Somebody who is there joined before the kick, or came back after it
+            return read.memberPresent === false
+                ? "succeeded"
+                : read.joinedAt === undefined
+                  ? undefined
+                  : said(read.joinedAt > row.createdAt)
+        case "timeout":
+        case "quarantine": {
+            if (read.timeoutUntil === undefined || ends === undefined) return undefined
+            const until = read.timeoutUntil === null ? 0 : Date.parse(read.timeoutUntil)
+            if (
+                read.timeoutUntil !== grant?.expectedTimeoutUntil &&
+                until >= ends - TIMEOUT_EARLY_MS &&
+                until <= ends + TIMEOUT_LATE_MS
+            )
+                return "succeeded"
+            // A timeout of another length was set by somebody else, and one that would have ended by now left nothing to see
+            return ends > now && (until <= now || read.timeoutUntil === grant?.expectedTimeoutUntil)
+                ? "failed"
+                : undefined
+        }
+        case "untimeout":
+        case "release":
+            if (read.timeoutUntil === undefined) return undefined
+            if (read.timeoutUntil === null || Date.parse(read.timeoutUntil) <= now) return "succeeded"
+            return read.timeoutUntil === grant?.expectedTimeoutUntil ? "failed" : undefined
+        case "delete":
+            return read.channelGone ? "succeeded" : read.messageGone === undefined ? undefined : said(read.messageGone)
+        case "slowmode":
+            return read.slowmodeSeconds === undefined
+                ? undefined
+                : read.slowmodeSeconds === grant?.slowmodeSeconds
+                  ? "succeeded"
+                  : read.slowmodeSeconds === grant?.expectedSlowmodeSeconds
+                    ? "failed"
+                    : undefined
+        case "lock":
+        case "unlock": {
+            const { overwrite, expectedOverwrite, ownedPermissions } = grant ?? {}
+            if (!read.overwrite || !overwrite || !expectedOverwrite || !ownedPermissions) return undefined
+            const seen = read.overwrite,
+                mask = lockMask({ ownedPermissions })
+            const holds = (wanted: typeof seen) =>
+                ownedOverwriteEqual({ ...seen, exists: true }, { ...wanted, exists: true }, mask)
+            return holds(overwrite) ? "succeeded" : holds(expectedOverwrite) ? "failed" : undefined
+        }
+        default:
+            return undefined
+    }
+}
 /**
  * Settles an uncertain jail or unjail from the member as the bot read them, without sending anything. A member who holds the jail role is
  * jailed, one who does not is not, and a member who left is jailed when the jail was in doubt, since their stored roles are all that is
- * left, and released when the release was in doubt, since that is what staff asked for. Answers whether the bot should hold the member
+ * left, and released when the release was in doubt, since that is what staff asked for. Answers whether the bot should hold the member and
+ * what became of the action in doubt
  */
 async function reconcileJail(
     ctx: MutationCtx,
     row: Doc<"moderationCases">,
     present: boolean | undefined,
     roleIds: readonly string[] | undefined,
-) {
-    if (!row.targetId || (row.action !== "jail" && row.action !== "unjail")) return undefined
+): Promise<{ held?: boolean; outcome?: "succeeded" | "failed" }> {
+    if (!row.targetId || (row.action !== "jail" && row.action !== "unjail")) return {}
     const record = await readJailRecord(ctx, row.serverId, row.targetId)
-    if (!record) return false
+    if (!record) return { held: false }
     const doubt =
         (row.action === "jail" && record.state === "jail-uncertain" && record.caseNo === row.caseNo) ||
         (row.action === "unjail" && record.state === "release-uncertain" && record.releaseCaseNo === row.caseNo)
-    if (!doubt) return record.state === "active" ? true : undefined
+    if (!doubt) return record.state === "active" ? { held: true } : {}
     const roleId = (await readJailSettings(ctx, row.serverId))?.roleId
     const jailed = present === false ? row.action === "jail" : roleId !== undefined && !!roleIds?.includes(roleId)
+    const outcome = jailed === (row.action === "jail") ? ("succeeded" as const) : ("failed" as const)
     if (!jailed) {
         await ctx.db.delete(record._id)
-        return false
+        return { held: false, outcome }
     }
     await ctx.db.patch(record._id, {
         state: "active",
         releaseCaseNo: undefined,
         ...(record.releaseAt !== undefined ? { timed: true as const, nextCheckAt: record.releaseAt } : {}),
     })
-    return true
+    return { held: true, outcome }
 }
 
 // The bot sends the server. A continuation also carries the startup cutoff
@@ -1162,7 +1276,7 @@ async function applyConfiguration(
                 fail(429, `A server's automod rules hold at most ${SERVER_PATTERNS} patterns together`, "REFUSED")
         }
         if (op.type === "rule-create") {
-            if (existing) fail(409, "Rule already exists")
+            if (existing) fail(409, `A filter named ${ruleName} already exists. Choose another name`, "REFUSED")
             const data = rule(op.rule)
             await capacity(data)
             await ctx.db.insert("automodRules", { serverId: identity.serverId, name: data.name, rule: data })

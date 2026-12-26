@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values"
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server.js"
+import { serverPrefix } from "./generalSettings.ts"
 import { internal } from "./_generated/api.js"
 import type { Doc } from "./_generated/dataModel.js"
 import {
@@ -12,6 +13,7 @@ import {
     type PrivateDataActionJob,
     type PrivateDataExecuteResult,
 } from "@neonflux/contracts/private-data"
+import type { Appeal } from "@neonflux/contracts/appeal"
 import type { ModerationActionGrant } from "@neonflux/contracts/moderation"
 import type {
     DashboardPrivateAccess,
@@ -111,6 +113,7 @@ export const access = query({
         return {
             serverId,
             roleConfigured: configuredRoleId !== null,
+            prefix: await serverPrefix(ctx, serverId),
             check: validRow
                 ? {
                       state: validRow.state,
@@ -584,6 +587,7 @@ export const executeAction = serviceMutation({
         const op = decode(PrivateDataActionOperation, job.operation)
         const settings = config(await moderationState(ctx, input.serverId))
         let grant: ModerationActionGrant | undefined
+        let appeal: Appeal | undefined
         try {
             if (op.type === "case-erase") {
                 authorize(who, settings, "cases", false)
@@ -608,10 +612,11 @@ export const executeAction = serviceMutation({
                 if ("grant" in result && result.grant) grant = result.grant
             } else {
                 authorize(who, settings, "appeals", false)
-                await applyAppealDecision(ctx, {
+                appeal = await applyAppealDecision(ctx, {
                     serverId: input.serverId,
                     settings,
                     actorId: who.userId,
+                    actorIsOwner: who.isOwner,
                     appealNo: op.appealNo,
                     decision: op.type === "appeal-approve" ? "accepted" : "rejected",
                     reason: op.reason,
@@ -644,6 +649,10 @@ export const executeAction = serviceMutation({
             { mirror: false },
         )
         await ctx.db.patch(job._id, { state: "applied" })
-        return { recorded: true, ...(grant ? { grant } : {}) }
+        return {
+            recorded: true,
+            ...(grant ? { grant } : {}),
+            ...(appeal && input.tellsAppeals ? { appeal } : {}),
+        }
     },
 })

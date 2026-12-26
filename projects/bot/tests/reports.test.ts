@@ -11,7 +11,7 @@ import { messageRevisionsOf } from "../src/message-revisions.ts"
 import { ModerationStoreError, type ModerationStore } from "../src/moderation-store.ts"
 import { parseReportCommand, privateReport, REPORT_AUDIT_REASON } from "../src/report-command.ts"
 import { ReportStoreError, type ReportStore } from "../src/report-store.ts"
-import { REPORT_EMOJI, reportCard, reportNoteMs } from "../src/reports.ts"
+import { REPORT_EMOJI, reportCard, reportCardBody, reportNoteMs } from "../src/reports.ts"
 import { reloadServerRuntime } from "../src/runtime-reload.ts"
 import { boundary, caseGrant } from "./moderation-fixture.ts"
 import { ownCommands } from "./own-commands-fixture.ts"
@@ -584,10 +584,10 @@ test("a message link in a DM is a report, and a link to a channel its sender can
                 "NeonFlux found no such message in a channel you can read. Check the link",
                 "To report a message, send its link here with a reason. Copy the link from the message's menu",
             ])
-            // A link to a server NeonFlux does not serve, and ordinary words, stay unanswered
+            // A link to a server NeonFlux does not serve, and ordinary words, are no report
             yield* dm("https://fluxer.com/channels/1/2/3 look")
             yield* dm("hello")
-            assert.equal(s.dms().length, 4)
+            assert.equal(s.dms().filter((text) => text === thanks).length, 1)
             assert.equal(s.memory.count("submit"), 1)
         }),
     )
@@ -613,6 +613,8 @@ test("staff delete the message, time out the author and close the report with th
                 channelId: s.world.channel.id,
                 messageIds: [offense],
                 reason: "Reported message, report #1",
+                // The author's cases list it
+                targetId: author,
             })
             // The author reads this reason, so it holds no word of the reporter
             assert.deepEqual(timeout.action, {
@@ -767,6 +769,30 @@ test("only an administrator chooses the channel, and one everyone can read is re
                 assert.deepEqual(yield* say(`!report channel <#${otherChannel}>`, "owner"), [
                     `Everyone can read <#${otherChannel}>, and a report names who sent it. Choose a channel only staff can read`,
                 ])
+                // Hidden from everyone and open to a role every member has is no staff channel either
+                const memberRole = s.world.fixtures.nextId(),
+                    staff = s.world.channels.get(staffChannel)!,
+                    serverId = s.world.fixtures.ids.guild
+                s.world.roles.set(memberRole, {
+                    ...s.world.roles.get(serverId)!,
+                    id: memberRole,
+                    name: "Member",
+                    position: 1,
+                    permissions: "0",
+                } as never)
+                s.world.channels.set(staffChannel, {
+                    ...staff,
+                    permission_overwrites: [
+                        ...staff.permission_overwrites!,
+                        { id: memberRole, type: 0, allow: Permissions.ViewChannel.toString(), deny: "0" },
+                    ],
+                } as never)
+                assert.match(
+                    (yield* say(`!report channel <#${staffChannel}>`, "owner"))[0]!,
+                    new RegExp(`not staff can read <#${staffChannel}>`),
+                )
+                // A helper role named as staff may hold no permission of its own
+                s.moderation.current.staffRoleIds.moderation = [memberRole]
                 const [on] = yield* say(`!report channel <#${staffChannel}>`, "owner")
                 assert(on!.startsWith(`Reports now go to <#${staffChannel}>`))
                 yield* s.report(yield* s.offense(), "rude")
@@ -923,4 +949,33 @@ test("a card names the newest reporters and what the message held", () => {
     assert(text.includes("6001") && text.includes("secret words") && text.includes("and 8 more"))
     assert(text.includes("2 files") && text.includes("The message has no text"))
     assert(!text.includes("Earlier cases"))
+})
+
+test("a long card in text replies stays one message with its result and every reporter shown", () => {
+    const { content } = reportCardBody(
+        {
+            reportNo: 4,
+            messageId: "33",
+            channelId: "22",
+            authorId: author,
+            author: "member",
+            content: "x".repeat(1000),
+            attachments: 0,
+            count: 5,
+            reporters: Array.from({ length: 5 }, (_, index) => ({
+                reporterId: String(6001 + index),
+                reason: "y".repeat(300),
+                createdAt: 1000,
+            })),
+            cases: 0,
+            cardChannelId: "44",
+            cardId: null,
+            handledBy: "9",
+            createdAt: 1000,
+        },
+        "11",
+        "text",
+    ) as { content: string }
+    assert.ok(content.length <= 2000)
+    for (const part of ["6005", "Handled by <@9>", REPORT_EMOJI.handled]) assert.ok(content.includes(part), part)
 })

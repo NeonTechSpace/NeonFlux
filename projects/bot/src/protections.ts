@@ -9,10 +9,12 @@ import {
     type ModerationGateResult,
     type ModerationSettings,
 } from "@neonflux/contracts/moderation"
+import type { ModerationActor } from "@neonflux/contracts/shared"
 import { evaluateAltRisk, snowflakeCreatedAt, stripInvisible } from "@neonflux/contracts/security-guards"
 import {
     guildFeatures,
     GuildFeatureToggles,
+    ignoreNotFound,
     permissionBits,
     isThreadChannel,
     type BotEventContext,
@@ -20,12 +22,14 @@ import {
     type GuildMember,
     type Message,
 } from "@neontechspace/fluxerly/effect"
-import { Clock, Data, Effect } from "effect"
+import { Cause, Clock, Data, Effect, Exit } from "effect"
 import { actionPermission } from "./action-executor.ts"
 import type { BotConfig } from "./config.ts"
 import { contained, warnFailure } from "./contained.ts"
 import { actionContext, applyDefconPresence, performActionGrant } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
+import { serverReplyStyle } from "./general-settings.ts"
+import { NO_MENTIONS, renderCard } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import {
     channelPermissionInput,
@@ -168,8 +172,11 @@ export function messageFacts(config: BotConfig, event: "create" | "edit", messag
             .map((attachment) => attachment.contentHash)
             .filter((hash): hash is string => Boolean(hash))
             .sort()
-        const hashSource =
-            attachmentHashes.length > 0 ? `${normalizedText}\0${attachmentHashes.join("\0")}` : normalizedText
+        // A message with none of these has the hash of nothing, which the backend never counts as a repeated message
+        const stickers = [...(message.stickers ?? []), ...snapshots.flatMap((snapshot) => snapshot.stickers ?? [])]
+            .map((sticker) => `sticker:${sticker.id}`)
+            .sort()
+        const hashSource = [normalizedText, ...attachmentHashes, ...stickers].join("\0")
         const joinedAt = parseTimestamp(message.member?.joinedAt)
         return {
             serverId: config.serverId,
@@ -197,6 +204,12 @@ const parent = (channel: SafetyAuthority["channel"]) =>
 
 type GateRequest = Omit<ModerationGateRequest, "serverId">
 type ProtectionIdentity = Effect.Success<ReturnType<typeof protectionContext>>
+
+/** Whether a member runs the server or holds a role !mod staff names, as far as the last known settings tell */
+export const isStaff = (actor: ModerationActor, settings: ModerationSettings | undefined) =>
+    actor.isOwner ||
+    actor.isAdministrator ||
+    Object.values(settings?.staffRoleIds ?? {}).some((ids) => ids.some((id) => actor.roleIds.includes(id)))
 
 // Whom the backend's evaluation passes before it counts or stores anything: the owner, Administrators, NeonFlux itself and holders of a
 // staff role. Without known settings the staff roles are left to the backend
@@ -226,22 +239,44 @@ function evaluateMemberMessage(
             roleIds: identity.roleIds,
             targetIsStaff: identity.targetIsStaff,
             context: identity.context,
+            joinsCase: true,
             ...(gate ? { gate } : {}),
         })
-        return { result, botId: identity.botId }
+        return { result, identity, message }
     })
 }
 const grantOf = (
     store: ModerationStore,
     config: BotConfig,
     client: Client,
-    { result, botId }: Exclude<Effect.Success<ReturnType<typeof evaluateMemberMessage>>, "exempt">,
+    { result, identity, message }: Exclude<Effect.Success<ReturnType<typeof evaluateMemberMessage>>, "exempt">,
 ) =>
-    result.grant
-        ? performActionGrant(store, config.serverId, botId, client, result.grant, config).pipe(
-              Effect.as(result.blocked),
-          )
-        : Effect.succeed(result.blocked)
+    Effect.gen(function* () {
+        if (result.grant)
+            yield* performActionGrant(
+                store,
+                config.serverId,
+                identity.botId,
+                client,
+                result.grant,
+                config,
+                // A deletion needs only what NeonFlux may do in the channel, which the evaluation just worked out. Five fresh reads for each
+                // message would use up Fluxer's limit in the middle of a raid, while the spam stays visible
+                result.grant.action === "delete" ? identity.authority : undefined,
+            )
+        // The message belongs to a case that is already open, so there is nothing to record about it
+        else if (result.caught?.deleteMessage)
+            yield* contained(
+                client.messages
+                    .delete(
+                        { id: message.id, channelId: message.channelId },
+                        { timeoutMs: 5000, auditReason: `NeonFlux case ${result.caught.caseNo}` },
+                    )
+                    .pipe(ignoreNotFound()),
+                "A message of an open automod case could not be deleted",
+            )
+        return result.blocked
+    })
 
 function handleProtectionMessage(
     store: ModerationStore,
@@ -365,7 +400,16 @@ export function handleBotProtectionMessage(
             author: message.webhookId ? "webhook" : "bot",
             context: { ...actionContext(authority), botAuthorizedActions },
         })
-        if (result.grant) yield* performActionGrant(store, config.serverId, botId, client, result.grant, config)
+        if (result.grant)
+            yield* performActionGrant(
+                store,
+                config.serverId,
+                botId,
+                client,
+                result.grant,
+                config,
+                result.grant.action === "delete" ? authority : undefined,
+            )
     })
 }
 
@@ -434,6 +478,25 @@ export function trackModerationHints(store: ModerationStore) {
     return { hints, store: tracked }
 }
 
+/** The case of a burst says that invites are paused, so staff hear at once when that did not work. A burst asks for the pause once */
+const tellPauseFailed = (client: Client, serverId: string, logChannelId: string | null) =>
+    Effect.gen(function* () {
+        if (!logChannelId) return
+        const card = {
+            title: "Invites could not be paused",
+            description:
+                "A join burst is on and Fluxer did not confirm the pause. Check the invites in the server settings",
+        }
+        yield* contained(
+            client.messages.send(
+                logChannelId,
+                { ...renderCard(card, serverReplyStyle(serverId))[0]!, allowedMentions: NO_MENTIONS },
+                { timeoutMs: 5000 },
+            ),
+            "Staff could not be told that invites stay open during a join burst",
+        )
+    })
+
 /** Join protection for a new member, using zero per-join user fetches. Returns the server settings and whether a burst is active */
 export function handleProtectionJoin(
     store: ModerationStore,
@@ -469,7 +532,7 @@ export function handleProtectionJoin(
                 displayName,
                 hasAvatar: member.user ? Boolean(member.user.avatar || member.avatar) : true,
                 flags: member.user?.flags ?? 0,
-                recentBannedNames: recentBanNamesForServer(config.serverId, now),
+                recentBannedNames: recentBanNamesForServer(config.serverId, now, member.userId),
             },
             policy,
         )
@@ -485,7 +548,7 @@ export function handleProtectionJoin(
         })
         yield* applyDefconPresence(context.client, config, result.settings.defcon)
         if (result.pauseInvites) {
-            yield* contained(
+            const paused = yield* Effect.exit(
                 Effect.gen(function* () {
                     const guild = yield* context.client.guilds.fetch(config.serverId, { timeoutMs: 5000 })
                     if (guildFeatures.toggles(guild.features).includes(GuildFeatureToggles.InvitesDisabled)) return
@@ -499,8 +562,12 @@ export function handleProtectionJoin(
                         { timeoutMs: 5000, auditReason: "NeonFlux join-burst protection" },
                     )
                 }),
-                "Server invites could not be paused during join-burst protection",
             )
+            if (Exit.isFailure(paused)) {
+                if (Cause.hasInterrupts(paused.cause)) return yield* Effect.failCause(paused.cause)
+                yield* warnFailure("Server invites could not be paused during join-burst protection", paused.cause)
+                yield* tellPauseFailed(context.client, config.serverId, result.settings.logChannelId)
+            }
         }
         if (result.grant)
             yield* performActionGrant(store, config.serverId, identity.botId, context.client, result.grant, config)

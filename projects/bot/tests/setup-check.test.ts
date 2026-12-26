@@ -644,13 +644,17 @@ test("setup with a feature shows its state and one next step, and an unknown fea
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
-                const { say } = yield* setupBot(setup.store, { botPermissions: limited })
+                const { p, say } = yield* setupBot(setup.store, { botPermissions: limited })
+                setup.manage(p.targetRole.id)
                 for (const content of ["!setup tickets", "!setup Ticket", "!setup TICKETS"])
                     assert.deepEqual(yield* say(content), ["Tickets\nOff\nNext: Turn it on with `!ticket module on`"])
                 assert.deepEqual(yield* say("!setup autoroles"), [
                     "Autorole\nOn, but it needs a step before it works\nNext: Add a role with `!autorole add @role`",
                 ])
-                assert.deepEqual(yield* say("!setup mod"), ["Moderation\nOn"])
+                // A feature that is on names what NeonFlux lacks for it, and nothing about other features
+                const [lacking] = yield* say("!setup mod")
+                assert.match(lacking!, /^Moderation\nOn, but .*\n.*Kick members.*Ban members/s)
+                assert.doesNotMatch(lacking!, /Autorole|Manage roles/)
                 // A feature the status leaves out is off
                 assert.deepEqual(yield* say("!setup Message cleanup"), [
                     "Message cleanup\nOff\nNext: Turn it on with `!cleanup module on`",
@@ -1014,6 +1018,27 @@ test("the dashboard check answers only a waiting request, with the bot's own rea
     )
 })
 
+test("a role deleted in Fluxer that a feature still gives is named by !health, !setup and the website's check", async () => {
+    const setup = setupStore(true)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const { bot, say } = yield* setupBot(setup.store, { botPermissions: limited | Permissions.ManageRoles })
+                const gone = bot.fixtures.nextId()
+                setup.manage(gone)
+                assert.match((yield* say("!health"))[0]!, /1 deleted role is still in use/)
+                assert.match((yield* say("!health permissions"))[0]!, new RegExp(`\`${gone}\` was deleted: Autorole`))
+                assert.match((yield* say("!setup autorole"))[0]!, new RegExp(`deleted role \`${gone}\``))
+                yield* processSetupCheckPass(setup.store, bot.fixtures.ids.guild, bot.client)
+                assert.deepEqual(
+                    setup.recorded.at(-1)!.filter((problem) => problem.kind === "deleted-roles"),
+                    [{ kind: "deleted-roles", feature: "autorole", roles: [{ id: gone, name: gone }] }],
+                )
+            }),
+        ),
+    )
+})
+
 test("the check reads every role picker role, so the 120th of 150 that ranks above NeonFlux is named in chat and on the dashboard", async () => {
     const recorded: (readonly SetupProblem[])[] = []
     let roleIds: string[] = []
@@ -1052,9 +1077,11 @@ test("the check reads every role picker role, so the 120th of 150 that ranks abo
                     ].join("\n"),
                 ])
                 yield* processSetupCheckPass(store, bot.fixtures.ids.guild, bot.client)
-                assert.deepEqual(recorded, [
-                    [{ kind: "hierarchy", feature: "rolepicker", roles: [{ id: above.id, name: "Pick 120" }] }],
-                ])
+                // !health stored its own result as the latest check before the website asked for one
+                const found = [
+                    { kind: "hierarchy", feature: "rolepicker", roles: [{ id: above.id, name: "Pick 120" }] },
+                ]
+                assert.deepEqual(recorded, [found, found])
             }),
         ),
     )
@@ -1330,7 +1357,7 @@ test("health safety flags public security log channels and ignores staff-only on
                     new RegExp(`Security logs go to <#${memberVisibleId}>, which non-staff members can view`),
                 )
                 assert.equal(safety!.includes(`<#${privateId}>`), false)
-                assert.match(safety!, new RegExp(`everyone can read <#${publicId}>`, "i"))
+                assert.match(safety!, new RegExp(`can read <#${publicId}>, which is chosen for member reports`))
                 assert.match(
                     problemText({ kind: "security-log-public", channel: { id: publicId, name: "security-public" } }),
                     new RegExp(`^Safety: Security logs go to <#${publicId}>`),

@@ -93,7 +93,15 @@ const familyNames = Object.keys(families) as (keyof AntiNukeLimits)[]
 const familyOf = (action: AntiNukeAction) => familyNames.find((name) => action === families[name][0])
 
 type Seen = { readonly at: number; readonly action: AntiNukeAction }
-type Actor = { events: Seen[]; bot: boolean; alertOnly: boolean; firedAt?: number; alertedAt?: number }
+type Actor = {
+    events: Seen[]
+    bot: boolean
+    alertOnly: boolean
+    firedAt?: number
+    alertedAt?: number
+    /** It fired at firedAt and nothing came of it, so it is not quiet */
+    released?: boolean
+}
 const inWindow = (events: readonly Seen[], now: number, ms: number) => {
     const from = now - ms
     return events.filter((event) => event.at > from && event.at <= now)
@@ -180,14 +188,17 @@ export function createAntiNukeState(initial: AntiNukeLimits = ANTI_NUKE_DEFAULT_
         alertOnly: boolean,
     ): AntiNukeFired => {
         if (alertOnly) actor.alertedAt = now
-        else actor.firedAt = now
+        else {
+            actor.firedAt = now
+            actor.released = false
+        }
         const seen = inWindow(actor.events, now, window),
             counts: Record<string, number> = {}
         for (const event of seen) counts[event.action] = (counts[event.action] ?? 0) + 1
         return { actor: id, rule, alertOnly, counts, firstAt: seen[0]?.at ?? now, lastAt: now }
     }
     const quiet = (actor: Actor, now: number) =>
-        actor.firedAt !== undefined && now - actor.firedAt < ANTI_NUKE_COOLDOWN_MS
+        actor.firedAt !== undefined && !actor.released && now - actor.firedAt < ANTI_NUKE_COOLDOWN_MS
     const alerted = (actor: Actor, now: number) =>
         actor.alertedAt !== undefined && now - actor.alertedAt < ALERT_COOLDOWN_MS
     return {
@@ -196,10 +207,13 @@ export function createAntiNukeState(initial: AntiNukeLimits = ANTI_NUKE_DEFAULT_
         },
         /** Forgets an account, such as one staff just trusted or gave its roles back */
         forget: (id: string) => actors.delete(id),
-        /** Lifts an account's cooldown when nothing could be done about it, so its next action can still be acted on */
+        /**
+         * Lifts an account's cooldown when nothing could be done about it, so its next action can still be acted on. It still counts as one that
+         * fired for another account that acts at the same time
+         */
         release: (id: string) => {
             const actor = actors.get(id)
-            if (actor) delete actor.firedAt
+            if (actor) actor.released = true
         },
         /**
          * Records one action. The accounts it reports, usually none, each once per cooldown. An alert-only account, such as the owner or a

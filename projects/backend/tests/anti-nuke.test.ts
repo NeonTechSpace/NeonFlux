@@ -247,3 +247,22 @@ test("A strip that failed holds nothing to give back, so a later demotion by sta
         assert.doesNotMatch(JSON.stringify(entries.filter((entry) => entry.setting === "restore")), /"51"|\b51\b/)
     })
 })
+
+test("A call that failed lets the account's next action count again, a few times per window", async () => {
+    const f = fixture()
+    await f.manage({ type: "module", enabled: true })
+    await f.manage({ type: "mode", mode: "enforce" })
+    for (let incidentNo = 1; incidentNo <= 5; incidentNo++) {
+        assert.equal((await f.open()).claimed, true)
+        // While its call runs the account is taken care of
+        assert.equal((await f.open()).claimed, false)
+        await f.finish(incidentNo, "failed")
+    }
+    assert.equal((await f.open()).claimed, false)
+    // One that Fluxer did not confirm may have worked, so it is never repeated
+    assert.equal((await f.open({ actorId: "51" })).claimed, true)
+    await f.finish(6, "uncertain")
+    assert.equal((await f.open({ actorId: "51" })).claimed, false)
+    clock += 301000
+    assert.equal((await f.open()).claimed, true)
+})

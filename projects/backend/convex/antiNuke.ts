@@ -38,8 +38,10 @@ import { decode, fail, source } from "./validation.ts"
 const INCIDENT_WINDOW_MS = 300000
 // Incidents a startup checks at once. A stopped process leaves at most a handful, and the next startup checks the rest
 const OBSERVE_BATCH = 100
-// Incidents one account can reach within that window: Its alert and the one response that follows
-const INCIDENT_WINDOW_ROWS = 3
+// How often NeonFlux tries again within that window after Fluxer refused what it did, so an account it cannot stop never fills the log
+const FAILED_TRIES = 5
+// Incidents one account can reach within that window: Its alert, the tries that failed and the one response that follows
+const INCIDENT_WINDOW_ROWS = FAILED_TRIES + 2
 // Settled incidents expire after 180 days, matching the website audit log retention period
 const INCIDENT_RETENTION_MS = 180 * 86400000
 const INCIDENT_CLEANUP_BATCH = 100
@@ -230,8 +232,11 @@ export const open = serviceMutation({
             .take(INCIDENT_WINDOW_ROWS)
         const act =
             row.mode === "enforce" && incident.response !== "alert" && !row.trustedIds.includes(incident.actorId)
-        // An earlier alert took nothing from the account, so it never keeps NeonFlux from acting on what comes next
-        if (act ? recent.some((item) => item.response !== "alert") : recent.length > 0) return { claimed: false }
+        // An earlier alert took nothing from the account, and neither did a call that failed, so they never keep NeonFlux from acting on
+        // what comes next
+        const tried = recent.filter((item) => item.response !== "alert")
+        if (act ? tried.some((item) => item.outcome !== "failed") || tried.length >= FAILED_TRIES : recent.length > 0)
+            return { claimed: false }
         const incidentNo = row.nextIncidentNo
         await ctx.db.patch(row._id, { nextIncidentNo: incidentNo + 1 })
         await ctx.db.insert("antiNukeIncidents", {

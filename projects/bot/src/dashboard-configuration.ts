@@ -44,7 +44,7 @@ import { createEventCalendar } from "./event-calendar.ts"
 import { createScheduleCalendar } from "./schedule-calendar.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { performPublishingGrant } from "./publishing.ts"
-import { applyNativeNickname, createGeneralSettingsStore } from "./general-settings.ts"
+import { applyNativeNickname, createGeneralSettingsStore, recordNicknameOutcome } from "./general-settings.ts"
 import { finishVoiceDashboardJob, prepareVoiceDashboardJob, VoiceDashboardError } from "./voice-management.ts"
 import { rolePickerDisplay } from "./rolepicker-store.ts"
 import { prepareSidebarDashboardJob, sidebarJobFix } from "./sidebar-management.ts"
@@ -54,19 +54,20 @@ import { AntiNukeHandlingError, prepareAntiNukeDashboardJob } from "./antinuke-m
 import { createAntiNukeStore } from "./antinuke-store.ts"
 import { LockdownHandlingError, lockdownStaffOnly, prepareLockdownDashboardJob } from "./lockdown-management.ts"
 import { JailDashboardError, prepareJailDashboardJob } from "./jail-management.ts"
-import { TICKET_PANEL_EMOJI, ticketPanelContent } from "./ticket-management.ts"
+import { describeTicketPanel, postTicketPanel } from "./ticket-management.ts"
 import { ticketPanelIndexes } from "./ticket-panels.ts"
 import { createTemporaryRoleStore } from "./temprole-store.ts"
 import { settleTemporaryRole } from "./temprole-worker.ts"
 import { causeFix, fixSentence } from "./permission-fix.ts"
 import { channelFix, type ChannelNeeds } from "./dashboard-fix.ts"
-import { reportChannelProblem } from "./reports.ts"
+import { alertPermissions } from "./follow-alerts.ts"
+import { createModerationStore } from "./moderation-store.ts"
+import { namedStaffRoles, reportChannelProblem } from "./reports.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { ensureSuggestionTags, readSuggestionForum, SuggestionTagError } from "./suggestion-forum.ts"
 import { forgetEventCards, rememberEventCard, seedEventReactions } from "./event-reactions.ts"
 import { rememberLfgChannel } from "./lfg-worker.ts"
 import { reloadServerRuntime } from "./runtime-reload.ts"
-import { NO_MENTIONS } from "./reply-style.ts"
 import { warnFailure } from "./contained.ts"
 
 export class DashboardConfigurationError extends Data.TaggedError("DashboardConfigurationError")<{
@@ -121,6 +122,7 @@ function unfitChannel(job: D.DashboardConfigurationReadyJob, channel: GuildChann
         text = postChannel(channel, false)
     switch (job.family) {
         case "commandrules":
+        case "responses":
             return type === ChannelType.Category ? "A category does not count, so name the channels in it" : undefined
         case "helpdesk":
             if (job.operation.type === "forum-add")
@@ -244,6 +246,7 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
             ]),
         ]
         const channels = yield* readChannels(client, serverId, channelIds)
+        let reportChannel: GuildChannel | undefined
         for (const [index, channelId] of channelIds.entries()) {
             const channel = channels[index]!
             if (
@@ -254,16 +257,15 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
                 return yield* Effect.fail(new DashboardConfigurationError({ stage: "reference" }))
             const unfit = unfitChannel(job, channel)
             if (unfit) return yield* Effect.fail(new DashboardActionProblemError({ problem: unfit }))
-            // The same rule as !report channel, since a report's card names who sent it
-            if (channelId === reportId) {
-                const problem = reportChannelProblem(
-                    channel,
-                    serverId,
-                    yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 }),
-                    `#${channel.name ?? channel.id}`,
-                )
+            // The first alert would turn a follow off in a channel NeonFlux cannot post in, and be lost, so the save says so as chat does
+            if (job.family === "youtube" || job.family === "twitch" || job.family === "feeds") {
+                const problem = yield* channelFix(client, serverId, job.actorId, channelId, {
+                    permissions: alertPermissions,
+                    forum: true,
+                })
                 if (problem) return yield* Effect.fail(new DashboardActionProblemError({ problem }))
             }
+            if (channelId === reportId) reportChannel = channel
             references.push({ id: channelId, type: "channel", serverId, exists: true })
         }
         // A lockdown or temporary role grant needs Manage roles of the same member, so the website promises no more than chat allows
@@ -295,6 +297,19 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
         if (!managerAuthorized) return yield* Effect.fail(new DashboardConfigurationError({ stage: "authority" }))
         if (target.requiresOwnerAdmin && !authority.isOwner && !authority.isAdmin)
             return yield* Effect.fail(new DashboardConfigurationError({ stage: "owner-admin" }))
+        // The same rule as !report channel, since a report's card names who sent it
+        if (reportChannel) {
+            const problem = reportChannelProblem(
+                reportChannel,
+                serverId,
+                authority.roles,
+                `#${reportChannel.name ?? reportChannel.id}`,
+                config.backend
+                    ? yield* namedStaffRoles(createModerationStore(config.backend), serverId, authority)
+                    : [],
+            )
+            if (problem) return yield* Effect.fail(new DashboardActionProblemError({ problem }))
+        }
         if (job.family === "temproles" && job.operation.type === "remove") {
             const roleId = job.operation.roleId
             const role = authority.roles.find((row) => row.id === roleId)
@@ -561,22 +576,15 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     ? yield* Effect.gen(function* () {
                           const categoryName = ticketPanelOp.categoryName
                           const channelId = ticketPanelOp.channelId
-                          const posted = yield* client.messages.send(
+                          const posted = yield* postTicketPanel(
+                              client,
                               channelId,
-                              {
-                                  content: ticketPanelContent(categoryName, claim?.categoryDescription ?? ""),
-                                  allowedMentions: NO_MENTIONS,
-                              },
-                              { timeoutMs: 5000 },
+                              categoryName,
+                              claim?.categoryDescription ?? "",
                           )
-                          yield* client.messages
-                              .addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 })
-                              .pipe(Effect.ignore)
                           return {
-                              ticketPanelPost: { channelId, messageId: posted.id },
-                              undo: client.messages
-                                  .delete({ id: posted.id, channelId }, { timeoutMs: 5000 })
-                                  .pipe(Effect.ignore),
+                              ticketPanelPost: { channelId, messageId: posted.messageId },
+                              undo: posted.takeBack,
                           }
                       })
                     : undefined
@@ -632,6 +640,19 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     job.operation.patch.channelId !== undefined
                 )
                     rememberLfgChannel(client, serverId, job.operation.patch.channelId)
+                // A posted panel shows its category's description, so a new one is written into it
+                if (
+                    job.family === "tickets" &&
+                    result.job.state === "applied" &&
+                    job.operation.type === "category-update" &&
+                    job.operation.patch.description !== undefined
+                )
+                    yield* describeTicketPanel(
+                        client,
+                        ticketPanelIndexes.get(serverId),
+                        job.operation.name.trim().toLowerCase(),
+                        job.operation.patch.description,
+                    )
                 // Ticket panels update their index and clean up old or removed panel messages once applied
                 if (job.family === "tickets" && result.job.state === "applied" && result.ticketPanel) {
                     const panel = result.ticketPanel
@@ -684,7 +705,8 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                 // The backend recorded the desired nickname, so the bot applies it as itself and reports what Fluxer kept
                 if (job.family === "nickname" && result.job.state === "applied") {
                     const nickname = job.operation.type === "set" ? job.operation.nickname : null
-                    yield* createGeneralSettingsStore(config.backend!, serverId).recordNickname(
+                    yield* recordNicknameOutcome(
+                        createGeneralSettingsStore(config.backend!, serverId),
                         job.expectedConfigRevision + 1,
                         nickname,
                         yield* applyNativeNickname(client, serverId, nickname),

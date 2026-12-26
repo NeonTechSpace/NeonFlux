@@ -132,7 +132,20 @@ export const submit = serviceMutation({
         let reportNo: number
         if (row) {
             reportNo = row.reportNo
-            await ctx.db.patch(row._id, { count: row.count + 1, expiresAt })
+            // A report staff had closed opens again, and without its old card the bot posts a new one
+            await ctx.db.patch(row._id, {
+                count: row.count + 1,
+                expiresAt,
+                ...(row.open
+                    ? {}
+                    : {
+                          open: true,
+                          cardId: undefined,
+                          handledBy: undefined,
+                          deleteCaseNo: undefined,
+                          timeoutCaseNo: undefined,
+                      }),
+            })
         } else {
             // A report that expired and still waits for its deletion makes room for the new one
             if (old) await ctx.db.delete(old._id)

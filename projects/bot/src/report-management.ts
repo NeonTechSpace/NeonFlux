@@ -9,7 +9,7 @@ import { labelList } from "./permission-fix.ts"
 import { code, notSetUp, replyCard, replyText } from "./reply-style.ts"
 import { reportHelp, reportUsage, type ReportCommand, type ReportTarget } from "./report-command.ts"
 import { ReportStoreError, type ReportStore } from "./report-store.ts"
-import { reportChannelProblem, type ReportRuntime } from "./reports.ts"
+import { membersView, namedStaffRoles, reportChannelProblem, type ReportRuntime } from "./reports.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { channelPermissionInput, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
 
@@ -106,7 +106,13 @@ export function handleReportCommand(
             const channel = command.type === "channel" && command.channelId ? authority.channel : undefined
             if (channel) {
                 const mention = format.channelMention(channel.id)
-                const problem = reportChannelProblem(channel, serverId, authority.roles, mention)
+                const problem = reportChannelProblem(
+                    channel,
+                    serverId,
+                    authority.roles,
+                    mention,
+                    yield* namedStaffRoles(moderation, serverId, authority),
+                )
                 if (problem) {
                     yield* reply(problem)
                     return
@@ -156,6 +162,15 @@ export function handleReportCommand(
         if (command.type === "status") {
             const result = yield* store.query({ serverId, operation: { type: "status", actor } })
             if (result.type !== "status") return
+            // A channel chosen before the check knew member roles keeps working, and this is where staff learn of it
+            const exposed = result.channelId
+                ? membersView(
+                      yield* client.channels.getOrFetch(result.channelId, { timeoutMs: 5000 }),
+                      serverId,
+                      authority.roles,
+                      yield* namedStaffRoles(moderation, serverId, authority),
+                  )
+                : false
             yield* replyCard(context, serverId, {
                 title: "Member reports",
                 fields: [
@@ -163,6 +178,14 @@ export function handleReportCommand(
                         "Staff channel",
                         result.channelId ? format.channelMention(result.channelId) : "None, so reports are off",
                     ],
+                    ...(exposed
+                        ? [
+                              [
+                                  "Problem",
+                                  "Members who are not staff can read this channel, and a report names who sent it. Open it to staff roles only, or choose another one",
+                              ] as const,
+                          ]
+                        : []),
                     ["Limit", `${result.hourlyLimit} per member and hour`],
                     ["Open", counted(result.open)],
                     ...(result.waiting

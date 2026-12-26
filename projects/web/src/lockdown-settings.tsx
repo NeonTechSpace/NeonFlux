@@ -20,6 +20,10 @@ const toggleLabels: Record<LockdownFeatureToggle, string> = {
     INVITES_DISABLED: "Invites are paused",
     MEMBER_DMS_DISABLED: "Direct messages between members are paused",
 }
+const unpausedLabels: Record<LockdownFeatureToggle, string> = {
+    INVITES_DISABLED: "Invites could not be paused",
+    MEMBER_DMS_DISABLED: "Direct messages between members could not be paused",
+}
 const channels = (count: number) => `${count} ${count === 1 ? "channel" : "channels"}`
 
 /** One large button, and only after it the reason and the button that acts. Two presses, so nobody locks or opens a server by accident */
@@ -72,7 +76,10 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
         { settings, lockdown: row } = data
     const on = row?.state === "locking" || row?.state === "active",
         restoring = row?.state === "restoring",
-        owes = !!row && row.counts.failed + row.counts.uncertain > 0,
+        // What the last lockdown paused and Fluxer did not let it give back
+        stillPaused = row?.state === "ended" ? (row.pausedToggles ?? []) : [],
+        channelsOwed = !!row && row.counts.failed + row.counts.uncertain > 0,
+        owes = channelsOwed || stillPaused.length > 0 || !!row?.failedToggles?.length,
         // An ended lockdown that owes channels refuses a new start, so the form offers what it needs
         lifts = on || (row?.state === "ended" && owes)
     const nameOf = (id: string) => {
@@ -109,7 +116,9 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                 <div className="lockdown-now">
                     <h2 role="status">
                         {!on && !restoring && owes
-                            ? "Some channels are not back to normal"
+                            ? channelsOwed
+                                ? "Some channels are not back to normal"
+                                : "The server is not back to normal"
                             : stateText[row?.state ?? "none"]}
                     </h2>
                     {row && (on || restoring || owes) && (
@@ -136,8 +145,16 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                                     <li data-tone="problem">{channels(count.uncertain)} not confirmed</li>
                                 )}
                                 {count.skipped > 0 && <li>{channels(count.skipped)} left alone</li>}
-                                {row.state !== "ended" &&
-                                    row.pausedToggles?.map((toggle) => <li key={toggle}>{toggleLabels[toggle]}</li>)}
+                                {row.pausedToggles?.map((toggle) => (
+                                    <li key={toggle} data-tone={row.state === "ended" ? "problem" : undefined}>
+                                        {toggleLabels[toggle]}
+                                    </li>
+                                ))}
+                                {row.failedToggles?.map((toggle) => (
+                                    <li key={`failed-${toggle}`} data-tone="problem">
+                                        {unpausedLabels[toggle]}
+                                    </li>
+                                ))}
                             </ul>
                         </>
                     )}
@@ -162,7 +179,15 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                         }}
                         fields={(values, edit, disabled) => (
                             <Armed
-                                label={on ? "Lift the lockdown" : lifts ? "Give the channels back" : "Lock the server"}
+                                label={
+                                    on
+                                        ? "Lift the lockdown"
+                                        : !lifts
+                                          ? "Lock the server"
+                                          : channelsOwed
+                                            ? "Give the channels back"
+                                            : "Bring back what is paused"
+                                }
                                 danger={!lifts}
                                 armed={Boolean(values.confirm)}
                                 arm={(armed) => edit("confirm", armed)}
@@ -195,7 +220,7 @@ export function LockdownSettings(props: ConfigSectionProps<"lockdown">) {
                                 ))}
                             </ul>
                         )}
-                        {on && row.counts.failed > 0 && (
+                        {on && (row.counts.failed > 0 || !!row.failedToggles?.length) && (
                             <ConfigForm<"lockdown">
                                 {...common}
                                 draftKey="repeat-failed"

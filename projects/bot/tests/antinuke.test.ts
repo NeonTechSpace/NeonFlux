@@ -262,7 +262,7 @@ test("The owner, a trusted account and anyone ranked at or above NeonFlux only a
     )
 })
 
-test("A refused write fails, an unknown one stays uncertain, and neither is sent again", async () => {
+test("A refused write fails and the account's next action counts again, while an unknown one is never sent again", async () => {
     for (const [status, outcome] of [
         [403, "failed"],
         [500, "uncertain"],
@@ -271,8 +271,9 @@ test("A refused write fails, an unknown one stays uncertain, and neither is sent
             Effect.gen(function* () {
                 const refused = bot.rest.respond("PATCH /guilds/:id/members/:id", { status })
                 yield* burst(bot, p.targetId, 20)
-                assert.equal(refused.requests().length, 1)
-                assert.equal(finished(store)[0]!.outcome, outcome)
+                // Ten bans reach the limit, and every one after it finds the account still at work
+                assert.equal(refused.requests().length, outcome === "failed" ? 11 : 1)
+                assert.ok(finished(store).every((incident) => incident.outcome === outcome))
             }),
         )
     // Without the permission no call is made at all
@@ -349,7 +350,7 @@ test("Status, an incident and turning enforcement on read short, and a member ge
     assert.deepEqual(card.fields!.find(([name]) => name === "Observed")![1], "6 channel-delete, 2 ban")
     assert.deepEqual(card.fields!.find(([name]) => name === "Response")![1], "Remove 2 roles: Not confirmed")
     const status = antiNukeCard({ ...defaultAntiNukeSettings(), enabled: true }, "!")
-    assert.match(status.description!, /test mode/)
+    assert.match(status.description!, /watch only/)
     assert.match(status.note!, /cannot stop the owner or anyone ranked above NeonFlux/)
     await start({ mode: "dry-run" }, ({ bot, p, store }) =>
         Effect.gen(function* () {

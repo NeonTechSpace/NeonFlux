@@ -185,6 +185,8 @@ export const AutomodRule = Schema.Struct({
 })
 export type AutomodRule = typeof AutomodRule.Type
 const domain = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/
+/** Whether a value is a website's plain name, such as example.org */
+export const isWebsiteName = (value: string) => domain.test(value.trim().toLowerCase())
 /**
  * A rule as a request gives it. The backend trims and lowercases its name and patterns and removes repeated patterns and IDs.
  * Words, domains and invites need a pattern, and the patterns of domains and deceptive-links rules are domains
@@ -205,9 +207,7 @@ export const AutomodRuleInput = Schema.Struct({
                 !(rule.type === "attachments" && rule.domainMode === "allow")),
     ),
     Schema.makeFilter(
-        (rule) =>
-            (rule.type !== "domains" && rule.type !== "deceptive-links") ||
-            rule.patterns.every((pattern) => domain.test(pattern.trim().toLowerCase())),
+        (rule) => (rule.type !== "domains" && rule.type !== "deceptive-links") || rule.patterns.every(isWebsiteName),
     ),
     Schema.makeFilter(
         (rule) => rule.type !== "attachments" || rule.patterns.every((pattern) => isValidAttachmentExtension(pattern)),
@@ -377,6 +377,11 @@ export const ProviderObservation = Schema.Struct({
     slowmodeSeconds: Schema.optionalKey(Slowmode),
     /** The member's roles, which settle an uncertain jail or unjail. They are evidence for that check and are not kept */
     roleIds: Schema.optionalKey(Ids(1000)),
+    /** When a member who is there joined, which tells a kick that failed from a member who came back. Not kept either */
+    joinedAt: Schema.optionalKey(Millis),
+    /** Whether the message an automatic deletion was about is gone, and whether the case's channel is. Not kept either */
+    messageGone: Schema.optionalKey(Schema.Boolean),
+    channelGone: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProviderObservation = typeof ProviderObservation.Type
 const Delivery = Schema.Literals(["none", "pending", "sent", "failed", "uncertain"])
@@ -408,6 +413,8 @@ export const ModerationCase = Schema.Struct({
     observation: Schema.optionalKey(ProviderObservation),
     /** The actor had no real permission for this and acted through this bot-only right */
     viaRight: Schema.optionalKey(BotRight),
+    /** How many messages one automod rule caught within its window, when it is more than the one that opened the case */
+    caught: Schema.optionalKey(Int(2)),
 })
 export type ModerationCase = typeof ModerationCase.Type
 export const ModerationCorrection = Schema.Struct({
@@ -696,6 +703,8 @@ export const ModerationEvaluateRequest = Schema.Struct({
     author: Schema.optionalKey(Schema.Literals(["bot", "webhook"])),
     /** A member's message may carry its gate request, so one call answers the gate and, while message protection is on, judges the message */
     gate: Schema.optionalKey(Schema.Struct(gateFields)),
+    /** The bot understands caught, so further catches of one rule may join the case that is already open */
+    joinsCase: Schema.optionalKey(Schema.Literal(true)),
 }).check(
     Schema.makeFilter(
         (value) =>
@@ -711,6 +720,8 @@ export const ModerationEvaluateResult = Schema.Struct({
     case: Schema.optionalKey(ModerationCase),
     grant: Schema.optionalKey(ModerationActionGrant),
     gate: Schema.optionalKey(ModerationGateResult),
+    /** The message joined this case of the same rule and member instead of opening one. deleteMessage asks the bot to delete it too */
+    caught: Schema.optionalKey(Schema.Struct({ caseNo: Int(1), deleteMessage: Schema.Boolean })),
 })
 export type ModerationEvaluateResult = typeof ModerationEvaluateResult.Type
 export const ModerationJoinRequest = Schema.Struct({
@@ -743,6 +754,8 @@ export const ModerationOutcomeRequest = Schema.Struct({
     outcome: ModerationOutcome,
     timeoutUntil: Schema.optionalKey(Schema.NullOr(UtcTime)),
     banExpiresAt: Schema.optionalKey(Schema.NullOr(UtcTime)),
+    /** The bot can post a log record that says an action was not confirmed */
+    logsUncertain: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ModerationOutcomeRequest = typeof ModerationOutcomeRequest.Type
 /** Claims a grant right before the bot dispatches its provider action. Only the first claim may dispatch */

@@ -11,7 +11,7 @@ import { Cause, Clock, Effect, Schema } from "effect"
 import { createBackendRequest } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 import { readNativeMember } from "./member-evidence.ts"
-import { performActionGrant } from "./moderation.ts"
+import { performActionGrant, sendAppealDecision } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import { memberTimeout } from "./safety-permissions.ts"
 
@@ -107,6 +107,7 @@ export function processPrivateAccessPass(
     serverId: string,
     client: Client,
     moderation?: ModerationStore,
+    multi = false,
 ) {
     return Effect.gen(function* () {
         const ready = yield* store.ready(serverId)
@@ -136,7 +137,9 @@ export function processPrivateAccessPass(
                           }),
                 ),
             )
-            const result = yield* store.execute(payload)
+            const result = yield* store.execute("failed" in payload ? payload : { ...payload, tellsAppeals: true })
+            // The decision is saved, so the member hears of it once, whether or not the DM arrives
+            if (result.appeal) yield* sendAppealDecision(client, serverId, result.appeal, multi)
             if (result.grant && moderation) {
                 yield* performActionGrant(moderation, serverId, action.actorId, client, result.grant).pipe(
                     Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)),

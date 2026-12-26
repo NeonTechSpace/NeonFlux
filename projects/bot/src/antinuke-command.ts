@@ -23,7 +23,7 @@ export type AntiNukeCommand =
 
 export const antinukeHelp = [
     "!antinuke status|module on|off: What anti-nuke does now, or turn it on and off. It starts off and needs View activity log",
-    "!antinuke mode dry-run|enforce: Only record and alert, or also act. It starts by only recording",
+    "!antinuke mode dry-run|enforce: Watch only, which records and alerts, or act too. It starts on watch only",
     "!antinuke limit bans|kicks|channels|roles <count> <seconds>: How much one account may do that fast",
     "!antinuke response strip|kick|ban: What enforce does to an account. Strip takes its dangerous roles, and a bot with none is kicked",
     "!antinuke lockdown on|off: Let an incident start the server-wide lockdown when stopping one account cannot contain it. It starts off",

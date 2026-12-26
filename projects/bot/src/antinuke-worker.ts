@@ -18,12 +18,12 @@ import {
     type GuildMember,
     type GuildRole,
 } from "@neontechspace/fluxerly/effect"
-import { Cause, Clock, Effect } from "effect"
+import { Cause, Clock, Effect, type Scope } from "effect"
 import { dangerousPermissions, gainedPermissions, nativeOutcome } from "./alerts-worker.ts"
 import { createAntiNukeState, type AntiNukeFired } from "./antinuke-detector.ts"
 import type { AntiNukeStore } from "./antinuke-store.ts"
 import { auditRoleChange } from "./audit-changes.ts"
-import { contained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, warnFailure } from "./contained.ts"
 import { isConfined } from "./jail-memory.ts"
 import { lockdownRuntimes } from "./lockdown-worker.ts"
 import { readNativeMember } from "./member-evidence.ts"
@@ -123,7 +123,7 @@ const noteResult = {
     alert: "Alert only",
     none: "Nothing to remove",
     succeeded: "Done",
-    failed: "Failed",
+    failed: "Failed, so the account goes on. NeonFlux tries again at its next action, and staff should stop it by hand",
     uncertain: "Not confirmed",
 }
 
@@ -166,6 +166,8 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
         lastLoadAt = yield* Clock.currentTimeMillis
         apply((yield* store.get({ serverId })).settings)
     })
+    const lastingRead = createLastingRead()
+    let runtimeScope: Scope.Scope | undefined
     const ensureLoaded = Effect.gen(function* () {
         if (!loaded && (yield* Clock.currentTimeMillis) - lastLoadAt >= loadRetryMs)
             yield* contained(load, "Anti-nuke settings could not be loaded. It pauses until the backend answers")
@@ -296,6 +298,8 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
                           ? yield* nativeOutcome(called)
                           : ("failed" as const)
                       : ("none" as const)
+                // The account goes on unhindered, so its next action counts again. The backend ends the tries when none of them works
+                if (outcome === "failed" && !fired.alertOnly) state.release(fired.actor)
                 // One account that cannot be stopped, or two at once, needs more than a response to one account
                 const wanted =
                     !fired.alertOnly &&
@@ -359,6 +363,7 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
         serverId,
         start: () =>
             Effect.gen(function* () {
+                runtimeScope = yield* Effect.scope
                 antiNukeRuntimes.set(serverId, runtime)
                 yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
@@ -380,12 +385,12 @@ export function createAntiNuke(store: AntiNukeStore, serverId: string, notify: (
                             "Unfinished anti-nuke incidents could not be checked",
                         )
                     }),
-                    yield* Effect.scope,
+                    runtimeScope,
                 )
             }),
         /** After a chat change the bot applied */
         changed: (next: AntiNukeSettings) => Effect.sync(() => apply(next)),
-        reload: () => contained(load, "Anti-nuke settings could not be refreshed"),
+        reload: () => lastingRead(load, "Anti-nuke settings could not be refreshed. They are read again", runtimeScope),
         settings: () => settings,
         /** Forgets what an account did, after staff gave its roles back. Otherwise its old count would strip it again at its next action */
         forget: (id: string) => Effect.sync(() => void state.forget(id)),

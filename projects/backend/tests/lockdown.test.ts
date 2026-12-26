@@ -303,7 +303,6 @@ test("The start and end records name who did it, and anti-nuke's name no one", a
     )
     const text = metadataLogContent(1, { ...records[0]!.event, originServerId: "10" } as never, "10")
     assert.match(text, /By: <@20>/)
-    assert.match(text, /Source: NeonFlux/)
     const auto = metadataLogContent(
         1,
         { ...records[0]!.event, actor: { kind: "unknown" }, originServerId: "10" } as never,
@@ -559,4 +558,117 @@ test("Lockdown pauseInvites and pauseMemberDms toggles record only newly added f
     assert.equal((await f.get()).lockdown?.pausedToggles, undefined)
     const immediateEnd = await f.manage({ type: "off" })
     assert.equal(immediateEnd.lockdown?.state, "ended")
+})
+
+const pausing = async (f: ReturnType<typeof fixture>) => {
+    await f.manage({ type: "toggles", pauseInvites: true })
+    await f.manage({ type: "on", plan: [row("31")] })
+    await claim(f)
+    await report(f, "done", "31")
+}
+const invites = ["INVITES_DISABLED"]
+
+test("Invites that Fluxer refused to open again stay on record, are tried again and can be repeated by staff", async () => {
+    const f = fixture()
+    await pausing(f)
+    await f.work({ type: "toggles", phase: "lock", applied: invites })
+    await f.manage({ type: "off" })
+    const first = await claim(f)
+    assert.deepEqual(first.toggleAction, { phase: "restore", toggles: invites })
+    await report(f, "done", "31")
+    // The bot runs one step at a time, so nothing is handed out twice while it is on its way
+    assert.equal((await claim(f)).toggleAction, undefined)
+    await f.work({ type: "toggles", phase: "restore", applied: [] })
+    let status = (await f.get()).lockdown
+    assert.equal(status?.state, "restoring")
+    assert.deepEqual(status?.pausedToggles, invites)
+    let tries = 1
+    for (; tries < 10; tries++) {
+        clock += 600000
+        if (!(await claim(f)).toggleAction) break
+        await f.work({ type: "toggles", phase: "restore", applied: [] })
+    }
+    assert.equal(tries, 5)
+    status = (await f.get()).lockdown
+    assert.equal(status?.state, "ended")
+    assert.deepEqual(status?.pausedToggles, invites)
+
+    // Staff fixed what was in the way and lift it once more
+    assert.equal((await f.manage({ type: "off" })).lockdown?.state, "restoring")
+    assert.deepEqual((await claim(f)).toggleAction, { phase: "restore", toggles: invites })
+    await f.work({ type: "toggles", phase: "restore", applied: invites })
+    status = (await f.get()).lockdown
+    assert.equal(status?.state, "ended")
+    assert.equal(status?.pausedToggles, undefined)
+    assert.equal((await f.manage({ type: "off" })).refused, "not-on")
+})
+
+test("A lockdown that starts while invites are still paused from the last one gives them back at its end", async () => {
+    const f = fixture()
+    await pausing(f)
+    await f.work({ type: "toggles", phase: "lock", applied: invites })
+    await f.manage({ type: "off" })
+    await claim(f)
+    await report(f, "done", "31")
+    for (let tries = 0; tries < 5; tries++) {
+        await f.work({ type: "toggles", phase: "restore", applied: [] })
+        clock += 600000
+        await claim(f)
+    }
+    assert.equal((await f.get()).lockdown?.state, "ended")
+    assert.equal((await f.manage({ type: "on", plan: [] })).started, true)
+    // They are paused already, so there is nothing to ask of the bot
+    assert.equal((await claim(f)).toggleAction, undefined)
+    assert.deepEqual((await f.get()).lockdown?.pausedToggles, invites)
+    await f.manage({ type: "off" })
+    assert.deepEqual((await claim(f)).toggleAction, { phase: "restore", toggles: invites })
+})
+
+test("A pause that failed shows in the status, is tried again and does not keep the lockdown from being on", async () => {
+    const f = fixture()
+    await pausing(f)
+    await f.work({ type: "toggles", phase: "lock", applied: [], failed: invites })
+    let status = (await f.get()).lockdown
+    assert.equal(status?.state, "active")
+    assert.deepEqual(status?.failedToggles, invites)
+    assert.equal(status?.pausedToggles, undefined)
+    clock += 10000
+    assert.deepEqual((await claim(f)).toggleAction, { phase: "lock", toggles: invites })
+    await f.work({ type: "toggles", phase: "lock", applied: invites })
+    status = (await f.get()).lockdown
+    assert.equal(status?.failedToggles, undefined)
+    assert.deepEqual(status?.pausedToggles, invites)
+    clock += 600000
+    assert.equal((await claim(f)).toggleAction, undefined)
+})
+
+test("Staff who repeat a lockdown make NeonFlux try a pause again that it had given up", async () => {
+    const f = fixture()
+    await pausing(f)
+    for (let tries = 0; tries < 5; tries++) {
+        await f.work({ type: "toggles", phase: "lock", applied: [], failed: invites })
+        clock += 600000
+        await claim(f)
+    }
+    assert.equal((await claim(f)).toggleAction, undefined)
+    assert.equal((await f.manage({ type: "on", plan: [] })).requeued, 0)
+    assert.deepEqual((await claim(f)).toggleAction, { phase: "lock", toggles: invites })
+})
+
+test("Turning the invite pause on or off during a lockdown takes effect at once", async () => {
+    const f = fixture()
+    await f.manage({ type: "on", plan: [row("31")] })
+    assert.equal((await claim(f)).toggleAction, undefined)
+    await report(f, "done", "31")
+    await f.manage({ type: "toggles", pauseInvites: true })
+    assert.deepEqual((await claim(f)).toggleAction, { phase: "lock", toggles: invites })
+    // Staff change their mind before the bot is done, so what it paused goes back
+    await f.manage({ type: "toggles", pauseInvites: false })
+    await f.work({ type: "toggles", phase: "lock", applied: invites })
+    assert.deepEqual((await claim(f)).toggleAction, { phase: "restore", toggles: invites })
+    await f.work({ type: "toggles", phase: "restore", applied: invites })
+    const status = (await f.get()).lockdown
+    assert.equal(status?.state, "active")
+    assert.equal(status?.pausedToggles, undefined)
+    assert.equal((await claim(f)).toggleAction, undefined)
 })

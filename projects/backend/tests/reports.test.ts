@@ -321,3 +321,16 @@ test("Members see and delete the reports they sent, and an author never learns w
     assert(authored.includes("Something rude"))
     assert(!authored.includes("Reason of") && !authored.includes('"21"') && !authored.includes('"22"'))
 })
+
+test("A new report of a message marked handled opens the report again and asks for a new card", async (t) => {
+    const f = await fixture(t)
+    await f.submit("21")
+    await read(await f.manage({ type: "card", reportNo: 1, card: { channelId: "50", messageId: "700" } }))
+    await read(await f.manage({ type: "handled", reportNo: 1, actor: staff }))
+    f.advance(1000)
+    const { report } = await f.submit("22")
+    assert.deepEqual([report.reportNo, report.count, report.cardId, report.handledBy], [1, 2, null, undefined])
+    assert.equal((await read(await f.query({ type: "waiting" }))).reports.length, 1)
+    // The earlier card closes nothing any more
+    assert.equal((await read(await f.query({ type: "card", cardId: "700" }))).report, null)
+})

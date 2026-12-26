@@ -117,3 +117,60 @@ test("!jail acts on a named member or the author of a replied message, and its s
     for (const args of [[], ["status"], ["setup"], ["channel", other], ["role", alex], ["module", "on"]])
         assert.ok(!jailsMember(args, replied), args.join(" "))
 })
+
+test("words a phone wrote with a capital letter work, and names and reasons stay as typed", () => {
+    for (const [name, args, patch] of [
+        ["mod", ["module", "On"], { manualModerationEnabled: true }],
+        ["mod", ["retention", "Keep"], { caseRetentionDays: null }],
+        ["mod", ["staff", "Cases", "None"], { staffRoleIds: { cases: [] } }],
+        ["logs", ["channel", "Off"], { logChannelId: null }],
+        ["automod", ["mode", "Enforce"], { automodMode: "enforce" }],
+        ["security", ["mode", "Dry-Run"], { securityMode: "dry-run" }],
+        ["security", ["joins", "Raid-Mode", "Defcon2"], { joinDefcon2: true }],
+        ["security", ["honeypot", "Module", "On"], { honeypotEnabled: true }],
+    ] as const)
+        assert.deepEqual(parseSafetyCommand(name, args), { kind: "manage", operation: { type: "settings", patch } })
+    const rule = parseSafetyCommand("automod", ["create", "Links", "Domains", "Delete", "Example.com"])
+    assert.ok("kind" in rule && rule.kind === "manage" && rule.operation.type === "rule-create")
+    assert.deepEqual(
+        [rule.operation.rule.type, rule.operation.rule.action, rule.operation.rule.patterns],
+        ["domains", "delete", ["Example.com"]],
+    )
+    const listed = parseSafetyCommand("mod", ["list", "Next"])
+    assert.ok("kind" in listed && listed.kind === "query" && listed.page?.next)
+    const warned = parseSafetyCommand("mod", ["warn", "<@123456789012345678>", "Posting Ads"])
+    assert.ok("kind" in warned && warned.kind === "action")
+    assert.equal(warned.action.reason, "Posting Ads")
+})
+
+test("all clears where a filter applies, and never the staff roles or the roles left out of a limit", () => {
+    const cleared = parseSafetyCommand("automod", ["update", "spam", "channels", "All"])
+    assert.ok("kind" in cleared && cleared.kind === "manage" && cleared.operation.type === "rule-update")
+    assert.deepEqual(cleared.operation.patch, { channelIds: [] })
+    for (const [name, args] of [
+        ["mod", ["staff", "moderation", "all"]],
+        ["security", ["probation", "exempt-roles", "all"]],
+    ] as const)
+        assert.ok("error" in parseSafetyCommand(name, args))
+})
+
+test("a second member is never taken for the reason, and a reason may still name the same member", () => {
+    const [first, second] = ["<@123456789012345678>", "<@123456789012345679>"]
+    for (const args of [
+        ["warn", first, second],
+        ["kick", first, "123456789012345679", "spam"],
+        ["ban", first, "7d", second],
+        ["mute", first, second, "1h"],
+        ["mute", "1h", first, second],
+        ["jail", first, "case", "4", second],
+    ]) {
+        const parsed = parseSafetyCommand("mod", args)
+        assert.ok("error" in parsed && parsed.said, args.join(" "))
+    }
+    for (const args of [
+        ["warn", first, "insulted", second],
+        ["kick", first, first],
+        ["unban", first],
+    ])
+        assert.ok("kind" in parseSafetyCommand("mod", args), args.join(" "))
+})

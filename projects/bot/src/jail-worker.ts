@@ -8,7 +8,7 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect, type Scope } from "effect"
 import { nativeOutcome } from "./alerts-worker.ts"
-import { contained } from "./contained.ts"
+import { contained, createLastingRead } from "./contained.ts"
 import {
     forgetJail,
     anyoneJailed,
@@ -18,7 +18,7 @@ import {
     rememberJail,
     rememberJailSettings,
 } from "./jail-memory.ts"
-import { closedToEveryone, denyJailRole, deniesJailRole, openJailChannel } from "./jail-permissions.ts"
+import { closedToJailed, denyJailRole, deniesJailRole, openJailChannel } from "./jail-permissions.ts"
 import type { JailStore } from "./jail-store.ts"
 import { actionContext, performActionGrant } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
@@ -63,6 +63,7 @@ export function createJail(
         done = 0
     let wakeWorker: Effect.Effect<void> = Effect.void
     let scope: Scope.Scope | undefined
+    const lastingRead = createLastingRead()
     const waiting = new Set<string>()
     const load = Effect.andThen(
         Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -135,7 +136,7 @@ export function createJail(
                               botId,
                               authority.botServerPermissions,
                           )
-                        : closedToEveryone(channel, serverId)
+                        : closedToJailed(channel, serverId, settings.roleId)
                           ? "unchanged"
                           : yield* denyJailRole(client, channel, settings.roleId)
                 if (outcome === "failed" || outcome === "uncertain") addProblem(channel.id, outcome)
@@ -248,7 +249,12 @@ export function createJail(
                 return wakeWorker
             }),
         /** After a dashboard change or restored item */
-        reload: () => contained(load.pipe(Effect.andThen(wakeWorker)), "Jail settings could not be refreshed"),
+        reload: () =>
+            lastingRead(
+                load.pipe(Effect.andThen(wakeWorker)),
+                "Jail settings could not be refreshed. They are read again",
+                scope,
+            ),
         /**
          * A new or changed channel the jail role could see gets its denial, from memory, so this costs nothing while jail holds nobody. NeonFlux's
          * own flows, such as a ticket or a restored channel, read back the exact overwrites they just wrote, so the write waits until they are done
@@ -261,7 +267,7 @@ export function createJail(
                     !holdsAnyone() ||
                     !roleId ||
                     channel.id === channelId ||
-                    closedToEveryone(channel, serverId) ||
+                    closedToJailed(channel, serverId, roleId) ||
                     deniesJailRole(channel, roleId) ||
                     waiting.has(channel.id)
                 )
@@ -305,7 +311,7 @@ export function createJail(
             if (
                 !channel ||
                 channel.guildId !== serverId ||
-                closedToEveryone(channel, serverId) ||
+                closedToJailed(channel, serverId, roleId) ||
                 deniesJailRole(channel, roleId)
             )
                 return

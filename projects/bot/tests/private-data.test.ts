@@ -146,9 +146,8 @@ test("!mod private-role sends a verified role or none to the backend and confirm
                     "Private data role cleared. Only the server owner can view private cases on the website",
                 ])
                 // A role that is not in the server never reaches the backend
-                assert.deepEqual(yield* say(`!mod private-role ${f.nextId()}`), [
-                    "NeonFlux couldn't check permissions, the current state or your DMs, so nothing was retried",
-                ])
+                const missing = f.nextId()
+                assert.match((yield* say(`!mod private-role ${missing}`)).join("\n"), new RegExp(missing))
                 assert.deepEqual(yield* say("!mod private-role"), [
                     "Check quoting and values. Use !mod help for examples",
                 ])

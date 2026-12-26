@@ -93,7 +93,10 @@ export const LockdownView = Schema.Struct({
     endedAt: Schema.optionalKey(Millis),
     counts: LockdownCounts,
     problems: List(LockdownProblem, 2 * LOCKDOWN_PROBLEM_LIMIT),
+    /** What this lockdown paused and has not given back yet, also after it ended when Fluxer refused to */
     pausedToggles: Schema.optionalKey(List(LockdownFeatureToggle, 2)),
+    /** What it was asked to pause and could not */
+    failedToggles: Schema.optionalKey(List(LockdownFeatureToggle, 2)),
 })
 export type LockdownView = typeof LockdownView.Type
 export const LockdownStatus = Schema.Struct({ settings: LockdownSettings, lockdown: Schema.NullOr(LockdownView) })
@@ -201,7 +204,10 @@ export const LockdownWorkRequest = Schema.Union([
         serverId: Id,
         type: Schema.Literal("toggles"),
         phase: LockdownPhase,
+        /** What this step paused, or what is no longer paused. What a restore leaves out here is tried again */
         applied: List(LockdownFeatureToggle, 2),
+        /** What a lock step could not pause, which is tried again too */
+        failed: Schema.optionalKey(List(LockdownFeatureToggle, 2)),
     }),
 ])
 export type LockdownWorkRequest = typeof LockdownWorkRequest.Type

@@ -8,6 +8,7 @@ import type {
 import type { Appeal } from "@neonflux/contracts/appeal"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import type { Doc, Id } from "./_generated/dataModel.js"
+import { wakeHeldRewards } from "./levelingStore.ts"
 import { DAY, actor, administrator, defaultSettings } from "./moderationDomain.ts"
 import { fail } from "./validation.ts"
 
@@ -90,6 +91,7 @@ export function publicCase(row: Doc<"moderationCases">): ModerationCase {
         correctionCount: row.erased ? 0 : row.correctionCount,
         ...(row.observation ? { observation: row.observation } : {}),
         ...(row.viaRight ? { viaRight: row.viaRight } : {}),
+        ...(row.caught !== undefined ? { caught: row.caught } : {}),
     }
 }
 /** Deletes up to count of a case's corrections and says whether any are left */
@@ -165,6 +167,8 @@ export function publicAppeal(row: Doc<"moderationAppeals">): Appeal {
 }
 export async function retireRecovery(ctx: MutationCtx, row: Doc<"securityRecoveries">) {
     await ctx.db.delete(row._id)
+    // Level rewards held back by a quarantine or timeout are tried again
+    if (row.targetId) await wakeHeldRewards(ctx, row.serverId, row.targetId)
 }
 // An active recovery whose known deadline has passed is one retention would delete, so it no longer restricts its member
 export const recoveryElapsed = (row: Doc<"securityRecoveries">, now: number) =>

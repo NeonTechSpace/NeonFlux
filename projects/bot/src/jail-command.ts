@@ -32,10 +32,11 @@ export function parseJailCommand(args: readonly string[]): JailCommand | { error
     const verb = args[0]?.toLowerCase()
     if (!verb || (verb === "status" && args.length === 1)) return { type: "status" }
     if (verb === "help" && args.length === 1) return { type: "help" }
-    if (verb === "list" && (args.length === 1 || (args.length === 2 && args[1] === "next")))
+    if (verb === "list" && (args.length === 1 || (args.length === 2 && args[1]!.toLowerCase() === "next")))
         return { type: "list", ...(args[1] ? { next: true as const } : {}) }
-    if (verb === "module" && args.length === 2 && (args[1] === "on" || args[1] === "off"))
-        return { type: "module", enabled: args[1] === "on" }
+    const value = args[1]?.toLowerCase()
+    if (verb === "module" && args.length === 2 && (value === "on" || value === "off"))
+        return { type: "module", enabled: value === "on" }
     if (verb === "setup" && args.length <= 2) {
         if (args.length === 1) return { type: "setup" }
         const channelId = commands.parseArgument(args[1], argument.channel)

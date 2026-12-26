@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { Appeal } from "./appeal.ts"
 import { Id, Ids, Int, List, Millis, Str, Text, Token, origin } from "./common.ts"
 import { ModerationActionGrant } from "./moderation.ts"
 import { ModerationActor } from "./shared.ts"
@@ -65,13 +66,16 @@ export const PrivateDataExecuteRequest = Schema.Union([
         actor: ModerationActor,
         present: Schema.Boolean,
         actorTimedOut: Schema.Boolean,
+        /** The bot tells the member about a decided appeal */
+        tellsAppeals: optional(Schema.Literal(true)),
     }),
     Schema.Struct({ serverId: Id, jobId: Token, actorId: Id, failed: Schema.Literal(true) }),
 ])
 export type PrivateDataExecuteRequest = typeof PrivateDataExecuteRequest.Type
-/** grant is set for a voided warning case so the bot delivers its moderation log entry */
+/** grant is set for a voided warning case so the bot delivers its moderation log entry, and appeal for a decided appeal, whose member the bot tells */
 export const PrivateDataExecuteResult = Schema.Struct({
     recorded: Schema.Boolean,
     grant: optional(ModerationActionGrant),
+    appeal: optional(Appeal),
 })
 export type PrivateDataExecuteResult = typeof PrivateDataExecuteResult.Type

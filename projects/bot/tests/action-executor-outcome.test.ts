@@ -21,7 +21,7 @@ function timeoutGrant(bot: Bot, targetId: string, durationSeconds = 60): Moderat
     }
 }
 
-test("native action failures distinguish proven local non-dispatch from rejection, transport and unusable success", async () => {
+test("native action failures distinguish a call that was never sent or refused from lost answers and unusable success", async () => {
     for (const variation of ["local", "rejection", "server", "response", "network"] as const) {
         await Effect.runPromise(
             Effect.scoped(
@@ -53,7 +53,9 @@ test("native action failures distinguish proven local non-dispatch from rejectio
                         timeoutGrant(bot, p.targetId, variation === "local" ? -1 : 60),
                         Effect.void,
                     )
-                    assert.deepEqual(result, { outcome: variation === "local" ? "failed" : "uncertain" })
+                    assert.deepEqual(result, {
+                        outcome: variation === "local" || variation === "rejection" ? "failed" : "uncertain",
+                    })
                     assert.equal(write.requests().length, variation === "local" ? 0 : 1)
                     assert.ok(!JSON.stringify(result).includes("Synthetic private"))
                 }),
@@ -245,6 +247,92 @@ test("ban observation reads the single ban route, maps UNKNOWN_BAN to unbanned a
                     )
                     assert.ok(Exit.isFailure(result))
                 }
+            }),
+        ),
+    )
+})
+
+test("a refused call failed, and an automatic timeout takes its message along even when the member cannot be timed out", async () => {
+    for (const allowed of [true, false])
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot({ token: "synthetic-executor-timeout-message" })
+                    const p = platform(bot),
+                        guild = bot.fixtures.ids.guild
+                    const until = new Date(Date.now() + 60000).toISOString()
+                    bot.rest.respond(
+                        `PATCH /guilds/${guild}/members/${p.targetId}`,
+                        allowed
+                            ? {
+                                  body: bot.fixtures.member({
+                                      user: bot.fixtures.user({ id: p.targetId }),
+                                      communication_disabled_until: until,
+                                  }),
+                              }
+                            : { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" } },
+                    )
+                    // Somebody else was faster, which is no failure
+                    const removal = bot.rest.respond("DELETE /channels/:id/messages/:id", {
+                        status: 404,
+                        body: { code: "UNKNOWN_MESSAGE", message: "Unknown message" },
+                    })
+                    const grant = {
+                        ...timeoutGrant(bot, p.targetId),
+                        channelId: bot.fixtures.ids.channel,
+                        messageIds: ["1456074443980899999"],
+                    }
+                    const result = yield* executeAction(bot.client, guild, bot.fixtures.ids.user, grant, Effect.void)
+                    assert.equal(result.outcome, allowed ? "succeeded" : "failed")
+                    assert.equal(removal.requests().length, 1)
+                    assert.ok(removal.requests()[0]!.path.endsWith("1456074443980899999"))
+                }),
+            ),
+        )
+})
+
+test("a finding that is only written down asks Fluxer nothing, so it cannot fail", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-executor-log" })
+                const { expectedTimeoutUntil: _until, durationSeconds: _seconds, ...grant } = timeoutGrant(bot, "5")
+                assert.deepEqual(
+                    yield* executeAction(
+                        bot.client,
+                        bot.fixtures.ids.guild,
+                        bot.fixtures.ids.user,
+                        { ...grant, action: "log", channelId: "77" },
+                        Effect.void,
+                    ),
+                    { outcome: "succeeded" },
+                )
+                assert.equal(bot.requests().length, 0)
+            }),
+        ),
+    )
+})
+
+test("a check says that somebody or a channel is gone instead of failing", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-executor-gone" })
+                const p = platform(bot),
+                    guild = bot.fixtures.ids.guild
+                bot.rest.respond(`GET /guilds/${guild}/members/${p.targetId}`, {
+                    status: 404,
+                    body: { code: "UNKNOWN_MEMBER", message: "Unknown member" },
+                })
+                bot.rest.respond("GET /channels/:id", {
+                    status: 404,
+                    body: { code: "UNKNOWN_CHANNEL", message: "Unknown channel" },
+                })
+                const kicked = yield* observeAction(bot.client, guild, { action: "kick", targetId: p.targetId })
+                assert.equal(kicked.memberPresent, false)
+                const locked = yield* observeAction(bot.client, guild, { action: "lock", channelId: "77" })
+                assert.equal(locked.channelGone, true)
+                assert.equal(locked.overwrite, undefined)
             }),
         ),
     )

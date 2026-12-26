@@ -1535,3 +1535,32 @@ test("invite attribution makes zero invite list calls when NeonFlux lacks Manage
         }),
     )
 })
+
+test("a member nobody compared never makes the next one the user of their invite", async () => {
+    await run({ invites: true }, (bot, native, _alerts, metadata) =>
+        Effect.gen(function* () {
+            let uses = 0
+            native.invites.remove()
+            bot.rest.respond("GET /guilds/:id/invites", () => ({
+                body: [rawInvite(bot, "AlphaOne", { uses, max_uses: 10 })],
+            }))
+            const credited = () => metadata.events.filter((event) => event.type === "invite-used").length
+            const joined = (id: string) => join(bot, id).pipe(Effect.andThen(bot.idle()))
+            // The first comparison only learns the counts
+            yield* joined("7101")
+            yield* TestClock.adjust("16 seconds")
+            yield* joined("7102")
+            yield* TestClock.adjust("5 seconds")
+            // This one used the invite within the pause between two reads, and the next one came another way
+            uses = 1
+            yield* joined("7103")
+            yield* TestClock.adjust("16 seconds")
+            yield* joined("7104")
+            assert.equal(credited(), 0)
+            uses = 2
+            yield* TestClock.adjust("16 seconds")
+            yield* joined("7105")
+            assert.equal(credited(), 1)
+        }),
+    )
+})

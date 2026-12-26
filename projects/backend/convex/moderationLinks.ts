@@ -1,4 +1,4 @@
-import { domainMatches, hostname, links } from "./moderationDomain.ts"
+import { hostname, links } from "./moderationDomain.ts"
 
 // Deceptive links, judged from the message text alone. The bot never visits a URL, and the lookalike data stays local
 
@@ -181,14 +181,57 @@ const skeleton = (value: string) =>
         .replace(/vv/g, "w")
 // A server's rule may protect a thousand domains, and each link of a message is compared with every one of them, so what a protected
 // domain looks like is worked out once
-const domainLooks = new Map<string, string>()
-function lookOf(domain: string) {
-    let look = domainLooks.get(domain)
-    if (look === undefined) {
-        if (domainLooks.size >= 5000) domainLooks.clear()
-        domainLooks.set(domain, (look = skeleton(domain)))
+type Shape = { domain: string; spot: string; labels: number; look: string }
+const domainShapes = new Map<string, Shape>()
+function shapeOf(domain: string) {
+    let shape = domainShapes.get(domain)
+    if (!shape) {
+        if (domainShapes.size >= 5000) domainShapes.clear()
+        shape = {
+            domain,
+            spot: domain.replaceAll("-", "."),
+            labels: domain.split(".").length,
+            look: skeleton(domain),
+        }
+        domainShapes.set(domain, shape)
     }
-    return look
+    return shape
+}
+/** The protected domains by what a host is compared with, so a host meets only the few that could match it and not all of them */
+type Protection = {
+    domains: ReadonlySet<string>
+    spots: ReadonlyMap<string, string[]>
+    /** By how many labels the domain has and how long it looks */
+    looks: ReadonlyMap<string, string[]>
+    counts: ReadonlySet<number>
+}
+const protections = new WeakMap<string[], Protection>()
+function protectionOf(protect: string[]) {
+    let known = protections.get(protect)
+    if (!known) {
+        const spots = new Map<string, string[]>(),
+            looks = new Map<string, string[]>(),
+            counts = new Set<number>()
+        const add = (map: Map<string, string[]>, key: string, value: string) => {
+            const list = map.get(key)
+            if (list) list.push(value)
+            else map.set(key, [value])
+        }
+        for (const { domain, spot, labels, look } of protect.map(shapeOf)) {
+            add(spots, spot, domain)
+            // Short names are compared only for an exact look
+            add(looks, `${labels}:${domain.length >= 6 ? look.length : look}`, look)
+            counts.add(labels)
+        }
+        protections.set(protect, (known = { domains: new Set(protect), spots, looks, counts }))
+    }
+    return known
+}
+/** Whether a host is a protected domain or below one */
+const isProtected = (host: string, { domains }: Protection) => {
+    for (let at = 0; at !== -1; at = host.indexOf(".", at + 1))
+        if (domains.has(at === 0 ? host : host.slice(at + 1))) return true
+    return false
 }
 /** How a name reads on screen, where cl can pass for d and l for i */
 const reads = (value: string) => skeleton(value).replace(/cl/g, "d").replace(/l/g, "i")
@@ -208,7 +251,7 @@ const brands = protectedDomains.map((domain) => {
  * owner does not run, or the brand's word beside a lure word, whole or glued together, unless a tool word says the name is about
  * the brand. Steam is an everyday word and real fan sites such as steamgifts.com use it, so it counts only in a name with a hyphen
  */
-function borrows(parts: string[], protect: string[]) {
+function borrows(parts: string[], { domains }: Protection) {
     const name = parts.at(-1)
     if (name === undefined) return false
     const whole = reads(name.replaceAll("-", "")),
@@ -226,7 +269,7 @@ function borrows(parts: string[], protect: string[]) {
             ))
     return brands.some(
         ({ domain, word, look }) =>
-            protect.includes(domain) &&
+            domains.has(domain) &&
             (whole === look ||
                 beside(word, look) ||
                 (word.startsWith("steam") && parts.some((part) => part.includes("-")) && beside("steam", "steam"))),
@@ -258,8 +301,9 @@ function oneEdit(a: string, b: string) {
  */
 export function imitates(host: string, protect: string[], brandCheck = true) {
     const labels = readable(host),
-        site = siteOf(labels)
-    if (domainMatches([host], protect) || (ownerFor(site) && !publicHosting.has(site)) || namesakes.has(site))
+        site = siteOf(labels),
+        protection = protectionOf(protect)
+    if (isProtected(host, protection) || (ownerFor(site) && !publicHosting.has(site)) || namesakes.has(site))
         return false
     const latinEnding = /^[a-z]/.test(labels.at(-1)!)
     if (
@@ -269,27 +313,31 @@ export function imitates(host: string, protect: string[], brandCheck = true) {
         )
     )
         return true
-    const dashed = `.${labels.join(".").replaceAll("-", ".")}`,
-        parts = labels.slice(0, -endingSize(labels)),
-        tails = new Map<number, string>()
-    const lookalike = protect.some((domain) => {
-        const spot = `.${domain.replaceAll("-", ".")}.`,
-            front = dashed.indexOf(spot)
-        // A country ending on a server's own domain, as in example.org.uk, may be the same organization
-        if (front !== -1 && (builtIn.has(domain) || !/^[a-z]{2}$/.test(dashed.slice(front + spot.length)))) return true
-        const count = domain.split(".").length
-        if (labels.length >= count) {
-            const tail = tails.get(count) ?? skeleton(labels.slice(-count).join(".")),
-                look = lookOf(domain)
-            tails.set(count, tail)
-            return tail === look || (domain.length >= 6 && oneEdit(tail, look))
+    const pieces = labels.join(".").replaceAll("-", ".").split("."),
+        parts = labels.slice(0, -endingSize(labels))
+    // Every run of pieces with more of the host behind it. A country ending on a server's own domain, as in example.org.uk, may be the
+    // same organization
+    for (let from = 0; from < pieces.length - 1; from++)
+        for (let to = from + 1; to < pieces.length; to++) {
+            const domains = protection.spots.get(pieces.slice(from, to).join("."))
+            if (
+                domains &&
+                (domains.some((domain) => builtIn.has(domain)) || !/^[a-z]{2}$/.test(pieces.slice(to).join(".")))
+            )
+                return true
         }
-        return false
-    })
-    return lookalike || (brandCheck && !ownerFor(site) && !reserved.test(labels.at(-1)!) && borrows(parts, protect))
+    for (const count of protection.counts) {
+        if (labels.length < count) continue
+        const tail = skeleton(labels.slice(-count).join("."))
+        if (protection.looks.has(`${count}:${tail}`)) return true
+        for (const length of [tail.length - 1, tail.length, tail.length + 1])
+            if (protection.looks.get(`${count}:${length}`)?.some((look) => oneEdit(tail, look))) return true
+    }
+    return brandCheck && !ownerFor(site) && !reserved.test(labels.at(-1)!) && borrows(parts, protection)
 }
 
-const masked = /\[([^\]\n]{1,256})\]\(\s*<?(https?:\/\/[^\s<>()]+)>?\s*\)/gi
+// The address may carry a title in quotes, as in [label](https://example.com "title")
+const masked = /\[([^\]\n]{1,256})\]\(\s*<?(https?:\/\/[^\s<>()]+)>?(?:\s+(?:"[^"\n]{0,256}"|'[^'\n]{0,256}'))?\s*\)/gi
 const named = /(https?:\/\/|\bwww\.)?((?:[^\s./:@[\]()<>]+\.)+[\p{L}\p{M}-]{2,63})/iu
 // A label with one of these endings and no path is a file name, such as google.ts, although the same ending is a country's elsewhere
 const codeFile = /\.(?:c|h|cs|go|js|kt|md|py|rb|rs|sh|ts)$/
@@ -326,10 +374,10 @@ function hidesHost(url: URL, protect: string[]) {
     if (!url.username && !url.password) return false
     const host = hostname(url)
     const site = siteOf(host.split("."))
-    if (domainMatches([host], protect) || (ownerFor(site) && !publicHosting.has(site))) return false
+    if (isProtected(host, protectionOf(protect)) || (ownerFor(site) && !publicHosting.has(site))) return false
     return [url.username, url.password].some((part) => {
         const name = part.split("%")[0]!.toLowerCase()
-        return webEnding.test(name) || domainMatches([name], protect) || imitates(name, protect)
+        return webEnding.test(name) || isProtected(name, protectionOf(protect)) || imitates(name, protect)
     })
 }
 /**
@@ -365,11 +413,18 @@ export function deceptiveLink(content: string, protect: string[]) {
         if (label![1] === undefined && !text.includes("/") && codeFile.test(label![2]!)) continue
         const claims =
             label![1] !== undefined ||
-            domainMatches([shown], protect) ||
+            isProtected(shown, protectionOf(protect)) ||
             ownerFor(siteOf(shown.split("."))) !== undefined ||
             imitates(shown, protect, webEnding.test(label![2]!)) ||
             bareAddress(text)
         if (claims && !sameSite(target, shown, label![1] !== undefined, !text.includes("/"))) return true
     }
-    return links(content).some((url) => imitates(hostname(url), protect) || hidesHost(url, protect))
+    // A host that comes up again says nothing new, unless its link hides it behind a user name
+    const seen = new Set<string>()
+    return links(content).some((url) => {
+        const host = hostname(url),
+            again = seen.has(host)
+        seen.add(host)
+        return (!again && imitates(host, protect)) || hidesHost(url, protect)
+    })
 }

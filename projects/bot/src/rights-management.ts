@@ -48,6 +48,9 @@ export function rightsCard(view: RightsStatus, prefix: string, option = ""): Car
                 settings.grants
                     .slice(0, 10)
                     .map((grant) => `${format.roleMention(grant.roleId)}: ${grant.rights.join(", ")}`)
+                    .concat(
+                        settings.grants.length > 10 ? [`and ${settings.grants.length - 10} more, on the website`] : [],
+                    )
                     .join("\n") || "None",
             ],
             ...(changed.length

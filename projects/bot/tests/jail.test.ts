@@ -9,7 +9,7 @@ import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { jailCritical, jailedRefusal, parseJailCommand } from "../src/jail-command.ts"
 import { jailCard } from "../src/jail-management.ts"
-import { JAIL_CHANNEL_ALLOWED, JAIL_DENIED, jailRoleProblem } from "../src/jail-permissions.ts"
+import { closedToJailed, JAIL_CHANNEL_ALLOWED, JAIL_DENIED, jailRoleProblem } from "../src/jail-permissions.ts"
 import type { JailStore } from "../src/jail-store.ts"
 import { ModerationStoreError, type ModerationStore } from "../src/moderation-store.ts"
 import { parseSafetyCommand } from "../src/moderation-command.ts"
@@ -1124,7 +1124,8 @@ test("A jailed member who rejoins is set to the jail role right away, and autoro
                 yield* bot.emit("GUILD_MEMBER_ADD", member(bot, "6500", []))
                 yield* bot.idle()
                 assert.deepEqual(sentRoles(setRoles), [[JAIL_ROLE]])
-                assert.deepEqual(roles.calls, [])
+                // Their autoroles only go on the waiting list, which gives them once the jail ends
+                assert.deepEqual(roles.calls, ["waits"])
                 assert.equal(jail.held.length, 1)
                 assert.deepEqual(
                     {
@@ -1300,4 +1301,13 @@ test("A failed start does not leave a rejoin free: The next member event loads a
 test("jailedRefusal keeps DM-only !appeal and !mydata on the fixed ! when the server uses a custom prefix", () => {
     assert.equal(jailedRefusal("!"), "You are jailed, so only !help, !ping, !appeal, !mydata and !ticket work")
     assert.equal(jailedRefusal("?"), "You are jailed, so only ?help, ?ping, !appeal, !mydata and ?ticket work")
+})
+
+test("An earlier jail channel is closed to the jail role, while a private ticket is left as it is", () => {
+    const channel = (overwrites: object[]) => ({ permissionOverwrites: overwrites }) as never
+    const hidden = { id: "1", type: "role", allow: 0n, deny: Permissions.ViewChannel }
+    const open = { id: JAIL_ROLE, type: "role", allow: Permissions.ViewChannel | Permissions.SendMessages, deny: 0n }
+    assert.equal(closedToJailed(channel([hidden]), "1", JAIL_ROLE), true)
+    assert.equal(closedToJailed(channel([hidden, open]), "1", JAIL_ROLE), false)
+    assert.equal(closedToJailed(channel([]), "1", JAIL_ROLE), false)
 })

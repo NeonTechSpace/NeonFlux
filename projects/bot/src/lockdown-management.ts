@@ -6,7 +6,7 @@ import {
     type LockdownView,
 } from "@neonflux/contracts/lockdown"
 import type { DashboardConfigurationReadyJob } from "@neonflux/contracts/dashboard"
-import { format, Permissions, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
+import { format, permissionBits, Permissions, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
 import { Data, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
@@ -86,7 +86,8 @@ export function lockdownCard(status: LockdownStatus, prefix: string): Card {
                 `${format.channelMention(problem.channelId)}: ${problem.state === "uncertain" ? "Not confirmed" : "Failed"}`,
         )
     const on = row.state === "locking" || row.state === "active"
-    const paused = row.pausedToggles?.map((toggle) => toggleNames[toggle]) ?? []
+    const paused = row.pausedToggles?.map((toggle) => toggleNames[toggle]) ?? [],
+        unpaused = row.failedToggles?.map((toggle) => toggleNames[toggle]) ?? []
     return {
         title: "Lockdown",
         description: stateText[row.state],
@@ -98,16 +99,20 @@ export function lockdownCard(status: LockdownStatus, prefix: string): Card {
             ...(c.restored ? [["Restored", String(c.restored)] as const] : []),
             ...(c.failed ? [["Failed", String(c.failed)] as const] : []),
             ...(c.uncertain ? [["Not confirmed", String(c.uncertain)] as const] : []),
-            ...(paused.length ? [["Paused", paused.join(", ")] as const] : []),
+            ...(paused.length ? [[row.state === "ended" ? "Still paused" : "Paused", paused.join(", ")] as const] : []),
+            ...(unpaused.length ? [["Could not pause", unpaused.join(", ")] as const] : []),
             ...(problems.length ? [["Problems", problems.join("\n")] as const] : []),
         ],
-        note: c.failed
-            ? `Fix what stopped them, then send ${code(`${prefix}lockdown ${on ? "on" : "off"}`)} again to repeat those channels`
-            : c.uncertain
-              ? "NeonFlux checks each unconfirmed channel with this command and never retries channel changes on its own"
-              : on
-                ? `Lift it with ${code(`${prefix}lockdown off`)}`
-                : `Start one with ${code(`${prefix}lockdown on [reason]`)}`,
+        note:
+            unpaused.length || (row.state === "ended" && paused.length)
+                ? `Give NeonFlux Manage community, then send ${code(`${prefix}lockdown ${on ? "on" : "off"}`)} again to repeat that. It can also be changed in the server settings`
+                : c.failed
+                  ? `Fix what stopped them, then send ${code(`${prefix}lockdown ${on ? "on" : "off"}`)} again to repeat those channels`
+                  : c.uncertain
+                    ? "NeonFlux checks each unconfirmed channel with this command and never retries channel changes on its own"
+                    : on
+                      ? `Lift it with ${code(`${prefix}lockdown off`)}`
+                      : `Start one with ${code(`${prefix}lockdown on [reason]`)}`,
     }
 }
 
@@ -226,19 +231,21 @@ export function handleLockdownCommand(
             return
         }
         if (command.type === "toggles") {
-            yield* manage({
+            const { lockdown } = yield* manage({
                 type: "toggles",
                 ...(command.pauseInvites !== undefined ? { pauseInvites: command.pauseInvites } : {}),
                 ...(command.pauseMemberDms !== undefined ? { pauseMemberDms: command.pauseMemberDms } : {}),
             })
+            const what = command.pauseInvites !== undefined ? "server invites" : "member DMs",
+                pauses = command.pauseInvites ?? command.pauseMemberDms,
+                on = lockdown?.state === "locking" || lockdown?.state === "active"
+            // A lockdown that is on follows the setting at once
+            if (on) yield* runtime()?.notify() ?? Effect.void
+            const able = permissionBits.has(authority.botServerPermissions, "ManageGuild")
             yield* reply(
-                command.pauseInvites !== undefined
-                    ? command.pauseInvites
-                        ? "A lockdown now pauses server invites while active. NeonFlux needs Manage server for this"
-                        : "A lockdown no longer pauses server invites"
-                    : command.pauseMemberDms
-                      ? "A lockdown now pauses member DMs while active. NeonFlux needs Manage server for this"
-                      : "A lockdown no longer pauses member DMs",
+                pauses
+                    ? `A lockdown now pauses ${what}${on && able ? ", and the one that is on does so now" : ""}${able ? "" : `. NeonFlux may not do that yet. ${fixSentence({ permissions: permissionNames(Permissions.ManageGuild) })}`}`
+                    : `A lockdown no longer pauses ${what}${on ? ", and what the one that is on had paused is given back now" : ""}`,
             )
             return
         }
@@ -274,9 +281,11 @@ export function handleLockdownCommand(
                       ? "The last lockdown is still being lifted. Check !lockdown status and try again"
                       : result.refused === "unrestored"
                         ? "The last lockdown left channels it could not restore. Send !lockdown off to repeat them first, since only NeonFlux's record of them knows what to give back"
-                        : result.requeued !== undefined
-                          ? `A lockdown is already on, so NeonFlux tries the ${plural(result.requeued, "failed channel")} again. Check !lockdown status`
-                          : lockdownStarted(c?.queued ?? 0, c?.skipped ?? 0, plan, stillPost.length),
+                        : result.requeued === 0
+                          ? "A lockdown is already on, so NeonFlux tries again to pause what it could not. Check !lockdown status"
+                          : result.requeued !== undefined
+                            ? `A lockdown is already on, so NeonFlux tries the ${plural(result.requeued, "failed channel")} again. Check !lockdown status`
+                            : lockdownStarted(c?.queued ?? 0, c?.skipped ?? 0, plan, stillPost.length),
             )
             return
         }

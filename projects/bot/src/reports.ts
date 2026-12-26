@@ -2,6 +2,7 @@ import type { ModerationActionInput } from "@neonflux/contracts/moderation"
 import {
     REPORT_CASES_COUNTED,
     REPORT_QUOTE_LENGTH,
+    REPORT_REASON_LENGTH,
     REPORT_TIMEOUT_SECONDS,
     REPORT_WAITING_PAGE,
     type Report,
@@ -30,7 +31,8 @@ import { Clock, Context, Data, Effect, Scope, Semaphore } from "effect"
 import { actionPermission } from "./action-executor.ts"
 import type { BotConfig } from "./config.ts"
 import { contained, forkContained, passingNote, warnFailure } from "./contained.ts"
-import { replyPrefix, serverReplyStyle } from "./general-settings.ts"
+import { replyPrefix, serverReplyStyle, withPrefix } from "./general-settings.ts"
+import { privateChannel } from "./lockdown-permissions.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { messageRevisionsOf } from "./message-revisions.ts"
 import { actionContext, moderationActor, moderationFix, performActionGrant } from "./moderation.ts"
@@ -83,18 +85,39 @@ const quoted = (content: string) =>
         .split("\n")
         .map((line) => `> ${line}`)
         .join("\n")
+/**
+ * Whether members who are not staff can read a channel, as a lockdown decides it. Many servers hide channels from everyone and open them to a
+ * member role, so a look at the everyone role alone misses that. The roles of !mod staff count as staff, also without permissions of their own
+ */
+export const membersView = (
+    channel: GuildChannel,
+    serverId: string,
+    roles: readonly GuildRole[],
+    staffRoleIds: readonly string[],
+) => !privateChannel(channel, serverId, roles, staffRoleIds)
+/** Every role !mod staff names, which one more read of the settings tells. A failed read leaves only the roles with staff permissions */
+export const namedStaffRoles = (moderation: ModerationStore, serverId: string, authority: SafetyAuthority) =>
+    moderation.query({ serverId, actor: moderationActor(authority), operation: { type: "settings" } }).pipe(
+        Effect.map((result) =>
+            result.type === "settings" ? [...new Set(Object.values(result.settings.staffRoleIds).flat())] : [],
+        ),
+        Effect.orElseSucceed((): string[] => []),
+    )
 /** Why a channel cannot take reports, as a sentence for whoever chose it, or undefined when it can. name is how they know the channel */
 export const reportChannelProblem = (
     channel: GuildChannel,
     serverId: string,
     roles: readonly GuildRole[],
     name: string,
+    staffRoleIds: readonly string[] = [],
 ) =>
     channel.type !== ChannelType.Text
         ? "Choose a text channel of this server"
         : everyoneViews(channel, serverId, roles)
           ? `Everyone can read ${name}, and a report names who sent it. Choose a channel only staff can read`
-          : undefined
+          : membersView(channel, serverId, roles, staffRoleIds)
+            ? `Members who are not staff can read ${name}, and a report names who sent it. Choose a channel only staff can read, or name the role that may read it with !mod staff moderation @role`
+            : undefined
 
 /** The staff card, for a channel that only staff can read, since it names who reported */
 export function reportCard(report: Report, serverId: string): Card {
@@ -146,6 +169,31 @@ export function reportCard(report: Report, serverId: string): Card {
         ],
         footer: `${REPORT_EMOJI.delete} deletes the message, ${REPORT_EMOJI.timeout} times the author out for ${duration(REPORT_TIMEOUT_SECONDS)}, ${REPORT_EMOJI.handled} marks this handled`,
     }
+}
+
+/** How much of the message and of each reason a card shows, tried in this order until the card is one message */
+const CARD_LENGTHS = [
+    [REPORT_QUOTE_LENGTH, REPORT_REASON_LENGTH],
+    [600, 120],
+    [300, 60],
+    [100, 30],
+] as const
+/** A report's card as the one message it is edited and reacted to as. Text replies hold less than embeds, so a long card gets shorter quotes */
+export function reportCardBody(report: Report, serverId: string, style = serverReplyStyle(serverId)) {
+    let shown: ReturnType<typeof renderCard> = []
+    for (const [quote, reason] of CARD_LENGTHS) {
+        const shorter = {
+            ...report,
+            content: text.truncate(report.content, { maxLength: quote }),
+            reporters: report.reporters.map((entry) => ({
+                ...entry,
+                reason: text.truncate(entry.reason, { maxLength: reason }),
+            })),
+        }
+        shown = renderCard(reportCard(shorter, serverId), style)
+        if (shown.length === 1) break
+    }
+    return shown[0]!
 }
 
 export type ReportRuntime = ReturnType<typeof createReportRuntime>
@@ -244,8 +292,7 @@ export function createReportRuntime(store: ReportStore, moderation: ModerationSt
     const show = (native: Client, report: Report, news: boolean) =>
         Effect.gen(function* () {
             const staffId = yield* privateStaffChannel(native)
-            const [body] = renderCard(reportCard(report, serverId), serverReplyStyle(serverId))
-            const content = { ...body!, allowedMentions: NO_MENTIONS }
+            const content = { ...reportCardBody(report, serverId), allowedMentions: NO_MENTIONS }
             if (report.cardId && (news ? report.cardChannelId === staffId : report.cardChannelId === channelId)) {
                 const edited = yield* native.messages
                     .edit({ id: report.cardId, channelId: report.cardChannelId }, content, { timeoutMs: 5000 })
@@ -477,7 +524,14 @@ export function createReportRuntime(store: ReportStore, moderation: ModerationSt
                 message = { channelId: report.channelId, messageId: report.messageId }
             const action: ModerationActionInput =
                 type === "delete"
-                    ? { type, channelId: report.channelId, messageIds: [report.messageId], reason }
+                    ? {
+                          type,
+                          channelId: report.channelId,
+                          messageIds: [report.messageId],
+                          reason,
+                          // The author's cases list the deletion. A webhook is nobody's account
+                          ...(report.author === "webhook" ? {} : { targetId: report.authorId }),
+                      }
                     : { type, targetId: report.authorId, durationSeconds: REPORT_TIMEOUT_SECONDS, reason, message }
             // A reaction has no message of its own, so its case is bound to an ID made from its moment, its card and its action
             const sourceId = (
@@ -495,7 +549,10 @@ export function createReportRuntime(store: ReportStore, moderation: ModerationSt
                 })
                 .pipe(
                     Effect.catch((error) =>
-                        stop(moderationFix(error.code, authority, type, native) ?? moderationErrorMessage(error)),
+                        stop(
+                            moderationFix(error.code, authority, type, native) ??
+                                withPrefix(moderationErrorMessage(error), replyPrefix(serverId, serverId)),
+                        ),
                     ),
                 )
             if (result.duplicate) return yield* stop("That was already done")
@@ -608,9 +665,12 @@ export function createReportRuntime(store: ReportStore, moderation: ModerationSt
                                         error instanceof ReportHandlingError
                                             ? error.said
                                             : error instanceof ReportStoreError && error.status === 403
-                                              ? "Only moderation staff can handle reports. See `!mod staff`"
+                                              ? `Only moderation staff can handle reports. See ${code(`${replyPrefix(serverId, serverId)}mod staff`)}`
                                               : error instanceof ModerationStoreError
-                                                ? moderationErrorMessage(error)
+                                                ? withPrefix(
+                                                      moderationErrorMessage(error),
+                                                      replyPrefix(serverId, serverId),
+                                                  )
                                                 : "NeonFlux could not confirm that. Look at the message before you try again"
                                     }`,
                                 )

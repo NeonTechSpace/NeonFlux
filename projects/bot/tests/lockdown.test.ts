@@ -10,7 +10,7 @@ import { processDashboardConfigurationPass } from "../src/dashboard-configuratio
 import { mockBackend } from "./backend-fake.ts"
 import { lockdownCritical, parseLockdownCommand } from "../src/lockdown-command.ts"
 import { LockdownHandlingError, lockdownCard, prepareLockdownDashboardJob } from "../src/lockdown-management.ts"
-import { lockdownPlanRow, lockdownSettled } from "../src/lockdown-permissions.ts"
+import { applyLockdownToggles, lockdownPlanRow, lockdownSettled } from "../src/lockdown-permissions.ts"
 import type { LockdownStore } from "../src/lockdown-store.ts"
 import { renderText } from "../src/reply-style.ts"
 import { platform } from "./moderation-fixture.ts"
@@ -31,7 +31,7 @@ const channel = (
     overwrites: { id: string; type: string; allow: bigint; deny: bigint }[] = [],
 ) => ({ id, guildId: SERVER, type, permissionOverwrites: overwrites }) as never
 
-test("The grammar reads each form, and only lifting and status are critical", () => {
+test("The grammar reads each form, and only starting, lifting and status are critical", () => {
     assert.deepEqual(parseLockdownCommand([]), { type: "status" })
     assert.deepEqual(parseLockdownCommand(["on"]), { type: "on" })
     assert.deepEqual(parseLockdownCommand(["on", "a", "raid"]), { type: "on", reason: "a raid" })
@@ -41,7 +41,7 @@ test("The grammar reads each form, and only lifting and status are critical", ()
         channelId: "55",
         exempt: true,
     })
-    assert.deepEqual(parseLockdownCommand(["exempt", "list", "next"]), { type: "exempt-list", next: true })
+    assert.deepEqual(parseLockdownCommand(["exempt", "list", "Next"]), { type: "exempt-list", next: true })
     assert.deepEqual(parseLockdownCommand(["stages", "on"]), { type: "stages", enabled: true })
     assert.deepEqual(parseLockdownCommand(["stages", "off"]), { type: "stages", enabled: false })
     assert.ok("error" in parseLockdownCommand(["exempt", "add"]))
@@ -50,7 +50,7 @@ test("The grammar reads each form, and only lifting and status are critical", ()
     assert.ok("error" in parseLockdownCommand(["on", "x".repeat(513)]))
     assert.equal(lockdownCritical(parseLockdownCommand(["off"])), true)
     assert.equal(lockdownCritical(parseLockdownCommand(["status"])), true)
-    assert.equal(lockdownCritical(parseLockdownCommand(["on"])), false)
+    assert.equal(lockdownCritical(parseLockdownCommand(["on"])), true)
     assert.equal(lockdownCritical(parseLockdownCommand(["exempt", "list"])), false)
     assert.equal(lockdownCritical(parseLockdownCommand(["stages", "on"])), false)
 })
@@ -974,6 +974,56 @@ test("Lockdown invites and dms grammar, command replies and status card formatti
         "!",
     )
     assert.ok(activeCard.fields?.some(([k, v]) => k === "Paused" && v === "Invites, Member DMs"))
+    // What the lockdown could not pause, or not give back at its end, names what to do about it
+    const stuck = lockdownCard(
+        {
+            settings: { exemptChannelIds: [], pauseInvites: true, pauseMemberDms: true },
+            lockdown: {
+                state: "ended",
+                origin: "command",
+                reason: "",
+                startedAt: now,
+                counts: { queued: 0, writing: 0, locked: 0, uncertain: 0, failed: 0, skipped: 0, restored: 2 },
+                problems: [],
+                pausedToggles: ["INVITES_DISABLED"],
+            },
+        },
+        "?",
+    )
+    assert.ok(stuck.fields?.some(([k, v]) => k === "Still paused" && v === "Invites"))
+    assert.match(stuck.note!, /Manage community.*`\?lockdown off`/)
+})
+
+test("A pause of invites says what became of it when Fluxer refuses it or its answer is lost", async () => {
+    const INVITES = "INVITES_DISABLED"
+    for (const [phase, write, after, expected] of [
+        ["lock", 403, [], { applied: [], failed: [INVITES] }],
+        // The answer was lost, and one read shows whether the change happened
+        ["lock", 500, [INVITES], { applied: [INVITES] }],
+        ["lock", 500, [], { applied: [], failed: [INVITES] }],
+        ["restore", 403, [INVITES], { applied: [] }],
+        ["restore", 500, [], { applied: [INVITES] }],
+    ] as const)
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot({ token: "synthetic-lockdown-toggles" })
+                    platform(bot, { botPermissions: Permissions.ManageRoles | Permissions.ManageGuild })
+                    const guild = bot.fixtures.ids.guild,
+                        before: string[] = phase === "lock" ? [] : [INVITES]
+                    let written = false
+                    bot.rest.respond(`GET /guilds/${guild}`, () => ({
+                        body: bot.fixtures.guild({ id: guild, features: [...(written ? after : before)] }),
+                    }))
+                    const edits = bot.rest.respond(`PATCH /guilds/${guild}`, () => {
+                        written = true
+                        return { status: write, body: { code: "MISSING_PERMISSIONS", message: "Synthetic answer" } }
+                    })
+                    assert.deepEqual(yield* applyLockdownToggles(bot.client, guild, phase, [INVITES]), expected)
+                    assert.equal(edits.requests().length, 1)
+                }),
+            ),
+        )
 })
 
 test("Lockdown worker applies only newly added server toggles, preserves pre-existing ones on restore and skips cleanly without Manage server", async () => {

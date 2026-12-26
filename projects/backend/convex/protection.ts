@@ -39,6 +39,8 @@ function contentMatches(rule: AutomodRule, content: string) {
         ? domains(content).some((host) => !domainMatches([host], rule.patterns))
         : domainMatches(domains(content), rule.patterns)
 }
+/** The hash of a message with no text, files or stickers. Such messages have nothing in common, so they never count as one repeated */
+const NOTHING_SAID = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 /** How long a timeout may take to take hold in Fluxer, which is the bot's deadline for that request */
 const TIMEOUT_TAKES_HOLD_MS = 5000
 /**
@@ -137,8 +139,11 @@ export const evaluate = serviceMutation({
             .query("moderationCases")
             .withIndex("by_server_source", (q) => q.eq("serverId", serverId).eq("sourceId", messageId))
             .take(3)
-        const earlier = earlierCase.find((c) => c.origin !== "manual")
-        if (earlier) return answer({ duplicate: true, blocked: earlier.blocksPublic })
+        // A catch that was only written down leaves the message open to an edit, which filters that act still judge
+        const earlier = earlierCase.filter((c) => c.origin !== "manual"),
+            settledBy = earlier.find((c) => c.action !== "log" || c.blocksPublic)
+        if (settledBy || (earlier.length && input.event === "create"))
+            return answer({ duplicate: true, blocked: settledBy?.blocksPublic ?? false })
         const protectedMember =
             targetIsStaff ||
             context.targetProtected ||
@@ -168,6 +173,7 @@ export const evaluate = serviceMutation({
                 createCounted: input.event === "create" || claim.row.createCounted,
             })
         }
+        const written = earlier.length > 0 || claim.row.written === true
         const rules = settings.automodEnabled
             ? (
                   await ctx.db
@@ -370,15 +376,21 @@ export const evaluate = serviceMutation({
             }
             return false
         }
+        // A webhook or bot has no member to warn or time out, so a warning only logs and a timeout deletes the message
+        const wants = (r: AutomodRule) =>
+            author ? ({ log: "log", warn: "log", delete: "delete", timeout: "delete" } as const)[r.action] : r.action
+        const acts = (r: AutomodRule) => settings.automodMode === "enforce" && wants(r) !== "log"
+        // One message gets one result, so a filter that only logs never keeps one that acts from acting
         const candidates = rules
             .filter(
                 (r) =>
                     r.enabled &&
+                    (!written || acts(r)) &&
                     (!r.channelIds.length || listsChannel(r.channelIds, channelId, parentChannelId)) &&
                     !listsChannel(r.exemptChannelIds, channelId, parentChannelId) &&
                     !r.exemptRoleIds.some((id) => roleIds.includes(id)),
             )
-            .sort(byPriority)
+            .sort((a, b) => Number(wants(b) !== "log") - Number(wants(a) !== "log") || byPriority(a, b))
         let selected: AutomodRule | undefined
         for (const candidate of candidates) {
             const created = input.event === "create"
@@ -386,7 +398,7 @@ export const evaluate = serviceMutation({
                 candidate.type === "spam"
                     ? created && (await reaches(candidate, "message"))
                     : candidate.type === "repeat"
-                      ? created && (await reaches(candidate, "message", true))
+                      ? created && hash !== NOTHING_SAID && (await reaches(candidate, "message", true))
                       : candidate.type === "channel-burst"
                         ? created && (await channelBurstReaches(candidate))
                         : candidate.type === "raid-wave"
@@ -412,8 +424,8 @@ export const evaluate = serviceMutation({
             settings.securityEnabled &&
             settings.honeypotEnabled &&
             listsChannel(settings.honeypotChannelIds, channelId, parentChannelId) &&
-            // A dry-run honeypot never replaces a matching automod rule that enforces
-            (settings.securityMode === "enforce" || !selected || settings.automodMode !== "enforce")
+            // A honeypot that only watches never replaces a matching automod rule that acts
+            (settings.securityMode === "enforce" || (!written && !(selected && acts(selected))))
         const probation = probationSettings(settings)
         const probationTriggers: string[] = []
         if (
@@ -436,39 +448,84 @@ export const evaluate = serviceMutation({
         }
         const probationHit =
             probationTriggers.length > 0 &&
-            (settings.securityMode === "enforce" ? !selected || settings.automodMode !== "enforce" : !selected)
+            (settings.securityMode === "enforce" && probation.probationAction !== "log"
+                ? !(selected && acts(selected))
+                : !selected && !written)
         if (!honeypot && !probationHit && !selected) return answer({ duplicate: false, blocked: false })
         const securityTrigger = honeypot || probationHit
         const enforce = securityTrigger ? settings.securityMode === "enforce" : settings.automodMode === "enforce"
-        // A webhook or bot has no member to warn or time out, so a warning only logs and a timeout deletes the message
-        const desired = honeypot
-            ? "quarantine"
-            : probationHit
-              ? probation.probationAction
-              : author
-                ? ({ log: "log", warn: "log", delete: "delete", timeout: "delete" } as const)[selected!.action]
-                : selected!.action
+        const desired = honeypot ? "quarantine" : probationHit ? probation.probationAction : wants(selected!)
         const durationSeconds = honeypot
             ? 900
             : probationHit
               ? probation.probationDurationSeconds
               : selected!.durationSeconds
+        const silences = desired === "timeout" || desired === "quarantine"
         const strongerTimeout =
-            ["timeout", "quarantine"].includes(desired) &&
+            silences &&
             ((context.currentTimeoutUntil && Date.parse(context.currentTimeoutUntil) >= now + durationSeconds * 1000) ||
                 (await sentBeforeTimeout(ctx, serverId, userId, timestamp, durationSeconds)))
+        const may = (type: "delete" | typeof desired) =>
+            context.botActionAuthorized &&
+            (context.botAuthorizedActions === undefined || context.botAuthorizedActions.includes(type))
         // What NeonFlux cannot act on, by the checks reserveAction would refuse, is logged instead so the finding stays
         const cannotAct =
             desired !== "log" &&
-            (!context.botActionAuthorized ||
-                (context.botAuthorizedActions !== undefined && !context.botAuthorizedActions.includes(desired)) ||
+            (!may(desired) ||
                 (["warn", "timeout", "quarantine"].includes(desired) &&
                     (!context.botCanManageTarget || !context.actorCanManageTarget)) ||
-                (["timeout", "quarantine"].includes(desired) && context.currentTimeoutUntil === undefined))
-        const action = !enforce || strongerTimeout || cannotAct ? "log" : desired
-        const dryRun = enforce ? "" : " (dry run)"
-        const unable = enforce && cannotAct ? " (NeonFlux could not act)" : ""
+                (silences && context.currentTimeoutUntil === undefined))
+        // A timeout takes the message with it. A member already timed out, or one NeonFlux may not time out, still loses the message
+        const action =
+            !enforce || desired === "log"
+                ? "log"
+                : strongerTimeout || cannotAct
+                  ? silences && may("delete")
+                      ? "delete"
+                      : "log"
+                  : desired
+        const deletes = action === "delete" || ((action === "timeout" || action === "quarantine") && may("delete"))
+        const blocked = enforce && desired !== "log"
+        const watching = enforce ? "" : " (watch only)"
+        const unable = !enforce
+            ? ""
+            : cannotAct
+              ? action === "delete"
+                  ? " (NeonFlux could only delete the message)"
+                  : " (NeonFlux could not act)"
+              : silences && action !== "log" && !deletes
+                ? " (NeonFlux could not delete the message)"
+                : ""
         const raidWave = !securityTrigger && selected?.type === "raid-wave"
+        const settle = () =>
+            ctx.db.patch(claim.row._id, blocked ? { claimed: true, blocked: true } : { written: true as const })
+        // The rest of a burst joins the case its rule opened within the rule's window, so staff get one case and one log post. A warning
+        // always is a case of its own, since the warning limit counts them, and so is a timeout, which a member can appeal
+        if (input.joinsCase && selected && !securityTrigger && !author && (action === "log" || action === "delete")) {
+            const { name, windowSeconds } = selected,
+                recent = await ctx.db
+                    .query("moderationCases")
+                    .withIndex("by_server_user", (q) => q.eq("serverId", serverId).eq("targetId", userId))
+                    .order("desc")
+                    .take(10)
+            const open = recent.find(
+                (row) =>
+                    row.ruleName === name &&
+                    row.origin !== "manual" &&
+                    row.createdAt > now - windowSeconds * 1000 &&
+                    !row.erased &&
+                    (row.action === action || row.action === "timeout"),
+            )
+            if (open && desired !== "warn") {
+                await ctx.db.patch(open._id, { caught: (open.caught ?? 1) + 1 })
+                await settle()
+                return answer({
+                    duplicate: false,
+                    blocked,
+                    caught: { caseNo: open.caseNo, deleteMessage: action === "delete" },
+                })
+            }
+        }
         const result = await reserveAction(ctx, {
             serverId,
             sourceId: messageId,
@@ -477,15 +534,15 @@ export const evaluate = serviceMutation({
                 type: action,
                 ...(author ? {} : { targetId: userId }),
                 channelId,
-                ...(action === "delete" ? { messageIds: [messageId] } : {}),
+                ...(deletes ? { messageIds: [messageId] } : {}),
                 ...(["timeout", "quarantine"].includes(action) ? { durationSeconds } : {}),
                 reason: honeypot
-                    ? `Honeypot triggered${dryRun}${unable}`
+                    ? `Honeypot triggered${watching}${unable}`
                     : probationHit
-                      ? `New-member probation blocked ${probationTriggers.join(", ")}${dryRun}${unable}`
+                      ? `New-member probation blocked ${probationTriggers.join(", ")}${watching}${unable}`
                       : author
-                        ? `Automod ${selected!.name}, ${author} ${userId}${dryRun}${unable}`
-                        : `Automod ${selected!.name}${dryRun}${unable}`,
+                        ? `Automod ${selected!.name}, ${author} ${userId}${watching}${unable}`
+                        : `Automod ${selected!.name}${watching}${unable}`,
             },
             context,
             origin: securityTrigger || raidWave ? "security" : "automod",
@@ -497,11 +554,11 @@ export const evaluate = serviceMutation({
                     ? { incident: "raid-wave" as const }
                     : {}),
             ...(!securityTrigger && selected ? { ruleName: selected.name } : {}),
-            blocked: enforce,
+            blocked,
             now,
         })
-        await ctx.db.patch(claim.row._id, { claimed: true, blocked: enforce })
-        return answer({ duplicate: false, blocked: enforce, ...result })
+        await settle()
+        return answer({ duplicate: false, blocked, ...result })
     },
 })
 
@@ -565,8 +622,31 @@ export const join = serviceMutation({
         if (burstCase && !watched && !altFlagged) return { duplicate: false, settings, burstActive: true }
         let result: Awaited<ReturnType<typeof reserveAction>>,
             held = false
+        // The case of a burst says what it changed in the server, since both stay until somebody undoes them
+        const reacts = burst && !burstCase && settings.securityMode === "enforce",
+            wantsPause = reacts && altGuard.joinPauseInvites,
+            pauseInvites = wantsPause && input.pauseInvitesAuthorized === true,
+            raisesDefcon = reacts && settings.joinDefcon2 && settings.defcon === 3
+        const changed = [
+            ...(pauseInvites
+                ? ["Invites are paused until someone turns them on again in the server settings"]
+                : wantsPause
+                  ? ["Invites could not be paused, since NeonFlux lacks Manage community"]
+                  : []),
+            ...(raisesDefcon ? ["DEFCON is 2 until someone sets it back to 3"] : []),
+        ]
+            .map((step) => `. ${step}`)
+            .join("")
+        const fitted = (base: string, suffix: string) => {
+            const room = 512 - suffix.length
+            return `${base.length > room ? `${base.slice(0, room - 1)}…` : base}${suffix}`
+        }
         const finding = watched
-            ? ({ incident: "watchlist", reason: "Watchlist member joined" } as const)
+            ? ({
+                  incident: "watchlist",
+                  // Only security staff may read why, so the case names where
+                  reason: `Watchlist member joined. Security staff see why with security watchlist show ${userId}`,
+              } as const)
             : burst && !burstCase
               ? ({ incident: "join-burst", reason: "Join burst detected" } as const)
               : undefined
@@ -579,7 +659,7 @@ export const join = serviceMutation({
                 input: {
                     type: "log",
                     targetId: userId,
-                    reason: finding.reason,
+                    reason: fitted(finding.reason, changed),
                 },
                 context,
                 origin: "security",
@@ -594,7 +674,9 @@ export const join = serviceMutation({
                 desired === "quarantine" &&
                 context.currentTimeoutUntil &&
                 Date.parse(context.currentTimeoutUntil) >= now + durationSeconds * 1000
-            let jailReady = desired === "jail"
+            let jailReady = desired === "jail",
+                // Somebody jailed who comes back is held already, and a new length would end a jail that has none
+                jailedAlready = false
             if (jailReady && enforce) {
                 const jail = publicJailSettings(await readJailSettings(ctx, serverId))
                 const jailRecord = await readJailRecord(ctx, serverId, userId)
@@ -606,6 +688,7 @@ export const join = serviceMutation({
                     context.targetRoleIds !== undefined &&
                     !(jailRecord && jailRecord.state !== "active") &&
                     !atLimit
+                jailedAlready = jailRecord?.state === "active"
             }
             const cannotAct =
                 desired !== "log" &&
@@ -615,14 +698,19 @@ export const join = serviceMutation({
                     !context.actorCanManageTarget ||
                     (desired === "quarantine" && context.currentTimeoutUntil === undefined) ||
                     (desired === "jail" && !jailReady))
-            const action = !enforce || strongerTimeout || cannotAct ? "log" : desired
-            held = action !== "log"
-            const dryRun = enforce ? "" : " (dry run)"
-            const unable = enforce && cannotAct ? " (NeonFlux could not act)" : ""
-            const suffix = `${dryRun}${unable}`
-            const base = `${finding ? `${finding.reason}. ` : ""}Alt guard: ${altReasons.join(", ")}`
-            const maxBase = 512 - suffix.length
-            const reason = `${base.length > maxBase ? `${base.slice(0, Math.max(0, maxBase - 1))}…` : base}${suffix}`
+            const action = !enforce || strongerTimeout || jailedAlready || cannotAct ? "log" : desired
+            held = action !== "log" || jailedAlready
+            const suffix = !enforce
+                ? " (watch only)"
+                : jailedAlready
+                  ? " (already jailed)"
+                  : cannotAct
+                    ? " (NeonFlux could not act)"
+                    : ""
+            const reason = fitted(
+                `${finding ? `${finding.reason}. ` : ""}Alt guard: ${altReasons.join(", ")}`,
+                `${suffix}${changed}`,
+            )
             result = await reserveAction(ctx, {
                 serverId,
                 sourceId: `join:${userId}:${joinedAt}`,
@@ -640,19 +728,7 @@ export const join = serviceMutation({
             })
         }
         await ctx.db.patch(claim.row._id, { claimed: true })
-        const pauseInvites =
-            burst &&
-            !burstCase &&
-            settings.securityMode === "enforce" &&
-            altGuard.joinPauseInvites &&
-            input.pauseInvitesAuthorized === true
-        if (
-            burst &&
-            !burstCase &&
-            settings.joinDefcon2 &&
-            settings.securityMode === "enforce" &&
-            settings.defcon === 3
-        ) {
+        if (raisesDefcon) {
             settings = { ...settings, defcon: 2 }
             await ctx.db.patch((await state(ctx, serverId))._id, { config: settings })
             await recordAudit(

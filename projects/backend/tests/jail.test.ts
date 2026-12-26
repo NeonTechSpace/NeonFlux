@@ -681,3 +681,19 @@ test("An appeal of a jail case works in a DM while the member is jailed", async 
     })
     assert.equal(appeal.appeal.caseNo, reserved.case.caseNo)
 })
+
+test("Jailing someone again without a length takes the end of their jail away", async () => {
+    const { ready, jailed, act, outcome, record, t } = fixture()
+    await ready()
+    await jailed({ durationSeconds: 3600 })
+    assert.ok((await record())?.releaseAt)
+    const lasting = (await act({ type: "jail", reason: "For good" })) as Case
+    await outcome(lasting.grant, "succeeded")
+    const row = await record()
+    assert.deepEqual(
+        [row?.state, row?.releaseAt, row?.timed, row?.nextCheckAt],
+        ["active", undefined, undefined, undefined],
+    )
+    clock += 7200000
+    assert.deepEqual((await t.run((ctx) => dueWork(ctx, clock, null))).kinds.jail, [])
+})

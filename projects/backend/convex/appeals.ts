@@ -12,7 +12,7 @@ import { actor, authorize, retentionUntil } from "./moderationDomain.ts"
 import { caseByNo, config, publicAppeal, receipt, state } from "./moderationStore.ts"
 import type { Doc } from "./_generated/dataModel.js"
 import { metadataEvent } from "./metadataLogsDomain.ts"
-import { admitMetadata } from "./metadataLogsStore.ts"
+import { admitMetadata, resolveModerationLogChannel } from "./metadataLogsStore.ts"
 import { ringWork } from "./workSignal.ts"
 import { decode, fail, source } from "./validation.ts"
 
@@ -41,6 +41,8 @@ const eligible = (row: { action: string; outcome: string; erased: boolean; voide
     !row.voided &&
     row.outcome !== "failed" &&
     ["warn", "kick", "ban", "timeout", "quarantine", "jail"].includes(row.action)
+/** Why an appeal that is no longer open takes no further change */
+const closed = (row: Doc<"moderationAppeals">) => `Appeal #${row.appealNo} was already ${row.status}`
 export const member = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<AppealMemberResult> => {
@@ -158,7 +160,17 @@ export const member = serviceMutation({
                 ),
             )
             if (admitted.admitted) await ringWork(ctx)
-            return { duplicate: false, type: "appeal", appeal: publicAppeal((await ctx.db.get(id))!) }
+            // The metadata log tells staff when it takes appeals. Otherwise the bot posts in the staff log channel
+            const destination =
+                input.postsAppeals && !admitted.admitted
+                    ? await resolveModerationLogChannel(ctx, identity.serverId)
+                    : null
+            return {
+                duplicate: false,
+                type: "appeal",
+                appeal: publicAppeal((await ctx.db.get(id))!),
+                ...(destination?.mode === "legacy" ? { logChannelId: destination.channelId } : {}),
+            }
         }
         const row = await ctx.db
             .query("moderationAppeals")
@@ -166,7 +178,7 @@ export const member = serviceMutation({
             .unique()
         if (!row || row.userId !== userId) fail(404, "Appeal not found")
         if (op.type === "withdraw") {
-            if (row.status !== "open") fail(409, "Appeal already closed")
+            if (row.status !== "open") fail(409, closed(row), "REFUSED")
             await ctx.db.patch(row._id, {
                 status: "withdrawn",
                 decidedAt: now,
@@ -182,19 +194,22 @@ export async function applyAppealDecision(
         serverId: string
         settings: ModerationSettings
         actorId: string
+        actorIsOwner: boolean
         appealNo: number
         decision: "accepted" | "rejected"
         reason: string
         now: number
     },
 ) {
-    const { serverId, settings, actorId, appealNo, decision, reason, now } = input
+    const { serverId, settings, actorId, actorIsOwner, appealNo, decision, reason, now } = input
     const row = await ctx.db
         .query("moderationAppeals")
         .withIndex("by_server_appeal", (q) => q.eq("serverId", serverId).eq("appealNo", appealNo))
         .unique()
     if (!row) fail(404, "Appeal not found")
-    if (row.status !== "open") fail(409, "Appeal already closed")
+    if (row.userId === actorId && !actorIsOwner)
+        fail(403, `Appeal #${appealNo} is yours, so another member of staff has to decide it`, "REFUSED")
+    if (row.status !== "open") fail(409, closed(row), "REFUSED")
     await ctx.db.patch(row._id, {
         status: decision,
         decisionReason: row.erased ? "[Erased by owner]" : reason,
@@ -238,6 +253,16 @@ export const staff = serviceMutation({
         authorize(who, settings, "appeals", op.type !== "decide")
         const claim = await receipt(ctx, identity.serverId, `manual:${identity.messageId}`, now)
         if (claim.duplicate) return { duplicate: true }
+        // What the appealed case did, so the card can name the command that undoes it
+        const caseOf = async ({ caseNo }: { caseNo: number }) => {
+            const row = input.namesCase
+                ? await ctx.db
+                      .query("moderationCases")
+                      .withIndex("by_server_case", (q) => q.eq("serverId", identity.serverId).eq("caseNo", caseNo))
+                      .unique()
+                : null
+            return row && !row.voided ? { caseAction: row.action } : {}
+        }
         if (op.type === "list") {
             return appealPage(
                 await ctx.db
@@ -271,20 +296,18 @@ export const staff = serviceMutation({
                 .withIndex("by_server_appeal", (q) => q.eq("serverId", identity.serverId).eq("appealNo", op.appealNo))
                 .unique()
             if (!row) fail(404, "Appeal not found")
-            return { duplicate: false, type: "appeal", appeal: publicAppeal(row) }
+            return { duplicate: false, type: "appeal", appeal: publicAppeal(row), ...(await caseOf(row)) }
         }
-        return {
-            duplicate: false,
-            type: "appeal",
-            appeal: await applyAppealDecision(ctx, {
-                serverId: identity.serverId,
-                settings,
-                actorId: who.userId,
-                appealNo: op.appealNo,
-                decision: op.decision,
-                reason: op.reason,
-                now,
-            }),
-        }
+        const appeal = await applyAppealDecision(ctx, {
+            serverId: identity.serverId,
+            settings,
+            actorId: who.userId,
+            actorIsOwner: who.isOwner,
+            appealNo: op.appealNo,
+            decision: op.decision,
+            reason: op.reason,
+            now,
+        })
+        return { duplicate: false, type: "appeal", appeal, ...(await caseOf(appeal)) }
     },
 })

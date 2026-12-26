@@ -129,11 +129,13 @@ const holds = (current: PermissionOverwrite | undefined, allow: bigint, deny: bi
 export const deniesJailRole = (channel: GuildChannel, roleId: string) =>
     holds(overwriteOf(channel, roleId), 0n, JAIL_DENIED)
 /**
- * A channel the everyone role cannot view needs no denial, since a jailed member holds nothing else that opens it. Leaving it alone also keeps
- * a private ticket's exact overwrites, which its lifecycle compares
+ * A channel the everyone role cannot view needs no denial, since a jailed member holds nothing else that opens it, unless the jail role has a
+ * permission of its own there, as in an earlier jail channel. Leaving the others alone also keeps a private ticket's exact overwrites, which
+ * its lifecycle compares
  */
-export const closedToEveryone = (channel: GuildChannel, serverId: string) =>
-    ((overwriteOf(channel, serverId)?.deny ?? 0n) & Permissions.ViewChannel) !== 0n
+export const closedToJailed = (channel: GuildChannel, serverId: string, roleId: string) =>
+    ((overwriteOf(channel, serverId)?.deny ?? 0n) & Permissions.ViewChannel) !== 0n &&
+    ((overwriteOf(channel, roleId)?.allow ?? 0n) & Permissions.ViewChannel) === 0n
 /** The role's denial on one channel, written only when a fresh read shows it is missing. Other bits stay as they are */
 export function denyJailRole(client: Client, channel: GuildChannel, roleId: string) {
     const current = overwriteOf(channel, roleId)

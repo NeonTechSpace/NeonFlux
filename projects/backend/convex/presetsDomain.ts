@@ -342,7 +342,7 @@ export const shown = (value: unknown) =>
               ? "on"
               : "off"
           : value === "dry-run"
-            ? "test mode"
+            ? "watch only"
             : value === "enforce"
               ? "enforcing"
               : // oxlint-disable-next-line typescript/no-base-to-string -- Preset settings hold booleans, numbers and words

@@ -1,8 +1,8 @@
-import { plainName } from "./form-parts"
+import { OwnerNote, plainName, wordsOf } from "./form-parts"
 import { useState } from "react"
 import type { ReactNode } from "react"
 import { SERVER_ROLES, STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
-import { altGuardSettings, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
+import { altGuardSettings, isWebsiteName, probationSettings, warningLimit } from "@neonflux/contracts/moderation"
 import type {
     AltGuardAction,
     AutomodRule,
@@ -18,13 +18,23 @@ import {
 import { messageChannels, selectableRoles } from "./catalog-options"
 import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { ChoiceField, NumberField, StringList } from "./configuration-fields"
+import { ChoiceField, MemberField, NameField, NumberField, StringList } from "./configuration-fields"
 import { idValue, idsValue, nameValue, numberValue, stringsValue } from "./configuration-values"
 import { NewItem } from "./page-parts"
-import { Check, Choices, DurationField, Guard, Guards, LeftPages, spell, switchField } from "./protect-parts"
+import {
+    Check,
+    Choices,
+    DurationField,
+    Guard,
+    Guards,
+    LeftPages,
+    lengthWords,
+    spell,
+    switchField,
+} from "./protect-parts"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
-import type { FormValues } from "./settings-form"
+import type { FieldWords, FormValues } from "./settings-form"
 
 type Edit = (key: string, value: string | boolean) => void
 type Patch = Partial<ModerationSettings>
@@ -115,12 +125,12 @@ const parseLevel = (values: FormValues): Patch => ({
 })
 
 /** Filters and join checks are off, write down what they would do, or act. The words are the values, so the save bar reads well */
-type Power = "Off" | "Only watch" | "Act"
+type Power = "Off" | "Watch only" | "Act"
 const powerOf = (enabled: boolean, mode: ModerationSettings["automodMode"]): Power =>
-    !enabled ? "Off" : mode === "enforce" ? "Act" : "Only watch"
+    !enabled ? "Off" : mode === "enforce" ? "Act" : "Watch only"
 const powers: ReadonlyArray<{ value: Power; label: string }> = [
     { value: "Off", label: "Off" },
-    { value: "Only watch", label: "Only watch" },
+    { value: "Watch only", label: "Watch only" },
     { value: "Act", label: "Act" },
 ]
 /** What a choice changes of one module. Switching off sends the switch alone, which level 1 still allows */
@@ -132,6 +142,20 @@ function powerPatch(kind: "automod" | "security", power: Power, settings: Modera
     return changedSettings(next, settings, new Set(Object.keys(next)))
 }
 
+const accountActions = [
+        { value: "log", label: "Only write it down" },
+        { value: "quarantine", label: "Time out" },
+        { value: "jail", label: "Jail", about: "Needs the jail to be on" },
+    ],
+    newcomerActions = [
+        { value: "log", label: "Only write it down" },
+        { value: "delete", label: "Delete the message" },
+        { value: "timeout", label: "Time out", about: "Deletes the message too" },
+    ],
+    keeping = [
+        { value: "keep", label: "Until someone erases them" },
+        { value: "days", label: "For a while" },
+    ]
 const levels = [
     { value: "3", label: "Normal", effect: "Everything works" },
     {
@@ -207,7 +231,7 @@ const filterAction = (rule: Pick<AutomodRule, "action" | "durationSeconds">) =>
         log: "Only write it down",
         delete: "Delete the message",
         warn: "Warn the member",
-        timeout: `Time out for ${spell(rule.durationSeconds)}`,
+        timeout: `Delete the message and time out for ${spell(rule.durationSeconds)}`,
     })[rule.action]
 
 function ruleValues(rule?: AutomodRule): FormValues {
@@ -226,10 +250,34 @@ function ruleValues(rule?: AutomodRule): FormValues {
         exemptRoleIds: JSON.stringify(rule?.exemptRoleIds ?? []),
     }
 }
+/** A website's plain name from what a person has at hand, which is most often a whole link. www. goes too, since a name covers what stands before it */
+function websiteName(entry: string) {
+    const typed = entry.trim().replace(/^(?:\*\.)+/, "")
+    try {
+        const { hostname } = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`)
+        return hostname.replace(/^www\.(?=.+\.)/, "").replace(/\.$/, "")
+    } catch {
+        return typed
+    }
+}
 function ruleValue(values: FormValues): Omit<AutomodRule, "enabled"> {
     const type = values.type as AutomodRule["type"]
     const domainMode = values.domainMode as AutomodRule["domainMode"]
-    const rawPatterns = stringsValue(values.patterns, 1000, 200, "entries")
+    const rawPatterns = stringsValue(values.patterns, 1000, 200, "entries"),
+        websites = type === "domains" || type === "deceptive-links"
+    const patterns = websites ? [...new Set(rawPatterns.map(websiteName))] : rawPatterns
+    if (!patterns.length && (type === "words" || type === "domains" || type === "invites"))
+        throw new FormInputError(
+            type === "words"
+                ? "Write at least one word or phrase"
+                : type === "domains"
+                  ? "Write at least one website, such as example.org"
+                  : "Write at least one start of an invite link, such as fluxer.gg/",
+        )
+    if (websites) {
+        const wrong = rawPatterns.find((entry) => !isWebsiteName(websiteName(entry)))
+        if (wrong) throw new FormInputError(`Write a website as example.org. This one does not fit: ${wrong}`)
+    }
     if (type === "attachments") {
         if (domainMode === "allow" && rawPatterns.length === 0)
             throw new FormInputError("Add at least one file type that stays allowed")
@@ -245,7 +293,7 @@ function ruleValue(values: FormValues): Omit<AutomodRule, "enabled"> {
         threshold: numberValue(values.threshold, leastCount(type), 100, "the count"),
         windowSeconds: numberValue(values.windowSeconds, 1, 300, "seconds"),
         durationSeconds: numberValue(values.durationSeconds, 1, 31536000, "seconds of time-out"),
-        patterns: type === "attachments" ? rawPatterns.map(normalizeAttachmentExtension) : rawPatterns,
+        patterns: type === "attachments" ? rawPatterns.map(normalizeAttachmentExtension) : patterns,
         domainMode,
         channelIds: idsValue(values.channelIds, STRUCTURE_CHANNELS, "channels"),
         exemptChannelIds: idsValue(values.exemptChannelIds, STRUCTURE_CHANNELS, "channels"),
@@ -259,6 +307,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
         { settings, privateDataRoleId, rules, watchlist } = data
     // The server owner alone chooses who may view private cases, and the bot rechecks ownership before it applies the change
     const owner = props.catalog?.ownerId !== undefined && props.catalog.ownerId === props.userId
+    const prefix = props.prefix ?? "!"
     const common = { queue, connected, jobs },
         picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
         roles = selectableRoles(props.catalog),
@@ -276,12 +325,14 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
         parse: (values: FormValues) => Patch
         fields: (values: FormValues, edit: Edit, disabled: boolean) => ReactNode
         fieldLabels?: Record<string, string>
+        fieldWords?: FieldWords | undefined
     }) => (
         <ConfigForm<"moderation">
             {...common}
             title={form.title}
             description=""
             {...(form.fieldLabels ? { fieldLabels: form.fieldLabels } : {})}
+            fieldWords={form.fieldWords}
             snapshot={{
                 revision,
                 values: form.values,
@@ -349,8 +400,10 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             values: { defcon: String(settings.defcon) },
                             parse: parseLevel,
                             fieldLabels: { defcon: "Level (DEFCON)" },
+                            fieldWords: { defcon: wordsOf(levels) },
                             fields: (values, edit, disabled) => (
                                 <>
+                                    <OwnerNote section={props} />
                                     <Choices
                                         slim
                                         hideLabel
@@ -410,6 +463,8 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                         {...card}
                                         title={`Filter: ${rule.name}`}
                                         description=""
+                                        fieldLabels={ruleLabels(rule.type)}
+                                        fieldWords={ruleWords(rule.type)}
                                         snapshot={{ revision, values: ruleValues(rule) }}
                                         operation={(values, meta) => {
                                             const { name, type: _type, ...all } = ruleValue(values)
@@ -508,10 +563,11 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         parse: parseJoins,
                         fieldLabels: {
                             joinThreshold: "People",
-                            joinWindowSeconds: "Within (seconds)",
+                            joinWindowSeconds: "Within",
                             joinPauseInvites: "Pause invites",
                             joinDefcon2: "Raise the emergency level",
                         },
+                        fieldWords: { joinWindowSeconds: lengthWords() },
                         fields: (values, edit, disabled) => (
                             <>
                                 <div className="field-pair">
@@ -572,13 +628,19 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         },
                         parse: parseAccounts,
                         fieldLabels: {
-                            altMinAccountAgeHours: "Account younger than (hours)",
+                            altMinAccountAgeHours: "Account younger than",
                             altRequireAvatar: "No profile picture",
                             altFlagSpammer: "Marked as a spammer by Fluxer",
                             altBanEvaderNames: "Name like a recently banned member",
                             altSuspiciousNames: "Hidden letters or bait in the name",
                             altAction: "What happens",
-                            altQuarantineSeconds: "For how long (seconds)",
+                            altQuarantineSeconds: "For how long",
+                        },
+                        fieldWords: {
+                            altMinAccountAgeHours: (value) =>
+                                value === "0" ? "Any age is fine" : lengthWords(3600)(value),
+                            altAction: wordsOf(accountActions),
+                            altQuarantineSeconds: lengthWords(),
                         },
                         fields: (values, edit, disabled) => (
                             <>
@@ -616,11 +678,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                     value={String(values.altAction)}
                                     onChange={(value) => edit("altAction", value)}
                                     disabled={disabled}
-                                    options={[
-                                        { value: "log", label: "Only write it down" },
-                                        { value: "quarantine", label: "Time out" },
-                                        { value: "jail", label: "Jail", about: "Needs the jail to be on" },
-                                    ]}
+                                    options={accountActions}
                                 />
                                 {values.altAction !== "log" && (
                                     <DurationField
@@ -656,14 +714,19 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         },
                         parse: parseProbation,
                         fieldLabels: {
-                            probationMinutes: "After joining, for (minutes)",
+                            probationMinutes: "After joining, for",
                             probationBlockLinks: "Links",
                             probationBlockInvites: "Server invites",
                             probationBlockAttachments: "Files",
                             probationBlockForwards: "Forwarded messages",
                             probationAction: "What happens",
-                            probationDurationSeconds: "Time out for (seconds)",
+                            probationDurationSeconds: "Time out for",
                             probationExemptRoleIds: "Not for these roles",
+                        },
+                        fieldWords: {
+                            probationMinutes: lengthWords(60),
+                            probationAction: wordsOf(newcomerActions),
+                            probationDurationSeconds: lengthWords(),
                         },
                         fields: (values, edit, disabled) => (
                             <>
@@ -701,11 +764,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                     value={String(values.probationAction)}
                                     onChange={(value) => edit("probationAction", value)}
                                     disabled={disabled}
-                                    options={[
-                                        { value: "log", label: "Only write it down" },
-                                        { value: "delete", label: "Delete the message" },
-                                        { value: "timeout", label: "Time out" },
-                                    ]}
+                                    options={newcomerActions}
                                 />
                                 {values.probationAction === "timeout" && (
                                     <DurationField
@@ -743,15 +802,18 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         parse: parseTraps,
                         fieldLabels: { honeypotChannelIds: "Trap channels" },
                         fields: (values, edit, disabled) => (
-                            <SearchPicker
-                                {...picks}
-                                label="Whoever writes here is timed out for 15 minutes"
-                                options={messageChannels(props.catalog)}
-                                multiple
-                                value={listOf(values.honeypotChannelIds)}
-                                disabled={disabled}
-                                onChange={(ids) => edit("honeypotChannelIds", JSON.stringify(ids))}
-                            />
+                            <>
+                                <SearchPicker
+                                    {...picks}
+                                    label="Trap channels"
+                                    options={messageChannels(props.catalog)}
+                                    multiple
+                                    value={listOf(values.honeypotChannelIds)}
+                                    disabled={disabled}
+                                    onChange={(ids) => edit("honeypotChannelIds", JSON.stringify(ids))}
+                                />
+                                <p className="field-help">Whoever writes there is timed out for 15 minutes</p>
+                            </>
                         ),
                     })}
                 </Guard>
@@ -826,17 +888,12 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         })}
                         fields={(values, edit, disabled) => (
                             <>
-                                <label>
-                                    Member ID
-                                    <input
-                                        required
-                                        inputMode="numeric"
-                                        maxLength={19}
-                                        value={String(values.userId)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("userId", event.target.value)}
-                                    />
-                                </label>
+                                <MemberField
+                                    required
+                                    value={String(values.userId)}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("userId", value)}
+                                />
                                 <ReasonField values={values} edit={edit} disabled={disabled} />
                             </>
                         )}
@@ -846,7 +903,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
 
             <Guards name="Staff">
                 <Guard
-                    name="!warn, !mute, !kick, !ban and more in chat"
+                    name={`${["warn", "mute", "kick", "ban"].map((word) => prefix + word).join(", ")} and more in chat`}
 
                     control={flag("manualModerationEnabled", "Staff commands", settings.manualModerationEnabled)}
                 />
@@ -864,12 +921,15 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             staffScopes.map((scope) => [`staff:${scope}`, staffJobs[scope]]),
                         ),
                         fields: (values, edit, disabled) => (
-                            <StaffFields
-                                values={values}
-                                edit={edit}
-                                disabled={disabled}
-                                picks={{ ...picks, options: roles }}
-                            />
+                            <>
+                                <OwnerNote section={props} />
+                                <StaffFields
+                                    values={values}
+                                    edit={edit}
+                                    disabled={disabled}
+                                    picks={{ ...picks, options: roles }}
+                                />
+                            </>
                         ),
                     })}
                 </Guard>
@@ -889,9 +949,10 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         parse: parseWarnings,
                         fieldLabels: {
                             warningPenaltyCount: "Warnings",
-                            warningPenaltyDays: "Within (days)",
-                            warningPenaltySeconds: "Time out for (seconds)",
+                            warningPenaltyDays: "Within",
+                            warningPenaltySeconds: "Time out for",
                         },
+                        fieldWords: { warningPenaltyDays: lengthWords(86400), warningPenaltySeconds: lengthWords() },
                         fields: (values, edit, disabled) => (
                             <div className="field-pair">
                                 <NumberField
@@ -981,7 +1042,8 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             caseRetentionDays: String(settings.caseRetentionDays ?? 180),
                         },
                         parse: parseKeep,
-                        fieldLabels: { keepCases: "Keep cases", caseRetentionDays: "Days to keep cases" },
+                        fieldLabels: { keepCases: "Keep cases", caseRetentionDays: "Keep cases for" },
+                        fieldWords: { keepCases: wordsOf(keeping), caseRetentionDays: lengthWords(86400) },
                         fields: (values, edit, disabled) => (
                             <>
                                 <Choices
@@ -989,10 +1051,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                     value={String(values.keepCases)}
                                     onChange={(value) => edit("keepCases", value)}
                                     disabled={disabled}
-                                    options={[
-                                        { value: "keep", label: "Until someone erases them" },
-                                        { value: "days", label: "For a while" },
-                                    ]}
+                                    options={keeping}
                                 />
                                 {values.keepCases === "days" && (
                                     <DurationField
@@ -1107,6 +1166,38 @@ const lists: Partial<Record<AutomodRule["type"], { label: string; placeholder?: 
     "deceptive-links": { label: "Your own websites to protect from copies", placeholder: "example.org" },
     attachments: { label: "File types", placeholder: "zip" },
 }
+const ruleActions = [
+        { value: "delete", label: "Delete the message" },
+        { value: "warn", label: "Warn the member" },
+        { value: "timeout", label: "Time out", about: "Deletes the message too" },
+        { value: "log", label: "Only write it down" },
+    ],
+    fileModes = [
+        { value: "block", label: "Dangerous files and the types below" },
+        { value: "allow", label: "Everything except the types below" },
+    ],
+    websiteModes = [
+        { value: "block", label: "The websites below" },
+        { value: "allow", label: "Every website except those below" },
+    ]
+const ruleLabels = (type: AutomodRule["type"]): Record<string, string> => ({
+        threshold: counted[type] ?? "Count",
+        windowSeconds: "Within",
+        durationSeconds: "Time out for",
+        patterns: lists[type]?.label ?? "List",
+        domainMode: "Which ones",
+        action: "What happens",
+        channelIds: "Only in these channels",
+        exemptChannelIds: "Not in these channels",
+        exemptRoleIds: "Not for these roles",
+    }),
+    ruleWords = (type: AutomodRule["type"]): FieldWords => ({
+        windowSeconds: lengthWords(),
+        durationSeconds: lengthWords(),
+        domainMode: wordsOf(type === "attachments" ? fileModes : websiteModes),
+        action: wordsOf(ruleActions),
+        channelIds: { "[]": "All channels" },
+    })
 function FilterFields({
     values,
     edit,
@@ -1176,17 +1267,7 @@ function FilterFields({
                     value={String(values.domainMode)}
                     onChange={(value) => edit("domainMode", value)}
                     disabled={disabled}
-                    options={
-                        type === "attachments"
-                            ? [
-                                  { value: "block", label: "Dangerous files and the types below" },
-                                  { value: "allow", label: "Everything except the types below" },
-                              ]
-                            : [
-                                  { value: "block", label: "The websites below" },
-                                  { value: "allow", label: "Every website except those below" },
-                              ]
-                    }
+                    options={type === "attachments" ? fileModes : websiteModes}
                 />
             )}
             {(list || values.patterns !== "[]") && (
@@ -1205,12 +1286,7 @@ function FilterFields({
                 value={String(values.action)}
                 onChange={(value) => edit("action", value)}
                 disabled={disabled}
-                options={[
-                    { value: "delete", label: "Delete the message" },
-                    { value: "warn", label: "Warn the member" },
-                    { value: "timeout", label: "Time out" },
-                    { value: "log", label: "Only write it down" },
-                ]}
+                options={ruleActions}
             />
             {(values.action === "timeout" || !validNumber(values.durationSeconds, 1, 31536000)) && (
                 <DurationField
@@ -1227,16 +1303,13 @@ function FilterFields({
                 <summary>More options</summary>
                 <div className="guard-fold">
                     {!existing && (
-                        <label>
-                            Name
-                            <input
-                                maxLength={32}
-                                placeholder={type}
-                                value={String(values.name)}
-                                disabled={disabled}
-                                onChange={(event) => edit("name", event.target.value)}
-                            />
-                        </label>
+                        <NameField
+                            label="Name"
+                            placeholder={type}
+                            value={String(values.name)}
+                            disabled={disabled}
+                            onChange={(value) => edit("name", value)}
+                        />
                     )}
                     <SearchPicker
                         {...picks}

@@ -152,6 +152,8 @@ test("A label that is a whole bare address counts, and file and product names do
         "[docs.example.org/guide](https://example.net/guide)",
         "[example.org/guide](https://bit.example/a)",
         "[youtu.be/abc](https://example.net)",
+        '[youtu.be/abc](https://example.net "Watch")',
+        "[youtu.be/abc](https://example.net 'Watch')",
     ])
         assert.equal(flags(content), true, content)
     for (const content of [
@@ -209,4 +211,14 @@ test("A brand's public hosting and a shared host's tenants vouch for nothing, an
         "https://discord-clone.netlify.app",
     ])
         assert.equal(deceptiveLink(content, protect), false, content)
+})
+
+test("A long list of own sites and a message full of links stay cheap, and a copy among them is still found", () => {
+    const own = [...protectedDomains, ...Array.from({ length: 1000 }, (_, i) => `site-number${i}.example${i % 7}.org`)]
+    const many = Array.from({ length: 1200 }, (_, i) => `http://a${i}.co`).join(" ")
+    const from = performance.now()
+    assert.equal(deceptiveLink(many, own), false)
+    assert.equal(deceptiveLink(`${many} https://site-numbr999.example5.org`, own), true)
+    // About 15 ms each here, and Convex needs about twelve times as long within its one second
+    assert.ok(performance.now() - from < 600)
 })

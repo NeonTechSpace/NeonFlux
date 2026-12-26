@@ -697,6 +697,23 @@ test("The owner's grant needs a role NeonFlux can see, and status lists who hold
         ),
     )
     assert.match(text, /<@&5>: kick, ban/)
+    const many = JSON.stringify(
+        rightsCard(
+            {
+                settings: {
+                    ...defaultRightsSettings(),
+                    grants: Array.from({ length: 13 }, (_, index) => ({
+                        roleId: String(50 + index),
+                        rights: ["kick"],
+                    })),
+                },
+                suspended: [],
+                moreSuspended: false,
+            },
+            "!",
+        ),
+    )
+    assert.match(many, /and 3 more/)
     assert.match(text, /ban: 2 in 30m/)
     assert.match(text, /<@9>: went over the ban limit/)
     const [rendered] = renderText(

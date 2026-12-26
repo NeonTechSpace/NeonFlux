@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import test from "node:test"
 import type { AutomodRule, ModerationEvaluateRequest, ModerationJoinRequest } from "@neonflux/contracts/moderation"
 import { USER_FLAG_SPAMMER } from "@neonflux/contracts/security-guards"
@@ -107,6 +108,20 @@ test("messageFacts extracts forwarded snapshots, @here, attachments, attachment 
         } as unknown as Message),
     )
     assert.equal(cleanText.contentHash, spoofedText.contentHash)
+    // Two different stickers are two different messages, and nothing at all has the hash of nothing
+    const hashOf = (stickers: { id: string }[]) =>
+        Effect.runPromise(
+            messageFacts(config, "create", {
+                ...base,
+                content: "",
+                attachments: [],
+                messageSnapshots: [],
+                stickers,
+            } as unknown as Message),
+        ).then((facts) => facts.contentHash)
+    assert.notEqual(await hashOf([{ id: "1" }]), await hashOf([{ id: "2" }]))
+    assert.equal(await hashOf([{ id: "1" }]), await hashOf([{ id: "1" }]))
+    assert.equal(await hashOf([]), createHash("sha256").update("").digest("hex"))
 })
 
 test("recent-ban name buffer is strictly server-local, expires after 7 days and stays bounded at 200 entries", () => {
@@ -123,6 +138,17 @@ test("recent-ban name buffer is strictly server-local, expires after 7 days and 
     // Unban removes the entry
     forgetRecentBanName(serverA, "10")
     assert.deepEqual(recentBanNamesForServer(serverA, t0), [])
+
+    // The end of a jail forgets the name only while no ban keeps it, and nobody resembles themselves
+    recordRecentBanName(serverA, "12", ["Jailed"], t0, "jail")
+    assert.deepEqual(recentBanNamesForServer(serverA, t0, "12"), [])
+    forgetRecentBanName(serverA, "12", "jail")
+    assert.deepEqual(recentBanNamesForServer(serverA, t0), [])
+    recordRecentBanName(serverA, "12", ["Jailed"], t0, "jail")
+    recordRecentBanName(serverA, "12", undefined, t0)
+    forgetRecentBanName(serverA, "12", "jail")
+    assert.deepEqual(recentBanNamesForServer(serverA, t0), ["Jailed"])
+    forgetRecentBanName(serverA, "12")
 
     // 7-day TTL expires old entries
     recordRecentBanName(serverA, "11", ["ExpiredRaider"], t0)
@@ -188,6 +214,7 @@ test("join protection runs zero user fetches, evaluates alt-guard and ban-evader
         dispatch: () => Effect.die("unused"),
         outcome: () => Effect.die("unused"),
         defer: () => Effect.die("unused"),
+        policy: () => Effect.succeed({ welcome: true, dm: true, goodbye: false, verified: false, rulesOpen: false }),
     }
 
     await Effect.runPromise(
@@ -311,6 +338,48 @@ test("join protection runs zero user fetches, evaluates alt-guard and ban-evader
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
+
+for (const altGuardEnabled of [true, false])
+    test(`the name of a banned member who was quiet is ${altGuardEnabled ? "read once" : "not read"} while the lookalike check is ${altGuardEnabled ? "on" : "off"}`, async () => {
+        const f = createFixtures(),
+            moderation = boundary()
+        moderation.current.altGuardEnabled = altGuardEnabled
+        forgetServerSecurityMemory(f.ids.guild)
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { moderation: moderation.store }),
+                    )
+                    const reads = bot.rest.respond("GET /users/:id", (request) => ({
+                        body: f.user({
+                            id: request.path.split("/")[2]!,
+                            username: "raidking",
+                            global_name: "Raid King",
+                        }),
+                    }))
+                    yield* bot.ready()
+                    yield* bot.idle()
+                    // Fluxer's ban names the account alone, and it can arrive before the member leaves
+                    const ban = (id: string) =>
+                        bot
+                            .emit("GUILD_BAN_ADD", { guild_id: f.ids.guild, user: { id } } as never)
+                            .pipe(Effect.andThen(bot.idle()))
+                    yield* ban(f.nextId())
+                    assert.equal(reads.requests().length, altGuardEnabled ? 1 : 0)
+                    assert.deepEqual(
+                        recentBanNamesForServer(f.ids.guild),
+                        altGuardEnabled ? ["raidking", "Raid King"] : [],
+                    )
+                    // A mass ban causes no flood of reads
+                    for (let index = 0; index < 60; index++) yield* ban(f.nextId())
+                    assert.ok(reads.requests().length <= 30)
+                    assert.deepEqual(bot.failures(), [])
+                }),
+            ),
+        )
+        forgetServerSecurityMemory(f.ids.guild)
+    })
 
 test("new automod rule types, alt-guard and probation commands parse, validate and format cleanly", () => {
     // Automod create: channel-burst, raid-wave, attachments (valid/normalized and invalid)
@@ -569,7 +638,7 @@ test("evaluate sends probation joinedAt from cached member and validateReference
                     false,
                 )
                 const reply = (p.replies.requests()[beforeReplies]!.body as { content: string }).content
-                assert.match(reply, /couldn't check permissions|nothing was retried/i)
+                assert.match(reply, /999999999999999999/)
             }),
         ),
     )

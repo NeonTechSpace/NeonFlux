@@ -3,7 +3,14 @@ const BAN_NAME_TTL_MS = 7 * 86400000,
     MEMBER_NAMES_PER_SERVER = 500,
     SECURITY_MEMORY_SERVERS = 5000
 
-type RecentBanEntry = { readonly userId: string; readonly names: readonly string[]; readonly at: number }
+/** Why a member's names are kept. A member can be banned while they are jailed, and the end of one says nothing about the other */
+type Held = "ban" | "jail"
+type RecentBanEntry = {
+    readonly userId: string
+    readonly names: readonly string[]
+    readonly at: number
+    readonly held: readonly Held[]
+}
 
 // Strictly server-local bounded caches for zero-REST ban-evasion lookalike checks
 const recentMemberNames = new Map<string, Map<string, string[]>>()
@@ -43,33 +50,43 @@ export function rememberMemberName(serverId: string, userId: string, names: read
     while (map.size > MEMBER_NAMES_PER_SERVER) map.delete(map.keys().next().value!)
 }
 
-/** Records a banned or jailed member's names into this server's bounded 7-day ring buffer */
+/** Records a banned or jailed member's names into this server's bounded 7-day ring buffer. Answers whether any name was known */
 export function recordRecentBanName(
     serverId: string,
     userId: string,
     fallbackNames?: readonly (string | null | undefined)[],
     now = Date.now(),
+    held: Held = "ban",
 ) {
     const known = recentMemberNames.get(serverId)?.get(userId) ?? []
-    const merged = cleanNames([...known, ...(fallbackNames ?? [])])
-    if (!merged.length) return
+    // A ban while jailed names the account alone, so the names of the jail stay
+    const earlier = recentBanNames.get(serverId)?.get(userId)
+    const merged = cleanNames([...known, ...(fallbackNames ?? []), ...(earlier?.names ?? [])])
+    if (!merged.length) return false
     const map = serverMap(recentBanNames, serverId)
     for (const [id, entry] of map) if (now - entry.at > BAN_NAME_TTL_MS) map.delete(id)
     map.delete(userId)
-    map.set(userId, { userId, names: merged, at: now })
+    map.set(userId, { userId, names: merged, at: now, held: [...new Set([...(earlier?.held ?? []), held])] })
     while (map.size > BAN_NAMES_PER_SERVER) map.delete(map.keys().next().value!)
+    return true
 }
 
-/** Removes a member's entry from this server's recent-ban buffer (for example when unbanned) */
-export function forgetRecentBanName(serverId: string, userId: string) {
-    const map = recentBanNames.get(serverId)
-    if (!map) return
+/** Forgets a member's names once their ban or jail ended, unless the other one still runs */
+export function forgetRecentBanName(serverId: string, userId: string, ended: Held = "ban") {
+    const map = recentBanNames.get(serverId),
+        entry = map?.get(userId)
+    if (!map || !entry) return
+    const held = entry.held.filter((reason) => reason !== ended)
+    if (held.length) {
+        map.set(userId, { ...entry, held })
+        return
+    }
     map.delete(userId)
     if (!map.size) recentBanNames.delete(serverId)
 }
 
-/** Returns unexpired recently banned or jailed names for one server only */
-export function recentBanNamesForServer(serverId: string, now = Date.now()): string[] {
+/** Returns unexpired recently banned or jailed names for one server only, without those of the member who is compared with them */
+export function recentBanNamesForServer(serverId: string, now = Date.now(), exceptUserId?: string): string[] {
     const map = recentBanNames.get(serverId)
     if (!map) return []
     const names: string[] = []
@@ -78,6 +95,7 @@ export function recentBanNamesForServer(serverId: string, now = Date.now()): str
             map.delete(id)
             continue
         }
+        if (id === exceptUserId) continue
         for (const name of entry.names) if (!names.includes(name)) names.push(name)
     }
     if (!map.size) recentBanNames.delete(serverId)

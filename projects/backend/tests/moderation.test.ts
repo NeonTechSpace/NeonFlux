@@ -629,21 +629,6 @@ test("Lock recovery restores only owned bits and preserves unrelated staff overw
     assert.equal(locked.grant.ownedPermissions, owned)
     await read(await f.outcome(locked.case))
     const recovery = (await read(await f.query({ type: "recovery-channel", channelId: "30" }))).recovery
-    await status(
-        await f.post(
-            "/moderation/manage",
-            f.manageRequest({
-                type: "action",
-                action: { type: "unlock", channelId: "30", recoveryId: recovery.recoveryId, reason: "Changed" },
-                context: {
-                    ...context,
-                    currentOverwrite: { exists: true, allow: "0", deny: "2048" },
-                    recoveryGeneration: recovery.generation,
-                },
-            }),
-        ),
-        409,
-    )
     const unlocked = await f.action(
         "unlock",
         { targetId: undefined, channelId: "30", recoveryId: recovery.recoveryId },
@@ -750,8 +735,9 @@ test("Restart observation consumes pending outcomes, blocks stale dispatch and r
         actionId: created.case.actionId,
         observation: { observedAt: f.now(), timeoutUntil: null },
     }
+    // The member is not timed out, so the timeout whose answer was lost did not happen
     const reconciled = await read(await f.post("/moderation/reconcile", body))
-    assert.equal(reconciled.case.outcome, "uncertain")
+    assert.equal(reconciled.case.outcome, "failed")
     assert.equal(reconciled.recorded, true)
     const older = {
         ...f.source(),
@@ -1074,11 +1060,16 @@ test("Enforcing rules and honeypots log a member NeonFlux cannot act on instead 
         honeypotEnabled: true,
         honeypotChannelIds: ["30"],
     })
+    // NeonFlux may not time out a member above it, and the message in the trap channel still goes
     const honeypot = await read<ModerationEvaluateResult>(await f.evaluate("hello", below))
-    assert.equal(honeypot.grant?.action, "log")
+    assert.equal(honeypot.grant?.action, "delete")
     assert.equal(honeypot.case?.incident, "honeypot")
+    const neither = {
+        context: { ...below.context, botAuthorizedActions: ["log", "warn", "timeout", "quarantine"] },
+    }
+    assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("hello", neither))).grant?.action, "log")
     const cases = await f.t.run((ctx) => ctx.db.query("moderationCases").collect())
-    assert.equal(cases.length, 3)
+    assert.equal(cases.length, 4)
 })
 test("Rules use priority and deterministic names, scopes and exemptions, and one sanction", async (ctx) => {
     const f = fixture(ctx)
@@ -1161,6 +1152,7 @@ test("Watchlist joins log locally and watchlist narratives require private reads
     assert.equal(hit.grant.action, "log")
     assert.equal(hit.case.incident, "watchlist")
     assert.ok(!JSON.stringify(hit).includes("Private synthetic note"))
+    assert.match(hit.case.reason, /watchlist show 20$/)
     await status(
         await f.post("/moderation/query", { serverId: "1", actor: owner, operation: { type: "watchlist-list" } }),
         403,
@@ -1547,7 +1539,7 @@ test("Failed reversal preserves active ownership with a new generation and suppo
     await read(await f.outcome(retried.case))
     assert.equal((await f.t.run((ctx) => ctx.db.query("securityRecoveries").collect())).length, 0)
 })
-test("Uncertain applied unlock can retire observed restored ownership without inferring sanction outcome", async (ctx) => {
+test("An unconfirmed unlock that did open the channel settles and ends its lock", async (ctx) => {
     const f = fixture(ctx)
     const locked = await f.action(
         "lock",
@@ -1571,7 +1563,7 @@ test("Uncertain applied unlock can retire observed restored ownership without in
             observation: { observedAt: f.now(), overwrite: { exists: false, allow: "0", deny: "0" } },
         }),
     )
-    assert.equal(observed.case.outcome, "uncertain")
+    assert.equal(observed.case.outcome, "succeeded")
     await status(await f.query({ type: "recovery-channel", channelId: "30" }), 404)
 })
 test("Security-only staff may manage and reconcile security recovery without unrelated case access", async (ctx) => {
@@ -2421,7 +2413,7 @@ test("In dry-run mode reaching the limit only logs, with the mode automod enforc
     assert.equal(report.warningPenaltyDue, true)
     const { case: opened, grant } = await read(await penalty(f, warning))
     assert.equal(grant.action, "log")
-    assert.equal(opened.reason, "Automatic: 3 warnings in 30 days (dry run)")
+    assert.equal(opened.reason, "Automatic: 3 warnings in 30 days (watch only)")
     const done = await read(await f.outcome(opened))
     assert.equal(done.log.action, "log")
     assert.equal(done.notice, undefined)
@@ -2828,7 +2820,7 @@ test("New-member probation blocks links, invites, attachments and forwards, resp
     assert.equal(dryHit.blocked, false)
     assert.equal(dryHit.grant?.action, "log")
     assert.equal(dryHit.case?.incident, "probation")
-    assert.match(dryHit.case?.reason ?? "", /dry run/)
+    assert.match(dryHit.case?.reason ?? "", /watch only/)
 })
 
 test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, and join bursts set pauseInvites and burstActive", async (ctx) => {
@@ -2845,7 +2837,7 @@ test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, an
     assert.equal(dryAlt.case?.incident, "alt-guard")
     assert.equal(dryAlt.grant?.action, "log")
     assert.equal(dryAlt.burstActive, undefined)
-    assert.match(dryAlt.case?.reason ?? "", /dry run/)
+    assert.match(dryAlt.case?.reason ?? "", /watch only/)
 
     // Enforced quarantine applies configured duration
     await f.settings({ securityMode: "enforce" })
@@ -2930,7 +2922,7 @@ test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, an
     )
 })
 
-test("Messages sent before an automatic timeout took hold are only logged, and a later timeout still works", async (ctx) => {
+test("Messages sent before an automatic timeout took hold are deleted without another timeout, and a later timeout still works", async (ctx) => {
     const f = fixture(ctx)
     await f.settings({ automodEnabled: true, automodMode: "enforce" })
     await f.manage({
@@ -2943,18 +2935,20 @@ test("Messages sent before an automatic timeout took hold are only logged, and a
     await spam()
     const first = await spam()
     assert.equal(first.grant?.action, "timeout")
+    // The timeout takes the message that caused it along
+    assert.deepEqual(first.grant?.messageIds, [first.grant?.sourceId])
     const waiting = await spam()
-    assert.equal(waiting.grant?.action, "log")
+    assert.equal(waiting.grant?.action, "delete")
     assert.equal(waiting.blocked, true)
     const until = new Date(f.now() + 600000).toISOString()
     assert.equal((await f.outcome(first.case!, "succeeded", { timeoutUntil: until })).status, 200)
     f.advance(400)
-    assert.equal((await spam()).grant?.action, "log")
+    assert.equal((await spam()).grant?.action, "delete")
     // The timeout in Fluxer ends a moment before a new one would, which must not open another one either
     const seen = await read<ModerationEvaluateResult>(
         await f.evaluate("spam", { context: { ...context, currentTimeoutUntil: until } }),
     )
-    assert.equal(seen.grant?.action, "log")
+    assert.equal(seen.grant?.action, "delete")
     // Staff ended the timeout in Fluxer, so the member can write and is timed out again
     f.advance(60000)
     await spam()
@@ -2982,7 +2976,10 @@ test("A flagged account is held also when its join completes a burst or is on th
     assert.equal(burst.case?.incident, "join-burst")
     assert.equal(burst.grant?.action, "quarantine")
     assert.equal(burst.grant?.durationSeconds, 1800)
-    assert.equal(burst.case?.reason, "Join burst detected. Alt guard: Account younger than 24h")
+    assert.match(
+        burst.case?.reason ?? "",
+        /^Join burst detected\. Alt guard: Account younger than 24h\. Invites are paused/,
+    )
     assert.equal(burst.pauseInvites, true)
     const next = await read(await f.join("303", flagged))
     assert.equal(next.case?.incident, "alt-guard")
@@ -2996,12 +2993,12 @@ test("A flagged account is held also when its join completes a burst or is on th
     assert.equal(watched.burstActive, true)
 })
 
-test("A trap channel that only watches says dry run, as every other check does", async (ctx) => {
+test("A trap channel that only watches says so, as every other check does", async (ctx) => {
     const f = fixture(ctx)
     await f.settings({ securityEnabled: true, honeypotEnabled: true, honeypotChannelIds: ["30"] })
     const hit = await read<ModerationEvaluateResult>(await f.evaluate("cheap stuff"))
     assert.equal(hit.grant?.action, "log")
-    assert.equal(hit.case?.reason, "Honeypot triggered (dry run)")
+    assert.equal(hit.case?.reason, "Honeypot triggered (watch only)")
 })
 
 test("Watchlist entries stamp a 365-day expiry, expose it on reads, stop matching once expired and clean up on retention", async (ctx) => {
@@ -3021,4 +3018,333 @@ test("Watchlist entries stamp a 365-day expiry, expose it on reads, stop matchin
     await f.t.run((c) => retentionPass(c, cleanupModeration))
     const remaining = await f.t.run((c) => c.db.query("securityWatchlist").collect())
     assert.equal(remaining.length, 0)
+})
+
+const LOCKED = String(2048n | (1n << 35n) | (1n << 36n) | (1n << 38n))
+const plain = { exists: false, allow: "0", deny: "0" }
+
+test("A channel somebody opened in Fluxer can be unlocked and locked again, and keeps what they chose", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable()
+    const lock = (currentOverwrite: object) =>
+        f.action("lock", { targetId: undefined, channelId: "30" }, {
+            ...context,
+            botPostingPermissions: LOCKED,
+            currentOverwrite,
+        } as never)
+    const first = await lock(plain)
+    await read(await f.outcome(first.case))
+    // Locked is locked, and the refusal says so in its own words
+    const again = await f.post(
+        "/moderation/manage",
+        f.manageRequest({
+            type: "action",
+            action: { type: "lock", channelId: "30" },
+            context: { ...context, currentOverwrite: first.grant.overwrite },
+        }),
+    )
+    assert.equal(again.status, 409)
+    assert.equal((await again.json()).code, "REFUSED")
+
+    // Staff allow Send messages in Fluxer. The thread bits are still the lock's, and a new lock remembers what was there before both
+    const opened = { exists: true, allow: "2048", deny: String(BigInt(LOCKED) & ~2048n) }
+    const second = await lock(opened)
+    assert.equal(second.grant.overwrite?.deny, LOCKED)
+    await read(await f.outcome(second.case))
+    const recoveries = await f.t.run((ctx) => ctx.db.query("securityRecoveries").collect())
+    assert.equal(recoveries.length, 1)
+    assert.deepEqual(recoveries[0]!.previousOverwrite, { exists: true, allow: "2048", deny: "0" })
+
+    // Opened by hand again, an unlock gives back only what the lock still denies and ends it
+    const { recovery } = await read(await f.query({ type: "recovery-channel", channelId: "30" }))
+    const unlocked = await f.action(
+        "unlock",
+        { targetId: undefined, channelId: "30", recoveryId: recovery.recoveryId },
+        { ...context, currentOverwrite: { ...opened, allow: "0" }, recoveryGeneration: recovery.generation },
+    )
+    assert.deepEqual(unlocked.grant.overwrite, { exists: true, allow: "0", deny: "0" })
+    await read(await f.outcome(unlocked.case))
+    await status(await f.query({ type: "recovery-channel", channelId: "30" }), 404)
+})
+
+test("A check settles an action whose answer was lost when the read proves it, and says nothing otherwise", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable()
+    const at = (ms: number) => new Date(f.now() + ms).toISOString()
+    const doubt = async (type: string, extras: object, proof: object, read_: () => object) => {
+        const created = await f.action(type, extras as never, { ...context, ...proof } as never)
+        await read(await f.outcome(created.case, "uncertain"))
+        f.advance(1000)
+        const answer = await read(
+            await f.post("/moderation/reconcile", {
+                ...f.source(),
+                actor: owner,
+                privateChannelVerified: true,
+                actionId: created.case.actionId,
+                observation: { observedAt: f.now(), ...read_() },
+            }),
+        )
+        const recovery = await f.t.run((ctx) =>
+            ctx.db
+                .query("securityRecoveries")
+                .collect()
+                .then((rows) => rows.find((row) => row.caseNo === created.case.caseNo)),
+        )
+        const stored = answer.case.observation
+        for (const evidence of ["joinedAt", "messageGone", "channelGone", "roleIds"])
+            assert.equal(Object.hasOwn(stored, evidence), false)
+        return [answer.case.outcome, recovery?.status]
+    }
+    const channel = { targetId: undefined, channelId: "30" }
+    assert.deepEqual(await doubt("ban", {}, {}, () => ({ memberPresent: false, banned: true })), [
+        "succeeded",
+        "active",
+    ])
+    assert.deepEqual(await doubt("ban", {}, {}, () => ({ memberPresent: true, banned: false })), ["failed", undefined])
+    assert.deepEqual(await doubt("unban", {}, {}, () => ({ banned: false })), ["succeeded", undefined])
+    assert.deepEqual(await doubt("kick", {}, {}, () => ({ memberPresent: false })), ["succeeded", undefined])
+    assert.deepEqual(await doubt("kick", {}, {}, () => ({ memberPresent: true, joinedAt: f.now() - DAY })), [
+        "failed",
+        undefined,
+    ])
+    // Kicked, and back a moment later
+    assert.deepEqual(await doubt("kick", {}, {}, () => ({ memberPresent: true, joinedAt: f.now() })), [
+        "succeeded",
+        undefined,
+    ])
+    assert.deepEqual(await doubt("kick", {}, {}, () => ({ memberPresent: true })), ["uncertain", undefined])
+    const quarantine = { durationSeconds: 900 }
+    // It did take hold, so it can still be released
+    assert.deepEqual(await doubt("quarantine", quarantine, {}, () => ({ timeoutUntil: at(899500) })), [
+        "succeeded",
+        "active",
+    ])
+    assert.deepEqual(await doubt("timeout", quarantine, {}, () => ({ timeoutUntil: null })), ["failed", undefined])
+    // Somebody else's timeout proves nothing, and leaves nothing of this one to release
+    assert.deepEqual(await doubt("timeout", quarantine, {}, () => ({ timeoutUntil: at(5 * DAY) })), [
+        "uncertain",
+        undefined,
+    ])
+    const until = at(3600000)
+    assert.deepEqual(await doubt("untimeout", {}, { currentTimeoutUntil: until }, () => ({ timeoutUntil: until })), [
+        "failed",
+        undefined,
+    ])
+    assert.deepEqual(await doubt("untimeout", {}, { currentTimeoutUntil: until }, () => ({ timeoutUntil: null })), [
+        "succeeded",
+        undefined,
+    ])
+    const slow = { ...channel, slowmodeSeconds: 10 }
+    assert.deepEqual(await doubt("slowmode", slow, { currentSlowmodeSeconds: 0 }, () => ({ slowmodeSeconds: 10 })), [
+        "succeeded",
+        undefined,
+    ])
+    assert.deepEqual(await doubt("slowmode", slow, { currentSlowmodeSeconds: 0 }, () => ({ slowmodeSeconds: 5 })), [
+        "uncertain",
+        undefined,
+    ])
+    const locking = { botPostingPermissions: "2048", currentOverwrite: plain }
+    assert.deepEqual(await doubt("lock", channel, locking, () => ({ overwrite: plain })), ["failed", undefined])
+    // A channel that is gone can never be read again, so its lock leaves the list
+    assert.deepEqual(await doubt("lock", { ...channel, channelId: "31" }, locking, () => ({ channelGone: true })), [
+        "uncertain",
+        undefined,
+    ])
+    assert.deepEqual(
+        await doubt("lock", channel, locking, () => ({ overwrite: { exists: true, allow: "0", deny: "2048" } })),
+        ["succeeded", "active"],
+    )
+    const message = { ...channel, messageIds: ["77"] }
+    assert.deepEqual(await doubt("delete", message, {}, () => ({ messageGone: true })), ["succeeded", undefined])
+    assert.deepEqual(await doubt("delete", message, {}, () => ({ messageGone: false })), ["failed", undefined])
+})
+
+test("Links in Markdown marks, quotes and named links reach the filters like plain ones", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("domains", { name: "sites", action: "delete", patterns: ["evil.test"] }),
+    })
+    const marked = (address: string) => [
+        `**${address}**`,
+        `~~${address}~~`,
+        `||${address}||`,
+        `"${address}"`,
+        `_${address}_`,
+        `[look](${address})now`,
+        `**${address}**@x`,
+        `https://a*b@${address.slice(8)}`,
+    ]
+    for (const text of marked("https://evil.test"))
+        assert.equal((await read<ModerationEvaluateResult>(await f.evaluate(text))).grant?.action, "delete", text)
+    // An allowed site stays allowed in every form
+    await f.manage({ type: "rule-update", name: "sites", patch: { domainMode: "allow", patterns: ["good.test"] } })
+    for (const text of marked("https://good.test").slice(0, 6))
+        assert.equal((await read<ModerationEvaluateResult>(await f.evaluate(text))).grant, undefined, text)
+    // The checks on new members read the same links
+    await f.settings({ automodEnabled: false, securityEnabled: true, securityMode: "enforce", probationEnabled: true })
+    const fresh = { joinedAt: f.now() - 60000 }
+    assert.equal(
+        (await read<ModerationEvaluateResult>(await f.evaluate("||https://good.test||", fresh))).case?.incident,
+        "probation",
+    )
+})
+
+test("A filter that only logs neither blocks a command nor keeps a filter that acts from acting", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("words", { name: "a-log", action: "log", priority: 50, patterns: ["poll"] }),
+    })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("domains", { name: "sites", action: "delete", patterns: ["evil.test"] }),
+    })
+    const both = await read<ModerationEvaluateResult>(await f.evaluate("poll https://evil.test"))
+    assert.equal(both.case?.ruleName, "sites")
+    assert.equal(both.blocked, true)
+    const body = f.event("!suggest a poll")
+    const logged = await read<ModerationEvaluateResult>(await f.post("/moderation/evaluate", body))
+    assert.equal(logged.grant?.action, "log")
+    assert.equal(logged.blocked, false)
+    // The gateway sends the same message again
+    const repeated = await read<ModerationEvaluateResult>(await f.post("/moderation/evaluate", body))
+    assert.deepEqual([repeated.duplicate, repeated.blocked], [true, false])
+    const edit = async (content: string, letter: string) => {
+        f.advance(1000)
+        return read<ModerationEvaluateResult>(
+            await f.post("/moderation/evaluate", {
+                ...body,
+                event: "edit",
+                editedAt: f.now(),
+                content,
+                contentHash: letter.repeat(64),
+            }),
+        )
+    }
+    // Still only the logged word, which is written down once
+    assert.equal((await edit("a poll, please", "b")).case, undefined)
+    const caught = await edit("a poll https://evil.test", "c")
+    assert.equal(caught.grant?.action, "delete")
+    assert.equal(caught.blocked, true)
+    assert.equal((await edit("a poll https://evil.test again", "d")).duplicate, true)
+})
+
+test("Messages without text, files or stickers never count as the same message repeated", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({ type: "rule-create", rule: rule("repeat", { action: "delete" }) })
+    const empty = { contentHash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
+    for (let i = 0; i < 4; i++)
+        assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("", empty))).grant, undefined)
+})
+
+test("The rest of a burst joins the case its filter opened, and every message is still deleted", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("spam", { name: "spam", action: "delete", threshold: 2, windowSeconds: 10 }),
+    })
+    const joins = { joinsCase: true }
+    const send = async (extra: object = joins) =>
+        read<ModerationEvaluateResult>(await f.evaluate("spam", extra as never))
+    await send()
+    const opened = await send()
+    assert.equal(opened.grant?.action, "delete")
+    for (let count = 2; count <= 5; count++) {
+        const more = await send()
+        assert.deepEqual(more.caught, { caseNo: opened.case!.caseNo, deleteMessage: true })
+        assert.equal(more.blocked, true)
+        assert.equal(more.grant, undefined)
+    }
+    const shown = await read(await f.query({ type: "case-show", caseNo: opened.case!.caseNo }))
+    assert.equal(shown.case.caught, 5)
+    // A bot from before this change gets a case for every message, as it always did
+    assert.ok((await send({})).grant)
+    // Staff hear of it again once the filter's window is over
+    f.advance(11000)
+    await send()
+    assert.ok((await send()).case)
+
+    // Every warning is a case of its own, since the warning limit counts them
+    await f.manage({ type: "rule-update", name: "spam", patch: { action: "warn" } })
+    f.advance(11000)
+    await send()
+    assert.equal((await send()).grant?.action, "warn")
+    assert.equal((await send()).grant?.action, "warn")
+})
+
+test("Only the owner may change a case about themselves or decide their own appeal", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable({
+        staffRoleIds: { moderation: [], cases: ["70"], automod: [], security: [], appeals: ["70"] },
+    })
+    const warned = await f.action("warn")
+    await read(await f.outcome(warned.case))
+    const staff: ModerationActor = {
+        originServerId: "1",
+        userId: "20",
+        roleIds: ["70"],
+        isOwner: false,
+        isAdministrator: false,
+        nativePermissionAuthorized: true,
+    }
+    const { caseNo } = warned.case
+    for (const operation of [
+        { type: "case-void", caseNo },
+        { type: "case-reason", caseNo, reason: "Nothing happened" },
+    ]) {
+        await status(await f.post("/moderation/manage", f.manageRequest(operation, staff)), 403)
+        // An Administrator is a member like any other here, and another member of staff may
+        await status(
+            await f.post("/moderation/manage", f.manageRequest(operation, { ...staff, isAdministrator: true })),
+            403,
+        )
+    }
+    const { appeal } = await read(await f.member({ type: "submit", caseNo, text: "Please" }))
+    const decide = { type: "decide", appealNo: appeal.appealNo, decision: "accepted", reason: "Fine" }
+    await status(await f.staff(decide, { actor: staff }), 403)
+    const decided = await read(await f.staff(decide, { actor: { ...staff, userId: "21" }, namesCase: true }))
+    assert.equal(decided.appeal.status, "accepted")
+    assert.equal(decided.caseAction, "warn")
+    const voided = await f.manage({ type: "case-void", caseNo }, { ...staff, userId: "21" })
+    assert.ok(!voided.duplicate)
+    // Nothing is left to undo
+    const after = await read(await f.staff({ type: "show", appealNo: appeal.appealNo }, { namesCase: true }))
+    assert.equal(after.caseAction, undefined)
+})
+
+test("A new appeal names the staff log channel only when no metadata log posts it", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable({ logChannelId: "60" })
+    const warned = await f.action("warn")
+    await read(await f.outcome(warned.case))
+    const submit = { type: "submit", caseNo: warned.case.caseNo, text: "Please" }
+    const sent = await read(await f.member(submit, "20", { postsAppeals: true }))
+    assert.equal(sent.logChannelId, "60")
+    await read(await f.member({ type: "withdraw", appealNo: sent.appeal.appealNo }))
+    // A bot that does not ask gets the answer it knows
+    assert.equal((await read(await f.member(submit))).logChannelId, undefined)
+})
+
+test("A join burst says in its case what it changed in the server and what it could not", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({
+        securityEnabled: true,
+        securityMode: "enforce",
+        joinEnabled: true,
+        joinThreshold: 2,
+        joinWindowSeconds: 60,
+        joinPauseInvites: true,
+        joinDefcon2: true,
+    })
+    await f.join("301", { pauseInvitesAuthorized: false })
+    const burst = await read(await f.join("302", { pauseInvitesAuthorized: false }))
+    assert.equal(burst.pauseInvites, undefined)
+    assert.equal(burst.settings.defcon, 2)
+    assert.match(burst.case.reason, /Manage community/)
+    assert.match(burst.case.reason, /DEFCON/)
 })

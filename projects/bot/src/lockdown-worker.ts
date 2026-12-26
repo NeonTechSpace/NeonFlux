@@ -6,7 +6,7 @@ import type {
 } from "@neonflux/contracts/lockdown"
 import { LOCKDOWN_CHANNEL_LIMIT, LOCKDOWN_WORK_BATCH } from "@neonflux/contracts/lockdown"
 import { errors, format, type Client } from "@neontechspace/fluxerly/effect"
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
 import { contained } from "./contained.ts"
 import { NO_MENTIONS, renderCard, type Card } from "./reply-style.ts"
 import { serverReplyStyle } from "./general-settings.ts"
@@ -118,30 +118,25 @@ export function startLockdownWorker(
             })
         const runToggleAction = (action: NonNullable<LockdownWorkResult["toggleAction"]>) =>
             Effect.gen(function* () {
-                const applied = yield* applyLockdownToggles(client, serverId, action.phase, action.toggles)
+                const result = yield* applyLockdownToggles(client, serverId, action.phase, action.toggles)
                 const done = yield* store.work({
                     serverId,
                     type: "toggles",
                     phase: action.phase,
-                    applied,
+                    ...result,
                 })
                 if (done.admitted) yield* notifyMetadata()
                 yield* sendNotes(client, serverId, done.notes)
             })
-        const pass = Effect.gen(function* () {
-            for (let page = 0; page < PAGES_PER_PASS; page++) {
-                const claim = yield* store.work({ serverId, type: "claim" })
-                if (claim.admitted) yield* notifyMetadata()
-                yield* sendNotes(client, serverId, claim.notes)
-                if (claim.toggleAction) yield* runToggleAction(claim.toggleAction)
-                if (!claim.rows.length) return
+        /** Writes one claimed page of channels and reports it. Answers whether the next page may follow */
+        const writeRows = (rows: readonly LockdownWorkRow[], endLiveStages: boolean) =>
+            Effect.gen(function* () {
                 // A failed read before any write gives the claim back, since nothing was sent
                 const facts = yield* readLockdownFacts(client, serverId).pipe(
                     Effect.catch(() => Effect.succeed(undefined)),
                 )
-                const endLiveStages = Boolean(claim.endLiveStages)
                 const report: { channelId: string; outcome: LockdownWorkOutcome }[] = []
-                for (const row of claim.rows)
+                for (const row of rows)
                     report.push({
                         channelId: row.channelId,
                         outcome: facts ? yield* writeOne(row, facts, endLiveStages) : "retry",
@@ -149,8 +144,24 @@ export function startLockdownWorker(
                 const reported = yield* store.work({ serverId, type: "report", rows: report })
                 if (reported.admitted) yield* notifyMetadata()
                 yield* sendNotes(client, serverId, reported.notes)
-                if (reported.toggleAction) yield* runToggleAction(reported.toggleAction)
-                if (!facts) return
+                return facts !== undefined
+            })
+        const pass = Effect.gen(function* () {
+            for (let page = 0; page < PAGES_PER_PASS; page++) {
+                const claim = yield* store.work({ serverId, type: "claim" })
+                if (claim.admitted) yield* notifyMetadata()
+                yield* sendNotes(client, serverId, claim.notes)
+                // Closing the channels must not wait for the change of invites and DMs, which Fluxer may take its time for. A toggle step that
+                // fails waits for the channels first, so it never cuts off a write that is on its way
+                const [more, toggled] = yield* Effect.all(
+                    [
+                        claim.rows.length ? writeRows(claim.rows, Boolean(claim.endLiveStages)) : Effect.succeed(false),
+                        Effect.exit(claim.toggleAction ? runToggleAction(claim.toggleAction) : Effect.void),
+                    ],
+                    { concurrency: 2 },
+                )
+                if (Exit.isFailure(toggled)) return yield* Effect.failCause(toggled.cause)
+                if (!more) return
             }
         })
         const { wake } = yield* startSignalledWorker(

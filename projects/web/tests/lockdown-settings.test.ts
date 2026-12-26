@@ -169,7 +169,7 @@ test("Ending live stages defaults to off and saves its own operation", async () 
     assert.deepEqual(on.calls, [{ type: "stages", enabled: false }])
 })
 
-test("Each pause saves with the other as it is, and only a running lockdown shows what it paused", async () => {
+test("Each pause saves with the other as it is, and an ended lockdown shows only what it could not give back", async () => {
     const paused = ["INVITES_DISABLED", "MEMBER_DMS_DISABLED"] as const
     const row = { origin: "dashboard" as const, reason: "Raid defense", startedAt: at, problems: [] }
     const { ui, calls } = setupLockdown({
@@ -190,9 +190,18 @@ test("Each pause saves with the other as it is, and only a running lockdown show
             pausedToggles: [paused[0]],
         },
     })
-    assert.equal(ended.ui.queryByText("Invites are paused") === null, true)
+    assert.ok(ended.ui.getByText("Invites are paused"))
+    assert.equal(ended.ui.queryByText("Direct messages between members are paused") === null, true)
+    assert.ok(ended.ui.getByRole("button", { name: "Bring back what is paused", hidden: true }))
     assert.equal(await flip(ended.ui, "Pauses direct messages between members"), false)
     assert.deepEqual(ended.calls, [{ type: "toggles", pauseInvites: true, pauseMemberDms: true }])
+    cleanup()
+    const done = setupLockdown({
+        settings: { exemptChannelIds: [], pauseInvites: true },
+        lockdown: { ...row, state: "ended", counts: { ...counts, failed: 0, uncertain: 0 } },
+    })
+    assert.equal(done.ui.queryByText("Invites are paused") === null, true)
+    assert.ok(done.ui.getByRole("button", { name: "Lock the server", hidden: true }))
 })
 test("Channels that stay open save as one whole list for the next lockdown", async () => {
     const { ui, calls } = setupLockdown({ settings: { exemptChannelIds: [] }, lockdown: null })

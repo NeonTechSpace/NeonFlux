@@ -37,7 +37,7 @@ export function parseLockdownCommand(args: readonly string[]): LockdownCommand |
     }
     if (verb === "exempt") {
         const action = args[1]?.toLowerCase()
-        if (action === "list" && (args.length === 2 || (args.length === 3 && args[2] === "next")))
+        if (action === "list" && (args.length === 2 || (args.length === 3 && args[2]!.toLowerCase() === "next")))
             return { type: "exempt-list", ...(args[2] ? { next: true as const } : {}) }
         if ((action === "add" || action === "remove") && args.length === 3) {
             const channelId = commands.parseArgument(args[2], argument.channel)
@@ -58,6 +58,6 @@ export function parseLockdownCommand(args: readonly string[]): LockdownCommand |
     }
     return syntax
 }
-/** Lifting a lockdown and reading its state stay reachable for an Administrator at DEFCON 1 */
+/** Starting and lifting a lockdown and reading its state stay reachable for an Administrator at DEFCON 1 */
 export const lockdownCritical = (command: LockdownCommand | { error: string }) =>
-    "type" in command && (command.type === "off" || command.type === "status")
+    "type" in command && (command.type === "on" || command.type === "off" || command.type === "status")

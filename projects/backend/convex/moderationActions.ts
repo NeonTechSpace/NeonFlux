@@ -30,6 +30,20 @@ export function ownedOverwriteEqual(
     )
 }
 /**
+ * The everyone overwrite of a channel without what a lock still denies there. A bit no longer denied was changed by somebody since and stays
+ * their choice
+ */
+function withoutLock(
+    current: { allow: string; deny: string },
+    lock: Pick<Doc<"securityRecoveries">, "ownedPermissions" | "previousOverwrite">,
+) {
+    const previous = lock.previousOverwrite!,
+        still = lockMask(lock) & BigInt(current.deny),
+        allow = (BigInt(current.allow) & ~still) | (BigInt(previous.allow) & still),
+        deny = (BigInt(current.deny) & ~still) | (BigInt(previous.deny) & still)
+    return { exists: previous.exists || allow !== 0n || deny !== 0n, allow: String(allow), deny: String(deny) }
+}
+/**
  * Whether a member's warnings have reached the server's warning limit: Warnings whose delivery succeeded and that were not voided, created
  * within the window and after the member's last penalty case. That case is what makes the limit trigger once, since a warning numbered before
  * it never counts again. Reads the member's warnings newest first and stops at the limit or the window's start
@@ -136,7 +150,7 @@ export async function reserveAction(
         context.currentTimeoutUntil &&
         Date.parse(context.currentTimeoutUntil) >= now + input.durationSeconds! * 1000
     )
-        fail(409, "Stronger timeout preserved")
+        fail(409, "That member already has a timeout that lasts at least as long, so it stays as it is", "REFUSED")
     if (input.type === "untimeout" && context.currentTimeoutUntil === undefined) fail(400, "Timeout snapshot required")
     if (
         input.type === "slowmode" &&
@@ -162,10 +176,18 @@ export async function reserveAction(
                 !Object.hasOwn(recovery, "expectedTimeoutUntil") ||
                 context.currentTimeoutUntil !== recovery.expectedTimeoutUntil
             )
-                fail(409, "Timeout changed")
+                fail(
+                    409,
+                    "Somebody changed that member's timeout since NeonFlux set it, so it stays. End it with !mod untimeout",
+                    "REFUSED",
+                )
             expectedTimeoutUntil = context.currentTimeoutUntil
             if (recovery.previousTimeoutUntil && Date.parse(recovery.previousTimeoutUntil) > now)
-                fail(409, "Prior timeout still active")
+                fail(
+                    409,
+                    "That member was already timed out before the quarantine, and a release would end that timeout too. End both with !mod untimeout",
+                    "REFUSED",
+                )
             const newer = await ctx.db
                 .query("securityRecoveries")
                 .withIndex("by_server_target_type", (q) =>
@@ -185,21 +207,12 @@ export async function reserveAction(
                 !recovery.expectedOverwrite
             )
                 fail(409, "Channel lock changed")
-            // Unlock restores exactly the bits its lock owned
             lockBits = lockMask(recovery)
-            if (!ownedOverwriteEqual(context.currentOverwrite, recovery.expectedOverwrite, lockBits))
-                fail(409, "Channel lock changed")
             expectedOverwrite = context.currentOverwrite
-            const previous = recovery.previousOverwrite!
-            const allow = (BigInt(context.currentOverwrite.allow) & ~lockBits) | (BigInt(previous.allow) & lockBits)
-            const deny = (BigInt(context.currentOverwrite.deny) & ~lockBits) | (BigInt(previous.deny) & lockBits)
-            writeOverwrite = {
-                exists: previous.exists || allow !== 0n || deny !== 0n,
-                allow: String(allow),
-                deny: String(deny),
-            }
+            writeOverwrite = withoutLock(context.currentOverwrite, recovery)
         }
     }
+    let previousOverwrite
     if (input.type === "lock") {
         if (!context.currentOverwrite) fail(400, "Channel snapshot required")
         const existing = await ctx.db
@@ -208,7 +221,21 @@ export async function reserveAction(
                 q.eq("serverId", serverId).eq("channelId", input.channelId!).eq("type", "lock"),
             )
             .first()
-        if (existing) fail(409, "Channel recovery already active")
+        if (existing) {
+            if (
+                existing.status === "pending" ||
+                !existing.expectedOverwrite ||
+                ownedOverwriteEqual(context.currentOverwrite, existing.expectedOverwrite, lockMask(existing))
+            )
+                fail(
+                    409,
+                    `NeonFlux already locked this channel, see case #${existing.caseNo}. Open it with !unlock first`,
+                    "REFUSED",
+                )
+            // Somebody opened the channel in Fluxer since, so the old lock is over. What it still denies is not the channel's own
+            previousOverwrite = withoutLock(context.currentOverwrite, existing)
+            await ctx.db.delete(existing._id)
+        }
         // A lock taken now would remember the lockdown's denial as the channel's own and keep it after both end
         if (await lockdownHolds(ctx, serverId, input.channelId!))
             fail(
@@ -217,6 +244,7 @@ export async function reserveAction(
                 "REFUSED",
             )
         expectedOverwrite = context.currentOverwrite
+        previousOverwrite ??= expectedOverwrite
         lockBits = ownedPostingBits(LOCK_PERMISSIONS, context.botPostingPermissions)
         writeOverwrite = {
             exists: true,
@@ -306,9 +334,9 @@ export async function reserveAction(
             status: "pending",
             createdAt: now,
             ...(context.currentTimeoutUntil !== undefined ? { previousTimeoutUntil: context.currentTimeoutUntil } : {}),
-            ...(input.type === "lock" && expectedOverwrite && writeOverwrite
+            ...(input.type === "lock" && previousOverwrite && writeOverwrite
                 ? {
-                      previousOverwrite: expectedOverwrite,
+                      previousOverwrite,
                       expectedOverwrite: writeOverwrite,
                       ownedPermissions: String(lockBits),
                   }
@@ -319,8 +347,11 @@ export async function reserveAction(
     if (input.type === "jail") {
         const releaseAt = input.durationSeconds ? now + input.durationSeconds * 1000 : undefined
         if (jailRecord)
+            // Without a length the jail has no end from now on, also when it had one
             await ctx.db.patch(jailRecord._id, {
-                ...(releaseAt !== undefined ? { releaseAt, timed: true as const, nextCheckAt: releaseAt } : {}),
+                releaseAt,
+                timed: releaseAt === undefined ? undefined : true,
+                nextCheckAt: releaseAt,
             })
         else
             await ctx.db.insert("jailRecords", {

@@ -20,7 +20,7 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Data, Effect, Exit } from "effect"
 import { overwriteSnapshot } from "./action-executor.ts"
-import { contained } from "./contained.ts"
+import { contained, warnFailure } from "./contained.ts"
 import {
     allowBotPosting,
     postingPermissions,
@@ -72,9 +72,15 @@ const staffPermissions =
     Permissions.ModerateMembers
 /**
  * Whether only staff can view a channel. Many servers show channels through a member role and deny View channel to everyone, so a denial for
- * everyone alone does not make a channel private. A member overwrite, as a ticket has, shows it to one person, not to a role
+ * everyone alone does not make a channel private. A member overwrite, as a ticket has, shows it to one person, not to a role. staffRoleIds
+ * are roles staff named as such, which may hold no permission of their own
  */
-export function privateChannel(channel: GuildChannel, serverId: string, roles: readonly GuildRole[]) {
+export function privateChannel(
+    channel: GuildChannel,
+    serverId: string,
+    roles: readonly GuildRole[],
+    staffRoleIds: readonly string[] = [],
+) {
     const views = (roleIds: readonly string[]) =>
         permissionBits.has(
             calculatePermissionsForRoles({
@@ -90,6 +96,7 @@ export function privateChannel(channel: GuildChannel, serverId: string, roles: r
         !roles.some(
             (role) =>
                 !hierarchy.isEveryoneRole(role, serverId) &&
+                !staffRoleIds.includes(role.id) &&
                 (role.permissions & staffPermissions) === 0n &&
                 views([role.id]),
         )
@@ -294,55 +301,59 @@ export function lockdownSettled(row: LockdownWorkRow, channel: GuildChannel, ser
 }
 
 /**
- * Applies or removes server-level Fluxer feature toggles during a lockdown. On lock, returns only toggles this lockdown
- * actually added so pre-existing server settings stay untouched on restore
+ * Pauses the server's invites and member DMs, or gives them back. A pause answers what this lockdown added, so what was paused before it
+ * stays untouched at its end, and what it could not add. A restore answers what is no longer paused. Whatever is missing from an answer is
+ * tried again
  */
 export function applyLockdownToggles(
     client: Client,
     serverId: string,
     phase: LockdownPhase,
     toggles: readonly LockdownFeatureToggle[],
-): Effect.Effect<LockdownFeatureToggle[]> {
+): Effect.Effect<{ applied: LockdownFeatureToggle[]; failed?: LockdownFeatureToggle[] }> {
+    const change = (
+        patch: Parameters<typeof guildFeatures.patch>[1],
+        features: Parameters<typeof guildFeatures.patch>[0],
+    ) => client.guilds.edit(serverId, { featureToggles: guildFeatures.patch(features, patch) }, options)
     return Effect.gen(function* () {
         const botId = yield* readAuthenticatedBotId(client)
         const authority = yield* readSafetyAuthority(client, serverId, botId, {
             permission: Permissions.ManageGuild,
         })
-        const current = guildFeatures.toggles(authority.guild.features)
-        if (phase === "lock") {
-            const toAdd = toggles.filter((toggle) => !current.includes(toggle))
-            if (!toAdd.length) return []
-            if (!authority.botPermissionAuthorized) {
-                yield* Effect.logWarning("Lockdown server toggles were skipped because NeonFlux lacks Manage server")
-                return []
-            }
-            yield* client.guilds.edit(
-                serverId,
-                { featureToggles: guildFeatures.patch(authority.guild.features, { enable: toAdd }) },
-                options,
-            )
-            return toAdd
-        }
-        const alreadyClear = toggles.filter((toggle) => !current.includes(toggle))
-        const toRemove = toggles.filter((toggle) => current.includes(toggle))
-        if (!toRemove.length) return [...toggles]
+        const { features } = authority.guild,
+            current = guildFeatures.toggles(features)
+        const due = toggles.filter((toggle) => current.includes(toggle) === (phase === "restore")),
+            settled = toggles.filter((toggle) => !due.includes(toggle))
+        if (!due.length) return { applied: phase === "restore" ? [...toggles] : [] }
         if (!authority.botPermissionAuthorized) {
-            yield* Effect.logWarning(
-                "Lockdown server toggles could not be restored because NeonFlux lacks Manage server",
-            )
-            return alreadyClear
+            yield* Effect.logWarning("Lockdown server toggles were not changed because NeonFlux lacks Manage community")
+            return phase === "restore" ? { applied: settled } : { applied: [], failed: due }
         }
-        yield* client.guilds.edit(
-            serverId,
-            { featureToggles: guildFeatures.patch(authority.guild.features, { disable: toRemove }) },
-            options,
-        )
-        return [...toggles]
+        const written = yield* Effect.exit(change(phase === "restore" ? { disable: due } : { enable: due }, features))
+        if (Exit.isFailure(written)) {
+            if (Cause.hasInterrupts(written.cause)) return yield* Effect.failCause(written.cause)
+            yield* warnFailure("Lockdown server toggles could not be updated", written.cause)
+            // A lost answer may hide a change that did happen, which one read tells. Without that read a pause counts as made, so the end of
+            // the lockdown looks at it again
+            const now =
+                errors.classifyWrite(written.cause) === "uncertain"
+                    ? yield* client.guilds.fetch(serverId, { timeoutMs: options.timeoutMs }).pipe(
+                          Effect.map((guild) => guildFeatures.toggles(guild.features)),
+                          Effect.catch(() => Effect.succeed(phase === "restore" ? current : [...current, ...due])),
+                      )
+                    : current
+            const done = due.filter((toggle) => now.includes(toggle) !== current.includes(toggle)),
+                left = due.filter((toggle) => !done.includes(toggle))
+            return phase === "restore"
+                ? { applied: [...settled, ...done] }
+                : { applied: done, ...(left.length ? { failed: left } : {}) }
+        }
+        return { applied: phase === "restore" ? [...toggles] : due }
     }).pipe(
+        // Nothing was sent, since only the reads before the change can end up here
         Effect.catch((error) =>
-            Effect.logWarning("Lockdown server toggles could not be updated").pipe(
-                Effect.annotateLogs({ serverId, phase, error: String(error) }),
-                Effect.as<LockdownFeatureToggle[]>([]),
+            warnFailure("Lockdown server toggles could not be updated", error).pipe(
+                Effect.as(phase === "restore" ? { applied: [] } : { applied: [], failed: [...toggles] }),
             ),
         ),
     )

@@ -42,16 +42,23 @@ export type SafetyCommand =
     | { kind: "help"; name: SafetyName }
     /** !mod rights, which holds its own request */
     | { kind: "rights"; command: RightsCommand }
-/** length marks an action whose length could not be read */
-export type SafetyParse = SafetyCommand | { error: string; length?: true }
+/** length marks an action whose length could not be read, and said an error that says all there is to say */
+export type SafetyParse = SafetyCommand | { error: string; length?: true; said?: true }
 /** The message a command replies to and its author, who is the member an action without one is for */
 export interface RepliedMessage extends ModerationMessage {
     readonly userId: string
 }
 
-/** Mentions or IDs, apart or split by commas, up to as many channels or roles as a server can have */
-const idList = (values: readonly string[], kind: typeof argument.role | typeof argument.channel) => {
-    if (values.length === 1 && ["all", "none"].includes(values[0]!)) return []
+/**
+ * Mentions or IDs, apart or split by commas, up to as many channels or roles as a server can have. empty are the words for none of them.
+ * A filter without channels applies in all of them, so only its lists take all for that too
+ */
+const idList = (
+    values: readonly string[],
+    kind: typeof argument.role | typeof argument.channel,
+    empty: readonly string[] = ["none"],
+) => {
+    if (values.length === 1 && empty.includes(values[0]!.toLowerCase())) return []
     const ids = values
         .flatMap((value) => value.split(","))
         .filter((value) => value !== "")
@@ -82,12 +89,16 @@ const query = (
 })
 /** A list takes only an optional final next, so other trailing words leave it unparsed */
 const paging = (list: string, rest: readonly string[]): SafetyPage | undefined =>
-    rest.length === 0 || (rest.length === 1 && rest[0] === "next") ? { list, next: rest.length === 1 } : undefined
+    rest.length === 0 || (rest.length === 1 && rest[0]!.toLowerCase() === "next")
+        ? { list, next: rest.length === 1 }
+        : undefined
 const settings = (patch: Extract<ModerationManageOperation, { type: "settings" }>["patch"]): SafetyCommand => ({
     kind: "manage",
     operation: { type: "settings", patch },
 })
-const bool = (value: string | undefined) => (value === "on" ? true : value === "off" ? false : undefined)
+/** A word of a command, which phones like to write with a capital letter. Names, reasons and entries stay as typed */
+const word = (value: string | undefined) => value?.toLowerCase()
+const bool = (value: string | undefined) => (word(value) === "on" ? true : word(value) === "off" ? false : undefined)
 // A new rule's threshold and window: Counts of messages, mentions or links within the window, or one mention count per message
 function ruleDefaults(type: AutomodRuleType) {
     return type === "spam" || type === "mentions"
@@ -153,6 +164,7 @@ const verbNames: Readonly<Record<string, string>> = {
     tempban: "ban",
 }
 const MEMBER_MENTION = /^<@!?\d+>$/
+const CHANNEL_MENTION = /^<#\d+>$/
 /** A Fluxer ID a member would paste. In a reply a shorter number is text, such as !warn 3 strikes */
 const PASTED_ID = /^\d{15,20}$/
 const namesMember = (value: string | undefined, replied: RepliedMessage | undefined) =>
@@ -177,6 +189,16 @@ export const jailsMember = (args: readonly string[], replied: RepliedMessage | u
     args.slice(0, 2).some((value) => MEMBER_MENTION.test(value) || PASTED_ID.test(value))
         ? !jailForms.has(args[0]!.toLowerCase())
         : replied !== undefined && args.length > 0 && !jailForms.has(args[0]!.toLowerCase())
+/** The actions that go on one member, whose reason must not be the next one somebody meant to name */
+const oneMember: ReadonlySet<string> = new Set(["warn", "kick", "ban", "timeout", "jail"])
+const oneMemberHelp = "One command acts on one member, so nothing was done. Send it again for each of them"
+/** Whether a word is a length, behind which a reason may start */
+const seconded = (value: string | undefined) => durationSeconds(value, 1, 63072000) !== undefined
+/** Whether what follows an action's member and length starts with another member */
+const namesAnother = (value: string | undefined, targetId: string | undefined) =>
+    value !== undefined &&
+    (MEMBER_MENTION.test(value) || PASTED_ID.test(value)) &&
+    commands.parseArgument(value, argument.user) !== targetId
 /** What a moderation word prints for help and when it cannot be read */
 export function wordHelp(word: ModerationWord) {
     const { verb, usage } = wordForms[word],
@@ -198,7 +220,18 @@ export function parseModerationWord(
     if (args.length === 1 && args[0]!.toLowerCase() === "help") return error
     let rest = [...args]
     if (verb === "lock" || verb === "unlock" || verb === "slowmode") {
-        if (channelId && !/^<#\d+>$|^\d{15,20}$/.test(rest[0] ?? "")) rest = [`<#${channelId}>`, ...rest]
+        const named = (value: string | undefined) => CHANNEL_MENTION.test(value ?? "")
+        // The length or the reason may come first, as in !slowmode 10s #general. A channel further on would be locked by nobody's wish
+        if (verb === "slowmode" && !named(rest[0]) && named(rest[1])) rest = [rest[1]!, rest[0]!, ...rest.slice(2)]
+        if (channelId && !named(rest[0]) && !PASTED_ID.test(rest[0] ?? "")) {
+            const other = rest.find(named)
+            if (other && other !== `<#${channelId}>`)
+                return {
+                    error: `Name the channel first, as in ${verb === "slowmode" ? `!slowmode ${other} 10s` : `!${verb} ${other} reason`}`,
+                    said: true,
+                }
+            rest = [`<#${channelId}>`, ...rest]
+        }
         if (verb === "slowmode") {
             const wait = rest[1]?.toLowerCase(),
                 seconds = wait === "off" ? 0 : (wholeNumber(wait, 0, 21600) ?? durationSeconds(wait, 1, 21600))
@@ -222,6 +255,7 @@ export function parseModerationWord(
                 !rest.some((value) => MEMBER_MENTION.test(value) || PASTED_ID.test(value)))
         return misread ? error : parsed
     }
+    if (parsed.said) return parsed
     return parsed.length ? { error: `${error.error}. ${lengthHelp(verb)}` } : error
 }
 /** How to write the length of a ban or jail */
@@ -256,7 +290,7 @@ export function safetyHelp(name: SafetyName) {
             "!automod list [next]: The rules",
             "!automod show <name>: One rule",
             "!automod enable|disable|delete <name>: Turn a rule on or off, or delete it",
-            "!automod mode dry-run|enforce: Only record what rules catch, or act on it",
+            "!automod mode dry-run|enforce: Watch only, which writes down what rules catch, or act on it",
             "!automod module on|off: Turn automod on or off",
         ],
         security: [
@@ -265,7 +299,7 @@ export function safetyHelp(name: SafetyName) {
             "!security lock|unlock #channel [reason]: Stop or allow posting in a channel",
             "!security joins threshold <2-100> | window <1-300>: How many joins in how many seconds count as a raid",
             "!security watchlist add @user <reason>: Flag a member when they join",
-            "!security mode dry-run|enforce: Only record what protections catch, or act on it",
+            "!security mode dry-run|enforce: Watch only, which writes down what protections catch, or act on it",
             "!security module on|off: Turn security on or off",
         ],
         defcon: [
@@ -339,7 +373,7 @@ export const safetyHelpAll = {
 
 export function parseSafetyCommand(name: SafetyName, input: readonly string[], replied?: RepliedMessage): SafetyParse {
     const error = { error: `Check quoting and values. Use !${name} help for examples` }
-    if (input.length === 0 || (input.length === 1 && input[0] === "help")) return { kind: "help", name }
+    if (input.length === 0 || (input.length === 1 && word(input[0]) === "help")) return { kind: "help", name }
     const typed = input[0]!.toLowerCase(),
         verb = name === "mod" ? (verbNames[typed] ?? typed) : typed
     const args =
@@ -388,7 +422,7 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
     }
     if (name === "logs") {
         if (verb === "channel" && args.length === 2) {
-            const channelId = args[1] === "off" ? null : commands.parseArgument(args[1], argument.channel)
+            const channelId = word(args[1]) === "off" ? null : commands.parseArgument(args[1], argument.channel)
             if (channelId !== undefined) return settings({ logChannelId: channelId })
         }
         if (verb === "status" && args.length === 1) return query({ type: "settings" })
@@ -414,8 +448,8 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
     if (name === "automod") {
         if (verb === "module" && args.length === 2 && bool(args[1]) !== undefined)
             return settings({ automodEnabled: bool(args[1])! })
-        if (verb === "mode" && args.length === 2 && ["dry-run", "enforce"].includes(args[1]!))
-            return settings({ automodMode: args[1] as ModerationSettings["automodMode"] })
+        if (verb === "mode" && args.length === 2 && ["dry-run", "enforce"].includes(word(args[1])!))
+            return settings({ automodMode: word(args[1]) as ModerationSettings["automodMode"] })
         if (verb === "bots" && args.length === 2 && bool(args[1]) !== undefined)
             return settings({ automodBotMessagesEnabled: bool(args[1])! })
         if (verb === "status" && args.length === 1) return query({ type: "settings" })
@@ -434,10 +468,10 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
         if (
             verb === "create" &&
             args.length >= 4 &&
-            (AutomodRuleType.literals as readonly string[]).includes(args[2]!) &&
-            ["log", "delete", "warn", "timeout"].includes(args[3]!)
+            (AutomodRuleType.literals as readonly string[]).includes(word(args[2])!) &&
+            ["log", "delete", "warn", "timeout"].includes(word(args[3])!)
         ) {
-            const type = args[2] as AutomodRuleType
+            const type = word(args[2]) as AutomodRuleType
             const rawPatterns = args.slice(4)
             if (rawPatterns.some((value) => !narrative(value, 200))) return error
             if (type === "attachments" && rawPatterns.some((value) => !isValidAttachmentExtension(value))) return error
@@ -452,7 +486,7 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
                         domainMode: "block",
                         enabled: true,
                         priority: 0,
-                        action: args[3] as AutomodAction,
+                        action: word(args[3]) as AutomodAction,
                         ...ruleDefaults(type),
                         durationSeconds: 600,
                         patterns,
@@ -464,28 +498,30 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
             }
         }
         if (verb === "update" && args.length >= 4) {
-            const field = args[2]
+            const field = word(args[2])
             const values = args.slice(3)
             const patch: Types.Mutable<AutomodRulePatch> = {}
             if (field === "patterns") {
                 // add and remove change the list in the backend, so a long list can grow across commands and a dashboard edit is kept
-                const change = values[0] === "add" || values[0] === "remove" ? values[0] : undefined
-                const patterns = change ? values.slice(1) : values.length === 1 && values[0] === "none" ? [] : values
+                const first = word(values[0]),
+                    change = first === "add" || first === "remove" ? first : undefined
+                const patterns = change ? values.slice(1) : values.length === 1 && first === "none" ? [] : values
                 if ((change && !patterns.length) || patterns.some((value) => !narrative(value, 200))) return error
                 if (change === "add") patch.addPatterns = patterns
                 else if (change === "remove") patch.removePatterns = patterns
                 else patch.patterns = patterns
             } else if (["channels", "exempt-channels", "exempt-roles"].includes(field!)) {
-                const ids = idList(values, field === "exempt-roles" ? argument.role : argument.channel)
+                const ids = idList(values, field === "exempt-roles" ? argument.role : argument.channel, ["all", "none"])
                 if (!ids) return error
                 if (field === "channels") patch.channelIds = ids
                 else if (field === "exempt-channels") patch.exemptChannelIds = ids
                 else patch.exemptRoleIds = ids
             } else if (values.length === 1) {
-                if (field === "action" && ["log", "delete", "warn", "timeout"].includes(values[0]!))
-                    patch.action = values[0] as AutomodAction
-                else if (field === "domain-mode" && ["allow", "block"].includes(values[0]!))
-                    patch.domainMode = values[0] as "allow" | "block"
+                const value = word(values[0])!
+                if (field === "action" && ["log", "delete", "warn", "timeout"].includes(value))
+                    patch.action = value as AutomodAction
+                else if (field === "domain-mode" && ["allow", "block"].includes(value))
+                    patch.domainMode = value as "allow" | "block"
                 else if (field === "priority" || field === "threshold" || field === "window") {
                     const [min, max] = field === "priority" ? [-100, 100] : field === "threshold" ? [1, 100] : [1, 300]
                     const count = wholeNumber(values[0], min, max)
@@ -504,35 +540,34 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
     if (name === "security") {
         if (verb === "module" && args.length === 2 && bool(args[1]) !== undefined)
             return settings({ securityEnabled: bool(args[1])! })
-        if (verb === "mode" && args.length === 2 && ["dry-run", "enforce"].includes(args[1]!))
-            return settings({ securityMode: args[1] as ModerationSettings["securityMode"] })
+        if (verb === "mode" && args.length === 2 && ["dry-run", "enforce"].includes(word(args[1])!))
+            return settings({ securityMode: word(args[1]) as ModerationSettings["securityMode"] })
         if (verb === "status" && args.length === 1) return query({ type: "settings" })
         const recoverNo =
             verb === "recover" && args.length === 2 ? commands.parseArgument(args[1], argument.positive) : undefined
         if (recoverNo) return { kind: "recover", caseNo: recoverNo }
         const page =
-            (verb === "recovery" || verb === "watchlist") && args[1] === "list"
+            (verb === "recovery" || verb === "watchlist") && word(args[1]) === "list"
                 ? paging(`${verb} list`, args.slice(2))
                 : undefined
         if (page) return query({ type: verb === "recovery" ? "recovery-list" : "watchlist-list" }, true, page)
         if (verb === "joins") {
-            if (args[1] === "module" && args.length === 3 && bool(args[2]) !== undefined)
+            const sub = word(args[1])
+            if (sub === "module" && args.length === 3 && bool(args[2]) !== undefined)
                 return settings({ joinEnabled: bool(args[2])! })
             const joinCount =
-                args.length === 3 && (args[1] === "threshold" || args[1] === "window")
+                args.length === 3 && (sub === "threshold" || sub === "window")
                     ? commands.parseArgument(args[2], {
                           type: "integer",
-                          min: args[1] === "threshold" ? 2 : 1,
-                          max: args[1] === "threshold" ? 100 : 300,
+                          min: sub === "threshold" ? 2 : 1,
+                          max: sub === "threshold" ? 100 : 300,
                       })
                     : undefined
             if (joinCount)
-                return settings(
-                    args[1] === "threshold" ? { joinThreshold: joinCount } : { joinWindowSeconds: joinCount },
-                )
-            if (args[1] === "raid-mode" && args.length === 3 && ["off", "defcon2"].includes(args[2]!))
-                return settings({ joinDefcon2: args[2] === "defcon2" })
-            if (args[1] === "pause-invites" && args.length === 3 && bool(args[2]) !== undefined)
+                return settings(sub === "threshold" ? { joinThreshold: joinCount } : { joinWindowSeconds: joinCount })
+            if (sub === "raid-mode" && args.length === 3 && ["off", "defcon2"].includes(word(args[2])!))
+                return settings({ joinDefcon2: word(args[2]) === "defcon2" })
+            if (sub === "pause-invites" && args.length === 3 && bool(args[2]) !== undefined)
                 return settings({ joinPauseInvites: bool(args[2])! })
         }
         if (verb === "alt") {
@@ -586,25 +621,21 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
             return error
         }
         if (verb === "honeypot" || verb === "watchlist") {
-            if (args[1] === "module" && args.length === 3 && bool(args[2]) !== undefined)
+            const sub = word(args[1])
+            if (sub === "module" && args.length === 3 && bool(args[2]) !== undefined)
                 return verb === "honeypot"
                     ? settings({ honeypotEnabled: bool(args[2])! })
                     : settings({ watchlistEnabled: bool(args[2])! })
-            if (verb === "honeypot" && args[1] === "list" && args.length === 2)
+            if (verb === "honeypot" && sub === "list" && args.length === 2)
                 return query({ type: "settings" }, false, undefined, "honeypots")
             const id = commands.parseArgument(args[2], verb === "honeypot" ? argument.channel : argument.user)
-            if (verb === "watchlist" && args[1] === "show" && args.length === 3 && id)
+            if (verb === "watchlist" && sub === "show" && args.length === 3 && id)
                 return query({ type: "watchlist-show", userId: id }, true)
-            if (verb === "honeypot" && (args[1] === "add" || args[1] === "remove") && args.length === 3 && id)
-                return { kind: "honeypot", operation: args[1], channelId: id }
-            if (
-                verb === "watchlist" &&
-                (args[1] === "add" || args[1] === "update") &&
-                id &&
-                narrative(freeText(args, 3))
-            )
+            if (verb === "honeypot" && (sub === "add" || sub === "remove") && args.length === 3 && id)
+                return { kind: "honeypot", operation: sub, channelId: id }
+            if (verb === "watchlist" && (sub === "add" || sub === "update") && id && narrative(freeText(args, 3)))
                 return { kind: "manage", operation: { type: "watchlist-add", userId: id, reason: freeText(args, 3) } }
-            if (verb === "watchlist" && args[1] === "remove" && args.length === 3 && id)
+            if (verb === "watchlist" && sub === "remove" && args.length === 3 && id)
                 return { kind: "manage", operation: { type: "watchlist-remove", userId: id } }
         }
     }
@@ -621,7 +652,7 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
         if (eraseNo) return { kind: "manage", operation: { type: "erase", caseNo: eraseNo } }
         const retentionDays =
             verb === "retention" && args.length === 2
-                ? args[1] === "keep"
+                ? word(args[1]) === "keep"
                     ? null
                     : commands.parseArgument(args[1], { type: "integer", min: 1, max: 3650 })
                 : undefined
@@ -642,10 +673,10 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
                 : error
         }
         const staffRoleIds = verb === "staff" ? idList(args.slice(2), argument.role) : undefined
-        if (staffRoleIds && ["moderation", "cases", "automod", "security", "appeals"].includes(args[1]!))
-            return settings({ staffRoleIds: { [args[1]!]: staffRoleIds } })
+        if (staffRoleIds && ["moderation", "cases", "automod", "security", "appeals"].includes(word(args[1])!))
+            return settings({ staffRoleIds: { [word(args[1])!]: staffRoleIds } })
         if (verb === "private-role" && args.length === 2) {
-            const roleId = args[1] === "none" ? null : commands.parseArgument(args[1], argument.role)
+            const roleId = word(args[1]) === "none" ? null : commands.parseArgument(args[1], argument.role)
             if (roleId !== undefined) return { kind: "manage", operation: { type: "private-role", roleId } }
         }
         const purgeCount =
@@ -688,6 +719,16 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
             args[1],
             ["lock", "unlock"].includes(selected) ? argument.channel : argument.user,
         )
+        // Any of the places a reason or length can start in, so nobody named second is taken for a reason
+        const linkedAt = [2, 3].find((at) => word(args[at]) === "case")
+        if (
+            oneMember.has(selected) &&
+            id &&
+            [args[2], ...(seconded(args[2]) ? [args[3]] : []), ...(linkedAt ? [args[linkedAt + 2]] : [])].some(
+                (value) => namesAnother(value, id),
+            )
+        )
+            return { error: oneMemberHelp, said: true }
         const optionalLength = selected === "ban" || selected === "jail"
         const timed = optionalLength || selected === "timeout" || selected === "quarantine"
         const seconds = timed ? durationSeconds(args[2], 1, selected === "ban" ? 63072000 : 31536000) : undefined
@@ -696,7 +737,7 @@ export function parseSafetyCommand(name: SafetyName, input: readonly string[], r
         // case and a number before the reason link an earlier case
         const from = needsDuration ? 3 : 2
         const linkedCaseNo =
-            args[from] === "case" ? commands.parseArgument(args[from + 1], argument.positive) : undefined
+            word(args[from]) === "case" ? commands.parseArgument(args[from + 1], argument.positive) : undefined
         const reasonText = freeText(args, linkedCaseNo ? from + 2 : from)
         const reason = actionReason(reasonText)
         // A ban or jail is temporary when the word after the member is a length. Otherwise its reason, after any case link, must start
@@ -737,7 +778,7 @@ export function safetyGateClass(name: SafetyName, command: SafetyParse): "staff"
         ("kind" in command &&
             (command.kind === "recover" ||
                 (command.kind === "action" &&
-                    ["unlock", "release", "untimeout", "unban", "unjail"].includes(command.action.type)) ||
+                    ["lock", "unlock", "release", "untimeout", "unban", "unjail"].includes(command.action.type)) ||
                 // Taking rights away and reading them stay reachable for an Administrator at DEFCON 1
                 (command.kind === "rights" &&
                     (command.command.type === "status" || rightsCritical(command.command.operation))) ||
@@ -745,7 +786,7 @@ export function safetyGateClass(name: SafetyName, command: SafetyParse): "staff"
                     (command.operation.type === "settings" || command.operation.type === "recovery-list")) ||
                 (command.kind === "manage" &&
                     command.operation.type === "settings" &&
-                    Object.values(command.operation.patch).some((value) => value === false))))
+                    Object.values(command.operation.patch).some((value) => value === false || value === "dry-run"))))
     )
         return "critical"
     return "staff"

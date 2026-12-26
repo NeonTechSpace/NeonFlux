@@ -1,6 +1,7 @@
 import type {
     ModerationActionGrant,
     ModerationActionType,
+    ModerationCase,
     ModerationOutcome,
     PermissionOverwriteSnapshot,
     ProviderObservation,
@@ -8,12 +9,14 @@ import type {
 import {
     errors,
     hierarchy,
+    ignoreNotFound,
     notFoundToUndefined,
     permissionBits,
     Permissions,
     type Client,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, type Types } from "effect"
+import { contained } from "./contained.ts"
 import { allowBotPosting, ownedPostingBits, readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
 import { readNativeMember } from "./member-evidence.ts"
 
@@ -103,13 +106,17 @@ export function executeAction<E>(
     known?: SafetyAuthority,
 ) {
     return Effect.gen(function* () {
+        // What is only written down does nothing on Fluxer, so there is nothing to read and nothing that can fail
+        if (grant.action === "log") return { outcome: "succeeded" as const }
+        // Deleting a message needs only NeonFlux's own permission in the channel, whoever wrote it
+        const removes = grant.action === "delete" || grant.action === "purge"
         const authority =
             known ??
             (yield* readSafetyAuthority(client, serverId, actorId, {
                 ...(actionPermission(grant.action) !== undefined
                     ? { permission: actionPermission(grant.action)! }
                     : {}),
-                ...(grant.targetId && grant.action !== "log"
+                ...(grant.targetId && !removes
                     ? {
                           targetId: grant.targetId,
                           allowAbsentTarget:
@@ -130,7 +137,7 @@ export function executeAction<E>(
             (!authority.nativePermissionAuthorized && !throughRight) ||
             !authority.botPermissionAuthorized ||
             (grant.targetId &&
-                grant.action !== "log" &&
+                !removes &&
                 (authority.targetProtected || !authority.actorCanManageTarget || !authority.botCanManageTarget))
         ) {
             return yield* Effect.fail(new ActionExecutionError({ stage: "authorization" }))
@@ -164,7 +171,6 @@ export function executeAction<E>(
         let operation: Effect.Effect<unknown, unknown> = Effect.void
         let leftOut: JailLeftOut | undefined
         switch (grant.action) {
-            case "log":
             case "warn":
                 break
             case "kick":
@@ -247,7 +253,10 @@ export function executeAction<E>(
                 break
             }
             case "delete":
-                operation = client.messages.delete({ channelId: grant.channelId!, id: grant.messageIds![0]! }, options)
+                // One that is already gone is what the deletion set out to do
+                operation = client.messages
+                    .delete({ channelId: grant.channelId!, id: grant.messageIds![0]! }, options)
+                    .pipe(ignoreNotFound())
                 break
             case "purge":
                 operation = client.messages.deleteMany(grant.channelId!, grant.messageIds!, options)
@@ -286,13 +295,16 @@ export function executeAction<E>(
                 const allow = (BigInt(current.allow) & ~owned) | (BigInt(grant.overwrite.allow) & owned)
                 const deny = (BigInt(current.deny) & ~owned) | (BigInt(grant.overwrite.deny) & owned)
                 const restore =
-                    !grant.overwrite.exists && allow === 0n && deny === 0n
-                        ? client.channels.removePermissionOverwrite(grant.channelId!, serverId, options)
-                        : client.channels.setPermissionOverwrite(
-                              grant.channelId!,
-                              { id: serverId, type: "role", allow, deny },
-                              options,
-                          )
+                    !grant.overwrite.exists && allow === 0n && deny === 0n && !current.exists
+                        ? // Somebody already took away all the lock had set
+                          Effect.void
+                        : !grant.overwrite.exists && allow === 0n && deny === 0n
+                          ? client.channels.removePermissionOverwrite(grant.channelId!, serverId, options)
+                          : client.channels.setPermissionOverwrite(
+                                grant.channelId!,
+                                { id: serverId, type: "role", allow, deny },
+                                options,
+                            )
                 // Only the lock denies the bot's own bits, and it must keep the right to lift the denial
                 operation =
                     grant.action === "lock"
@@ -311,12 +323,27 @@ export function executeAction<E>(
                 break
             }
         }
-        if (grant.action !== "log" && grant.action !== "warn") yield* confirm
-        const result = yield* Effect.exit(operation)
+        if (grant.action !== "warn") yield* confirm
+        // An automatic timeout takes the message that caused it along, which works also when the member cannot be timed out
+        const [result] = yield* Effect.all(
+            [
+                Effect.exit(operation),
+                (grant.action === "timeout" || grant.action === "quarantine") && grant.channelId && grant.messageIds
+                    ? contained(
+                          client.messages
+                              .delete({ channelId: grant.channelId, id: grant.messageIds[0]! }, options)
+                              .pipe(ignoreNotFound()),
+                          "A message whose author was timed out could not be deleted",
+                      )
+                    : Effect.void,
+            ],
+            { concurrency: 2 },
+        )
         if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
         let outcome: ModerationOutcome = Exit.isSuccess(result)
             ? "succeeded"
-            : errors.outcome(result.cause) !== "notDispatched"
+            : // A call Fluxer refused did nothing, as one that was never sent
+              errors.classifyWrite(result.cause) === "uncertain"
               ? "uncertain"
               : "failed"
         // Fluxer can make a slowmode change after the request's deadline, so one read of the channel settles it when the change is there
@@ -381,7 +408,13 @@ export function executeAction<E>(
 export function observeAction(
     client: Client,
     serverId: string,
-    action: { action: ModerationActionType; targetId?: string; channelId?: string },
+    action: {
+        action: ModerationActionType
+        origin?: ModerationCase["origin"]
+        sourceId?: string
+        targetId?: string
+        channelId?: string
+    },
 ) {
     return Effect.gen(function* () {
         const observation: Types.Mutable<ProviderObservation> = {
@@ -389,9 +422,8 @@ export function observeAction(
             observedAt: yield* Clock.currentTimeMillis,
         }
         if (action.targetId) {
-            const evidence = yield* readNativeMember(client, serverId, action.targetId, {
-                allowAbsent: action.action === "jail" || action.action === "unjail",
-            })
+            // Somebody who is not there is an answer too, and the usual one after a ban or a kick
+            const evidence = yield* readNativeMember(client, serverId, action.targetId, { allowAbsent: true })
             const target = evidence.member
             observation.memberPresent = !!target
             observation.originServerId = evidence.originServerId
@@ -400,6 +432,9 @@ export function observeAction(
                 observation.timeoutUntil = target.communicationDisabledUntil
             if (target && (action.action === "jail" || action.action === "unjail"))
                 observation.roleIds = [...target.roleIds]
+            const joinedAt = target && action.action === "kick" ? Date.parse(target.joinedAt) : undefined
+            if (joinedAt !== undefined && Number.isSafeInteger(joinedAt) && joinedAt >= 0)
+                observation.joinedAt = joinedAt
             if (action.action === "ban" || action.action === "unban") {
                 const ban = yield* client.members
                     .fetchBan({ guildId: serverId, userId: action.targetId }, { timeoutMs: 5000 })
@@ -410,8 +445,15 @@ export function observeAction(
                 if (ban?.expiresAt !== undefined) observation.banExpiresAt = ban.expiresAt
             }
         }
-        if (action.channelId) {
-            const channel = yield* client.channels.fetch(action.channelId, { timeoutMs: 5000 })
+        // The other actions only happened to be about a message in a channel, which says nothing about them
+        if (action.channelId && ["lock", "unlock", "slowmode", "delete"].includes(action.action)) {
+            const channel = yield* client.channels
+                .fetch(action.channelId, { timeoutMs: 5000 })
+                .pipe(notFoundToUndefined())
+            if (channel === undefined) {
+                observation.channelGone = true
+                return observation
+            }
             if (channel.id !== action.channelId || channel.guildId !== serverId)
                 return yield* Effect.fail(new ActionExecutionError({ stage: "observation" }))
             if (action.action === "lock" || action.action === "unlock")
@@ -425,6 +467,12 @@ export function observeAction(
                 typeof channel.rateLimitPerUser === "number"
             )
                 observation.slowmodeSeconds = channel.rateLimitPerUser
+            // An automatic deletion has the message as its source. Others do not keep which messages they were about
+            if (action.action === "delete" && action.sourceId && action.origin && action.origin !== "manual")
+                observation.messageGone =
+                    (yield* client.messages
+                        .fetch({ id: action.sourceId, channelId: action.channelId }, { timeoutMs: 5000 })
+                        .pipe(notFoundToUndefined("message"))) === undefined
         }
         return observation
     }).pipe(Effect.mapError(() => new ActionExecutionError({ stage: "observation" })))

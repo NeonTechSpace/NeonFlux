@@ -85,17 +85,22 @@ const mentions = (ids: readonly string[], mention: (id: string) => string, empty
         ? `${ids.slice(0, SHOWN_MENTIONS).map(mention).join(", ")}${ids.length > SHOWN_MENTIONS ? ` and ${ids.length - SHOWN_MENTIONS} more` : ""}`
         : empty
 const staff = (ids: readonly string[]) => mentions(ids, format.roleMention, "Owner and Administrators only")
-const mode = (value: "dry-run" | "enforce") => (value === "enforce" ? "Enforcing" : "Test mode (logs only, no action)")
+const mode = (value: "dry-run" | "enforce") => (value === "enforce" ? "Enforcing" : "Watch only")
 /** A case's reason as staff and members read it. An action may be taken without one */
 export const reasonText = (reason: string) => reason || "No reason given"
 /** A field shown only when its condition holds. Its value is read only then */
 const field = (condition: unknown, label: string, value: () => string): Field[] => (condition ? [[label, value()]] : [])
 
-/** A case's result. One whose outcome is unknown names the command that checks it */
-export const caseResult = (value: Pick<ModerationCase, "caseNo" | "outcome">, command: SafetyCommandText) =>
-    value.outcome === "uncertain"
-        ? `Not confirmed yet. Run ${code(command("mod", `recover ${value.caseNo}`))} to check it`
-        : outcomeWords[value.outcome].replace(/^./, (letter) => letter.toUpperCase())
+/** A case's result. One whose outcome is unknown names the command that checks it, until a check could not tell either */
+export const caseResult = (
+    value: Pick<ModerationCase, "caseNo" | "outcome" | "observation">,
+    command: SafetyCommandText,
+) =>
+    value.outcome === "uncertain" && value.observation
+        ? "Not confirmed. The last check could not tell whether it happened"
+        : value.outcome === "uncertain"
+          ? `Not confirmed yet. Run ${code(command("mod", `recover ${value.caseNo}`))} to check it`
+          : outcomeWords[value.outcome].replace(/^./, (letter) => letter.toUpperCase())
 const subject = (value: { targetId?: string; channelId?: string }) =>
     value.targetId
         ? ` of ${format.userMention(value.targetId)}`
@@ -157,6 +162,7 @@ function caseCard(value: ModerationCase, command: SafetyCommandText, serverId?: 
             ...field(value.channelId, "Channel", () => format.channelMention(value.channelId!)),
             ["By", `${caseBy(value)}${value.viaRight ? `, through the ${value.viaRight} bot-only right` : ""}`],
             ["When", ago(value.createdAt)],
+            ...field(value.caught, "Messages caught", () => String(value.caught)),
             ...field(value.linkedCaseNo, "Linked case", () => `Case #${value.linkedCaseNo}`),
             ...field(value.message && serverId, "Message", () => caseMessageLink(value.message!, serverId!)),
             ...field(undelivered.length, "Not delivered", () =>
@@ -205,7 +211,7 @@ const ruleActionNames: Record<AutomodAction, string> = {
     log: "Log only",
     delete: "Delete the message",
     warn: "Warn",
-    timeout: "Time out",
+    timeout: "Delete the message and time out",
 }
 /** The count a rule acts at, as a sentence. Rules that match content have none */
 function ruleLimit(rule: AutomodRule) {
@@ -254,7 +260,7 @@ const ruleVerbs: Record<AutomodAction, string> = {
     log: "Logs the message",
     delete: "Deletes the message",
     warn: "Warns the member",
-    timeout: "Times the member out",
+    timeout: "Deletes the message and times the member out",
 }
 /** A rule in one sentence. Exemptions and a priority other than 0 show only when set */
 function ruleCard(rule: AutomodRule): Card {
@@ -454,7 +460,7 @@ function warningLimitText(s: ModerationSettings) {
     const limit = warningLimit(s)
     if (!limit.warningPenaltyEnabled) return "Off"
     const rule = `A timeout of ${duration(limit.warningPenaltySeconds)} after ${plural(limit.warningPenaltyCount, "warning")} in ${plural(limit.warningPenaltyDays, "day")}`
-    return s.automodMode === "enforce" ? rule : `${rule}. Automod is in test mode, so this only logs`
+    return s.automodMode === "enforce" ? rule : `${rule}. Automod is on watch only, so this only writes it down`
 }
 /** A settings change in one sentence per changed setting */
 export function settingsChange(
@@ -496,7 +502,7 @@ export function settingsChange(
                 case "automodMode":
                     return s.automodMode === "enforce"
                         ? "Automod now acts on its rules"
-                        : "Automod is now in test mode (logs only, no action)"
+                        : "Automod is now on watch only, so it writes down what its rules catch and touches nobody"
                 case "automodBotMessagesEnabled":
                     return `Automod ${s.automodBotMessagesEnabled ? "now checks" : "no longer checks"} bot and webhook messages`
                 case "securityEnabled":
@@ -504,7 +510,7 @@ export function settingsChange(
                 case "securityMode":
                     return s.securityMode === "enforce"
                         ? "Security now acts on what it finds"
-                        : "Security is now in test mode (logs only, no action)"
+                        : "Security is now on watch only, so it writes down what it finds and touches nobody"
                 case "joinEnabled":
                     return `Join protection is ${now(s.joinEnabled)}`
                 case "joinThreshold":
@@ -697,8 +703,42 @@ const appealStatus: Record<Appeal["status"], string> = {
     rejected: "Rejected",
     withdrawn: "Withdrawn",
 }
-/** An appeal. Staff also see whose appeal it is */
-export function appealCard(value: Appeal, staffView: boolean, command: SafetyCommandText): Card {
+/** The command that undoes what an appealed case did, or undefined for one that leaves nothing to undo, such as a kick */
+function undoCommand(value: Appeal, action: ModerationActionType, command: SafetyCommandText) {
+    const linked = `${value.userId} case ${value.caseNo}`
+    switch (action) {
+        case "ban":
+            return command("mod", `unban ${linked}`)
+        case "timeout":
+            return command("mod", `untimeout ${linked}`)
+        case "quarantine":
+            return command("security", `release ${linked}`)
+        case "jail":
+            return command("mod", `unjail ${linked}`)
+        case "warn":
+            return command("mod", `void ${value.caseNo}`)
+        default:
+            return undefined
+    }
+}
+/** What staff read about a new appeal in their log channel. Its text stays private until a reviewer opens it */
+export const newAppealCard = (value: Appeal, command: SafetyCommandText): Card => ({
+    title: `New appeal #${value.appealNo}`,
+    fields: [
+        ["Member", format.userMention(value.userId)],
+        ["Case", code(command("mod", `show ${value.caseNo}`))],
+        ["Read and decide it", code(command("appeal", `review ${value.appealNo}`))],
+    ],
+})
+/** An appeal. Staff also see whose appeal it is, and the command that undoes its case once it was approved */
+export function appealCard(
+    value: Appeal,
+    staffView: boolean,
+    command: SafetyCommandText,
+    caseAction?: ModerationActionType,
+): Card {
+    const approved = staffView && value.status === "accepted",
+        undo = approved && caseAction ? undoCommand(value, caseAction, command) : undefined
     return {
         title: `Appeal #${value.appealNo}`,
         description: value.erased ? "The appeal text was erased" : value.text,
@@ -711,11 +751,13 @@ export function appealCard(value: Appeal, staffView: boolean, command: SafetyCom
             ...field(value.decidedAt !== undefined, value.status === "withdrawn" ? "Withdrawn" : "Decided", () =>
                 ago(value.decidedAt!),
             ),
+            ...field(undo, "Undo it with", () => code(undo!)),
         ],
-        footer:
-            staffView && value.status === "accepted"
-                ? `Approving does not undo the action. Check it with ${command("mod", `show ${value.caseNo}`)}, then reverse it with the matching command and case ${value.caseNo}, such as unban, untimeout, security release or mod void`
-                : "A decision does not undo the action. Staff reverse it separately",
+        footer: !approved
+            ? "A decision does not undo the action. Staff reverse it separately"
+            : undo
+              ? "Approving does not undo the action"
+              : `The case leaves nothing to undo. Look at it with ${command("mod", `show ${value.caseNo}`)}`,
     }
 }
 export function appealListCard(

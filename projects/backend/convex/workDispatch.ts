@@ -129,6 +129,13 @@ function serverSettings(ctx: QueryCtx) {
         suggestions: (serverId: string) => once(`suggestions:${serverId}`, () => suggestionSettings(ctx, serverId)),
         roles: (serverId: string) => once(`roles:${serverId}`, () => readRolesSettings(ctx, serverId)),
         boards: (serverId: string) => once(`boards:${serverId}`, () => readBoardSettings(ctx, serverId)),
+        lfg: (serverId: string) =>
+            once(`lfg:${serverId}`, () =>
+                ctx.db
+                    .query("lfgSettings")
+                    .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                    .unique(),
+            ),
         once,
     }
 }
@@ -277,6 +284,19 @@ const WORK_SOURCES: readonly Source[] = [
         min: 0,
         gate: eventsEnabled,
     }),
+    // Posted cards of repeats that move on to their next date, and of cancelled events, as eventsCard's claim selects them
+    source({
+        kind: "events",
+        key: "events.cards",
+        table: "events",
+        index: "by_global_card_due",
+        prefix: [],
+        order: "cardDueAt",
+        min: 0,
+        work: async (_ctx, row, _now, settings) =>
+            (await settings.defcon(row.serverId)) === 3 &&
+            (row.state === "cancelled" || (await settings.events(row.serverId))?.enabled === true),
+    }),
     // Members to tell by DM that dates they replied to moved or were cancelled, as eventsWork's notice claim selects them
     source({
         kind: "events",
@@ -350,6 +370,18 @@ const WORK_SOURCES: readonly Source[] = [
         index: "by_sweep",
         prefix: [["sweepPending", true]],
     }),
+    // Members who still get their autoroles, as autoroleWaits' due list selects them. They wait while DEFCON is below 3 or autorole is off
+    source({
+        kind: "autorole",
+        key: "autoroleWaits",
+        table: "autoroleWaits",
+        index: "by_global_due",
+        prefix: [],
+        order: "nextCheckAt",
+        gate: async (settings, serverId) =>
+            (await settings.roles(serverId))?.config.autoroleEnabled === true &&
+            (await settings.defcon(serverId)) === 3,
+    }),
     // Ended grants are removed at every DEFCON level, and a grant with a problem waits for its retry time
     source({
         kind: "temproles",
@@ -394,6 +426,17 @@ const WORK_SOURCES: readonly Source[] = [
         index: "by_global_expiry",
         prefix: [],
         order: "expiresAt",
+    }),
+    // Full groups with a start time get their room shortly before it, as the lfg worker's rooms list selects them
+    source({
+        kind: "lfg",
+        key: "lfgGroups.rooms",
+        table: "lfgGroups",
+        index: "by_global_room_due",
+        prefix: [],
+        order: "roomDueAt",
+        min: 0,
+        gate: async (settings, serverId) => (await settings.lfg(serverId))?.enabled === true,
     }),
     // New YouTube alerts wait while DEFCON is below 3
     source({
@@ -482,6 +525,15 @@ const WORK_SOURCES: readonly Source[] = [
         index: "by_global_due",
         prefix: [["active", true]],
         order: "nextCheckAt",
+    }),
+    // Pausing invites and member DMs, or giving them back, which outlives the channels when Fluxer refused it
+    source({
+        kind: "lockdown",
+        key: "lockdowns",
+        table: "lockdowns",
+        index: "by_toggle_due",
+        prefix: [["toggleDue", true]],
+        order: "toggleCheckAt",
     }),
 ]
 

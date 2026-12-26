@@ -68,6 +68,7 @@ export async function publicLockdown(ctx: Read, row: Doc<"lockdowns"> | null): P
             bits: problem.bits,
         })),
         ...(row.pausedToggles?.length ? { pausedToggles: row.pausedToggles } : {}),
+        ...(row.failedToggles?.length ? { failedToggles: row.failedToggles } : {}),
     }
 }
 export const lockdownStatus = async (ctx: Read, serverId: string): Promise<LockdownStatus> => ({
