@@ -56,7 +56,7 @@ import { StickyOperation } from "./sticky.ts"
 import { SuggestionsManageOperation } from "./suggestions.ts"
 import { TemporaryRoleGrant, TemporaryRoleOperation } from "./temporary-roles.ts"
 import { TicketConfigurationOperation, TicketContext, TicketPanel } from "./tickets.ts"
-import { VoiceDashboardContext, VoiceManageOperation } from "./voice.ts"
+import { VoiceDashboardContext, VoiceManageOperation, VoiceRegions } from "./voice.ts"
 import { YoutubeOperation } from "./youtube.ts"
 import { TwitchOperation } from "./twitch.ts"
 import { CounterOperation } from "./counters.ts"
@@ -123,6 +123,7 @@ const [
     ,
     eventPublish,
     eventForget,
+    eventMentions,
 ] = EventsManageOperation.members
 const [
     scheduleSettings,
@@ -212,6 +213,7 @@ export const DashboardConfigurationOperationMap = {
     events: Schema.Union([
         eventSettings,
         eventThreads,
+        eventMentions,
         Schema.Struct({ ...eventCreate.fields, ownerId: Id }),
         Schema.Struct({ ...eventCalendar.fields, calendar: DashboardEventCalendar }),
         eventContent,
@@ -431,7 +433,7 @@ export type DashboardReadyRequest = typeof DashboardReadyRequest.Type
 /** One job of a message, role or logging request, which the bot completes or gives up on */
 export const DashboardJobRequest = Schema.Struct({ serverId: Id, jobId: Token })
 export type DashboardJobRequest = typeof DashboardJobRequest.Type
-/** A failed message, metadata or role job. The bot names the fix when it knows it, such as a missing permission */
+/** A failed message, metadata or role job, or a message job whose send may have failed. The bot names the fix when it knows it, such as a missing permission */
 export const DashboardJobFailRequest = Schema.Struct({ ...DashboardJobRequest.fields, reason: optional(Text(500)) })
 export type DashboardJobFailRequest = typeof DashboardJobFailRequest.Type
 /** The bot's fresh check that the manager may still publish, sent with the reservation and the dispatch of a dashboard post */
@@ -471,6 +473,7 @@ export const DashboardRoleOperation = Schema.Union([
     Schema.Struct({
         type: panelCreate.fields.type,
         name: panelCreate.fields.name,
+        title: panelCreate.fields.title,
         kind: panelCreate.fields.kind,
         mappings: RolesMappingsInput,
         exclusive: Schema.Boolean,
@@ -501,8 +504,13 @@ export const DashboardRoleJob = Schema.Struct({
     /** A failed job whose settings were saved before its panel publication failed */
     saved: optional(Schema.Literal(true)),
     publication: optional(publication),
+    /** Roles a running removal took care of so far */
+    done: optional(Int()),
 })
 export type DashboardRoleJob = typeof DashboardRoleJob.Type
+/** A role removal the website asked for still runs, with how many roles it took care of */
+export const DashboardRoleProgressRequest = Schema.Struct({ ...DashboardJobRequest.fields, done: Int() })
+export type DashboardRoleProgressRequest = typeof DashboardRoleProgressRequest.Type
 export const DashboardRoleReadyResult = Schema.Struct({ jobs: readyJobs(DashboardRoleJob) })
 export type DashboardRoleReadyResult = typeof DashboardRoleReadyResult.Type
 export const DashboardRoleExecuteRequest = Schema.Struct({
@@ -588,6 +596,9 @@ export const DashboardCatalogSnapshot = Schema.Struct({
     roles: List(DashboardCatalogRole, SERVER_ROLES).check(
         Schema.makeFilter((roles) => new Set(roles.map((role) => role.id)).size === roles.length),
     ),
+    voiceRegions: optional(VoiceRegions),
+    /** The roles that do not rank below NeonFlux's highest role, so it cannot give them. Absent when it could not tell */
+    higherRoleIds: optional(List(Id, SERVER_ROLES)),
 })
 export type DashboardCatalogSnapshot = typeof DashboardCatalogSnapshot.Type
 export const DashboardCatalogReadyRequest = Schema.Struct({ serverId: Id })

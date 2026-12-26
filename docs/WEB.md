@@ -17,7 +17,7 @@ The Convex deployment owns the website origin and the OAuth application ID. The 
 
 Localhost links only work on the machine running the website. For members on other devices, use a reachable HTTPS origin, register its callback and set that origin as the deployment's `NEONFLUX_WEBSITE_URL`. A reverse proxy in front of the website (Caddy, Nginx Proxy Manager, Traefik or Cloudflare Tunnel) must pass on the original `Host` header and `X-Forwarded-Proto: https`, with `TRUST_PROXY=forwarded` (or `cloudflare`) and `NEONFLUX_WEBSITE_URL` set in the dashboard environment
 
-The web server holds the OAuth client secret and the sign-in handshake. The `HttpOnly` session cookie holds the opaque server-side session token, while browser scripts receive only a short-lived rotating browser capability (`clientToken`) valid for dashboard reads and writes and never valid for session refresh, token rotation, sign-out or verification, and never the cookie token, Fluxer access token, client secret or bot token. When an HTML route renders with a session cookie, the web server runs the read-only `dashboard:peekSession` query within a 700ms timeout (without contacting Fluxer or mutating the session) to seed the initial page and `clientToken` in responses served with `Cache-Control: private, no-store` and `Vary: Cookie`. Invalid or malformed session cookies are cleared on the HTML response, while stale leases or timeouts leave cookies untouched so the browser refreshes through `POST /api/session`. The web server keeps the Fluxer refresh token in a second cookie that it encrypts with `WEB_SESSION_SECRET`, that browser scripts cannot read and that the browser sends only to the session refresh and sign-out. With it the web server renews the access token when less than an hour of it remains. Changing `WEB_SESSION_SECRET` therefore stops these renewals, and each session then ends when its access token runs out. A renewal whose answer from Fluxer is lost, or that ends in a gateway error or timeout, is never sent again, so that session also ends when its access token runs out. A refresh token is kept at any length its encrypted cookie fits in, within the 4096 bytes a browser keeps for one cookie. One that does not fit is not kept, and that session also ends when its access token runs out. Signing out asks Fluxer to revoke the refresh token. Keep private values out of `VITE_` variables and version control. One tab at a time asks for a renewal, since every tab sends the same cookie and Fluxer takes each refresh token once
+The web server holds the OAuth client secret and the sign-in handshake. The `HttpOnly` session cookie holds the opaque server-side session token, while browser scripts receive only a short-lived rotating browser capability (`clientToken`) valid for dashboard reads and writes and never valid for session refresh, token rotation, sign-out or verification, and never the cookie token, Fluxer access token, client secret or bot token. When an HTML route renders with a session cookie, the web server runs the read-only `dashboard:peekSession` query within a 700ms timeout (without contacting Fluxer or mutating the session) to seed the initial page and `clientToken` in responses served with `Cache-Control: private, no-store` and `Vary: Cookie`. Invalid or malformed session cookies are cleared on the HTML response, while stale leases or timeouts leave cookies untouched so the browser refreshes through `POST /api/session`. The web server keeps the Fluxer refresh token in a second cookie that it encrypts with `WEB_SESSION_SECRET`, that browser scripts cannot read and that the browser sends only to the session refresh and sign-out. With it the web server renews the access token when less than an hour of it remains. Changing `WEB_SESSION_SECRET` therefore stops these renewals, and each session then ends when its access token runs out. A renewal whose answer from Fluxer is lost, or that ends in a gateway error or timeout, is never sent again, so that session also ends when its access token runs out. A refresh token is kept at any length its encrypted cookie fits in, within the 4096 bytes a browser keeps for one cookie. One that does not fit is not kept, and that session also ends when its access token runs out. Signing out asks Fluxer to revoke the refresh token. **Sign out everywhere** also ends the person's sessions on every other device. One browser can have up to four sign-ins open, such as two tabs of the same verification link, and each one goes back to the page it started on, also to a form a link led to. A sign-in that cannot start or finish goes back to its page with the reason, and one begun at another address continues at `NEONFLUX_WEBSITE_URL`. Keep private values out of `VITE_` variables and version control. One tab at a time asks for a renewal, since every tab sends the same cookie and Fluxer takes each refresh token once
 
 Run `pnpm --filter @neonflux/web run check` from `projects/` for type checks, tests and the Node production build, and start the built Node server with `pnpm --filter @neonflux/web run start`. To deploy on Cloudflare Workers instead, build with `pnpm --filter @neonflux/web run build:cloudflare` (Nitro `cloudflare-module` preset with `nodejs_compat`), deploy with `pnpm --dir web dlx wrangler deploy` (or Cloudflare Workers Git integration with root `projects`), set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optional `TURNSTILE_SITE_KEY`, and add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*`. To run the published container image behind an HTTPS reverse proxy, pull `ghcr.io/neontechspace/neonflux-dashboard:nightly` (port `3000`, `HOST=0.0.0.0`, `PORT=3000`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, with `:latest` and Stable tags once Stable releases begin). Deploy `projects/site` separately as a static site on its own host or subdomain
 
@@ -37,13 +37,13 @@ The homepage, the feature pages, the menus and the docs sidebar all sort by the 
 
 One stream of semi-liquid light runs through the whole site, and it is what makes it look like NeonFlux. [flux/current.js](../projects/site/src/scripts/flux/current.js) draws it with WebGL2 on one canvas behind the page, along points the page hands it, and [flux/page.js](../projects/site/src/scripts/flux/page.js) runs the loop. It bends around the pointer, answers a click with a ring, draws at a low resolution because it is soft, gives up detail when frames come late, and stops while the page is hidden, the features menu is open or animations are off
 
-Where no canvas runs, [stream.css](../projects/site/src/styles/stream.css) moves a prerendered piece of the same light (`public/art/flow.webp`). The docs, the page with every feature, the footer and every page without motion or WebGL2 use it
+Where no canvas runs, [stream.css](../projects/site/src/styles/stream.css) moves a prerendered piece of the same light (`public/art/flow.webp`). The footer and the page with every feature always use it, and the other pages do while animations are off. The guides draw their own current with [docs-current.js](../projects/site/src/scripts/docs-current.js), only at their head and near the footer, so nothing moves beside the text
 
 The footer is the ground the current runs into, on every page. It has its own surface, a horizon and one strand in the color of each area
 
 ### Homepage
 
-- **The stage:** A sealed box says "trust me". Scrolling opens its lid, turns it to glass and lets its things out, one for each feature page. The page scrolls the way the browser does it, and the picture follows the scroll position in both directions. [home.js](../projects/site/src/scripts/home.js) puts the frame together from [flux/box.js](../projects/site/src/scripts/flux/box.js) and [flux/things.js](../projects/site/src/scripts/flux/things.js). The things are ordinary links in the HTML, and the canvas only paints them. Without a canvas the same links stand in the same places as pictures
+- **The stage:** A sealed box says "trust me". Scrolling opens its lid, turns it to glass and lets its things out, one for each feature page. From the sealed box to the evening the page moves in steps: [steps.js](../projects/site/src/scripts/steps.js) takes over the wheel and the arrow keys there, and one turn leads from the closed box to the open one and on to the evening. Below that the browser scrolls. [home.js](../projects/site/src/scripts/home.js) puts the frame together from [flux/box.js](../projects/site/src/scripts/flux/box.js) and [flux/things.js](../projects/site/src/scripts/flux/things.js). The things are ordinary links in the HTML, and the canvas only paints them. Without a canvas the same links stand in the same places as pictures, also while a phone has taken the canvas from a page that waited in the background
 - **The evening:** [evening.js](../projects/site/src/scripts/evening.js) plays a made-up server where the bot does its work. The visitor can write in it. The area at work gives the current its color
 - **The code:** The claims under "Check it" show real lines of the bot and the backend. The build reads them through [excerpts.js](../projects/site/src/excerpts.js) and stops when an excerpt has moved
 - `BOX` in [features.js](../projects/site/src/features.js) sets the order in which the things come out and their sizes
@@ -58,6 +58,8 @@ The footer is the ground the current runs into, on every page. It has its own su
 ### Pictures
 
 Every picture goes through [Picture.astro](../projects/site/src/components/Picture.astro), which reads the size of the file and never shows it larger than its own pixels divided by 1.5. A test checks every built page for it. The painted objects have their source in `public/art/big/`. After one of them changed, `node scripts/pictures.mjs` in `projects/site/` makes the smaller ones
+
+A shared feature page and its guides show a preview of their own from `public/previews/`. `node scripts/previews.mjs` draws them from the feature's object, headline and short line in `src/features.js`, with the Chromium of the dashboard's browser tests, so it runs again after one of those changed
 
 ### Folding and dual-screen phones
 
@@ -74,7 +76,7 @@ Square inner screens keep everything in one view. When the browser reports a hin
 
 The anonymous `/api/readyz` endpoint checks server configuration and the Convex website settings query. Its only result is a ready flag with HTTP 200 or 503. Successful checks are reused for 15 seconds and failures for three seconds. The check does not perform an OAuth login or verify the bot connection
 
-Server owners and members with Manage community, including Administrators, can configure the servers NeonFlux serves. Changing moderation staff roles or ticket support roles needs the owner or an Administrator, as in chat, so a manager cannot make their own role staff. Every save rechecks permissions with Fluxer. Read access expires after five minutes unless refreshed, and a visible tab refreshes it every three minutes while background tabs pause polling. Reloading while at least three minutes of read access remain reuses the SSR-bootstrapped session without an immediate Fluxer refresh, and signed-out tabs do not re-request `/api/session` on window focus. Returning to a tab in under 60 seconds while the five-minute lease still holds keeps the page live without rechecking Fluxer, returning after 60 seconds and under five minutes rechecks permissions in the background while keeping the view mounted and pausing writes, and returning at or after five minutes hides dashboard content until Fluxer confirms permissions. A sign-in lasts while it is used at least once every 30 days, for at most 90 days. Signing in on a sixth device signs out the one used longest ago, and signing out ends the session at once
+Server owners and members with Manage community, including Administrators, can configure the servers NeonFlux serves. Changing moderation staff roles or ticket support roles needs the owner or an Administrator, as in chat, so a manager cannot make their own role staff. Every save rechecks permissions with Fluxer. Read access expires after five minutes unless refreshed, and a visible tab refreshes it every three minutes while background tabs pause polling. Reloading while at least three minutes of read access remain reuses the SSR-bootstrapped session without an immediate Fluxer refresh, and signed-out tabs do not re-request `/api/session` on window focus. Returning to a tab in under 60 seconds while the five-minute lease still holds keeps the page live without rechecking Fluxer, returning after 60 seconds and under five minutes rechecks permissions in the background while keeping the view mounted and pausing writes, and returning at or after five minutes hides dashboard content until Fluxer confirms permissions. A sign-in lasts while it is used at least once every 30 days, for at most 90 days. Signing in on a sixth device signs out the one used longest ago, and signing out ends the session at once. A check that gets no answer is tried three more times within ten seconds and then every 30 seconds. Saving goes on until the last confirmed read access runs out, and a notice with **Try again** shows from then on. Only Fluxer itself ends a session, with a 401 or with a 403 that names Fluxer's error code. A 403 without one, such as the block page of a network in front of Fluxer, counts as an outage
 
 In single-server mode the dashboard opens on the configured server and offers no invite link. In multi-server mode it opens on a server picker that shows each server's icon, or its initials, for the servers the member manages that NeonFlux has joined. The server's name at the top switches back to the picker
 
@@ -100,7 +102,7 @@ In multi-server mode the picker ends with **Add NeonFlux to a server**, which al
 It opens Fluxer's bot authorization in a new tab with the permissions listed in [the bot
 guide](BOT.md#add-the-bot-to-a-server). The web server builds the link from the deployment's `FLUXER_CLIENT_ID`. A
 server that is added appears after the next sign-in refresh, which runs every three minutes while the tab is visible (pausing while the tab is in the background), when returning to the tab after at least 60 seconds, on a reload once the lease is older than two minutes or expired, or on **Check again**. A refresh that fails, for example while Fluxer is unavailable,
-keeps the sign-in and pauses saving until the next refresh succeeds. After the invitation is opened, the picker also
+keeps the sign-in, and saving pauses only once the last confirmed read access ran out. After the invitation is opened, the picker also
 offers **Check again** for a server that NeonFlux had not joined yet when the member came back. A server NeonFlux leaves stops
 loading its settings at once and leaves the picker at that refresh. With seven or more servers, the picker has a search
 field that filters servers by name
@@ -122,7 +124,9 @@ reads
 
 ### Saving and live updates
 
-A switch that turns something on or off saves at once. Every other change to settings waits in the bar at the bottom, which saves all changed forms of the page with one **Save** (or Ctrl S), one after the other, because each save moves the revision the next one builds on. Its text opens a list of what changes from what to what, and names unsaved changes on other pages. **Discard** asks a second time. Creating, sending and deleting keep a button of their own, next to the thing they act on. Several switches flipped by one click, such as a ready-made set, go through the same queue. A form that fails or meets a newer change keeps its values and asks for a look. Every save keeps its own permission checks. The bar warns when an edit cannot survive leaving the page
+A switch that turns something on or off saves at once. Every other change to settings waits in the bar at the bottom, which saves all changed forms of the page with one **Save** (or Ctrl S), one after the other, because each save moves the revision the next one builds on. Its text opens a list of what changes from what to what in the words of the page, with names for channels and roles and only the text of a message, and names unsaved changes on other pages. **Discard** asks a second time. Creating, sending and deleting keep a button of their own, next to the thing they act on. Several switches flipped by one click, such as a ready-made set, go through the same queue. A form that fails or meets a newer change keeps its values and asks for a look. Every save keeps its own permission checks. The bar warns when an edit cannot survive leaving the page
+
+A change that waits for the bot shows under the settings, and so does one the bot could not apply, with what it was about. That line goes when a later change to the same setting worked, or when the viewer closes it, and after a day at the latest. A page that could not load something says so with **Try again**, which checks the sign-in and loads it again. After a release, a tab that is still open reloads by itself when it needs a page whose code the release removed, and unsaved changes stay
 
 Forms update when Convex data changes. While a cached live view waits for its first fresh subscription update, forms stay read-only with a syncing notice so drafts never hydrate against a stale revision. Each section shares a revision, and forms perform a 3-way per-field merge when remote updates arrive: untouched fields adopt the latest server values automatically with a dismissible status note while keeping the local draft, and fields edited on both sides, ABA toggles (`A` to `B` back to `A`) or a changed confirmation target show **Changed elsewhere** with actor and source attribution alongside per-field **Keep mine** and **Use current** controls, **Keep my draft after review** and **Reload current settings**. Pure-database manager saves commit directly without waiting for a bot round-trip, while channel, role, hierarchy and native Fluxer changes still queue for the bot. Editable sections also display compact live editor presence pills when another manager or tab is actively editing or holds unsaved changes in that section, writing heartbeats only while dirty or focused with zero writes while idle. Creating something new never conflicts with other saves, and a name that is already taken is rejected when the form is saved
 
@@ -134,7 +138,8 @@ current settings. The navigation marks where drafts wait, and the bar at the bot
 discarded, when the member signs out or when the tab closes. A list item that someone removes while an unsaved draft exists
 on one of its forms stays in the list with its saves disabled, so the draft can be copied, until it is dismissed or the
 draft ends. It no longer counts toward the list's limit, and its name can be used again. Without such a draft it leaves
-the list at once. The confirmation forms for a removal keep no draft. Drafts
+the list at once. The confirmation forms for a removal keep no draft. What a
+member types in a profile or a showcase is kept the same way. Drafts
 belong to the signed-in account, and a tab keeps at most 50, dropping the oldest first
 
 The bot applies each change after checking the manager's current permissions and its own. A saved form does not mean a message was sent or a role assigned. A section shows a request that still waits or went wrong, in one of these states with what to do next. An applied change shows in the settings themselves:
@@ -148,7 +153,7 @@ The bot applies each change after checking the manager's current permissions and
 
 A change to a posted reaction panel applies to the message that stands in the channel, and a changed text edits that message. **Post it again as a new message** posts a fresh one instead, after which the earlier message no longer gives roles. Allowing only one role needs a new message. The form names the emojis whose reactions NeonFlux still has to update
 
-Under each reaction or verification panel, **Take back the roles** removes every role the panel gave and unpublishes it, while **Delete** removes the roles across every retained revision and deletes the panel. Under Roles on joining, **Take these roles back from everyone** removes the roles given on joining, after its default and reserved roles are cleared. All three need the server owner or an Administrator, and an interrupted removal appears at the top of the page with **Continue**
+Under each reaction or verification panel, **Take back the roles** removes every role the panel gave and unpublishes it, while **Delete** removes the roles across every retained revision and deletes the panel. Under Roles on joining, **Take these roles back from everyone** removes the roles given on joining, after its default and reserved roles are cleared. All three need the server owner or an Administrator. A long removal goes on by itself and shows how many roles are done, and an interrupted one appears at the top of the page with **Continue**
 
 While a form waits for the bot, it keeps the draft, and a request that fails or conflicts says why next to the form. A message request and a structure save keep the draft on screen only while their section stays open. If the bot reports that a message was not sent, or that a structure save failed before NeonFlux read the server, the draft is kept in the tab again, and the message can be requested again unchanged
 
@@ -178,7 +183,7 @@ These rules hold in every section:
 
 Covers filters, join checks, staff roles, the warning limit, appeals and how long cases are kept, as `!automod`, `!security` and `!mod` do. See [moderation](BOT.md#moderation-protections-defcon-and-appeals)
 
-- **Only watch** is the dry run: Filters or join checks write down what they would do and change nothing. The warning limit follows the filters' choice, so it times nobody out until they act
+- **Watch only** is the dry run: Filters or join checks write down what they would do and change nothing. The warning limit follows the filters' choice, so it times nobody out until they act
 - A filter's kind cannot change after it is created
 - Invites paused by a flood of joins stay paused until someone turns them on in Fluxer
 - Jailing suspicious accounts needs [Jail](#jail) to be on
@@ -219,12 +224,13 @@ Runs [`!lockdown`](BOT.md#server-wide-lockdown) from the website
 
 - The list of channels that stay open applies to the next lockdown, not to one that is on
 - Lifting undoes only what the lockdown itself changed, including paused invites and direct messages. Ended live stages do not come back
+- Changing whether invites or direct messages are paused takes effect at once while a lockdown is on. What could not be paused, or not given back, is listed and can be tried again
 - After a lockdown that could not restore every channel, a new one is refused until those channels are restored
 - Checking unconfirmed channels only reads them. Trying failed ones again writes
 
 ### Alerts
 
-Has the settings of [`!alerts`](BOT.md#security-alerts-and-invites). Alerts reach staff only through the Security topic of [Logs](#logs), and an alert's action runs only while its alert and the logs are on
+Has the settings of [`!alerts`](BOT.md#security-alerts-and-invites). Alerts reach staff only through the Security topic of [Logs](#logs), and an alert's action runs only while its alert and the logs are on. The page names the channel they go to, or says that nobody is told
 
 - Invite codes let anyone join, so the Security topic belongs in a channel only staff can read. Every manager can also read the codes in the invite list here
 - The bot reads invites only on request, 100 at a time, and needs Manage community. A revoked invite cannot be restored
@@ -239,7 +245,7 @@ Has the settings of [`!jail`](BOT.md#jail). The page shows only how many members
 Sends eight topics to one channel or to a channel each, as [`!logs metadata`](BOT.md#metadata-logs) does. A single event can have its own channel or be turned off
 
 - Log posts repeat deleted and edited messages, so their channels belong to staff. Private tickets are never logged
-- A topic without a channel is dropped before anything is stored
+- A topic without a channel is dropped before anything is stored. The first channel saved turns logs on, for one channel and for a channel per topic alike
 - Messages, members, server changes and voice go only to Fluxer channels and never appear in [Changes](#changes). Voice events fill a channel quickly, so voice is off until it is chosen
 
 ### Cleanup
@@ -254,13 +260,14 @@ Sets the channel welcome, the direct message and the goodbye, as [`!welcome` and
 
 - A greeting follows its saved message by name, so an edit there reaches the next greeting. When that message is deleted or no longer fits, the copy kept with the greeting is sent
 - Text written here is saved as a template of the greeting's own, named `welcome`, `welcome-dm` or `goodbye`, with a number when that name is taken. A template that another greeting uses, or that has another name, is copied first and never changed
-- A greeting that waits for verification keeps the text it had when the member joined
+- A greeting that waits for verification keeps the text it had when the member joined. While verification is off or its message is not posted, the page says that nobody gets the greeting, and **Home** counts greetings as needing setup
+- The switch of a greeting that is set up saves at once. With other changes in the form it waits for them
 
 ### Verification
 
 Members get in by a reaction to the rules and a check on the website, so a bot without a website has no verification. A posted rules message counts only for the version a member saw, so posting a changed one asks everyone to accept again. Members who got in by the reaction alone, which earlier versions allowed, pass the check once. See [rules verification](BOT.md#rules-verification)
 
-The website check works on every installation with a website and runs only at DEFCON 3. Where the host set the Turnstile keys, a server also chooses whether Cloudflare is asked before the start. That is recommended and starts off. **Ask Cloudflare too** and [`!verify cloudflare`](BOT.md#rules-verification) set it, with the same permission as the rest of verification
+The website check works on every installation with a website and runs only at DEFCON 3. While DEFCON is raised a link stays good, and the page says to try again in a few minutes. Where the host set the Turnstile keys, a server also chooses whether Cloudflare is asked before the start. That is recommended and starts off. **Ask Cloudflare too** and [`!verify cloudflare`](BOT.md#rules-verification) set it, with the same permission as the rest of verification
 
 | The host's keys | What the page shows | What a member passes |
 | --- | --- | --- |
@@ -272,10 +279,10 @@ The two keys must also belong together, which only a real check shows
 
 1. The member reacts and gets a private link, valid for 10 minutes, and signs in with the same Fluxer account
 2. When Cloudflare is asked, Convex checks the Turnstile token with Cloudflare's [Siteverify API](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) for success, the action `verification_start` and the website's hostname. `TURNSTILE_HOSTNAMES` replaces that hostname with a list of exact lowercase names, and an invalid list stops every such start until it is fixed. Convex decides from the settings whether a token is needed. A start without a needed one is refused, and one that was not needed is never sent to Cloudflare
-3. Starting gives 90 seconds and two tries to [keep the spark in the whirl](CAPTCHA.md). Reloading does not extend them
+3. Starting gives 90 seconds and two tries to [keep the spark in the whirl](CAPTCHA.md). Reloading does not extend them, and the page counts by the website's clock, so a device whose clock is off shows the right time
 4. The bot gives the role after the server confirmed the answer, as a separate step the page waits for
 
-- **Limits:** A member gets a new link at most once a minute and five times an hour, and a server at most 500 an hour. One address can start the check from three sessions in 15 minutes per server, and further ones are sent to staff. While the spark is in play the page asks the server up to two and a half times a second, with a limit of its own of 600 requests a minute
+- **Limits:** A member gets a new link at most once a minute and five times an hour, and a server at most 500 an hour. One address, or one IPv6 network of 64 bits, can start the check from three sessions in 15 minutes per server, and further ones are sent to staff. While the spark is in play the page asks the server up to two and a half times a second, with a limit of its own of 600 requests a minute
 - **Privacy:** The address limit stores no address. It keeps a keyed hash per server in the web server's memory, with a key that changes every 24 hours. Turnstile loads only on the verification page and only when Cloudflare is asked, and the page then links its privacy policy. The page always names `!mydata`
 - **Binding:** A solved check counts only for that member, server, membership, rules message and sign-in. Unrelated role settings do not invalidate a link
 - **Staff help:** `!verify review <reference>` lets staff decide. The reference is in the member's message and on the page
@@ -290,21 +297,23 @@ Roles for new members wait for verification when it is set up. Up to 200 people 
 
 ### Roles by reaction
 
-- A posted message changes in place, and its reactions keep counting where the role stayed the same. Allowing only one role needs a new message, because members may already hold several
+- A posted message changes in place, and its reactions keep counting where the role stayed the same. Allowing only one role needs a new message, because members may already hold several. The posted one works as before until then
 - After a new message is posted, the old one stops giving roles
+- A message keeps its name as it was typed for people, and chat commands take a short form of it with letters from a to z and digits. Changing the name changes only what people read
 - Taking roles back removes only roles NeonFlux gave through that message, over all its versions. One that stopped halfway can be continued from the page
 
 See [reaction role panels](BOT.md#reaction-role-panels)
 
 ### Role picker
 
-Members claim and drop roles on their own page of the dashboard. A server holds up to 100 menus with 1,000 roles together, and a role belongs to one menu. The bot refuses a role at or above its own or the saving member's top role, a staff role and any role with more than ordinary member permissions
+Members claim and drop roles on their own page of the dashboard. They read a menu's name as it was typed, while chat commands take a short form of it. A server holds up to 100 menus with 1,000 roles together, and a role belongs to one menu. The bot refuses a role at or above its own or the saving member's top role, a staff role and any role with more than ordinary member permissions
 
 - Access lists hold up to 500 roles and 5,000 user IDs each. A block wins over an allow, and empty allow lists let everyone in who is not blocked. [Showcases](#showcases) and [Profiles](#profiles) use the same lists
 - Dropping removes only a role the picker gave and nothing else still needs. In a menu with one choice, a claim drops the member's earlier one
-- A role change that Fluxer did not confirm fails and is never repeated
+- A role change that Fluxer did not confirm fails and is never repeated. One it refused, one its limit held back and a deleted role each say so
+- A menu role that was deleted leaves the page at the next look at the member's roles
 - Role names come from the bot, never from the member's sign-in
-- A member can send 10 claims or drops and 10 role checks a minute per server, with 3 waiting at once, and a server queues at most 50. The roles read for a check are kept for ten minutes, and requests for a day
+- A member can send 10 claims or drops and 10 role checks a minute per server, with 3 waiting at once, and a server queues at most 50. The roles read for a check are kept for ten minutes, and requests for a day. A page that stays open longer goes on with the last roles it had and reads them again when the member comes back to it
 
 See [the role picker](BOT.md#role-picker)
 
@@ -351,7 +360,7 @@ See [scheduled publishing](BOT.md#scheduled-publishing)
 
 ### YouTube
 
-Follows channels by ID or `/channel/` link. An `@handle` is refused, because looking one up needs a YouTube API key and NeonFlux uses none. When NeonFlux stopped a channel, saving a posting channel starts it again, as for [Twitch](#twitch) and [Bluesky and X](#bluesky-and-x)
+Follows channels by ID or `/channel/` link. An `@handle` is refused, because looking one up needs a YouTube API key and NeonFlux uses none. When NeonFlux stopped a channel, saving a posting channel starts it again, as for [Twitch](#twitch) and [Bluesky and X](#bluesky-and-x). Each follow of these sections and of [Free games](#free-games) can name one role its posts mention, which the preview shows
 
 Without the deployment's YouTube setup the page offers no form. It links [YouTube's Terms of Service](https://www.youtube.com/t/terms) and [Google's Privacy Policy](https://policies.google.com/privacy). See [YouTube upload alerts](BOT.md#youtube-upload-alerts)
 
@@ -378,7 +387,7 @@ Answers links to X, TikTok, Instagram, Reddit and Bluesky posts that show nothin
 
 ### Tickets
 
-The posted message holds a category's description, so saving a new description replaces the message with a new one. See [tickets](BOT.md#tickets)
+The posted message holds a category's description, and the bot writes a new description into it. See [tickets](BOT.md#tickets)
 
 ### Help desk
 
@@ -397,14 +406,15 @@ Only messages and time in calls count, and an empty channel list means every cha
 ### Events
 
 - A new event is a draft until it is posted. Its channel cannot change afterwards
-- Dates that started stay as they were. A changed date keeps its number and answers, and members who said Going or Maybe get a direct message
+- Dates that started stay as they were. A changed date keeps its number and answers, and members who said Going or Maybe get a direct message, also when the event is cancelled
+- **Reminders mention the members who are going** is on until it is turned off, for all events of the server
 - Discussion threads apply to events posted while the switch is on, and are archived and locked once the event ends
 
 See [events](BOT.md#events-and-rsvps)
 
 ### Giveaways
 
-Up to 25 giveaways run at once, for 60 seconds to 60 days. While giveaways are off, running ones wait and draw their winners once they are on again. See [giveaways](BOT.md#giveaways)
+Up to 25 giveaways run at once, for 60 seconds to 60 days. While giveaways are off, running ones wait and draw their winners once they are on again. Drawing now, cancelling and drawing again each need a tick first. See [giveaways](BOT.md#giveaways)
 
 ### Looking for group
 
@@ -433,7 +443,7 @@ See [showcases](BOT.md#showcases)
 
 ### Voice rooms
 
-A server can have 10 channels that open rooms and 50 open rooms. When a new channel cannot be saved, the bot deletes the one it just made, never one that existed before. Removing one from the list keeps the channel. See [temporary voice rooms](BOT.md#temporary-voice-rooms)
+A server can have 10 channels that open rooms and 50 open rooms. When a new channel cannot be saved, the bot deletes the one it just made, never one that existed before. Removing one from the list keeps the channel. The regions to choose from are the ones Fluxer offered at the last read of the channels, and without them a region ID is typed. See [temporary voice rooms](BOT.md#temporary-voice-rooms)
 
 Members control their own room on the member page. The bot reads the member and the room fresh and applies the rule of the chat command, so the website never decides who may change a room. New names pass the server's filters, and timed-out and jailed members are refused. The page does not list who is inside, so allowing, blocking and handing over take a member ID. A request that could not be reported is never repeated and shows as not confirmed
 
@@ -461,7 +471,7 @@ Renames and reorders categories and channels. It cannot create or delete them or
 
 - **What shows:** Only channels the member can view, read by the bot with its own token. A private thread shows only when the bot can see it and the member can manage threads there. Threads cannot be moved. Closed threads load on request, the latest 100 per channel
 - **Reading:** The server is read when the page opens and on request, at most every 10 seconds. A read the bot does not answer within two minutes fails. The page says when the server changed after the read
-- **Drafts:** Changes stay in the browser tab, together with the structure they started from, until they are saved
+- **Drafts:** Changes stay in the browser tab, together with the structure they started from, until they are saved. **Discard all** asks once more, since **Undo** cannot bring them back
 - **Saving:** The bot reads the server again, compares it with the draft and its start, and checks every change with the member's current permissions. A change that conflicts with someone else's is reported and not written, and the others are saved. Both the member and the bot need Manage channels in each changed channel
 - **Limits:** A save holds up to 100 changes and writes for at most 90 seconds. A change Fluxer did not confirm is never repeated, so the server has to be checked before it is saved again
 
@@ -482,11 +492,11 @@ One list of setting changes, moderation cases and access to private data, kept f
 - **Private events:** When a member deletes their own data, only the features and counts appear. Views of cases and [downloads](#download-your-settings) appear with who made them, never with content
 - **Size:** A value keeps its first 8,000 characters, and one change up to 512 KiB of values. The rest is only counted
 
-Searching older entries reads up to five more pages at a time, with private fields still hidden
+**Until** starts the list at the end of that day. Searching older entries reads up to five more pages at a time, with private fields still hidden
 
 ### Problems
 
-Lists failed, stuck or unconfirmed work, features that still need setup and the latest permission check, up to 100 entries. Stopped role removals continue in pages of 10. Channels and roles show by name and members only by ID. It shows the same entries as [`!recovery`](BOT.md#recovery-inbox), which names its sources and what it leaves out
+Lists failed, stuck or unconfirmed work, features that still need setup and the latest permission check, up to 100 entries. Each source lists its newest 10, and the page names those that hold more. Stopped role removals continue in pages of 10. Channels and roles show by name and members only by ID. It shows the same entries as [`!recovery`](BOT.md#recovery-inbox), which names its sources and what it leaves out
 
 ### Backups
 
@@ -496,16 +506,17 @@ Making a backup and choosing an archive happen in a direct message with NeonFlux
 - **Confirming:** The button confirms exactly the check on the page, so a newer check makes it fail instead of restoring something else
 - **What to look for:** Deleted channels lose their messages for good. A restore copies every switch, so it can turn features on, and it can give more permissions than the server has now. The page lists each of these first. Deleting channels the archive does not hold is a separate choice
 - **Running:** The bot rechecks the owner and the private channel at each pass and before each write. A restore stops at DEFCON 1, when the owner changes or after 10 minutes without progress. Checking again and restoring continues it, and so does `!backup confirm`
-- **Unconfirmed channels:** They have to be checked before the result can be cleared
+- **Unconfirmed channels:** They have to be checked before the result can be cleared, or a day has to pass. The first check after that day looks for each of them on its own
 - **Left out:** Staff rights, so an old archive or a hacked owner account cannot hand them out, the jail, reminders, giveaways, link previews, the dashboard link and the member list order. This also holds for [settings files](#copy-to-a-server)
 
 ### Copy to a server
 
 Saves settings as a JSON file (`neonflux-settings-template`, version 1) and copies them into another server. Any manager can save a file and compare it. Only the owner of the target server can copy it in, which is checked with Fluxer again at that moment
 
-- **Contents:** Settings only, up to 1,000 items and 1.5 MiB. User, message, bot and webhook IDs are removed, such as people's own joining roles, access lists, trusted accounts and expected bots, and the file lists what was removed under `stripped`. Message texts stay in, so a file can still hold private words
+- **Contents:** Settings only, up to 1,000 items and 1.5 MiB. Saving a file past that size is refused, with the sections that take the most room. User, message, bot and webhook IDs are removed, such as people's own joining roles, access lists, trusted accounts and expected bots, and the file lists what was removed under `stripped`. Message texts stay in, so a file can still hold private words
 - **Matching:** Roles and channels match by a manual choice, then by ID, then by name, with the category to tell equal names apart. Unclear matches stay open and are never guessed. An ID list from a cloned server also works backwards
-- **Copying:** The preview changes nothing. When the target server changes after it, a new preview is needed. Roles are checked like every role NeonFlux gives, so one managed by an integration is refused until another is chosen
+- **Leave it out:** A role or channel can stay out of the copy. A list that works without it keeps the rest, and the comparison names what is left out. A setting that needs it is not copied, and neither is one whose list would become empty and so apply to everyone or everywhere
+- **Copying:** The preview changes nothing. When the target server changes after it, a new preview is needed. Roles are checked like every role NeonFlux gives, so one that is managed by an integration or above NeonFlux's own is refused until another is chosen. A copy is written in parts. If it stops, the settings already copied stay, and the result names the missing ones. Comparing the file again copies the rest
 
 ### Download your settings
 
@@ -515,7 +526,7 @@ The check that [Cases](#cases) uses has to find the owner. A download that outla
 
 ### AI access
 
-Creates keys for AI assistants that speak MCP v2 (`2026-07-28`) over Streamable HTTP at `/api/mcp`. A client sends `Authorization: Bearer <key>`, the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, and the same version in `params._meta["io.modelcontextprotocol/protocolVersion"]`. There is no handshake and no version 1 fallback. `tools/list` returns the tools a key may use, and [mcp.ts](../projects/web/src/server/mcp.ts) defines them
+Creates keys for AI assistants that speak MCP v2 (`2026-07-28`) over Streamable HTTP at `/api/mcp`. A client sends `Authorization: Bearer <key>`, the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, and the same version in `params._meta["io.modelcontextprotocol/protocolVersion"]`. There is no handshake and no version 1 fallback. An assistant that speaks another version is refused with the version it needs and the advice to update it. `tools/list` returns the tools a key may use, and [mcp.ts](../projects/web/src/server/mcp.ts) defines them
 
 - **See settings:** Reads settings, the permission check, problems, changes, channels, roles and backup summaries, and previews channel changes
 - **See settings and read chat:** Reads the same, and up to 50 messages a call from the chosen channels
@@ -529,5 +540,5 @@ What a key can and cannot do:
 - **Rechecking the creator:** While a key is used, the bot checks about every 15 minutes that its creator is still the owner, an Administrator or a member with Manage community. A setting change, a sent message and a read of chat, channels or roles count as that check, and an unused key is never checked. No request waits for the check, so until its answer arrives the last one counts
 - **A creator who no longer manages the server:** Every request with the key is refused, and the list of keys says so. Someone who manages the server creates a new key. The old one stays until it ends or is removed, and works again when its creator gets the right back, which a request with it asks at most once a minute. While the bot is offline or cannot tell, the last answer counts
 - **Never available:** Cases, appeals, member history, anti-nuke incidents, members' own data, downloads and confirming a restore
-- **Storage:** Only a SHA-256 hash and the first characters of a key are stored, so it is shown once. A server has up to 10 working keys, each for 1 to 90 days. Removing a key stops it at once, with its waiting changes. Ended keys are deleted after 30 days
+- **Storage:** Only a SHA-256 hash and the first characters of a key are stored, so it is shown once. While a new key is still on the page, closing the tab asks first. A server has up to 10 working keys, each for 1 to 90 days. Removing a key stops it at once, with its waiting changes. Ended keys are deleted after 30 days
 - **Limits:** 60 requests a minute per address, 120 per key and 128 KiB per request, counted in each web server's memory. Reads that need the bot wait up to 30 seconds

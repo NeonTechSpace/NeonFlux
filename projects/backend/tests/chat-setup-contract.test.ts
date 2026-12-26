@@ -1,10 +1,17 @@
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"
 import nodeTest, { type TestContext } from "node:test"
-import { Permissions } from "@neontechspace/fluxerly/effect"
+import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { createTestBot, createTestWorld } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Layer, Logger, Redacted, type Scope } from "effect"
 import { createBotOptions } from "../../bot/src/bot.ts"
+import { createFeedStore } from "../../bot/src/feed-store.ts"
+import { processFeedDelivery } from "../../bot/src/feed-worker.ts"
+import { createPublishingStore } from "../../bot/src/publishing-store.ts"
+import { followMissedRoleReactions } from "../../bot/src/role-reactions.ts"
+import { createRolesStore } from "../../bot/src/roles-store.ts"
+import { liveRoleReaction } from "../../bot/src/roles.ts"
+import { internal } from "../convex/_generated/api.js"
 import { adapterFixture } from "./adapter-fixture.ts"
 
 // The whole bot in a simulated Fluxer server, against the real backend functions in memory. An empty server runs the setup steps the
@@ -233,7 +240,7 @@ function kitOf(
             // The bot's worker finishes a passed check on its own, some time after the signal
             while (!f.calls.some((call) => call.path === "/verification/delivery")) yield* Effect.sleep(10)
         })
-    return { f, world, bot, say, one, posted, heldRoles, react, acceptRules }
+    return { f, world, bot, say, one, posted, heldRoles, react, acceptRules, pushWork }
 }
 
 /** The commands in the numbered chat steps under a heading of a public docs page, in order */
@@ -465,16 +472,16 @@ test("sending a setup command again changes what it made, and nothing else is ov
             )
             assert.match(
                 (yield* one("!verify set #rules @Member ✅ Be kind")).text,
-                /accept the rules again.*`confirm`/,
+                /accept the rules again.*`!verify set confirm`/,
             )
             assert.equal(posted("rules").length, 1)
             assert.match((yield* one("!verify status", "member")).text, /Rules accepted: Yes/)
-            const moved = yield* one("!verify set @Member #announcements ✅ Be kind,\nthen react confirm")
+            const moved = yield* one("!verify set confirm @Member #announcements ✅ Be kind,\nthen react to confirm")
             assert.equal(moved.title, "Rules verification is on")
             assert.match(moved.text, /Members accept the rules again/)
             assert.deepEqual(
                 posted("announcements").map((message) => message.content),
-                ["Be kind,\nthen react"],
+                ["Be kind,\nthen react to confirm"],
             )
             assert.match((yield* one("!verify status", "member")).text, /Rules accepted: No/)
 
@@ -504,6 +511,646 @@ test("sending a setup command again changes what it made, and nothing else is ov
             assert.match((yield* say('!roles post #departures "Later" 🔵 @Blue'))[0]!.text, /Grant Add reactions/)
             world.channels.set(channels.departures, { ...hidden, permission_overwrites: [] })
             assert.equal((yield* one('!roles post #departures "Later" 🔵 @Blue')).title, "Role panel later is on")
+        }),
+    )
+})
+
+test("a member opens a ticket with two clicks and plain messages, staff find it, and a channel deleted by hand frees the place", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, say, one, posted, react } = kit
+            const created = yield* one("!ticket category create help private none @Moderators")
+            // Nothing opens yet, so the card names the command that is left
+            assert.match(created.text, /`!ticket module on`/)
+            yield* one("!ticket question help add What is the problem?")
+            yield* one("!ticket module on")
+            yield* one("!ticket panel help #rules")
+            const [panel] = posted("rules")
+
+            // A second click before the first answer goes on with the same request
+            yield* react(panel!, "🎫")
+            yield* react(panel!, "🎫")
+            const questions = [...world.messages.values()].filter((message) =>
+                message.content?.includes("Question 1 of 1: What is the problem?"),
+            )
+            assert.equal(questions.length, 2)
+            const dm = { channel_id: questions[0]!.channel_id, guild_id: undefined }
+            assert.match((yield* one("My role is gone", "member", dm)).text, /1 of 1 answered/)
+            const opened = yield* one("send", "member", dm)
+            const ticket = [...world.channels.values()].find((channel) => channel.name === "ticket-1")
+            assert.ok(ticket && opened.text.includes(`<#${ticket.id}>`), opened.text)
+
+            // The first message tells staff who needs help and with what
+            const [first] = [...world.messages.values()].filter((message) => message.channel_id === ticket.id)
+            for (const part of [`<@${ids.member}>`, "help", `<@&${roles.Moderators}>`, "!ticket intake 1"])
+                assert.ok(first!.content!.includes(part), first!.content!)
+            assert.equal(first!.author.id, world.botUser.id)
+
+            // Who opened it stays out of a channel everyone reads
+            const abroad = yield* one("!ticket show 1", "moderator")
+            assert.ok(!abroad.text.includes(ids.member) && !abroad.title, abroad.text)
+            const inside = { channel_id: ticket.id }
+            assert.match((yield* one("!ticket show", "moderator", inside)).text, new RegExp(`<@${ids.member}>`))
+            const reply = yield* say("!ticket reply We are looking into it", "moderator", inside)
+            assert.ok(reply.some(({ text }) => text.includes("We are looking into it")))
+
+            // Someone deletes the channel in Fluxer
+            const state = () =>
+                Effect.promise(() =>
+                    f.backend.run(async (ctx) => (await ctx.db.query("tickets").collect()).map((row) => row.state)),
+                )
+            assert.deepEqual(yield* state(), ["open"])
+            world.channels.delete(ticket.id)
+            yield* bot.emit("CHANNEL_DELETE", { ...ticket, guild_id: ids.server })
+            yield* bot.idle()
+            assert.deepEqual(yield* state(), ["retired"])
+        }),
+    )
+})
+
+test("curly quotes, a new command while its feature is off and !setup words people use all work in chat", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { say, one } = kit
+            const card = yield* one('!custom create hours text “We answer from 9 to 5, say "hello" first”')
+            assert.match(card.text, /We answer from 9 to 5, say "hello" first/)
+            assert.match(card.text, /`!custom module on`/)
+            // The command exists, so a member gets no hint for another one
+            assert.deepEqual(yield* say("!hours", "member"), [])
+            yield* one("!custom module on")
+            assert.match((yield* one("!hours", "member")).text, /say "hello" first/)
+            // Quotes inside straight ones stay as typed
+            assert.match((yield* one('!custom create quote text "He said “hi” to us"')).text, /He said “hi” to us/)
+            for (const [word, title] of [
+                ["automod", "Moderation"],
+                ["birthdays", "Birthdays and anniversaries"],
+                ["goodbye", "Welcome and goodbye"],
+                ["bluesky", "Bluesky and X feeds"],
+            ])
+                assert.equal((yield* one(`!setup ${word}`)).title, title)
+        }),
+    )
+})
+
+test("a check settles a ban whose answer was lost, and an appeal reaches staff, its reviewer and the banned member", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, say, one, posted, world, bot } = kit
+            const outcomes = () =>
+                Effect.promise(() =>
+                    f.backend.run(async (ctx) =>
+                        (await ctx.db.query("moderationCases").collect())
+                            .sort((a, b) => a.caseNo - b.caseNo)
+                            .map((row) => row.outcome),
+                    ),
+                )
+            for (const step of ["!mod module On", "!logs channel #announcements", "!appeal module On"]) yield* one(step)
+
+            // Fluxer never applied this ban, and the person was never in the server
+            const lost = bot.rest.respond("PUT /guilds/:id/bans/:id", { status: 500 })
+            assert.match((yield* one(`!ban ${ids.outsider} spam`)).text, /not confirmed yet/)
+            lost.remove()
+            assert.match((yield* one("!mod recover 1")).text, /checked/)
+            assert.deepEqual(yield* outcomes(), ["failed"])
+
+            // This one did go through, and the bot stopped before it could write that down
+            yield* one(`!ban ${ids.outsider} spam`)
+            yield* Effect.promise(() =>
+                f.backend.run(async (ctx) => {
+                    const [row] = (await ctx.db.query("moderationCases").collect()).filter(
+                        (entry) => entry.caseNo === 2,
+                    )
+                    await ctx.db.patch(row!._id, { outcome: "uncertain" })
+                    await ctx.db.patch(row!.recoveryId!, { status: "uncertain" })
+                }),
+            )
+            yield* one("!mod recover 2")
+            assert.deepEqual(yield* outcomes(), ["failed", "succeeded"])
+
+            // A clear no is a failure and nothing to check
+            const refused = bot.rest.respond("DELETE /guilds/:id/members/:id", {
+                status: 403,
+                body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" },
+            })
+            const kicked = (yield* one("!kick @jo spam")).text
+            assert.match(kicked, /failed/)
+            assert.doesNotMatch(kicked, /recover/)
+            refused.remove()
+
+            // Kit answers in the DM the ban notice came in
+            const dm = [...world.dmChannels.values()].find(({ recipients }) => recipients[0]?.id === ids.outsider)!
+            yield* say("!appeal submit 2 I was hacked", "dm", { channel_id: dm.id, guild_id: undefined })
+            const announced = posted("announcements").map((message) => JSON.stringify(message.embeds))
+            assert.ok(announced.some((card) => card.includes("New appeal #1")))
+            assert.ok(!announced.some((card) => card.includes("I was hacked")))
+            assert.match((yield* one("!appeal approve 1 Account is safe again")).text, /told by DM/)
+            const cards = [...world.messages.values()].map((message) => ({
+                channel: message.channel_id,
+                text: JSON.stringify(message.embeds ?? []),
+            }))
+            assert.ok(
+                cards.some((card) => card.channel === dm.id && /Your appeal #1.*Account is safe again/.test(card.text)),
+            )
+            assert.ok(cards.some((card) => card.text.includes(`!mod unban ${ids.outsider} case 2`)))
+        }),
+    )
+})
+
+test("a burst of spam is one case, every message goes and Fluxer is asked for nothing but the deletions", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, say, one, world, bot } = kit
+            for (const step of ["!automod create flood spam delete", "!automod module on", "!automod mode Enforce"])
+                yield* one(step)
+            const send = (count: number) =>
+                Effect.forEach(
+                    Array.from({ length: count }, (_, index) => `buy now ${index}`),
+                    (content) => say(content, "member"),
+                    { discard: true },
+                )
+            yield* send(5)
+            const reads = () => bot.requests().filter((request) => request.method === "GET").length
+            const before = reads()
+            yield* send(4)
+            assert.equal(reads(), before)
+            const left = [...world.messages.values()].filter((message) => message.author.id === ids.member)
+            assert.equal(left.length, 4)
+            const cases = yield* Effect.promise(() => f.backend.run((ctx) => ctx.db.query("moderationCases").collect()))
+            assert.deepEqual(
+                cases.map((row) => [row.action, row.outcome, row.caught]),
+                [["delete", "succeeded", 5]],
+            )
+        }),
+    )
+})
+
+test("commands that name two members or a channel second do what was meant or nothing, and DEFCON 1 says why it stops one", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, one, world } = kit
+            const cases = () => Effect.promise(() => f.backend.run((ctx) => ctx.db.query("moderationCases").collect()))
+            yield* one("!mod module on")
+            for (const command of ["kick", "warn", "ban", "mute", "ban 7d", "mute 1h"])
+                assert.match((yield* one(`!${command} @jo <@${ids.moderator}>`)).text, /one member/, command)
+            assert.deepEqual(yield* cases(), [])
+
+            yield* one("!slowmode 10s #welcome")
+            assert.equal((yield* cases())[0]!.channelId, channels.welcome)
+            assert.match((yield* one("!lock raid #welcome")).text, new RegExp(`<#${channels.welcome}>`))
+            assert.equal((yield* cases()).length, 1)
+
+            // Opened by hand in Fluxer, a locked channel can still be unlocked and locked again
+            const channel = () => world.channels.get(channels.welcome)!
+            const everyone = () =>
+                (
+                    channel().permission_overwrites as
+                        readonly { readonly id: string; readonly allow: string; readonly deny: string }[] | undefined
+                )?.find((item) => item.id === ids.server)
+            const open = String(Permissions.SendMessages)
+            yield* one("!lock #welcome")
+            assert.notEqual(BigInt(everyone()!.deny) & Permissions.SendMessages, 0n)
+            world.channels.set(channels.welcome, {
+                ...channel(),
+                permission_overwrites: [{ id: ids.server, type: 0, allow: open, deny: "0" }],
+            } as never)
+            assert.match((yield* one("!lock #welcome")).text, /succeeded/)
+            world.channels.set(channels.welcome, {
+                ...channel(),
+                permission_overwrites: [{ id: ids.server, type: 0, allow: open, deny: "0" }],
+            } as never)
+            assert.match((yield* one("!unlock #welcome")).text, /succeeded/)
+            assert.equal(everyone()!.allow, open)
+
+            yield* one("!defcon set 1")
+            const count = (yield* cases()).length
+            assert.match((yield* one("!ban @jo spam")).text, /`!defcon set 3`/)
+            assert.equal((yield* cases()).length, count)
+            assert.match((yield* one("!lock #general")).text, /succeeded/)
+            // NeonFlux may not change the server here, and the reply names the permission
+            yield* one("!defcon set 3")
+            assert.match((yield* one("!lockdown invites on")).text, /Manage community/)
+        }),
+    )
+})
+
+test("a followed game store mentions its role, moves with its channel, closes ended offers and gives up on a deleted card", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, one, posted } = kit,
+                end = f.now() + 3 * 3600000
+            const offer = (slug: string) => ({
+                title: `Game ${slug}`,
+                status: "ACTIVE",
+                id: slug,
+                productSlug: slug,
+                categories: [{ path: "games" }, { path: "freegames" }],
+                price: { totalPrice: { originalPrice: 1299, discountPrice: 0 } },
+                promotions: {
+                    promotionalOffers: [
+                        {
+                            promotionalOffers: [
+                                {
+                                    discountSetting: { discountPercentage: 0 },
+                                    startDate: new Date(f.now() - 3600000).toISOString(),
+                                    endDate: new Date(end).toISOString(),
+                                },
+                            ],
+                        },
+                    ],
+                },
+            })
+            const elements = [offer("first"), offer("second")]
+            // The store answers every read of the backend. The test bot takes the global fetch away, so it cannot be mocked
+            globalThis.fetch = async () => Response.json({ data: { Catalog: { searchStore: { elements } } } })
+            const deliveries = () =>
+                Effect.promise(() => f.backend.run((ctx) => ctx.db.query("feedDeliveries").collect()))
+            // The bot's worker for due posts, run at once instead of at its next pass
+            const store = createFeedStore(f.config),
+                publishing = createPublishingStore(f.config)
+            const due = Effect.gen(function* () {
+                const listed = yield* store.work({ serverId: ids.server, operation: { type: "list" } })
+                assert.equal(listed.type, "deliveries")
+                for (const delivery of "deliveries" in listed ? listed.deliveries : [])
+                    yield* processFeedDelivery(store, publishing, ids.server, bot.client as Client, delivery)
+            })
+            const cards = (channel: Parameters<typeof posted>[0]) =>
+                posted(channel).filter((message) => embedOf(message)?.title?.startsWith("Game"))
+
+            assert.match((yield* one("!feed add epic DE #welcome @Arcade")).text, new RegExp(roles.Arcade))
+            // The store is read in the background right after the follow
+            for (let round = 0; (yield* deliveries()).length < 2; round++) {
+                assert.ok(round < 300, "The store was read")
+                yield* Effect.sleep(10)
+            }
+            yield* due
+            assert.equal(cards("welcome").length, 2)
+            // The card notifies the role it names and nobody else
+            const sends = bot
+                .requests()
+                .filter((call) => call.method === "POST" && call.path === `/channels/${channels.welcome}/messages`)
+                .map(
+                    (call) =>
+                        call.body as { content: string; allowed_mentions?: { roles?: string[]; users?: string[] } },
+                )
+            assert.deepEqual(
+                sends.map((body) => [body.content, body.allowed_mentions?.roles]),
+                Array(2).fill([`<@&${roles.Arcade}>`, [roles.Arcade]]),
+            )
+            // Another country is refused with what to do, not as a change on the website
+            assert.match((yield* one("!feed add epic US #welcome")).text, /Remove that follow first/)
+
+            // The same store in another channel shows the offers that run now there too, and keeps the role
+            yield* one("!feed add epic DE #announcements")
+            yield* due
+            assert.equal(cards("announcements").length, 2)
+            assert.ok(cards("announcements").every((message) => message.content === `<@&${roles.Arcade}>`))
+
+            // Staff delete one card, then both offers end
+            const [kept, deleted] = cards("announcements")
+            world.messages.delete([...world.messages].find(([, message]) => message.id === deleted!.id)![0])
+            f.advance(end - f.now() + 1000)
+            for (const row of yield* deliveries())
+                yield* Effect.promise(() =>
+                    f.backend.mutation(internal.feedPolling.fanOut, {
+                        provider: row.provider,
+                        accountId: row.accountId,
+                        itemId: row.itemId,
+                        afterServerId: "",
+                    }),
+                )
+            yield* due
+            assert.deepEqual((yield* deliveries()).map((row) => row.state).sort(), ["sent", "skipped"])
+            const closed = [...world.messages.values()].find((message) => message.id === kept!.id)!
+            assert.match(embedOf(closed)!.description!, /ended/)
+            // A day later nothing about them is due
+            f.advance(86400000)
+            assert.deepEqual(yield* store.work({ serverId: ids.server, operation: { type: "list" } }), {
+                type: "deliveries",
+                deliveries: [],
+            })
+        }),
+    )
+})
+
+/** Waits for the bot's workers, which act some time after a signal */
+const settled = (what: string, done: () => boolean) =>
+    Effect.gen(function* () {
+        for (let round = 0; !done(); round++) {
+            if (round === 800) assert.fail(`${what} did not happen`)
+            yield* Effect.sleep(10)
+        }
+    })
+
+test("a role panel keeps working through a waiting change and a cleared message, names who got what, and goes with its message", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { bot, world, say, one, posted, heldRoles, react } = kit
+            yield* one('!roles post #roles "Pick a color" 🔵 @Blue 🟢 @Green')
+            const [message] = posted("roles"),
+                own = () =>
+                    world
+                        .reactions(message!.id)
+                        .filter((reaction) => reaction.byBot)
+                        .map((reaction) => reaction.emoji)
+            yield* react(message!, "🔵")
+            assert.deepEqual(heldRoles(ids.member), [roles.Blue])
+
+            // One choice waits for a new message, so the posted one still gives any number of roles
+            assert.match((yield* one("!roles mode pick-a-color exclusive")).text, /works as before until then/)
+            yield* react(message!, "🟢")
+            assert.deepEqual([...heldRoles(ids.member)].sort(), [roles.Blue, roles.Green])
+
+            // Someone clears every reaction. The bot's come back, and everyone keeps their roles, also when they pick again
+            world.clearReactions(message!.id)
+            yield* bot.emit("MESSAGE_REACTION_REMOVE_ALL", {
+                guild_id: ids.server,
+                channel_id: channels.roles,
+                message_id: message!.id,
+            })
+            yield* bot.idle()
+            assert.deepEqual(own().sort(), ["🔵", "🟢"].sort())
+            yield* react(message!, "🟢")
+            yield* react(message!, "🟢", "remove")
+            assert.deepEqual(heldRoles(ids.member), [roles.Blue])
+
+            const history = yield* one("!roles history pick-a-color")
+            assert.deepEqual(
+                history.text
+                    .split("\n")
+                    .filter((line) => line.startsWith("<@"))
+                    .map((line) => line.replace(/, <t:.*$/, "")),
+                [
+                    `<@${ids.member}> lost <@&${roles.Green}>`,
+                    `<@${ids.member}> got <@&${roles.Green}>`,
+                    `<@${ids.member}> got <@&${roles.Blue}>`,
+                ],
+            )
+
+            // A mistyped name says so, and a taken one names the next step
+            assert.match((yield* one("!roles show pick-a-colour")).text, /no role panel named pick-a-colour/)
+            assert.match((yield* one("!roles choose colors 🔵", "member")).text, /pick-a-color/)
+            assert.match((yield* one("!roles create pick-a-color toggle")).text, /already exists/)
+
+            const replies = yield* say("!roles delete pick-a-color")
+            assert.match(replies.at(-1)!.text, /^Deleted/)
+            assert.deepEqual(heldRoles(ids.member), [])
+            assert.deepEqual(posted("roles"), [])
+        }),
+    )
+})
+
+test("names for panels without Latin letters, and a panel prepared by hand that a post never takes over", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { one } = kit
+            for (const [command, name] of [
+                ['!roles post #roles "Выбери цвет" 🔵 @Blue', "roles"],
+                ['!roles post #roles "色を選んでください" 🟢 @Green', "roles-2"],
+            ] as const)
+                assert.equal((yield* one(command)).title, `Role panel ${name} is on`)
+            yield* one("!roles create games toggle")
+            yield* one("!roles map games 🎲 @Green")
+            assert.equal((yield* one('!roles post #roles "Games" 🎮 @Arcade')).title, "Role panel games-2 is on")
+            assert.match((yield* one("!roles show games")).text, /🎲/)
+        }),
+    )
+})
+
+test("a member with closed direct messages reads under the rules what to do, for a moment", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { bot, world, one, posted, react } = kit
+            for (const step of [
+                "!publish create rules",
+                '!publish set rules content "Read the rules"',
+                "!verify configure @Member ✅",
+                "!verify publish #rules rules",
+            ])
+                yield* one(step)
+            const [rules] = posted("rules")
+            assert.deepEqual(
+                world.reactions(rules!.id).map((reaction) => [reaction.emoji, reaction.byBot]),
+                [["✅", true]],
+            )
+            assert.match((yield* one("!verify on")).text, /^Rules verification is on$/)
+            bot.rest.respond("POST /users/@me/channels", {
+                status: 403,
+                body: { code: "CANNOT_SEND_MESSAGES_TO_USER", message: "Cannot send messages to this user" },
+            })
+            yield* react(rules!, "✅")
+            const [, note] = posted("rules")
+            assert.match(note!.content!, new RegExp(`^<@${ids.member}> .*[Dd]irect messages`))
+        }),
+    )
+})
+
+test("a reaction made while the bot was away gets its role later, and a role staff took back stays away", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, say, one, posted, heldRoles, react } = kit
+            yield* one('!roles post #roles "Pick a color" 🔵 @Blue 🟢 @Green')
+            const [message] = posted("roles"),
+                store = createRolesStore(f.config),
+                client = bot.client as Client
+            const look = followMissedRoleReactions(store, ids.server, client, (target, userId) =>
+                liveRoleReaction(store, ids.server, client, target, userId, undefined, undefined, true),
+            ).pipe(Effect.andThen(bot.idle()))
+            yield* react(message!, "🔵")
+            // No event tells the bot of these
+            world.recordReaction(message!.id, "🟢", ids.member, "add")
+            world.recordReaction(message!.id, "🟢", ids.moderator, "add")
+            yield* look
+            assert.deepEqual([...heldRoles(ids.member)].sort(), [roles.Blue, roles.Green])
+            assert.ok(heldRoles(ids.moderator).includes(roles.Green))
+
+            const taken = yield* say("!roles withdraw pick-a-color @jo")
+            yield* settled(`Taking the roles back (${JSON.stringify(taken)})`, () => !heldRoles(ids.member).length)
+            yield* look
+            assert.deepEqual(heldRoles(ids.member), [])
+        }),
+    )
+})
+
+test("a member who comes back while DEFCON is raised gets the temporary role again once it ends", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, one, heldRoles, pushWork } = kit
+            assert.match((yield* one("!temprole add @jo @Arcade 7d")).text, /^Gave/)
+            const [key, before] = [...world.members].find(([, member]) => member.user?.id === ids.member)!
+            world.members.delete(key)
+            yield* bot.emit("GUILD_MEMBER_REMOVE", { guild_id: ids.server, user: before.user! })
+            yield* one("!defcon set 2")
+            const back = { ...before, roles: [], joined_at: new Date(f.now()).toISOString() }
+            world.members.set(key, back)
+            yield* bot.emit("GUILD_MEMBER_ADD", { ...back, guild_id: ids.server })
+            yield* bot.idle()
+            assert.deepEqual(heldRoles(ids.member), [])
+            yield* one("!defcon set 3")
+            f.advance(600000)
+            pushWork()
+            yield* settled("The temporary role", () => heldRoles(ids.member).includes(roles.Arcade))
+        }),
+    )
+})
+
+test("a member held by DEFCON gets the autoroles once it ends, and a catch-up gives them to everyone who lacks them", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, say, one, heldRoles, pushWork } = kit
+            assert.match((yield* one("!autorole on")).text, /no role to give yet.*!autorole add/)
+            assert.match((yield* one("!autorole add @Blue @Green")).text, new RegExp(`${roles.Blue}.*${roles.Green}`))
+            yield* one("!defcon set 2")
+
+            // Kit joins while DEFCON is raised
+            const joinedAt = new Date(f.now()).toISOString(),
+                newcomer = {
+                    ...world.fixtures.member({ user: world.users.get(ids.outsider)!, roles: [] }),
+                    joined_at: joinedAt,
+                    communication_disabled_until: null,
+                }
+            const [key] = [...world.members].find(([, member]) => member.user?.id === ids.member)!
+            world.members.set(key.replace(ids.member, ids.outsider), newcomer)
+            yield* bot.emit("GUILD_MEMBER_ADD", { ...newcomer, guild_id: ids.server })
+            yield* bot.idle()
+            assert.deepEqual(heldRoles(ids.outsider), [])
+
+            yield* one("!defcon set 3")
+            // The dispatcher keeps a few seconds between two looks
+            f.advance(5000)
+            pushWork()
+            yield* settled("Autorole after DEFCON", () => heldRoles(ids.outsider).length === 2)
+            assert.deepEqual(heldRoles(ids.member), [])
+
+            // Everyone else was there before autorole was on
+            yield* one("!autorole remove @Blue")
+            const waits = () => Effect.promise(() => f.backend.run((ctx) => ctx.db.query("autoroleWaits").collect())),
+                lacking = [...world.members.values()].filter(
+                    (member) => !member.user?.bot && !member.roles.includes(roles.Green),
+                ).length
+            const found = (yield* say("!autorole catchup")).at(-1)!.text
+            assert.ok(found.startsWith(`${lacking} members get the autoroles`), found)
+            assert.equal((yield* waits()).length, lacking)
+            f.advance(5000)
+            pushWork()
+            yield* settled("The catch-up", () => heldRoles(ids.owner).includes(roles.Green))
+            assert.match((yield* one("!autorole catchup stop")).text, /^Stopped/)
+            assert.deepEqual(yield* waits(), [])
+            assert.match((yield* one("!autorole catchup status")).text, /^Nobody is waiting/)
+        }),
+    )
+})
+
+test("a repeating event takes answers, moves its card to the next date, comes back after a deletion and says that it was cancelled", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, one, posted, react, pushWork } = kit
+            const HOUR = 3600000,
+                first = Math.ceil((f.now() + 2 * HOUR) / HOUR) * HOUR
+            for (const step of [
+                "!event module on",
+                '!event create raid #announcements "Raid night"',
+                `!event time raid ${new Date(first).toISOString().slice(0, 16)} UTC 60`,
+                "!event repeat raid daily 1 5",
+                "!event capacity raid 1",
+                "!event reminders raid 60",
+                "!event publish raid",
+            ])
+                assert.doesNotMatch((yield* one(step)).text, /could not|not valid|refused/, step)
+            // The reminder has the same title, and a line that mentions who is going
+            const card = () =>
+                    posted("announcements").findLast(
+                        (message) => embedOf(message)?.title === "Raid night" && !message.content,
+                    )!,
+                field = (name: string) => embedOf(card())?.fields?.find((entry) => entry.name === name)?.value,
+                reactors = () =>
+                    world
+                        .reactions(card().id)
+                        .map(({ emoji, userIds }) => [emoji, userIds.filter((id) => id !== world.botUser.id)] as const),
+                bare = [
+                    ["✅", []],
+                    ["❔", []],
+                    ["❌", []],
+                ],
+                told = (userId: string, text: RegExp) =>
+                    [...world.messages.values()].some(
+                        (message) =>
+                            text.test(message.content ?? "") &&
+                            [...world.dmChannels.values()].some(
+                                (dm) =>
+                                    dm.id === message.channel_id &&
+                                    dm.recipients?.some((recipient: { id: string }) => recipient.id === userId),
+                            ),
+                    )
+            assert.ok(field("Next date")!.includes(`<t:${first / 1000}:f>`))
+            assert.deepEqual(reactors(), bare)
+
+            // One seat: Jo takes it and Mara waits, until Jo takes the answer back
+            yield* react(card(), "✅")
+            const mara = [...world.members.values()].find((member) => member.user?.id === ids.moderator)!
+            f.advance(1000)
+            yield* bot.react(card(), "✅", { persona: "moderator", action: "add", member: mara, timeoutMs: 15000 })
+            assert.ok(told(ids.moderator, /Raid night.*waiting list/))
+            yield* react(card(), "✅", "remove")
+            pushWork()
+            yield* settled("Mara's seat", () => told(ids.moderator, /^You have a seat at event Raid night/))
+
+            // A moderator clears the card. The emojis come back, and Mara keeps the seat
+            world.clearReactions(card().id)
+            yield* bot.emit("MESSAGE_REACTION_REMOVE_ALL", {
+                guild_id: ids.server,
+                channel_id: channels.announcements,
+                message_id: card().id,
+            })
+            yield* bot.idle()
+            assert.deepEqual(reactors(), bare)
+
+            // An hour before, the reminder mentions Mara, who is going
+            f.advance(first - HOUR - f.now())
+            pushWork()
+            yield* settled("The reminder", () =>
+                posted("announcements").some((message) => message.content === `<@${ids.moderator}>`),
+            )
+            assert.deepEqual(
+                bot
+                    .requests()
+                    .map((request) => request.body as { content?: string; allowed_mentions?: { users?: string[] } })
+                    .findLast((body) => body?.content === `<@${ids.moderator}>`)?.allowed_mentions?.users,
+                [ids.moderator],
+            )
+
+            // The date starts, and the reactions for it go with it
+            yield* react(card(), "❔")
+            f.advance(first - f.now())
+            pushWork()
+            yield* settled("The next date", () => field("Next date")!.includes(`<t:${first / 1000 + 86400}:f>`))
+            yield* settled("The bot's emojis", () => reactors().length === 3)
+            assert.deepEqual(reactors(), bare)
+            yield* react(card(), "✅")
+            assert.match((yield* one("!event dates raid")).text, /#2\*\* .*1 going/)
+
+            // While DEFCON is raised an answer is taken back, and Jo reads why under the card
+            yield* one("!defcon set 2")
+            f.advance(1000)
+            yield* react(card(), "❌")
+            assert.ok(posted("announcements").at(-1)!.content!.startsWith(`<@${ids.member}> `))
+            assert.deepEqual(reactors().find(([emoji]) => emoji === "❌")?.[1], [])
+            yield* one("!defcon set 3")
+
+            // The card stands, so it is not posted twice. Once it was deleted, the same command posts it again, and Jo is still going
+            const old = card()
+            assert.match((yield* one("!event publish raid")).text, new RegExp(`still in .*${old.id}`))
+            world.messages.delete([...world.messages].find(([, message]) => message.id === old.id)![0])
+            assert.match((yield* one('!event title raid "Raid night"')).text, /was deleted.*!event publish raid/)
+            assert.match((yield* one("!event publish raid")).text, /^The card of event raid/)
+            assert.notEqual(card().id, old.id)
+            assert.deepEqual(reactors(), bare)
+            assert.match((yield* one("!event dates raid")).text, /#2\*\* .*1 going/)
+
+            yield* one("!event cancel raid")
+            pushWork()
+            yield* settled("The cancelled card", () => field("Cancelled") !== undefined)
+            assert.equal(field("RSVP"), undefined)
+            yield* settled("Jo's message", () => told(ids.member, /Raid night.*was cancelled/))
         }),
     )
 })

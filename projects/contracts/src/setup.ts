@@ -81,6 +81,12 @@ export const SetupProblem = Schema.Union([
         // The roles a feature assigns that rank at or above the bot are roles of the server, which Fluxer allows 250 of
         roles: List(role, SERVER_ROLES),
     }),
+    /** Roles a feature still gives although they are gone from the server. Their names went with them, so name repeats the ID */
+    Schema.Struct({
+        kind: Schema.Literal("deleted-roles"),
+        feature: DashboardOverviewSection,
+        roles: List(role, SERVER_ROLES),
+    }),
     Schema.Struct({
         kind: Schema.Literal("gateway"),
         state: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32)),
@@ -130,7 +136,12 @@ export type SetupReadyRequest = typeof SetupReadyRequest.Type
 /** Whether the website waits for a permission check from the bot */
 export const SetupReadyResult = Schema.Struct({ queued: Schema.Boolean })
 export type SetupReadyResult = typeof SetupReadyResult.Type
-export const SetupRecordRequest = Schema.Struct({ serverId: Id, problems: List(SetupProblem, SETUP_PROBLEM_LIMIT) })
+/** unasked is a check !health made, which becomes the latest one although the website asked for none */
+export const SetupRecordRequest = Schema.Struct({
+    serverId: Id,
+    problems: List(SetupProblem, SETUP_PROBLEM_LIMIT),
+    unasked: Schema.optionalKey(Schema.Literal(true)),
+})
 export type SetupRecordRequest = typeof SetupRecordRequest.Type
 /** recorded is false for a late answer, since the website already reports that the bot did not answer */
 export const SetupRecordResult = Schema.Struct({ recorded: Schema.Boolean })
@@ -153,6 +164,7 @@ export const RecoverySource = Schema.Literals([
     "feeds",
     "counters",
     "boards",
+    "sticky",
     "giveaways",
     "lockdown",
     "antinuke",
@@ -174,6 +186,8 @@ export const RecoveryEntry = Schema.Union([
         at: Schema.optionalKey(Schema.Finite),
         summary: Schema.String,
         next: Schema.String,
+        /** The page that settles it, where the source alone does not say */
+        section: Schema.optionalKey(DashboardOverviewSection),
     }),
     Schema.Struct({ kind: Schema.Literal("setup"), at: Schema.Finite, problem: SetupProblem }),
     Schema.Struct({ kind: Schema.Literal("feature"), feature: DashboardOverviewSection }),
@@ -184,12 +198,14 @@ export const RecoveryListRequest = Schema.Struct({ serverId: Id, removalsBefore:
 export type RecoveryListRequest = typeof RecoveryListRequest.Type
 /**
  * The recovery inbox, current state first and then newest first. truncated is true when it held more entries than it shows.
- * nextRemovalsBefore continues the stopped role removals past the 10 shown, which the inbox lists with when each started
+ * nextRemovalsBefore continues the stopped role removals past the 10 shown, which the inbox lists with when each started. cut names the
+ * other sources that list only their newest entries and may hold more
  */
 export const RecoveryInbox = Schema.Struct({
     serverId: Id,
     entries: List(RecoveryEntry, RECOVERY_LIMIT),
     truncated: Schema.Boolean,
     nextRemovalsBefore: Schema.optionalKey(Schema.Finite),
+    cut: Schema.optionalKey(List(RecoverySource, RecoverySource.literals.length)),
 })
 export type RecoveryInbox = typeof RecoveryInbox.Type

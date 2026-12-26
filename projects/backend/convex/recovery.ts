@@ -4,6 +4,7 @@ import type { Doc } from "./_generated/dataModel.js"
 import {
     RECOVERY_LIMIT,
     RecoveryListRequest,
+    type DashboardOverviewSection,
     type RecoveryEntry,
     type RecoveryInbox,
     type RecoverySource,
@@ -28,6 +29,8 @@ import { readCounters } from "./countersStore.ts"
 import { counterCountProblemText } from "@neonflux/contracts/counters"
 import { giveawayRow } from "./giveawaysStore.ts"
 import { readBoards } from "./boardsStore.ts"
+import { readStickies } from "./sticky.ts"
+import { bodiesGone } from "./ticketStore.ts"
 
 // The recovery inbox: failed, stuck or uncertain work that a feature already records, the features that are on but cannot act and the
 // problems of the latest permission check. Indexes select problems before the page limit, so healthy rows never hide them.
@@ -39,13 +42,35 @@ export const RECOVERY_SETTLED_MS = 7 * 86400000
 const JAIL_RELEASE_LATE_MS = 5 * 60000
 
 type Work = Extract<RecoveryEntry, { kind: "work" }>
-const work = (source: RecoverySource, summary: string, next: string, at?: number): Work => ({
+const work = (
+    source: RecoverySource,
+    summary: string,
+    next: string,
+    at?: number,
+    section?: DashboardOverviewSection,
+): Work => ({
     kind: "work",
     source,
     ...(at !== undefined ? { at } : {}),
     summary,
     next,
+    ...(section ? { section } : {}),
 })
+/** The page of the feature that gave a role, by the key of what gave it */
+const roleSection = (key: string, panelKind: "reaction" | "verification" | undefined): DashboardOverviewSection =>
+    key.startsWith("panel:")
+        ? panelKind === "verification"
+            ? "verification"
+            : "reaction"
+        : key.startsWith("autorole:")
+          ? "autorole"
+          : key === TEMPORARY_ROLE_KEY
+            ? "temproles"
+            : key === "level"
+              ? "leveling"
+              : key === ONBOARDING_ROLE_KEY
+                ? "onboarding"
+                : "rolepicker"
 const newest = <T>(rows: T[], at: (row: T) => number) =>
     rows.sort((a, b) => at(b) - at(a)).slice(0, RECOVERY_PER_SOURCE)
 const retried = "NeonFlux tries again every 10 minutes"
@@ -260,7 +285,7 @@ async function readRoles(ctx: QueryCtx, serverId: string) {
                     : key === "level"
                       ? `!level reconcile ${who}`
                       : key === ONBOARDING_ROLE_KEY
-                        ? "NeonFlux never repeats the completion role. Check the member's roles in Fluxer and give the role by hand if it is missing"
+                        ? `!onboarding reconcile ${who}`
                         : `!rolepicker reconcile ${who}`
         entries.push(
             work(
@@ -268,6 +293,7 @@ async function readRoles(ctx: QueryCtx, serverId: string) {
                 `${member(user)}: NeonFlux could not confirm whether it ${attempt.action === "add" ? "gave" : "removed"} ${role(attempt.roleId)}`,
                 next,
                 attempt.createdAt,
+                roleSection(key, kind),
             ),
         )
     }
@@ -310,6 +336,7 @@ async function readRemovals(ctx: QueryCtx, serverId: string, before?: number) {
                 `${panel ? `Panel ${panel}` : "Autorole"}: Taking back its roles stopped at a role change that needs a check`,
                 `Continue with ${command}`,
                 row.createdAt,
+                roleSection(row.consumerKey, kind),
             ),
         )
     }
@@ -352,6 +379,54 @@ async function readTemporaryRoles(ctx: QueryCtx, serverId: string, now: number) 
     })
 }
 
+// Closes and reopens that stopped after their first step, and tickets whose transcript could not be saved
+async function readStoppedTickets(ctx: QueryCtx, serverId: string) {
+    const entries: Work[] = []
+    for (const state of ["closing", "reopening"] as const) {
+        const rows = await ctx.db
+            .query("tickets")
+            .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("state", state))
+            .order("desc")
+            .take(RECOVERY_PER_SOURCE)
+        for (const ticket of rows) {
+            const attempt = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
+            // Its next step is running right now
+            if (attempt?.outcome === "pending") continue
+            entries.push(
+                work(
+                    "tickets",
+                    state === "closing"
+                        ? `Ticket #${ticket.ticketNo} is only half closed, so its member may still write in it`
+                        : `Ticket #${ticket.ticketNo} is only half reopened`,
+                    state === "closing"
+                        ? `!ticket close ${ticket.ticketNo} finishes it`
+                        : `!ticket reopen ${ticket.ticketNo} finishes it`,
+                    attempt?.finishedAt ?? ticket.createdAt,
+                ),
+            )
+        }
+    }
+    for (const state of ["closed", "open"] as const) {
+        const rows = await ctx.db
+            .query("tickets")
+            .withIndex("by_transcript_failed", (q) =>
+                q.eq("serverId", serverId).eq("transcriptFailed", true).eq("state", state),
+            )
+            .order("desc")
+            .take(RECOVERY_PER_SOURCE)
+        for (const ticket of rows)
+            if (!bodiesGone(ticket))
+                entries.push(
+                    work(
+                        "tickets",
+                        `Ticket #${ticket.ticketNo}: its transcript could not be saved`,
+                        `!ticket show ${ticket.ticketNo} names what is wrong. After that, !ticket transcript ${ticket.ticketNo} capture saves it`,
+                        ticket.closedAt ?? ticket.createdAt,
+                    ),
+                )
+    }
+    return newest(entries, (entry) => entry.at ?? 0)
+}
 async function readTickets(ctx: QueryCtx, serverId: string) {
     const tickets = await ctx.db
         .query("tickets")
@@ -429,8 +504,20 @@ async function readCleanup(ctx: QueryCtx, serverId: string, now: number) {
         .query("cleanupPolicies")
         .withIndex("by_blocked", (q) => q.eq("serverId", serverId).eq("enabled", true).gt("blockedReason", ""))
         .take(RECOVERY_PER_SOURCE)
+    // NeonFlux turned these off, since Fluxer says their channel does not exist
+    const gone = await ctx.db
+        .query("cleanupPolicies")
+        .withIndex("by_blocked", (q) => q.eq("serverId", serverId).eq("enabled", false).gt("blockedReason", ""))
+        .take(RECOVERY_PER_SOURCE)
     // A blocked policy is current state and comes before the deletions, which are newest first
     return [
+        ...gone.map((policy) =>
+            work(
+                "cleanup",
+                `Cleanup in ${channel(policy.channelId)} is off: The channel is gone or NeonFlux may not see it`,
+                `Remove it with !cleanup delete ${policy.channelId} confirm. If the channel still exists, give NeonFlux View channel there and turn cleanup on again`,
+            ),
+        ),
         ...policies.map((policy) =>
             work(
                 "cleanup",
@@ -442,6 +529,8 @@ async function readCleanup(ctx: QueryCtx, serverId: string, now: number) {
     ].slice(0, RECOVERY_PER_SOURCE)
 }
 
+/** Greetings read for each state, since members with closed direct messages are left out of them */
+const GREETING_READS = 100
 const greetingNames = { welcome: "Welcome greeting", dm: "DM greeting", goodbye: "Goodbye greeting" } as const
 const greetingCommands = { welcome: "!welcome", dm: "!welcome dm", goodbye: "!goodbye" } as const
 const greetingReasons: Record<NonNullable<Doc<"greetingDeliveries">["reason"]>, string> = {
@@ -462,10 +551,13 @@ async function readGreetings(ctx: QueryCtx, serverId: string, now: number) {
                         return state === "failed" ? range.gt("createdAt", now - RECOVERY_SETTLED_MS) : range
                     })
                     .order("desc")
-                    .take(RECOVERY_PER_SOURCE),
+                    .take(GREETING_READS),
             ),
         )
-    ).flat()
+    )
+        .flat()
+        // A member with closed direct messages gets no greeting there, which staff can do nothing about
+        .filter((row) => row.route !== "dm" || row.state !== "failed" || row.noDispatch)
     return newest(rows, (row) => row.createdAt).map((row) =>
         work(
             "greetings",
@@ -493,6 +585,22 @@ async function readBlockedDeliveries(ctx: QueryCtx, serverId: string) {
         .withIndex("by_recovery", (q) => q.eq("serverId", serverId).eq("active", true).eq("state", "blocked"))
         .order("desc")
         .take(RECOVERY_PER_SOURCE)
+    // Dates of the last week that ended without a post, because NeonFlux could not post in the channel all day
+    const missed = (
+        await ctx.db
+            .query("scheduleDeliveries")
+            .withIndex("by_recovery", (q) =>
+                q
+                    .eq("serverId", serverId)
+                    .eq("active", false)
+                    .eq("state", "skipped")
+                    .gt("dueAt", Date.now() - RECOVERY_SETTLED_MS),
+            )
+            .order("desc")
+            .take(5 * RECOVERY_PER_SOURCE)
+    )
+        .filter((row) => row.reason === "permission")
+        .slice(0, RECOVERY_PER_SOURCE)
     // Schedule commands name the schedule, so each entry reads its schedule's row once by number
     const scheduleName = async (scheduleNo: number) =>
         (
@@ -512,6 +620,17 @@ async function readBlockedDeliveries(ctx: QueryCtx, serverId: string) {
                 ),
             ),
         )),
+        ...(await Promise.all(
+            missed.map(async (row) => {
+                const name = await scheduleName(row.scheduleNo)
+                return work(
+                    "schedules",
+                    `Schedule ${name}, date ${row.occurrenceNo} was not posted: NeonFlux could not post in ${channel(row.channelId)} that day`,
+                    `Give NeonFlux View channel, Send messages and Embed links in that channel, or choose another with !publish schedule update ${name} destination #channel, so its next dates post`,
+                    row.dueAt,
+                )
+            }),
+        )),
         ...milestones.map((row) =>
             work(
                 "milestones",
@@ -530,14 +649,25 @@ async function readYoutube(ctx: QueryCtx, serverId: string) {
         const source = await youtubeSource(ctx, row.youtubeChannelId),
             name = source?.title ?? row.youtubeChannelId,
             hubError = source?.lastError
+        if (source?.missing) {
+            entries.push(
+                work(
+                    "youtube",
+                    `YouTube alerts for ${name} cannot arrive: YouTube knows no channel with this ID`,
+                    `Check the ID, remove it with !youtube remove ${name}, then add the right one`,
+                    row.createdAt,
+                ),
+            )
+            continue
+        }
         // YouTube commands take a followed channel's name, so the steps name it as entries do
         const again = `then turn the alerts back on with !youtube add ${name} #channel`
         if (row.problem === "channel")
             entries.push(
                 work(
                     "youtube",
-                    `YouTube alerts for ${name} are off: Their channel ${channel(row.channelId)} is gone or cannot hold alerts`,
-                    `Choose a text, announcement or forum channel, ${again}`,
+                    `YouTube alerts for ${name} are off: Their channel ${channel(row.channelId)} is gone, hidden from NeonFlux or cannot hold alerts`,
+                    `If it still exists, give NeonFlux View channel there. Otherwise choose a text, announcement or forum channel, ${again}`,
                     row.updatedAt,
                 ),
             )
@@ -574,8 +704,8 @@ async function readTwitch(ctx: QueryCtx, serverId: string) {
             entries.push(
                 work(
                     "twitch",
-                    `Twitch alerts for ${name} are off: Their channel ${channel(row.channelId)} is gone or cannot hold alerts`,
-                    `Choose a text, announcement or forum channel, ${again}`,
+                    `Twitch alerts for ${name} are off: Their channel ${channel(row.channelId)} is gone, hidden from NeonFlux or cannot hold alerts`,
+                    `If it still exists, give NeonFlux View channel there. Otherwise choose a text, announcement or forum channel, ${again}`,
                     row.updatedAt,
                 ),
             )
@@ -645,6 +775,27 @@ async function readBoardProblems(ctx: QueryCtx, serverId: string) {
         )
     return entries
 }
+// Sticky messages that stopped, with the fix
+async function readStickyProblems(ctx: QueryCtx, serverId: string) {
+    return (await readStickies(ctx, serverId))
+        .filter((row) => row.problem)
+        .map((row) => {
+            const again = `save it again, on the dashboard or with !sticky interval ${channel(row.channelId)} ${row.intervalSeconds}`
+            return row.problem === "channel"
+                ? work(
+                      "sticky",
+                      `The sticky message in ${channel(row.channelId)} stopped: The channel is gone or NeonFlux may not see it`,
+                      `Remove it with !sticky remove ${row.channelId}. If the channel still exists, give NeonFlux View channel there, then ${again}`,
+                      row.problemAt,
+                  )
+                : work(
+                      "sticky",
+                      `The sticky message in ${channel(row.channelId)} stopped: NeonFlux cannot post there`,
+                      `Give NeonFlux View channel and Send messages in that channel, then ${again}`,
+                      row.problemAt,
+                  )
+        })
+}
 // Counters NeonFlux turned off, with the fix
 async function readCounterProblems(ctx: QueryCtx, serverId: string) {
     const entries: Work[] = []
@@ -656,6 +807,15 @@ async function readCounterProblems(ctx: QueryCtx, serverId: string) {
                     "counters",
                     `A counter is off: Its channel ${channel(row.channelId)} is gone`,
                     `Remove it with !counter remove ${channel(row.channelId)} and add one for another channel`,
+                    row.updatedAt,
+                ),
+            )
+        else if (row.problem === "role")
+            entries.push(
+                work(
+                    "counters",
+                    `A counter is off: The role that ${channel(row.channelId)} counts was deleted`,
+                    `Remove it with !counter remove ${channel(row.channelId)} or add it again with another role`,
                     row.updatedAt,
                 ),
             )
@@ -697,6 +857,11 @@ const GIVEAWAY_PROBLEMS = {
         [
             `Giveaway #${no} cannot draw: NeonFlux cannot read its entries in ${where}`,
             "Give NeonFlux View channel and Read message history there. It tries again on its own",
+        ] as const,
+    role: (no: number, where: string) =>
+        [
+            `Giveaway #${no} in ${where} cannot draw: The role needed to win was deleted`,
+            `!giveaway end ${no} draws without the role, and !giveaway cancel ${no} cancels it`,
         ] as const,
     "post-late": (no: number, where: string) =>
         [
@@ -747,15 +912,16 @@ async function readFeeds(ctx: QueryCtx, serverId: string) {
         const source = await feedSource(ctx, row.provider, row.accountId),
             service = feedProviderNames[row.provider],
             name = isGameStore(row.provider)
-                ? row.accountId.slice(-2)
-                : (source?.handle ?? source?.name ?? row.accountId)
+                ? row.accountId.slice(-2).toUpperCase()
+                : (source?.handle ?? source?.name ?? row.accountId),
+            posts = isGameStore(row.provider) ? `Free games of ${service} for ${name}` : `${service} posts of ${name}`
         const again = `then turn the posts back on with !feed add ${row.provider} ${name} #channel`
         if (row.problem === "channel")
             entries.push(
                 work(
                     "feeds",
-                    `${service} posts of ${name} are off: Their channel ${channel(row.channelId)} is gone or cannot hold posts`,
-                    `Choose a text, announcement or forum channel, ${again}`,
+                    `${posts} are off: Their channel ${channel(row.channelId)} is gone, hidden from NeonFlux or cannot hold posts`,
+                    `If it still exists, give NeonFlux View channel there. Otherwise choose a text or announcement channel, ${again}`,
                     row.updatedAt,
                 ),
             )
@@ -763,7 +929,7 @@ async function readFeeds(ctx: QueryCtx, serverId: string) {
             entries.push(
                 work(
                     "feeds",
-                    `${service} posts of ${name} are off: NeonFlux cannot post in ${channel(row.channelId)}`,
+                    `${posts} are off: NeonFlux cannot post in ${channel(row.channelId)}`,
                     `Give NeonFlux View channel, Send messages and Embed links in that channel, ${again}`,
                     row.updatedAt,
                 ),
@@ -772,7 +938,7 @@ async function readFeeds(ctx: QueryCtx, serverId: string) {
             entries.push(
                 work(
                     "feeds",
-                    `${service} posts of ${name} may be missed: ${source.lastError}`,
+                    `${posts} may be missed: ${source.lastError}`,
                     source.stopped
                         ? `Check the handle, then remove it and add the current one. !feed status ${name} shows the problem`
                         : `NeonFlux tries again on its own, waiting longer after each failure. !feed status ${name} shows the latest state`,
@@ -927,6 +1093,21 @@ async function readCurrent(ctx: QueryCtx, serverId: string, now: number) {
         .query("metadataLogSettings")
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
+    if (logs?.enabled) {
+        const routed = new Set(
+            [...logs.routes, ...logs.eventRoutes].flatMap((route) => (route.enabled && route.channelId) || []),
+        )
+        for (const blocked of logs.blockedChannels ?? [])
+            if (blocked.reason === "permission" && routed.has(blocked.channelId))
+                entries.push(
+                    work(
+                        "logs",
+                        `Log posts for ${channel(blocked.channelId)} are waiting: NeonFlux cannot post there`,
+                        "Give NeonFlux View channel, Send messages, Embed links and Read message history in that channel. It tries again within half an hour",
+                        blocked.since,
+                    ),
+                )
+    }
     if (logs && logs.failed + logs.uncertain > 0)
         entries.push(
             work(
@@ -977,6 +1158,7 @@ export async function readRecoveryInbox(
         readRoles(ctx, serverId),
         readTemporaryRoles(ctx, serverId, now),
         readTickets(ctx, serverId),
+        readStoppedTickets(ctx, serverId),
         readCleanup(ctx, serverId, now),
         readGreetings(ctx, serverId, now),
         readBlockedDeliveries(ctx, serverId),
@@ -990,6 +1172,7 @@ export async function readRecoveryInbox(
         readCounterProblems(ctx, serverId),
         readGiveawayProblems(ctx, serverId),
         readBoardProblems(ctx, serverId),
+        readStickyProblems(ctx, serverId),
     ])
     const entries = groups.flat()
     const at = (entry: RecoveryEntry) =>
@@ -997,7 +1180,21 @@ export async function readRecoveryInbox(
     entries.sort((a, b) => at(b) - at(a))
     const room = RECOVERY_LIMIT - removals.entries.length,
         shown = [...entries.slice(0, room), ...removals.entries].sort((a, b) => at(b) - at(a))
-    return { serverId, entries: shown, truncated: entries.length > room, ...next }
+    // Each group but the first lists only its newest entries
+    const cut = groups
+        .slice(1)
+        .flatMap((group) =>
+            group.length < RECOVERY_PER_SOURCE
+                ? []
+                : group.flatMap((entry) => (entry.kind === "work" ? [entry.source] : [])),
+        )
+    return {
+        serverId,
+        entries: shown,
+        truncated: entries.length > room,
+        ...next,
+        ...(cut.length ? { cut: [...new Set(cut)] } : {}),
+    }
 }
 
 /** What !recovery lists */

@@ -208,6 +208,12 @@ test("the recovery inbox collects open and recent problems from each source, cur
             problem: "permission",
             updatedAt: now - 6.61 * hour,
         })
+        await insertDocument(ctx, "stickyMessages", "10", {
+            channelId: "64",
+            intervalSeconds: 30,
+            problem: "permission",
+            problemAt: now - 6.7 * hour,
+        })
         await insertDocument(ctx, "lockdowns", "10", {
             state: "active",
             startedAt: now - 6.76 * hour,
@@ -281,6 +287,15 @@ test("the recovery inbox collects open and recent problems from each source, cur
             reason: "configuration",
             createdAt: now - 5 * hour,
         })
+        // Members with closed direct messages, which staff can do nothing about
+        for (let i = 0; i < 12; i++)
+            await insertDocument(ctx, "greetingDeliveries", "10", {
+                deliveryNo: 50 + i,
+                route: "dm",
+                userId: "39",
+                state: "failed",
+                createdAt: now - hour,
+            })
         await insertDocument(ctx, "tickets", "10", {
             ticketNo: 3,
             state: "uncertain",
@@ -345,7 +360,19 @@ test("the recovery inbox collects open and recent problems from each source, cur
             dueAt: now - 6.5 * hour,
         })
         // Metadata logs are on without a destination, so the feature needs setup
-        await insertDocument(ctx, "metadataLogSettings", "10", { enabled: true, failed: 1, uncertain: 2 })
+        await insertDocument(ctx, "metadataLogSettings", "10", {
+            enabled: true,
+            failed: 1,
+            uncertain: 2,
+            routes: [
+                { category: "membership", enabled: false, revision: 1, channelId: "65", ownerId: "20" },
+                { category: "resources", enabled: false, revision: 1 },
+            ],
+            // A channel no route posts to any more is not worth a line
+            blockedChannels: [
+                { channelId: "65", reason: "permission", since: now, tries: 1, nextAt: now, recordNo: 1 },
+            ],
+        })
         // The synthetic moderation settings hold DEFCON 1, and a warning about the thread limit stays while it is recent
         await insertDocument(ctx, "moderationSettings", "10")
         await insertDocument(ctx, "helpDeskSettings", "10", { warnedAt: now - 0.25 * hour })
@@ -395,6 +422,7 @@ test("the recovery inbox collects open and recent problems from each source, cur
         "giveaways: Giveaway #3 cannot draw: NeonFlux cannot read its entries in <#62> | Give NeonFlux View channel and Read message history there. It tries again on its own",
         "boards: Board stars is stopped: NeonFlux cannot post in <#59> | Give NeonFlux View channel, Send messages and Embed links in that channel, then turn it back on with !board set stars channel <#59>",
         "counters: A counter in <#58> cannot read its count, so the channel keeps its name | Fluxer refuses NeonFlux's member search while this server requires two-factor authentication for moderation. Give NeonFlux Manage nicknames instead of its moderation permissions, or remove that requirement",
+        "sticky: The sticky message in <#64> stopped: NeonFlux cannot post there | Give NeonFlux View channel and Send messages in that channel, then save it again, on the dashboard or with !sticky interval <#64> 30",
         "youtube: YouTube alerts for Synthetic Channel are off: NeonFlux cannot post in <#54> | Give NeonFlux View channel, Send messages and Embed links in that channel, then turn the alerts back on with !youtube add Synthetic Channel #channel",
         "lockdown: NeonFlux could not confirm whether it locked <#58> in the lockdown | !lockdown status reads the channel and settles it, and NeonFlux never repeats the change on its own",
         "antinuke: Anti-nuke incident 2: NeonFlux could not confirm its response | !antinuke incident 2 reads the member and settles it. Check what they can still do",
@@ -402,12 +430,20 @@ test("the recovery inbox collects open and recent problems from each source, cur
         "rights: 1 member's bot-only rights are suspended, after a limit or anti-nuke | Staff see who with !mod rights status. Check what happened, then the server owner can run !mod rights clear @member",
         "roles: <@33>: NeonFlux could not confirm whether it gave <@&42> | !autorole reconcile <@33>",
         "removals: Panel colors: Taking back its roles stopped at a role change that needs a check | Continue with !roles next colors, or !roles delete colors to finish a deletion",
-        "roles: <@34>: NeonFlux could not confirm whether it gave <@&43> | NeonFlux never repeats the completion role. Check the member's roles in Fluxer and give the role by hand if it is missing",
+        "roles: <@34>: NeonFlux could not confirm whether it gave <@&43> | !onboarding reconcile <@34>",
         "roles: <@36>: NeonFlux could not confirm whether it gave <@&44> | !rolepicker reconcile <@36>",
         "removals: Autorole: Taking back its roles stopped at a role change that needs a check | Continue with !autorole next",
         "setup: permissions",
     ])
     assert.equal(inbox.truncated, false)
+    assert.equal(inbox.cut, undefined)
+    // Problems with roles lead to the page of what gave the role, whatever their instructions say
+    assert.deepEqual(
+        inbox.entries.flatMap((entry) =>
+            entry.kind === "work" && (entry.source === "roles" || entry.source === "removals") ? [entry.section] : [],
+        ),
+        ["autorole", "reaction", "onboarding", "rolepicker", "autorole"],
+    )
     // A source added to the contract fails here until this scenario shows it, which needs a reader in recovery.ts
     assert.deepEqual(
         [...new Set(inbox.entries.flatMap((entry) => (entry.kind === "work" ? [entry.source] : [])))].sort(),
@@ -597,6 +633,25 @@ test("a full inbox still shows the first 10 stopped role removals, so the next p
     assert.equal(first.nextRemovalsBefore, now - hour + 2)
 })
 
+test("The inbox names the sources that hold more than it lists", async () => {
+    const t = backend(),
+        args = await session(t)
+    await t.run(async (ctx) => {
+        for (let i = 0; i < 12; i++)
+            await insertDocument(ctx, "roleAttempts", "10", {
+                consumerKey: "autorole:1",
+                userId: `${100 + i}`,
+                roleId: "42",
+                action: "add",
+                outcome: "uncertain",
+                createdAt: now - hour + i,
+            })
+    })
+    const inbox = (await t.query(api.recovery.inbox, args)) as RecoveryInbox
+    assert.equal(inbox.entries.length, 10)
+    assert.deepEqual(inbox.cut, ["roles"])
+})
+
 test("Recovery selects work before limiting each page, even behind healthy or settled rows", async () => {
     const t = backend(),
         args = await session(t)
@@ -671,4 +726,27 @@ test("An unknown opening whose slot was freed offers no further abandon or chann
     assert.ok(entry?.kind === "work" && entry.source === "tickets")
     assert.match(entry.next, /!ticket show 7/)
     assert.doesNotMatch(entry.next, /!ticket (abandon|reconcile)/)
+})
+
+test("Half-finished closes and lost transcripts are listed with the command that goes on, and running or settled ones are not", async () => {
+    const t = backend(),
+        args = await session(t)
+    await t.run(async (ctx) => {
+        const ticket = (ticketNo: number, state: string, extra = {}) =>
+            insertDocument(ctx, "tickets", "10", { ticketNo, state, active: state !== "closed", ...extra })
+        await ticket(1, "closing", { transition: "close", completedSteps: 1 })
+        await ticket(2, "reopening", { transition: "reopen", completedSteps: 1 })
+        await ticket(3, "closed", { transcriptFailed: true })
+        await ticket(4, "closed", { transcriptFailed: true, erased: true })
+        await ticket(5, "retired", { transcriptFailed: true })
+        await ticket(6, "open")
+        const running = await insertDocument(ctx, "ticketAttempts", "10", { ticketNo: 7, outcome: "pending" })
+        await ticket(7, "closing", { transition: "close", completedSteps: 1, currentAttemptId: running })
+    })
+    const next = (await t.query(api.recovery.inbox, args)).entries.map((entry) =>
+        entry.kind === "work" ? entry.next : entry.kind,
+    )
+    assert.equal(next.length, 3)
+    for (const command of ["!ticket close 1", "!ticket reopen 2", "!ticket transcript 3 capture"])
+        assert.equal(next.filter((step) => step.includes(command)).length, 1, command)
 })

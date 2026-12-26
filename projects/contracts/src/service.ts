@@ -18,8 +18,9 @@ export type ServiceInstallationsListRequest = typeof ServiceInstallationsListReq
  * only when it runs without a backend. A server ID in multi mode is ambiguous and refused. Errors name the variable to fix, never a value
  */
 export function parseServerScope(env: Readonly<Record<string, string | undefined>>): ServiceScope {
-    const mode = env.NEONFLUX_SERVER_MODE ?? "single",
-        serverId = env.NEONFLUX_SERVER_ID?.trim()
+    // An empty entry, as a dashboard keeps one, counts as not set
+    const mode = env.NEONFLUX_SERVER_MODE?.trim() || "single",
+        serverId = env.NEONFLUX_SERVER_ID?.trim() || undefined
     if (mode !== "single" && mode !== "multi") throw new Error("Set NEONFLUX_SERVER_MODE to single or multi")
     if (mode === "multi") {
         if (serverId !== undefined)
@@ -82,6 +83,7 @@ export const ServiceWorkKind = Schema.Literals([
     "suggestions",
     "cleanup",
     "metadata",
+    "autorole",
     "temproles",
     "helpdesk",
     "tickets",
@@ -242,6 +244,7 @@ export const BOT_FUNCTIONS = {
     rolesOutcome: "mutation",
     rolesReconcile: "mutation",
     rolesObserve: "mutation",
+    rolesWaits: "mutation",
     greetingsQuery: "query",
     greetingsMember: "query",
     greetingsPending: "query",
@@ -252,6 +255,7 @@ export const BOT_FUNCTIONS = {
     greetingsDispatch: "mutation",
     greetingsOutcome: "mutation",
     greetingsDefer: "mutation",
+    greetingsPolicy: "query",
     ticketsQuery: "query",
     ticketsManage: "mutation",
     ticketsIntake: "mutation",
@@ -261,6 +265,7 @@ export const BOT_FUNCTIONS = {
     ticketsDispatch: "mutation",
     ticketsOutcome: "mutation",
     ticketsReconcile: "mutation",
+    ticketsChannelDeleted: "mutation",
     levelsQuery: "query",
     levelsPreflight: "query",
     levelsManage: "mutation",
@@ -380,6 +385,7 @@ export const BOT_FUNCTIONS = {
     backupPreviewReconciled: "mutation",
     backupRunStep: "mutation",
     backupOutcomeClaim: "mutation",
+    backupSettleOrigins: "mutation",
     structureReady: "query",
     structureAnswer: "mutation",
     structureClaim: "mutation",
@@ -407,6 +413,7 @@ export const BOT_FUNCTIONS = {
     dashboardRolesReserve: "mutation",
     dashboardRolesComplete: "mutation",
     dashboardRolesFail: "mutation",
+    dashboardRolesProgress: "mutation",
     rolepickerSettings: "query",
     rolepickerManage: "mutation",
     rolepickerReady: "query",
@@ -419,6 +426,7 @@ export const BOT_FUNCTIONS = {
     onboardingGet: "query",
     onboardingManage: "mutation",
     onboardingMember: "mutation",
+    onboardingGone: "mutation",
     presetPlans: "query",
     presetApply: "mutation",
     showcaseManage: "mutation",

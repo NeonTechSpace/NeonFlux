@@ -4,12 +4,15 @@ import {
     links,
     MessageBuilder,
     MessageType,
+    reactions,
     type BotOptions,
     type BotEventContext,
     type Client,
     type EventName,
     type Message,
+    type MessageReference,
     type Observation,
+    type ReactionEmoji,
     type ReplyInput,
 } from "@neontechspace/fluxerly/effect"
 import { createHealthProbe } from "@neontechspace/fluxerly/health"
@@ -21,7 +24,7 @@ import { createCacheSnapshotSync } from "./cache-snapshots.ts"
 import { parseManagement } from "./response-command.ts"
 import type { ResponseStore } from "./responses-store.ts"
 import { createTriggerMemory, handleManagement, handleResponse, responsesRechecks } from "./responses.ts"
-import { notSetUp } from "./reply-style.ts"
+import { code, notSetUp, replyText } from "./reply-style.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import {
     handleSafetyCommand,
@@ -48,12 +51,13 @@ import {
     forgetServerSecurityMemory,
     handleBotProtectionMessage,
     handleProtectionJoin,
+    isStaff,
     moderationRechecks,
     recordRecentBanName,
     rememberMemberName,
     trackModerationHints,
 } from "./protections.ts"
-import { moderationGate } from "@neonflux/contracts/moderation"
+import { altGuardSettings, moderationGate } from "@neonflux/contracts/moderation"
 import { isYieldingCommand } from "@neonflux/contracts/responses"
 import type { ServiceDashboardWork, ServiceWorkKind } from "@neonflux/contracts/service"
 import type { ModerationActor } from "@neonflux/contracts/shared"
@@ -71,17 +75,33 @@ import {
     ownRoleWork,
     RoleHandlingError,
     syncPanelReactions,
+    waitForJoinRoles,
+    type RoleReactionTarget,
 } from "./roles.ts"
+import { startAutoroleWorker } from "./autorole-worker.ts"
+import { followMissedRoleReactions, restorePanelReactions } from "./role-reactions.ts"
 import { startRoleReactionWorker } from "./role-reconciliation.ts"
 import type { GreetingsStore } from "./welcome-store.ts"
 import { parseGreetingsCommand, greetingsCritical } from "./welcome-command.ts"
 import { handleGreetingsCommand } from "./welcome-management.ts"
 import { startGreetingsWorker } from "./welcome-worker.ts"
-import { observeGreetingJoin, observeGreetingMembership } from "./welcome-events.ts"
+import {
+    createGreetingGate,
+    greetingRechecks,
+    greetingUpdate,
+    observeGreetingJoin,
+    observeGreetingMembership,
+} from "./welcome-events.ts"
 import { createTicketStore, type TicketStore } from "./ticket-store.ts"
 import { parseTicketCommand } from "./ticket-command.ts"
-import { findTicketIntake, handleTicketCommand } from "./ticket-management.ts"
-import { createTicketPanelIndex, handleTicketPanelReaction, ticketPanelIndexes } from "./ticket-panels.ts"
+import { createPlainDmAnswer, findTicketIntake, handleTicketCommand, TICKET_PANEL_EMOJI } from "./ticket-management.ts"
+import {
+    createTicketPanelIndex,
+    followMissedTicketReactions,
+    handleTicketPanelReaction,
+    restoreTicketPanelReaction,
+    ticketPanelIndexes,
+} from "./ticket-panels.ts"
 import { startTicketWorker } from "./ticket-worker.ts"
 import { verifyTicketPrivateAuthor } from "./ticket-permissions.ts"
 import type { LevelingStore } from "./level-store.ts"
@@ -89,6 +109,7 @@ import { parseLevelCommand, parseRankCommand, parseLeaderboardCommand } from "./
 import { handleLevelCommand } from "./level-management.ts"
 import { levelCandidate, startLevelCreditWorker } from "./leveling.ts"
 import { startLevelRoleWorker } from "./level-worker.ts"
+import { startLevelPresence } from "./level-presence.ts"
 import { startVoiceXp } from "./voice-xp.ts"
 import type { EventsStore } from "./event-store.ts"
 import { parseEventCommand, eventCritical, eventPublic } from "./event-command.ts"
@@ -106,11 +127,21 @@ import type { SuggestionsStore } from "./suggestion-store.ts"
 import { parseSuggestionCommand, suggestionCritical, suggestionPublic } from "./suggestion-command.ts"
 import { handleSuggestionCommand } from "./suggestion-management.ts"
 import { startSuggestionsWorker } from "./suggestion-worker.ts"
-import { handleSuggestionReaction, handleSuggestionReactionsCleared } from "./suggestion-reactions.ts"
-import { handleSuggestionForumThreadCreate } from "./suggestion-forum.ts"
+import {
+    handleSuggestionReaction,
+    handleSuggestionReactionsCleared,
+    readSuggestionCards,
+} from "./suggestion-reactions.ts"
+import { followMissedSuggestionPosts, handleSuggestionForumThreadCreate } from "./suggestion-forum.ts"
 import { followMissedLfgReactions, handleLfgCardReaction } from "./lfg-reactions.ts"
-import { followMissedEventReactions, forgetEventCards, handleEventCardReaction } from "./event-reactions.ts"
+import {
+    followMissedEventReactions,
+    forgetEventCards,
+    handleEventCardReaction,
+    restoreEventReactions,
+} from "./event-reactions.ts"
 import { contained, warnFailure } from "./contained.ts"
+import { straightQuotes } from "./command-arguments.ts"
 import { startSignalledWorker, type SignalledWorker } from "./signalled-worker.ts"
 import type { CleanupStore } from "./cleanup-store.ts"
 import { parseCleanupCommand } from "./cleanup-command.ts"
@@ -122,6 +153,7 @@ import { handleMetadataLogCommand } from "./metadata-log-management.ts"
 import { createMetadataGatewayAdmission, metadataRechecks } from "./metadata-log-events.ts"
 import { startMetadataLogsWorker } from "./metadata-log-worker.ts"
 import { createWebhookNames } from "./metadata-log-webhooks.ts"
+import { createJoinHold } from "./join-hold.ts"
 import { channelChanges } from "./metadata-log-projector.ts"
 import type { BackupStore } from "./backup-store.ts"
 import { parseBackupCommand } from "./backup-command.ts"
@@ -158,11 +190,11 @@ import {
 } from "./general-settings.ts"
 import { createVerificationStore, type VerificationStore } from "./verification-store.ts"
 import {
-    requestVerificationLink,
+    answerVerificationLink,
     reviewVerificationRequest,
     startVerificationWorker,
-    verificationLinkFailure,
     verificationLinkReplies,
+    verificationReactionNote,
     verificationReviewFailure,
 } from "./verification.ts"
 import {
@@ -198,7 +230,7 @@ import { handleMemberListCommand } from "./memberlist-management.ts"
 import type { TemporaryRoleStore } from "./temprole-store.ts"
 import { parseTemporaryRoleCommand, temporaryRoleCritical } from "./temprole-command.ts"
 import { handleTemporaryRoleCommand } from "./temprole-management.ts"
-import { restoreTemporaryRoles, startTemporaryRoleWorker } from "./temprole-worker.ts"
+import { restoreTemporaryRoles, startTemporaryRoleWorker, temporaryRoleRechecks } from "./temprole-worker.ts"
 import type { HelpDeskStore } from "./helpdesk-store.ts"
 import { handleHelpDeskInvocation, helpDeskCommands } from "./helpdesk-management.ts"
 import { createHelpDeskRuntime, startHelpDeskWorker } from "./helpdesk-worker.ts"
@@ -211,8 +243,8 @@ import { parsePresetCommand } from "./preset-command.ts"
 import { handlePresetCommand } from "./preset-management.ts"
 import type { LfgStore } from "./lfg-store.ts"
 import { lfgStaff, parseLfgCommand } from "./lfg-command.ts"
-import { handleLfgCommand } from "./lfg-management.ts"
-import { startLfgWorker } from "./lfg-worker.ts"
+import { handleLfgCommand, openDueLfgGroup } from "./lfg-management.ts"
+import { leaveLfgGroups, lfgJoinEmoji, restoreLfgReaction, startLfgWorker } from "./lfg-worker.ts"
 import type { YoutubeStore } from "./youtube-store.ts"
 import type { TwitchStore } from "./twitch-store.ts"
 import type { FeedStore } from "./feed-store.ts"
@@ -239,6 +271,7 @@ import type { ReminderStore } from "./remind-store.ts"
 import { parseRemindCommand, remindCritical, remindStaff } from "./remind-command.ts"
 import { handleRemindCommand } from "./remind-management.ts"
 import { startReminderWorker } from "./remind-worker.ts"
+import { GIVEAWAY_EMOJI } from "@neonflux/contracts/giveaways"
 import type { GiveawayStore } from "./giveaway-store.ts"
 import { giveawayCritical, parseGiveawayCommand } from "./giveaway-command.ts"
 import { handleGiveawayCommand } from "./giveaway-management.ts"
@@ -424,10 +457,15 @@ const MULTI_REST = { concurrency: 6, mediaConcurrency: 2, maxQueued: 256, queued
 // Warn when an event handler runs past thirty seconds without completing, matching Fluxerly's default request deadline
 const HUNG_HANDLER_MS = 30000
 /** The commands besides the moderation words whose last argument is text as typed */
-const FREE_TEXT_COMMANDS: ReadonlySet<string> = new Set(["suggest", "ticket", "welcome", "goodbye"])
+const FREE_TEXT_COMMANDS: ReadonlySet<string> = new Set(["suggest", "ticket", "helpdesk", "welcome", "goodbye"])
 // Text that can start with a server's command prefix. Any other text is ordinary chat without a prefix read
 const PREFIX_START = /^[!$%&*+,.?~^|:/-]/
 const RUNTIME_START_CONCURRENCY = 4
+// Names of banned members one server reads from Fluxer at most, in ten minutes
+const BAN_NAME_READS = 30,
+    BAN_NAME_READS_MS = 600000
+// The pause before a failed server registration is tried again, from five seconds doubling up to ten minutes
+const registrationRetryMs = (failures: number) => Math.min(600000, 2500 * 2 ** failures)
 const GUILD_LIST_LIMIT = 100000
 // The servers Fluxer lists for the bot. A list that reached the limit is truncated and cannot prove absence beyond its
 // last server
@@ -507,6 +545,7 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
               ? createTicketStore(config.backend)
               : undefined
     const memberData = stores.memberData ?? (config.backend ? createMemberDataStore(config.backend) : undefined)
+    const answerPlainDm = createPlainDmAnswer(scope)
     const events: NonNullable<BotOptions<unknown>["events"]> = {}
     const serverEvent = { concurrency: multi ? MULTI_EVENT_CONCURRENCY : 1, hungHandlerMs: HUNG_HANDLER_MS }
     for (const name of routedEvents) {
@@ -673,17 +712,24 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                         yield* messageContext.reply({ content: selected.error })
                         return
                     }
-                    // A plain DM answers the member's one open ticket intake, and is ignored when there is none
-                    if (!selected && guildId === undefined && intakes) {
+                    // A plain DM answers the member's one open ticket intake
+                    let plain = !selected && guildId === undefined
+                    if (plain && intakes) {
                         const open = yield* findTicketIntake(intakes, messageContext, served, scope)
-                        if (open) {
+                        plain = open === "none"
+                        if (open && open !== "none") {
                             selected = { serverId: open.serverId, content: messageContext.message.content }
                             intakeNo = open.intakeNo
                         }
                     }
                     // Without !report a link is a report only when no ticket question waited for it
                     selected ??= report
-                    if (!selected) return
+                    if (!selected) {
+                        // Many people write to a bot this way first, so silence would look like a broken bot
+                        if (plain)
+                            yield* contained(answerPlainDm(messageContext), "A private message could not be answered")
+                        return
+                    }
                 }
                 const serverId = selected && !("error" in selected) ? selected.serverId : guildId
                 if (!serverId) return
@@ -1035,7 +1081,28 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
                 yield* postWelcomeNote(entry)
             }
         })
-    // Runs inside the queue. A server the backend could not register is retired until it becomes available again
+    // A server whose registration failed is registered again after a pause, until it works, the server is removed or another change of it is
+    // on its way, which then decides. The event numbers of the retry are those of a change received when it starts, half a step after the
+    // last event, so no event shares its number
+    const retries = new Map<string, number>()
+    const registerLater = (serverId: string) => {
+        if (!lifetime) return
+        const failures = (retries.get(serverId) ?? 0) + 1,
+            { client } = lifetime
+        retries.set(serverId, failures)
+        Effect.runForkWith(lifetime.context)(
+            Effect.sleep(registrationRetryMs(failures)).pipe(
+                Effect.andThen(
+                    Effect.sync(() => {
+                        if (retries.get(serverId) !== failures || entries.has(serverId) || changes.has(serverId)) return
+                        launch(serverId, "join", client.lastReceipt + 0.5, join(serverId))
+                    }),
+                ),
+                Effect.forkIn(lifetime.scope),
+            ),
+        )
+    }
+    // Runs inside the queue. A server the backend could not register is retired until a later try works
     const registerWithBackend = (entry: RuntimeEntry) =>
         Effect.suspend(() => {
             const serverId = entry.runtime.config.serverId
@@ -1043,14 +1110,18 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
                 return Effect.succeed(false)
             return installations.join(serverId).pipe(
                 Effect.map((welcome) => {
+                    retries.delete(serverId)
                     entry.welcome = welcome
                     return true
                 }),
                 Effect.catch((error) =>
-                    Effect.sync(() => retire(entry)).pipe(
+                    Effect.sync(() => {
+                        retire(entry)
+                        registerLater(serverId)
+                    }).pipe(
                         Effect.andThen(
                             warnFailure(
-                                `Server ${serverId} could not be registered. Registration is retried when the server becomes available again`,
+                                `Server ${serverId} could not be registered. NeonFlux tries again until it works`,
                                 error,
                             ),
                         ),
@@ -1064,6 +1135,7 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
         Effect.gen(function* () {
             const entry = entries.get(serverId)
             if (entry) retire(entry)
+            retries.delete(serverId)
             if (installations)
                 yield* installations
                     .leave(serverId)
@@ -1453,6 +1525,45 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                   "Cleared suggestion card reactions could not be counted",
               )
             : Effect.void
+    // Someone cleared the emojis of a card, so members would have none to press. Only cards in memory are looked at, and suggestion cards
+    // get theirs back where their votes are counted
+    const restoreCardReactions = (
+        event: MessageReference & { guildId?: string },
+        client: Client,
+        emoji?: ReactionEmoji,
+    ) =>
+        event.guildId !== undefined && event.guildId !== config.serverId
+            ? Effect.void
+            : contained(
+                  Effect.andThen(
+                      restoreEventReactions(client, config.serverId, event, emoji),
+                      !emoji || reactions.matches(emoji, lfgJoinEmoji)
+                          ? restoreLfgReaction(client, config.serverId, event)
+                          : Effect.void,
+                  ),
+                  "The emojis of a card could not be put back",
+              )
+    // The same for the emojis that open a ticket and enter a giveaway
+    const restoreEntryReactions = (
+        event: MessageReference & { guildId?: string },
+        client: Client,
+        emoji?: ReactionEmoji,
+    ) =>
+        Effect.suspend(() => {
+            if (event.guildId !== undefined && event.guildId !== config.serverId) return Effect.void
+            const panel =
+                    ticketPanels && (!emoji || reactions.matches(emoji, TICKET_PANEL_EMOJI))
+                        ? restoreTicketPanelReaction(ticketPanels, client, event)
+                        : Effect.void,
+                giveaway =
+                    giveawayWorker && (!emoji || reactions.matches(emoji, GIVEAWAY_EMOJI))
+                        ? giveawayWorker.restoreReaction(event)
+                        : Effect.void
+            return contained(panel, "The emoji of a ticket panel could not be put back").pipe(
+                Effect.andThen(contained(giveaway, "The emoji of a giveaway could not be put back")),
+            )
+        })
+    let giveawayWorker: Effect.Success<ReturnType<typeof startGiveawayWorker>> | undefined
     let milestoneWorker: Effect.Success<ReturnType<typeof startMilestonesWorker>> | undefined
     let scheduleWorker: Effect.Success<ReturnType<typeof startSchedulesWorker>> | undefined
     let eventWorker: Effect.Success<ReturnType<typeof startEventsWorker>> | undefined
@@ -1470,12 +1581,17 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                   "An event reaction RSVP could not be recorded",
               )
             : Effect.void
-    // Reactions on event and group cards that changed while the bot was not connected. Fluxer sends a voice list with each new session, and a
-    // resumed one replays what it missed, so a session not seen before is when to look
+    // Reactions on event and group cards, ticket and role panels and the rules message that changed while the bot was not connected. Fluxer sends a voice
+    // list with each new session, and a resumed one replays what it missed, so a session not seen before is when to look
     let missedReactions: SignalledWorker | undefined, reactionSession: number | undefined
     const followMissedReactions = (client: Client) =>
         Effect.gen(function* () {
             const { lfg } = stores
+            if (tickets && ticketPanels)
+                yield* contained(
+                    followMissedTicketReactions(tickets, ticketPanels, config, client),
+                    "Missed ticket reactions could not be followed",
+                )
             if (events)
                 yield* contained(
                     followMissedEventReactions(events, config.serverId, client, eventWorker),
@@ -1486,20 +1602,65 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     followMissedLfgReactions(lfg, voiceRooms, config.serverId, client),
                     "Missed looking for group reactions could not be followed",
                 )
+            if (suggestions && !paused())
+                yield* contained(
+                    followMissedSuggestionPosts(
+                        suggestions,
+                        config.serverId,
+                        client,
+                        readSuggestionCards(suggestions, client, config.serverId).pipe(
+                            Effect.map((cards) => new Set([...cards.values()].map((card) => card.cardChannelId))),
+                        ),
+                        { worker: suggestionWorker },
+                    ),
+                    "Forum posts made while NeonFlux was away could not be read",
+                )
+            if (roles) {
+                const store = roles
+                yield* contained(
+                    followMissedRoleReactions(store, config.serverId, client, (target, userId, panel) =>
+                        liveRoleReaction(
+                            store,
+                            config.serverId,
+                            client,
+                            target,
+                            userId,
+                            syncPanel(client),
+                            panel.kind === "verification" ? rulesReaction(client, target, userId) : undefined,
+                            true,
+                        ),
+                    ),
+                    "Missed role and rules reactions could not be followed",
+                )
+            }
         })
+    // A reaction on the rules message sends the member their link, and what kept it from them is said under the message
+    const rulesReaction = (client: Client, target: RoleReactionTarget, userId: string) =>
+        verification && roles
+            ? answerVerificationLink(verification, roles, config, client, userId, target).pipe(
+                  Effect.map((link) => link && verificationReactionNote(config.serverId, link)),
+              )
+            : undefined
     let levelCredits: Effect.Success<ReturnType<typeof startLevelCreditWorker>> | undefined
     let levelRewards: Effect.Success<ReturnType<typeof startLevelRoleWorker>> | undefined
     let voiceXp: Effect.Success<ReturnType<typeof startVoiceXp>> | undefined
+    let levelPresence: Effect.Success<ReturnType<typeof startLevelPresence>> | undefined
     let greetingWorker: Effect.Success<ReturnType<typeof startGreetingsWorker>> | undefined
     const roleBackend = stores.roles
     // A member event wakes greeting discovery only when its observation recorded a change, so one that changed nothing costs no discovery
     const wake = (userId?: string) => greetingWorker?.notify(userId) ?? Effect.void
-    // Role changes wake greetings when they are configured, and panel reads and changes keep the panel index current
+    // Member events cost no greeting call while none is on, and role work only wakes greetings that wait until the rules are accepted
+    const greetingGate = greetings ? createGreetingGate(greetings, config.serverId) : undefined
+    const wakeVerified = (userId?: string) =>
+        greetingGate
+            ? Effect.flatMap(greetingGate.verified, (waits) => (waits ? wake(userId) : Effect.void))
+            : Effect.void
+    // Panel reads and changes keep the panel index current, and role changes wake greetings
     const panelIndex = createPanelIndex()
     // Whether the last policy or member answer had autorole or rules verification on. Only an answer sets it, so a stale value costs reads, never a skipped join
     let joinWork = false
-    // Whether the server may hold temporary role grants. A rejoin answer that finds none sets it false, and a new grant sets it true, so
-    // joins cost no temporary role read while the server has no grant
+    // Whether the server may hold temporary role grants. A rejoin answer that finds none sets it false, and a new grant from chat or the
+    // website sets it true, so joins cost no temporary role read while the server has no grant
     let temporaryHeld = true
     const temporaryBackend = stores.temporaryRoles
     const temporaryRoles: TemporaryRoleStore | undefined = temporaryBackend
@@ -1532,13 +1693,21 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
               reactionJobs: (input) => roleBackend.reactionJobs(input),
               dispatch: (input) => roleBackend.dispatch(input),
               observe: (input) => roleBackend.observe(input),
-              evaluate: (input) => roleBackend.evaluate(input).pipe(Effect.tap(() => wake(input.context.userId))),
+              waits: (input) => roleBackend.waits(input),
+              evaluate: (input) =>
+                  roleBackend.evaluate(input).pipe(Effect.tap(() => wakeVerified(input.context.userId))),
               outcome: (input) =>
-                  roleBackend.outcome(input).pipe(Effect.tap((value) => (value.recorded ? wake() : Effect.void))),
+                  roleBackend
+                      .outcome(input)
+                      .pipe(Effect.tap((value) => (value.recorded ? wakeVerified() : Effect.void))),
               reconcile: (input) =>
                   roleBackend
                       .reconcile(input)
-                      .pipe(Effect.tap((value) => (value.recorded ? wake(input.observation.userId) : Effect.void))),
+                      .pipe(
+                          Effect.tap((value) =>
+                              value.recorded ? wakeVerified(input.observation.userId) : Effect.void,
+                          ),
+                      ),
           }
         : undefined
     // The newcomer checklist follows member role changes from memory and adds its completion role through the role store
@@ -1555,13 +1724,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
         (client: Client): DashboardPanelSync =>
         (panel) =>
             syncPanelReactions(client, panel).pipe(
-                Effect.flatMap((cleared) =>
+                Effect.flatMap(({ cleared }) =>
                     cleared.length && panel.published && roleWorker
-                        ? roleWorker.enqueue(panel.published.messageId, cleared, panel.published.clearGeneration)
+                        ? roleWorker.enqueue(panel.published.messageId, cleared, panel.published.clearGeneration, true)
                         : Effect.void,
                 ),
             )
     let backupScope: Scope.Scope | undefined
+    const holdJoin = createJoinHold()
+    // When the names of banned members were read from Fluxer lately
+    const banNameReads: number[] = []
     // A channel change after a structure editor read tells open editors that their read is out of date
     const structureChanged = stores.structure?.serverChanged(config.serverId) ?? Effect.void
     // Each started worker's wake, for the process's work dispatcher
@@ -1575,18 +1747,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
         isAdministrator: false,
         nativePermissionAuthorized: false,
     })
-    // A step of the startup that fails in multi mode is skipped with a warning, so it never keeps the server's later
-    // features from starting, since nothing starts them again. Single mode stops on a setup failure instead
+    // A recovery call that fails is skipped with a warning, so it never keeps the server's features from starting, since nothing starts
+    // them again
     const skippable = <A, E, R>(step: Effect.Effect<A, E, R>, warning: string) =>
-        config.scope?.mode !== "multi"
-            ? step
-            : step.pipe(
-                  Effect.catchCause((cause) =>
-                      Cause.hasInterrupts(cause)
-                          ? Effect.failCause(cause)
-                          : warnFailure(warning, cause).pipe(Effect.as(undefined)),
-                  ),
-              )
+        step.pipe(
+            Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                    ? Effect.failCause(cause)
+                    : warnFailure(warning, cause).pipe(Effect.as(undefined)),
+            ),
+        )
     const options = {
         setup: (client) =>
             Effect.gen(function* () {
@@ -1648,7 +1818,13 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             : undefined,
                         setup ? processSetupCheckPass(setup, config.serverId, client) : undefined,
                         stores.privateData
-                            ? processPrivateAccessPass(stores.privateData, config.serverId, client, moderation)
+                            ? processPrivateAccessPass(
+                                  stores.privateData,
+                                  config.serverId,
+                                  client,
+                                  moderation,
+                                  config.scope?.mode === "multi",
+                              )
                             : undefined,
                         backups ? processBackupJobPass(backups, config, client, syncPanel(client)) : undefined,
                         stores.showcases && publishing
@@ -1681,6 +1857,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         )).notify
                 }
                 if (greetings) greetingWorker = yield* startGreetingsWorker(greetings, config.serverId, client)
+                if (greetingGate) {
+                    const { forget } = greetingGate
+                    greetingRechecks.set(config.serverId, forget)
+                    yield* Effect.addFinalizer(() =>
+                        Effect.sync(() => {
+                            if (greetingRechecks.get(config.serverId) === forget)
+                                greetingRechecks.delete(config.serverId)
+                        }),
+                    )
+                }
                 if (events && publishing)
                     wakers.events = (eventWorker = yield* startEventsWorker(
                         events,
@@ -1766,6 +1952,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         client,
                         Effect.suspend(() => levelRewards?.notify() ?? Effect.void),
                     )
+                    levelPresence = yield* startLevelPresence(levels, config.serverId, levelCredits.wanted)
                     voiceXp = yield* startVoiceXp(
                         levels,
                         config.serverId,
@@ -1774,18 +1961,40 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         Effect.suspend(() => levelRewards?.notify() ?? Effect.void),
                     )
                 }
-                if (temporaryRoles && roles)
+                if (roles) wakers.autorole = (yield* startAutoroleWorker(roles, config.serverId, client)).notify
+                if (temporaryRoles && roles) {
                     wakers.temproles = (yield* startTemporaryRoleWorker(
                         temporaryRoles,
                         roles,
                         config.serverId,
                         client,
                     )).notify
-                if (events || stores.lfg) {
+                    const recheck = () => {
+                        temporaryHeld = true
+                    }
+                    temporaryRoleRechecks.set(config.serverId, recheck)
+                    yield* Effect.addFinalizer(() =>
+                        Effect.sync(() => {
+                            if (temporaryRoleRechecks.get(config.serverId) === recheck)
+                                temporaryRoleRechecks.delete(config.serverId)
+                        }),
+                    )
+                }
+                if (events || stores.lfg || tickets || roles || suggestions) {
                     missedReactions = yield* startSignalledWorker(followMissedReactions(client), Effect.void)
                     if (reactionSession !== undefined) yield* missedReactions.wake
                 }
-                if (stores.lfg) wakers.lfg = (yield* startLfgWorker(stores.lfg, config.serverId, client)).notify
+                if (stores.lfg) {
+                    const lfg = stores.lfg
+                    wakers.lfg = (yield* startLfgWorker(
+                        lfg,
+                        config.serverId,
+                        client,
+                        voiceRooms
+                            ? (group) => openDueLfgGroup(lfg, voiceRooms, config.serverId, client, group)
+                            : undefined,
+                    )).notify
+                }
                 if (stores.youtube && publishing)
                     wakers.youtube = (yield* startYoutubeWorker(
                         stores.youtube,
@@ -1798,7 +2007,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                 if (stores.reminders)
                     wakers.reminders = (yield* startReminderWorker(stores.reminders, config.serverId, client)).notify
                 if (stores.giveaways && publishing)
-                    wakers.giveaways = (yield* startGiveawayWorker(
+                    wakers.giveaways = (giveawayWorker = yield* startGiveawayWorker(
                         stores.giveaways,
                         publishing,
                         config.serverId,
@@ -1867,9 +2076,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                               ? "!"
                               : undefined
                         const commandBody = invocationPrefix ? content.slice(invocationPrefix.length) : undefined
+                        const quotable = commandBody === undefined ? undefined : straightQuotes(commandBody)
                         const quoted =
-                            commandBody !== undefined
-                                ? commands.parseQuoted({ message, prefix: invocationPrefix!, source: commandBody })
+                            quotable !== undefined
+                                ? commands.parseQuoted({ message, prefix: invocationPrefix!, source: quotable })
                                 : undefined
                         const typedName = helpMention
                             ? "help"
@@ -1887,7 +2097,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const reread =
                             (word || (typedName && FREE_TEXT_COMMANDS.has(typedName))) && quoted && "reason" in quoted
                                 ? commands.parseQuoted(
-                                      { message, prefix: invocationPrefix!, source: commandBody! },
+                                      { message, prefix: invocationPrefix!, source: quotable! },
                                       { allowUnmatchedQuotes: true },
                                   )
                                 : quoted
@@ -1981,7 +2191,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const parsedPublishing =
                             name === "publish"
                                 ? command
-                                    ? usage(parsePublishingCommand(command.args))
+                                    ? usage(parsePublishingCommand(command.args, commandBody))
                                     : quotingError("publish help for examples")
                                 : undefined
                         const roleName = ["roles", "verify", "autorole"].includes(name ?? "")
@@ -2253,11 +2463,19 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 gateClass === "public" ||
                                 gateClass === "appeal"
                             )
+                            let sender: ModerationActor | undefined
                             const authority = readSafetyAuthority(
                                 context.client,
                                 config.serverId,
                                 message.author.id,
-                            ).pipe(Effect.map(moderationActor))
+                            ).pipe(
+                                Effect.map(moderationActor),
+                                Effect.tap((actor) =>
+                                    Effect.sync(() => {
+                                        sender = actor
+                                    }),
+                                ),
+                            )
                             const read = privileged && moderationHints!.defcon() !== 3
                             const admitted = yield* admitMemberMessage(
                                 moderation,
@@ -2318,6 +2536,20 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                     yield* reports.hide(message)
                                     return
                                 }
+                                // Staff who raised the level in a raid must learn why nothing happens. Members get no answer, as at DEFCON 2, and a
+                                // moderation word stays silent while it may belong to another bot
+                                if (
+                                    blocked !== true &&
+                                    privileged &&
+                                    gate.defcon === 1 &&
+                                    sender &&
+                                    isStaff(sender, moderationHints!.settings()) &&
+                                    !(word && !gate.manualModerationEnabled)
+                                )
+                                    yield* replyText(
+                                        context,
+                                        `DEFCON is 1, which stops this command. The owner or an Administrator can end that with ${code(`${prefix}defcon set 3`)}`,
+                                    )
                                 if (!privateInvocation && store)
                                     yield* handleAfk(store, config.serverId, context, false, prefix)
                                 return
@@ -2504,6 +2736,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 config,
                                                 command?.args ?? ["invalid quoting"],
                                                 context,
+                                                commandBody,
                                             )
                                             return
                                         }
@@ -2591,6 +2824,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 config,
                                                 parsedOnboarding,
                                                 context,
+                                                { roles, greetings },
                                             )
                                             return
                                         }
@@ -2711,6 +2945,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                 config,
                                                 command?.args ?? ["invalid quoting"],
                                                 context,
+                                                commandBody,
                                             )
                                             return
                                         }
@@ -2983,28 +3218,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                         command?.args.length === 0 &&
                                                         verification &&
                                                         roles
-                                                            ? yield* requestVerificationLink(
+                                                            ? yield* answerVerificationLink(
                                                                   verification,
                                                                   roles,
                                                                   config,
                                                                   context.client,
                                                                   message.author.id,
-                                                              ).pipe(
-                                                                  // Any failure to deliver the link is answered in the channel
-                                                                  Effect.catchCause((cause) =>
-                                                                      Cause.hasInterrupts(cause)
-                                                                          ? Effect.failCause(cause)
-                                                                          : warnFailure(
-                                                                                "A verification link could not be delivered",
-                                                                                cause,
-                                                                            ).pipe(
-                                                                                Effect.as(
-                                                                                    verificationLinkFailure(
-                                                                                        Cause.squash(cause),
-                                                                                    ),
-                                                                                ),
-                                                                            ),
-                                                                  ),
                                                               )
                                                             : undefined
                                                     if (link) {
@@ -3239,115 +3458,158 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             ])
                         // A jailed member who came back goes straight to the jail role, before anything can give them another. Memory answers
                         // for everyone else, so an ordinary join costs nothing here
-                        const jailed = jail ? yield* jail.memberJoined(context.event.userId, context.client) : false
+                        const rejailed = jail ? yield* jail.memberJoined(context.event.userId, context.client) : false
                         if (analyticsWorker && (yield* optional("analytics"))) yield* analyticsWorker.join()
                         if (milestoneWorker) yield* milestoneWorker.notifyMember(context.event.userId)
-                        // Join protection's answer carries the settings, so while the last answer reported join checks on, a checked join needs no gate
-                        let allowed = true
-                        let burstActive = false
-                        if (moderation) {
-                            const tried = moderationHints!.joinProtection()
-                            const checked = tried
-                                ? yield* containProtection(
-                                      handleProtectionJoin(moderation, config, context, moderationHints),
-                                      undefined,
-                                  )
-                                : undefined
-                            if (checked) {
-                                allowed = moderationGate(checked.settings, "public").allowed
-                                burstActive = checked.burstActive
-                            } else {
-                                const gate = yield* moderation.gate({
-                                    serverId: config.serverId,
-                                    actor: unprivilegedActor(context.event.userId),
-                                    command: "public",
-                                })
-                                allowed = gate.allowed
-                                if (gate.joinProtectionEnabled && !tried) {
-                                    const fallback = yield* containProtection(
-                                        handleProtectionJoin(moderation, config, context, moderationHints),
-                                        undefined,
-                                    )
-                                    if (fallback) burstActive = fallback.burstActive
+                        if (levelPresence && !context.event.isBot) yield* levelPresence(context.event.userId, false)
+                        // Whether join protection and the DEFCON level allow roles and a welcome. It fails while the backend gives no answer
+                        const judged = Effect.gen(function* () {
+                            // Join protection's answer carries the settings, so while the last answer reported join checks on, a checked join needs no gate
+                            let allowed = true
+                            let burstActive = false
+                            if (moderation) {
+                                const tried = moderationHints!.joinProtection()
+                                const checked = tried
+                                    ? yield* containProtection(
+                                          handleProtectionJoin(moderation, config, context, moderationHints),
+                                          undefined,
+                                      )
+                                    : undefined
+                                if (checked) {
+                                    allowed = moderationGate(checked.settings, "public").allowed
+                                    burstActive = checked.burstActive
+                                } else {
+                                    const gate = yield* moderation.gate({
+                                        serverId: config.serverId,
+                                        actor: unprivilegedActor(context.event.userId),
+                                        command: "public",
+                                    })
+                                    allowed = gate.allowed
+                                    if (gate.joinProtectionEnabled && !tried) {
+                                        const fallback = yield* containProtection(
+                                            handleProtectionJoin(moderation, config, context, moderationHints),
+                                            undefined,
+                                        )
+                                        if (fallback) burstActive = fallback.burstActive
+                                    }
                                 }
                             }
+                            return { allowed, burstActive }
+                        })
+                        // The welcome and the roles, right away or once a held join got its answer
+                        const admit = ({ allowed, burstActive }: Effect.Success<typeof judged>) =>
+                            Effect.gen(function* () {
+                                const jailed = rejailed || isJailed(config.serverId, context.event.userId)
+                                if (
+                                    greetings &&
+                                    !jailed &&
+                                    !burstActive &&
+                                    !context.event.isBot &&
+                                    (yield* greetingGate!.any)
+                                )
+                                    yield* observeGreetingJoin(
+                                        greetings,
+                                        config.serverId,
+                                        context.client,
+                                        context.event.userId,
+                                        context.event.joinedAt,
+                                    ).pipe(
+                                        Effect.flatMap((recorded) =>
+                                            recorded ? wake(context.event.userId) : Effect.void,
+                                        ),
+                                        Effect.catchCause((cause) =>
+                                            Cause.hasInterrupts(cause)
+                                                ? Effect.failCause(cause)
+                                                : warnFailure(
+                                                      "Greeting admission could not be verified. Existing join protection and role handling remain independent",
+                                                      cause,
+                                                  ),
+                                        ),
+                                    )
+                                // While a jail or DEFCON holds a member back, their running temporary roles move to the new membership and wait, so an
+                                // ended one never becomes permanent
+                                if (temporaryRoles && temporaryHeld && (jailed || !allowed))
+                                    yield* restoreTemporaryRoles(
+                                        temporaryRoles,
+                                        config.serverId,
+                                        context.event.userId,
+                                        context.event.joinedAt,
+                                    ).pipe(
+                                        Effect.catchCause((cause) =>
+                                            Cause.hasInterrupts(cause)
+                                                ? Effect.failCause(cause)
+                                                : warnFailure(
+                                                      "Temporary roles of a held member who rejoined could not be moved. The temporary role worker moves them at its next check",
+                                                      cause,
+                                                  ),
+                                        ),
+                                    )
+                                if (roles && (jailed || !allowed) && !context.event.isBot)
+                                    yield* waitForJoinRoles(
+                                        roles,
+                                        config.serverId,
+                                        context.event.userId,
+                                        context.event.joinedAt,
+                                    )
+                                if (roles && allowed && !jailed) {
+                                    const joined = yield* Effect.exit(
+                                        handleRoleJoin(
+                                            roles,
+                                            config.serverId,
+                                            context.client,
+                                            context.event.userId,
+                                            context.event.joinedAt,
+                                            () => joinWork,
+                                        ),
+                                    )
+                                    // A member who rejoins before a temporary role ends gets it back, whatever autorole did
+                                    if (temporaryRoles && temporaryHeld)
+                                        yield* restoreTemporaryRoles(
+                                            temporaryRoles,
+                                            config.serverId,
+                                            context.event.userId,
+                                            context.event.joinedAt,
+                                            Effect.suspend(() => wakers.temproles?.() ?? Effect.void),
+                                        ).pipe(
+                                            Effect.tap((held) =>
+                                                Effect.sync(() => {
+                                                    if (held !== undefined) temporaryHeld = held
+                                                }),
+                                            ),
+                                            Effect.catchCause((cause) =>
+                                                Cause.hasInterrupts(cause)
+                                                    ? Effect.failCause(cause)
+                                                    : warnFailure(
+                                                          "Temporary roles of a rejoined member could not be given back. !temprole reconcile gives them back",
+                                                          cause,
+                                                      ),
+                                            ),
+                                        )
+                                    if (Exit.isFailure(joined))
+                                        return yield* Effect.failCause(joined.cause).pipe(
+                                            Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
+                                        )
+                                }
+                            })
+                        const first = yield* Effect.exit(judged)
+                        if (Exit.isFailure(first)) {
+                            if (Cause.hasInterrupts(first.cause) || !backupScope)
+                                return yield* Effect.failCause(first.cause)
+                            yield* holdJoin(
+                                judged.pipe(
+                                    Effect.map((answer) =>
+                                        contained(admit(answer), "A held join could not be finished"),
+                                    ),
+                                    Effect.catch(() => Effect.succeed(undefined)),
+                                    Effect.flatMap((work) => (work ? Effect.as(work, true) : Effect.succeed(false))),
+                                ),
+                                first.cause,
+                                backupScope,
+                            )
                         }
                         // After join protection, so an impersonation check's staff read never delays it
                         if (securityAlerts) yield* securityAlerts.memberAdd(context.event, context.client)
-                        if (greetings && !jailed && !burstActive && !context.event.isBot)
-                            yield* observeGreetingJoin(
-                                greetings,
-                                config.serverId,
-                                context.client,
-                                context.event.userId,
-                                context.event.joinedAt,
-                            ).pipe(
-                                Effect.flatMap((recorded) => (recorded ? wake(context.event.userId) : Effect.void)),
-                                Effect.catchCause((cause) =>
-                                    Cause.hasInterrupts(cause)
-                                        ? Effect.failCause(cause)
-                                        : warnFailure(
-                                              "Greeting admission could not be verified. Existing join protection and role handling remain independent",
-                                              cause,
-                                          ),
-                                ),
-                            )
-                        // A jailed member's running temporary roles move to the new membership and wait for the release, so an ended one never becomes permanent
-                        if (temporaryRoles && temporaryHeld && jailed)
-                            yield* restoreTemporaryRoles(
-                                temporaryRoles,
-                                config.serverId,
-                                context.event.userId,
-                                context.event.joinedAt,
-                            ).pipe(
-                                Effect.catchCause((cause) =>
-                                    Cause.hasInterrupts(cause)
-                                        ? Effect.failCause(cause)
-                                        : warnFailure(
-                                              "Temporary roles of a jailed member who rejoined could not be moved. The temporary role worker moves them at its next check",
-                                              cause,
-                                          ),
-                                ),
-                            )
-                        if (roles && allowed && !jailed) {
-                            const joined = yield* Effect.exit(
-                                handleRoleJoin(
-                                    roles,
-                                    config.serverId,
-                                    context.client,
-                                    context.event.userId,
-                                    context.event.joinedAt,
-                                    () => joinWork,
-                                ),
-                            )
-                            // A member who rejoins before a temporary role ends gets it back, whatever autorole did
-                            if (temporaryRoles && temporaryHeld)
-                                yield* restoreTemporaryRoles(
-                                    temporaryRoles,
-                                    config.serverId,
-                                    context.event.userId,
-                                    context.event.joinedAt,
-                                    Effect.suspend(() => wakers.temproles?.() ?? Effect.void),
-                                ).pipe(
-                                    Effect.tap((held) =>
-                                        Effect.sync(() => {
-                                            if (held !== undefined) temporaryHeld = held
-                                        }),
-                                    ),
-                                    Effect.catchCause((cause) =>
-                                        Cause.hasInterrupts(cause)
-                                            ? Effect.failCause(cause)
-                                            : warnFailure(
-                                                  "Temporary roles of a rejoined member could not be given back. !temprole reconcile gives them back",
-                                                  cause,
-                                              ),
-                                    ),
-                                )
-                            if (Exit.isFailure(joined))
-                                return yield* Effect.failCause(joined.cause).pipe(
-                                    Effect.mapError(() => new RoleHandlingError({ stage: "eligibility" })),
-                                )
-                        }
+                        if (Exit.isSuccess(first)) yield* admit(first.value)
                     }),
             },
             guildMemberRemove: {
@@ -3364,7 +3626,29 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         if (analyticsWorker && (yield* optional("analytics"))) yield* analyticsWorker.leave()
                         if (eventWorker) yield* eventWorker.notifyMember(event.userId)
                         if (milestoneWorker) yield* milestoneWorker.notifyMember(event.userId)
-                        if (greetings)
+                        if (levelPresence) yield* levelPresence(event.userId, true)
+                        // An away status ends with the member's next message, which someone who left never sends here
+                        if (store)
+                            yield* contained(
+                                store.observe(event.userId, []),
+                                "The away status of a member who left could not be removed",
+                            )
+                        if (stores.lfg)
+                            yield* contained(
+                                leaveLfgGroups(stores.lfg, config.serverId, client, event.userId),
+                                "A member who left could not be taken out of their groups",
+                            )
+                        if (roles)
+                            yield* contained(
+                                roles.observe({
+                                    serverId: config.serverId,
+                                    mode: "left",
+                                    userId: event.userId,
+                                    observedAt: yield* Clock.currentTimeMillis,
+                                }),
+                                "The role records of a member who left could not be marked for deletion",
+                            )
+                        if (greetings && (yield* greetingGate!.any))
                             yield* observeGreetingMembership(
                                 greetings,
                                 config.serverId,
@@ -3391,7 +3675,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         // A role change may finish the newcomer checklist. Protection already ran when the member joined, and the check never fails the handler
                         if (onboarding && !isJailed(config.serverId, event.userId))
                             yield* onboarding.memberUpdated(client, event)
-                        if (greetings)
+                        if (greetings && (yield* greetingUpdate(greetingGate!, event, context.previous)))
                             yield* observeGreetingMembership(greetings, config.serverId, client, event.userId).pipe(
                                 Effect.flatMap((recorded) => (recorded ? wake(event.userId) : Effect.void)),
                             )
@@ -3404,7 +3688,19 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const cached = yield* client.users.get(event.userId)
                         const fallback = cached && !cached.isBot ? [cached.username, cached.displayName] : undefined
                         const now = yield* Clock.currentTimeMillis
-                        recordRecentBanName(config.serverId, event.userId, fallback, now)
+                        if (recordRecentBanName(config.serverId, event.userId, fallback, now)) return
+                        // Fluxer's ban names only the account, and the ban took a member who had been quiet out of the member cache. The
+                        // lookalike check needs the name, so it is read once while that check is on, and a mass ban reads only some
+                        const known = moderationHints?.settings()
+                        if (!moderation || (known && !altGuardSettings(known).altGuardEnabled)) return
+                        while (banNameReads.length && now - banNameReads[0]! >= BAN_NAME_READS_MS) banNameReads.shift()
+                        if (banNameReads.length >= BAN_NAME_READS) return
+                        banNameReads.push(now)
+                        const user = yield* client.users
+                            .fetch(event.userId, { timeoutMs: 5000 })
+                            .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                        if (user && !user.isBot)
+                            recordRecentBanName(config.serverId, event.userId, [user.username, user.displayName], now)
                     }),
             },
             guildBanRemove: {
@@ -3500,6 +3796,17 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         const threadIds = event.type === ChannelType.Category ? [] : forgetThreadsOf(client, event.id)
                         if (voiceRooms && event.guildId === config.serverId) yield* voiceRooms.channelDeleted(event.id)
                         if (boards && event.guildId === config.serverId) yield* boards.channelDeleted(event.id, false)
+                        if (onboarding && event.guildId === config.serverId)
+                            yield* contained(
+                                onboarding.channelDeleted(event.id),
+                                "A deleted channel could not be taken off the newcomer checklist. !onboarding status does it",
+                            )
+                        // A ticket whose channel someone deleted would go on taking one of its member's three places
+                        if (tickets && event.guildId === config.serverId && event.type === ChannelType.Text)
+                            yield* contained(
+                                tickets.channelDeleted({ serverId: config.serverId, channelId: event.id }),
+                                "A deleted channel could not be checked for a ticket. !ticket reconcile closes the ticket",
+                            )
                         yield* structureChanged
                         if (admitMetadata) {
                             yield* admitMetadata("guildChannelDelete", event, client)
@@ -3656,18 +3963,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             )
                                 return true
                             if (!roles || !(yield* panelIndex.mayBePanel(event.id))) return false
-                            const link =
-                                verification && (yield* panelIndex.mayBeVerification(event.id))
-                                    ? requestVerificationLink(verification, roles, config, client, event.userId, event)
-                                    : undefined
                             yield* liveRoleReaction(
                                 roles,
                                 config.serverId,
                                 client,
-                                event,
+                                { ...event, emojis: [event.emoji] },
                                 event.userId,
                                 syncPanel(client),
-                                link?.pipe(Effect.map((sent) => sent !== undefined)),
+                                (yield* panelIndex.mayBeVerification(event.id))
+                                    ? rulesReaction(client, event, event.userId)
+                                    : undefined,
                                 true,
                             )
                             return yield* panelIndex.isKnownPanel(event.id)
@@ -3733,19 +4038,16 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         roles,
                                         config.serverId,
                                         client,
-                                        event,
+                                        {
+                                            ...event,
+                                            emojis: event.reactions.flatMap((reaction) =>
+                                                reaction.userId === userId ? [reaction.emoji] : [],
+                                            ),
+                                        },
                                         userId,
                                         syncPanel(client),
-                                        verification && verificationPanel
-                                            ? requestVerificationLink(
-                                                  verification,
-                                                  roles,
-                                                  config,
-                                                  client,
-                                                  userId,
-                                                  event,
-                                              ).pipe(Effect.map((sent) => sent !== undefined))
-                                            : undefined,
+                                        verificationPanel ? rulesReaction(client, event, userId) : undefined,
+                                        true,
                                     )
                                 return yield* panelIndex.isKnownPanel(event.id)
                             }).pipe(
@@ -3831,7 +4133,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 roles,
                                 config.serverId,
                                 client,
-                                event,
+                                { ...event, emojis: [event.emoji] },
                                 event.userId,
                                 syncPanel(client),
                             )
@@ -3850,18 +4152,21 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         ),
                     ),
             },
+            // Someone who clears a panel's message takes no role from anyone, so only NeonFlux's own reactions come back
             messageReactionRemoveAll: {
                 handler: ({ event, client }) =>
                     Effect.gen(function* () {
                         if (
                             (event.guildId !== undefined && event.guildId !== config.serverId) ||
-                            !roleWorker ||
+                            !roles ||
                             !(yield* panelIndex.mayBePanel(event.id))
                         )
                             return
-                        yield* roleWorker.enqueue(event.id)
+                        yield* restorePanelReactions(roles, config.serverId, client, event)
                     }).pipe(
                         Effect.andThen(suggestionReactionsCleared(event, client)),
+                        Effect.andThen(restoreCardReactions(event, client)),
+                        Effect.andThen(restoreEntryReactions(event, client)),
                         Effect.ensuring(boards?.reactionRemoved(client, event) ?? Effect.void),
                     ),
             },
@@ -3870,13 +4175,15 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     Effect.gen(function* () {
                         if (
                             (event.guildId !== undefined && event.guildId !== config.serverId) ||
-                            !roleWorker ||
+                            !roles ||
                             !(yield* panelIndex.mayBePanel(event.id))
                         )
                             return
-                        yield* roleWorker.enqueue(event.id)
+                        yield* restorePanelReactions(roles, config.serverId, client, event, event.emoji)
                     }).pipe(
                         Effect.andThen(suggestionReactionsCleared(event, client)),
+                        Effect.andThen(restoreCardReactions(event, client, event.emoji)),
+                        Effect.andThen(restoreEntryReactions(event, client, event.emoji)),
                         Effect.ensuring(boards?.reactionRemoved(client, event, event.emoji) ?? Effect.void),
                     ),
             },

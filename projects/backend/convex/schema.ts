@@ -35,6 +35,7 @@ import {
     eventsChoice,
     eventsDate,
     eventsDeliveryState,
+    eventsCardWork,
     eventsNotice,
     eventsState,
     eventsTemplate,
@@ -189,10 +190,8 @@ export default defineSchema({
                 at: v.number(),
             }),
         ),
-    })
-        .index("by_scope", ["serverId", "family", "scopeKey"])
-        .index("by_family", ["serverId", "family"]),
-    // Ephemeral active-editor presence per dashboard section (TTL 60s, written only while dirty or focused)
+    }).index("by_scope", ["serverId", "family", "scopeKey"]),
+    // Ephemeral active-editor presence per dashboard section (TTL 120s, written only while dirty or focused)
     editingPresence: defineTable({
         serverId: v.string(),
         section: v.string(),
@@ -303,6 +302,8 @@ export default defineSchema({
         claimedAt: v.optional(v.number()),
         leaseExpiresAt: v.optional(v.number()),
         claimToken: v.optional(v.string()),
+        // Counts a section's requests, see numberRequest
+        requestNo: v.optional(v.number()),
     })
         .index("by_lease", ["state", "leaseExpiresAt"])
         .index("by_request", ["sessionId", "serverId", "requestId"])
@@ -452,6 +453,8 @@ export default defineSchema({
         snapshot: v.optional(
             v.object({
                 serverId: v.string(),
+                voiceRegions: v.optional(v.array(v.object({ id: v.string(), name: v.string() }))),
+                higherRoleIds: v.optional(v.array(v.string())),
                 serverName: v.optional(v.string()),
                 ownerId: v.optional(v.string()),
                 channels: v.array(
@@ -535,6 +538,8 @@ export default defineSchema({
         attemptId: v.optional(v.id("publishingAttempts")),
         postNo: v.optional(v.number()),
         panelRevision: v.optional(v.number()),
+        // Roles a running removal took care of so far
+        done: v.optional(v.number()),
         publication: v.optional(
             v.object({ channelId: v.string(), content: publishingContent, edit: v.optional(v.literal(true)) }),
         ),
@@ -586,6 +591,8 @@ export default defineSchema({
         userId: v.string(),
         roleIds: v.array(v.string()),
         roles: v.optional(v.array(rolePickerRoleDisplay)),
+        // Menu roles the bot did not find in the server, so the page leaves them out
+        missingRoleIds: v.optional(v.array(v.string())),
         observedAt: v.number(),
         expiresAt: v.number(),
     })
@@ -646,6 +653,7 @@ export default defineSchema({
         cleanupAt: v.number(),
         error: v.optional(v.string()),
         conflictKeys: v.optional(v.array(v.string())),
+        requestNo: v.optional(v.number()),
     })
         .index("by_request", ["sessionId", "serverId", "requestId"])
         .index("by_mcp_request", ["mcpTokenId", "serverId", "requestId"])
@@ -795,6 +803,8 @@ export default defineSchema({
         phase: v.optional(v.number()),
         received: v.optional(v.object({ config: v.number(), xp: v.number(), structure: v.number() })),
         replaces: v.optional(v.id("backupPlans")),
+        // When the last segment of a check that is still being built came in. Without one since its start it is the start
+        progressAt: v.optional(v.number()),
     })
         .index("by_server", ["serverId"])
         .index("by_server_live", ["serverId", "settledAt"])
@@ -894,6 +904,8 @@ export default defineSchema({
         desiredHash: v.string(),
         noDispatch: v.optional(v.literal(true)),
         resolved: v.optional(backupResolution),
+        // When the creation ended without a known channel. A check a day later looks for the channel and settles it
+        openedAt: v.optional(v.number()),
     }).index("by_origin", ["serverId", "provider", "category", "family", "sourceId"]),
     metadataLogSettings: defineTable({
         serverId: v.string(),
@@ -921,6 +933,20 @@ export default defineSchema({
         receipts: v.number(),
         acceptedCreatedAt: v.optional(v.number()),
         acceptedMessageId: v.optional(v.string()),
+        // Log channels where nothing could be posted at the last check. The post recordNo names stands for its channel and is
+        // tried again at nextAt, while the others wait until the channel works again
+        blockedChannels: v.optional(
+            v.array(
+                v.object({
+                    channelId: v.string(),
+                    reason: v.union(v.literal("permission"), v.literal("unavailable")),
+                    since: v.number(),
+                    tries: v.number(),
+                    nextAt: v.number(),
+                    recordNo: v.number(),
+                }),
+            ),
+        ),
     }).index("by_server", ["serverId"]),
     metadataLogRecords: defineTable({
         serverId: v.string(),
@@ -938,8 +964,15 @@ export default defineSchema({
         claimToken: v.optional(v.string()),
         actionable: v.boolean(),
         nextCheckAt: v.number(),
+        // The member, role, channel, thread, stage or server a change is about, on records another record may show better, and the
+        // record this one stands for. Together they keep one change from posting twice
+        aboutId: v.optional(v.string()),
+        covers: v.optional(v.number()),
+        // An audit entry about something NeonFlux itself did
+        own: v.optional(v.boolean()),
     })
         .index("by_number", ["serverId", "recordNo"])
+        .index("by_about", ["serverId", "aboutId", "admittedAt"])
         .index("by_source", ["serverId", "sourceKey"])
         .index("by_work", ["serverId", "actionable", "nextCheckAt", "recordNo"])
         .index("by_cleanup", ["cleanupAt"])
@@ -1004,6 +1037,9 @@ export default defineSchema({
         revision: v.number(),
         updatedAt: v.number(),
         updatedBy: v.string(),
+        // Why it stopped, until it is saved again, and since when
+        problem: v.optional(v.union(v.literal("channel"), v.literal("permission"))),
+        problemAt: v.optional(v.number()),
     }).index("by_channel", ["serverId", "channelId"]),
     // The one dashboard link channel per server, created by the bot
     sidebarLinks: defineTable({
@@ -1093,8 +1129,15 @@ export default defineSchema({
         counts: lockdownCounts,
         notesDue: v.optional(v.array(v.union(v.literal("started"), v.literal("ended")))),
         pausedToggles: v.optional(v.array(lockdownFeatureToggle)),
+        failedToggles: v.optional(v.array(lockdownFeatureToggle)),
         togglePhase: v.optional(v.union(v.literal("lock"), v.literal("restore"))),
-    }).index("by_server", ["serverId"]),
+        // While a toggle step is owed: That it is, when it is due, and how often it failed so far
+        toggleDue: v.optional(v.literal(true)),
+        toggleCheckAt: v.optional(v.number()),
+        toggleTries: v.optional(v.number()),
+    })
+        .index("by_server", ["serverId"])
+        .index("by_toggle_due", ["toggleDue", "toggleCheckAt"]),
     // One row per channel of the latest lockdown, holding what the channel's overwrites were before it. At most one row per channel of a
     // server, which holds at most 500, and the next lockdown of the server replaces them
     lockdownChannels: defineTable(lockdownChannelFields)
@@ -1299,6 +1342,7 @@ export default defineSchema({
                 hidden: v.boolean(),
                 locked: v.boolean(),
                 region: v.union(v.string(), v.null()),
+                regions: v.optional(v.array(v.object({ id: v.string(), name: v.string() }))),
                 observedAt: v.number(),
             }),
         ),
@@ -1338,11 +1382,15 @@ export default defineSchema({
         channelId: v.string(),
         messageId: v.union(v.string(), v.null()),
         expiresAt: v.number(),
+        // When the bot opens the room of a full group that waits for its start time
+        roomDueAt: v.optional(v.number()),
         createdAt: v.number(),
     })
         .index("by_number", ["serverId", "groupNo"])
         .index("by_server_expiry", ["serverId", "expiresAt"])
         .index("by_global_expiry", ["expiresAt"])
+        .index("by_room_due", ["serverId", "roomDueAt"])
+        .index("by_global_room_due", ["roomDueAt"])
         .index("by_member_data", ["hostId", "serverId"]),
     lfgMembers: defineTable({ serverId: v.string(), groupNo: v.number(), userId: v.string(), joinedAt: v.number() })
         .index("by_group", ["serverId", "groupNo", "userId"])
@@ -1370,6 +1418,13 @@ export default defineSchema({
         nextCheckAt: v.number(),
         sweepNo: v.optional(v.number()),
         blockedReason: v.optional(v.string()),
+        // How often in a row the channel could not be cleaned, which makes each next wait longer
+        tries: v.optional(v.number()),
+        // Everything before this ID was read by a finished sweep and stays, in the channel and in readThreads. Every message is read
+        // again once a day, by the sweep that started at fullSweepAt
+        keptBefore: v.optional(v.string()),
+        fullSweepAt: v.optional(v.number()),
+        readThreads: v.optional(v.array(v.string())),
         acceptedCreatedAt: v.optional(v.number()),
         acceptedMessageId: v.optional(v.string()),
     })
@@ -1384,6 +1439,11 @@ export default defineSchema({
         ownerId: v.string(),
         cutoffAt: v.number(),
         before: v.string(),
+        // The policy's keptBefore when the sweep started, unless it reads everything, whether the last page reached it, and the
+        // threads read to their end so far
+        floor: v.optional(v.string()),
+        atFloor: v.optional(v.boolean()),
+        readThreads: v.optional(v.array(v.string())),
         pageNo: v.number(),
         state: v.union(v.literal("active"), v.literal("complete"), v.literal("cancelled")),
         counts: cleanupCounts,
@@ -1499,6 +1559,7 @@ export default defineSchema({
         .index("by_source", ["serverId", "sourceId"])
         .index("by_channel", ["serverId", "channelId", "suggestionNo"])
         .index("by_channel_state", ["serverId", "channelId", "state", "suggestionNo"])
+        .index("by_state", ["serverId", "state", "suggestionNo"])
         .index("by_work", ["serverId", "dirty", "nextCheckAt"])
         .index("by_history", ["cleanupAt"])
         .index("by_global_work", ["dirty", "nextCheckAt"])
@@ -1621,6 +1682,7 @@ export default defineSchema({
         .index("by_recovery", ["serverId", "active", "state", "dueAt"])
         .index("by_member_active", ["serverId", "userId", "active"])
         .index("by_route", ["serverId", "kind", "createdAt"])
+        .index("by_route_due", ["serverId", "kind", "active", "dueAt"])
         .index("by_history", ["historyExpiresAt"])
         .index("by_server_due", ["serverId", "active", "dueAt"])
         .index("by_global_due", ["active", "dueAt"])
@@ -1739,6 +1801,8 @@ export default defineSchema({
         serverId: v.string(),
         enabled: v.boolean(),
         threads: v.optional(v.boolean()),
+        // Whether reminders mention the members who are going. Absent means yes
+        mentions: v.optional(v.boolean()),
         revision: v.number(),
         nextEventNo: v.number(),
         nextOccurrenceNo: v.number(),
@@ -1782,10 +1846,16 @@ export default defineSchema({
         firstStartsAt: v.optional(v.number()),
         notice: v.optional(eventsNotice),
         noticeDueAt: v.optional(v.number()),
+        // When the bot next changes the posted card, since a date started or the event was cancelled
+        cardDueAt: v.optional(v.number()),
+        cardWork: v.optional(eventsCardWork),
     })
         .index("by_number", ["serverId", "eventNo"])
         .index("by_name", ["serverId", "name"])
         .index("by_channel", ["serverId", "channelId", "eventNo"])
+        .index("by_channel_state", ["serverId", "channelId", "state", "eventNo"])
+        .index("by_card_due", ["serverId", "cardDueAt"])
+        .index("by_global_card_due", ["cardDueAt"])
         .index("by_history", ["historyExpiresAt"])
         .index("by_state_end", ["state", "endsAt"])
         .index("by_thread_due", ["serverId", "threadDueAt"])
@@ -1819,7 +1889,6 @@ export default defineSchema({
         historyExpiresAt: v.optional(v.number()),
     })
         .index("by_number", ["serverId", "eventNo", "occurrenceNo"])
-        .index("by_event", ["serverId", "eventNo"])
         .index("by_event_state", ["serverId", "eventNo", "state", "date.startsAt"])
         .index("by_history", ["historyExpiresAt"])
         .index("by_state_start", ["state", "date.startsAt"])
@@ -1875,6 +1944,7 @@ export default defineSchema({
         createdAt: v.number(),
     })
         .index("by_event", ["serverId", "eventNo"])
+        .index("by_event_due", ["serverId", "eventNo", "state", "dueAt"])
         .index("by_due", ["serverId", "state", "nextCheckAt"])
         .index("by_binding", ["serverId", "eventNo", "occurrenceNo", "revision", "offsetMinutes"])
         .index("by_event_active", ["serverId", "eventNo", "state", "claimedAt"])
@@ -1927,10 +1997,13 @@ export default defineSchema({
         voiceAt: v.optional(v.number()),
         voiceDay: v.optional(v.number()),
         voiceXp: v.optional(v.number()),
+        // Set while the member is not in the server. The score stays for their return but is on no leaderboard and in no rank count
+        away: v.optional(v.literal(true)),
     })
         .index("by_user", ["serverId", "userId"])
         .index("by_reward_due", ["serverId", "rewardDueAt"])
         .index("by_score", ["serverId", "scoreEpoch", "xp", "userId"])
+        .index("by_board", ["serverId", "scoreEpoch", "away", "xp", "userId"])
         .index("by_digest_expiry", ["digestExpiresAt"])
         .index("by_global_reward_due", ["rewardDueAt"])
         .index("by_member_data", ["userId", "serverId"]),
@@ -2080,6 +2153,10 @@ export default defineSchema({
         .index("by_recovery", ["serverId", "state", "ticketNo"])
         .index("by_number", ["serverId", "ticketNo"])
         .index("by_user", ["serverId", "requesterId", "active", "ticketNo"])
+        // The open tickets of a server, or the closed ones
+        .index("by_active", ["serverId", "active", "ticketNo"])
+        // Tickets whose transcript could not be saved, by state, for the recovery inbox
+        .index("by_transcript_failed", ["serverId", "transcriptFailed", "state", "ticketNo"])
         .index("by_body_expiry", ["bodyExpiresAt"])
         .index("by_tombstone_expiry", ["tombstoneExpiresAt"])
         .index("by_channel", ["serverId", "channelId"])
@@ -2260,6 +2337,7 @@ export default defineSchema({
     rolePanels: defineTable({
         serverId: v.string(),
         name: v.string(),
+        title: v.optional(v.string()),
         kind: rolesKind,
         revision: v.number(),
         enabled: v.boolean(),
@@ -2355,6 +2433,8 @@ export default defineSchema({
     })
         .index("by_recovery", ["serverId", "outcome", "observationAt", "createdAt"])
         .index("by_source", ["serverId", "sourceId", "createdAt"])
+        // The history of one panel or autorole revision, newest last
+        .index("by_consumer", ["serverId", "consumerKey"])
         .index("by_pending", ["outcome", "dispatchExpiresAt"])
         .index("by_server_pending", ["serverId", "outcome", "dispatchExpiresAt"])
         .index("by_expiry", ["expiresAt"]),
@@ -2401,6 +2481,8 @@ export default defineSchema({
         pageDone: v.array(v.number()),
         leaseToken: v.optional(v.string()),
         leaseExpiresAt: v.optional(v.number()),
+        // The check takes no role from a member whose reaction is gone
+        keepsRoles: v.optional(v.literal(true)),
         createdAt: v.number(),
         updatedAt: v.number(),
         expiresAt: v.optional(v.number()),
@@ -2409,6 +2491,26 @@ export default defineSchema({
         .index("by_server_active", ["serverId", "active"])
         .index("by_server", ["serverId"])
         .index("by_expiry", ["expiresAt"]),
+    // When a member with role records or an accepted rules message left, so both go once expiresAt passed. A later membership keeps its own
+    roleDepartures: defineTable({ serverId: v.string(), userId: v.string(), leftAt: v.number(), expiresAt: v.number() })
+        .index("by_server_member", ["serverId", "userId"])
+        .index("by_expiry", ["expiresAt"]),
+    // Members who still get their autoroles, one row each: A hold or DEFCON kept them from the roles on joining, or a catch-up found that they
+    // lack one. nextCheckAt is a later look while a hold lasts
+    autoroleWaits: defineTable({
+        serverId: v.string(),
+        userId: v.string(),
+        joinedAt: v.string(),
+        catchup: v.boolean(),
+        nextCheckAt: v.number(),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+    })
+        .index("by_server_member", ["serverId", "userId"])
+        .index("by_server_due", ["serverId", "catchup", "nextCheckAt"])
+        .index("by_global_due", ["nextCheckAt"])
+        .index("by_expiry", ["expiresAt"])
+        .index("by_member_data", ["userId", "serverId"]),
     // One row per member and role while a temporary role is active or waits for its removal, bound to the latest membership it was given
     // in or moved to on a rejoin. generation changes with every change to the grant, so role attempts of an older version are fenced.
     // nextCheckAt is the end time, a later retry after a problem, or a sooner one while the grant waits for its member
@@ -2443,6 +2545,8 @@ export default defineSchema({
         delivery: v.union(v.literal("welcome"), v.literal("dm")),
         steps: v.array(onboardingStep),
         completionRoleId: v.union(v.string(), v.null()),
+        // Channels of link steps that no longer exist. Members do not see those steps
+        goneChannelIds: v.optional(v.array(v.string())),
     }).index("by_server", ["serverId"]),
     // One row per member and membership that finished the checklist, so a completion is counted and its role given once
     onboardingCompletions: defineTable({
@@ -2477,6 +2581,7 @@ export default defineSchema({
     })
         .index("by_number", ["serverId", "showcaseNo"])
         .index("by_author", ["serverId", "authorId", "createdAt"])
+        .index("by_author_number", ["serverId", "authorId", "showcaseNo"])
         .index("by_post", ["serverId", "postNo"])
         .index("by_member_data", ["authorId", "serverId"]),
     profileSettings: defineTable({
@@ -2500,6 +2605,8 @@ export default defineSchema({
         verifiedAt: v.optional(v.number()),
         leaseExpiresAt: v.optional(v.number()),
         lastError: v.optional(v.string()),
+        // YouTube has no public feed for this ID, which a wrong ID looks like
+        missing: v.optional(v.boolean()),
         lastNotificationAt: v.optional(v.number()),
         createdAt: v.number(),
     })
@@ -2522,6 +2629,8 @@ export default defineSchema({
         serverId: v.string(),
         youtubeChannelId: v.string(),
         channelId: v.string(),
+        // The role its alerts mention
+        roleId: v.optional(v.string()),
         enabled: v.boolean(),
         problem: v.optional(youtubeProblem),
         createdAt: v.number(),
@@ -2701,6 +2810,8 @@ export default defineSchema({
         serverId: v.string(),
         twitchChannelId: v.string(),
         channelId: v.string(),
+        // The role its alerts mention
+        roleId: v.optional(v.string()),
         enabled: v.boolean(),
         problem: v.optional(twitchProblem),
         createdAt: v.number(),
@@ -2805,6 +2916,10 @@ export default defineSchema({
         idle: v.optional(v.boolean()),
         // Where the search for a follow on a served server goes on, when one claim could not finish it
         followScanAfter: v.optional(v.string()),
+        // Since when someone wants its posts. The first read posts what is newer and only remembers the rest
+        readSince: v.optional(v.number()),
+        // Until when the service asked to wait, so following the account again does not read it earlier
+        waitUntil: v.optional(v.number()),
         createdAt: v.number(),
     })
         .index("by_account", ["provider", "accountId"])
@@ -2817,6 +2932,8 @@ export default defineSchema({
         provider: feedProvider,
         accountId: v.string(),
         channelId: v.string(),
+        // The role its posts mention
+        roleId: v.optional(v.string()),
         enabled: v.boolean(),
         problem: v.optional(feedProblem),
         createdAt: v.number(),
@@ -2849,6 +2966,8 @@ export default defineSchema({
         gameEnd: v.optional(v.number()),
         gameExpired: v.optional(v.boolean()),
         gameChannelId: v.optional(v.string()),
+        // How often the change of its posted card could not be sent
+        tries: v.optional(v.number()),
         serverId: v.string(),
         provider: feedProvider,
         accountId: v.string(),
@@ -3075,6 +3194,8 @@ export default defineSchema({
         targetBot: v.optional(v.boolean()),
         // The actor had no real permission and acted through this bot-only right
         viaRight: v.optional(botRight),
+        // How many messages one automod rule caught within its window, set once a second one joined the case
+        caught: v.optional(v.number()),
     })
         .index("by_server_case", ["serverId", "caseNo"])
         .index("by_server_created", ["serverId", "createdAt"])
@@ -3109,6 +3230,8 @@ export default defineSchema({
         expiresAt: v.number(),
         claimed: v.boolean(),
         blocked: v.boolean(),
+        // A filter that only logs caught the message, so an edit of it is judged only by what acts
+        written: v.optional(v.boolean()),
         createCounted: v.boolean(),
         versions: v.array(v.string()),
     })

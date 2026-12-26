@@ -122,7 +122,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
             {
                 type: "panel-create",
                 description:
-                    "Create a reaction panel (up to 20 mappings) or verification panel (1 mapping) and optionally post it with publication",
+                    "Create a reaction panel (up to 20 mappings) or verification panel (1 mapping) and optionally post it with publication. title is an optional name for people, up to 64 chars",
                 example: {
                     section: "reaction",
                     expectedRevision: 1,
@@ -696,7 +696,8 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
             {
                 type: "category-create",
-                description: "Create a private or public ticket category (up to 250 supportRoleIds)",
+                description:
+                    "Create a private or public ticket category (up to 250 supportRoleIds). mentionSupport is whether the first message of a new ticket mentions those roles, on when left out",
                 example: {
                     type: "category-create",
                     name: "support",
@@ -709,7 +710,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "category-update",
                 description:
-                    "Patch a category (enabled, visibility, description, parentId, supportRoleIds, or up to 25 intake questions)",
+                    "Patch a category (enabled, visibility, description, parentId, supportRoleIds, mentionSupport, or up to 25 intake questions). A posted panel shows a new description by itself",
                 example: {
                     type: "category-update",
                     name: "support",
@@ -863,7 +864,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
         ],
         [
             "zone is an IANA timezone such as UTC or Europe/Berlin, time is 24-hour HH:mm, fold is reject, earlier, or later",
-            "Template must exist in publishing (kind template). Placeholders: {user}, {server}, plus {years} on anniversary only",
+            "Template must exist in publishing (kind template). Placeholders: {user}, {user.mention} which notifies only that member, {server}, plus {years} on anniversary only",
         ],
     ),
     suggestions: configGuide(
@@ -993,6 +994,12 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
                 type: "threads",
                 description: "Toggle automatic discussion threads on event cards using settings.revision",
                 example: { type: "threads", expectedRevision: 1, enabled: true },
+            },
+            {
+                type: "mentions",
+                description:
+                    "Choose whether reminders mention up to 50 members who are going to that date using settings.revision. On until turned off",
+                example: { type: "mentions", expectedRevision: 1, enabled: false },
             },
             {
                 type: "create",
@@ -1223,10 +1230,11 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "menu-set",
                 description:
-                    "Create or replace a whole menu (mode single or multi, optional single-line description up to 200 chars)",
+                    "Create or replace a whole menu (mode single or multi, optional single-line description up to 200 chars). title is what members read, up to 64 chars, and stays when left out. name is only for commands",
                 example: {
                     type: "menu-set",
                     name: "regions",
+                    title: "Where are you from?",
                     description: "Pick your region",
                     mode: "single",
                     roleIds: [ROLE1, ROLE2],
@@ -1553,6 +1561,17 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
                 },
             },
             {
+                type: "add",
+                description:
+                    "Let every alert mention one role. roleId null stops that, and an add without roleId keeps the role a followed channel has",
+                example: {
+                    type: "add",
+                    youtubeChannelId: "UC0000000000000000000001",
+                    channelId: CH1,
+                    roleId: ROLE1,
+                },
+            },
+            {
                 type: "remove",
                 description: "Unfollow a YouTube channel by its 24-char UC... channel ID",
                 example: { type: "remove", youtubeChannelId: "UC0000000000000000000001" },
@@ -1572,6 +1591,12 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
                 description:
                     "Follow a Twitch channel (lowercase login 1..25 chars, broadcaster ID, or pending:<digits>) or change its destination channelId",
                 example: { type: "add", twitchChannelId: "example_streamer", channelId: CH1 },
+            },
+            {
+                type: "add",
+                description:
+                    "Let every alert mention one role. roleId null stops that, and an add without roleId keeps the role a followed channel has",
+                example: { type: "add", twitchChannelId: "example_streamer", channelId: CH1, roleId: ROLE1 },
             },
             {
                 type: "remove",
@@ -1673,6 +1698,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
+            "Every add takes roleId, one role each post mentions. null stops that, and an add without roleId keeps the role a followed source has",
             "X accounts work only where neonflux_read_config reports xConfigured as true. Up to 10 sources per server including one region per game store. Remove before switching regions. Use lowercase pending:<handle> for new handles (e.g. pending:example.bsky.social or pending:example_user)",
         ],
     ),
@@ -1699,7 +1725,8 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
             {
                 type: "set",
-                description: "Update emoji, channelId, threshold, selfReactions, or bots and re-enable a stopped board",
+                description:
+                    "Update emoji, channelId, threshold, selfReactions, bots or ignoredChannelIds, the whole list of channels to leave out, and re-enable a stopped board",
                 example: {
                     type: "set",
                     name: "starboard",
@@ -1934,7 +1961,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
-            "Automod actions: log, delete, warn, timeout. Modes: dry-run, enforce. altAction: log, quarantine, jail. probationAction: log, delete, timeout",
+            "Automod actions: log, delete, warn, timeout. timeout, also as probationAction, deletes the message too. Modes: dry-run, which people know as watch only, and enforce. altAction: log, quarantine, jail. probationAction: log, delete, timeout",
             "words, domains, invites, and allow-mode attachments rules require non-empty patterns. channel-burst and raid-wave require threshold >= 2",
             "Changing staffRoleIds or defcon requires Owner or Administrator. private-role requires server Owner",
         ],

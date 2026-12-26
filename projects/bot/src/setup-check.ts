@@ -1,3 +1,4 @@
+import { SERVER_ROLES } from "@neonflux/contracts/common"
 import type { StaffClass } from "@neonflux/contracts/moderation"
 import {
     RecoveryInbox,
@@ -35,7 +36,7 @@ import { rightsAboveDefault, type BotRight, type RightsSettings } from "@neonflu
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 import { alertActionPermissions } from "./alerts-worker.ts"
 import { privateChannel } from "./lockdown-permissions.ts"
-import { everyoneViews } from "./reports.ts"
+import { membersView } from "./reports.ts"
 
 export function createSetupStore(backend: BackendConfig) {
     const request = createBackendRequest(backend)
@@ -48,8 +49,9 @@ export function createSetupStore(backend: BackendConfig) {
             request("/setup/status", { serverId }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SetupStatus))),
         ready: (serverId: string) =>
             request("/setup/ready", { serverId }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SetupReadyResult))),
-        record: (serverId: string, problems: readonly SetupProblem[]) =>
-            request("/setup/record", { serverId, problems }).pipe(
+        /** unasked is a check the website did not wait for, which becomes the latest one all the same */
+        record: (serverId: string, problems: readonly SetupProblem[], unasked?: true) =>
+            request("/setup/record", { serverId, problems, ...(unasked ? { unasked } : {}) }).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(SetupRecordResult)),
             ),
     }
@@ -124,7 +126,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Newcomer checklist",
         permissions: Permissions.ManageRoles,
         on: "Add a step with `!onboarding add rules`, then `!onboarding on`",
-        setup: "Add the rules step with `!onboarding add rules`",
+        setup: "Add a step members can finish, such as the rules with `!onboarding add rules`, and turn on the greeting that carries the checklist. `!onboarding status` names it",
     },
     publishing: {
         name: "Publishing",
@@ -135,6 +137,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
         name: "Welcome and goodbye",
         permissions: 0n,
         on: "Turn it on with `!welcome set #channel Hi {user.mention}, welcome to {server.name}`",
+        setup: "Finish the verification, since a greeting waits for it. `!setup verification` names the step",
     },
     schedules: {
         name: "Scheduled posts",
@@ -230,7 +233,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
     antinuke: {
         name: "Anti-nuke",
         permissions: Permissions.ViewAuditLog | Permissions.ManageRoles | Permissions.KickMembers,
-        on: "Turn it on with `!antinuke module on`, which starts in test mode. It needs View activity log to see what accounts do",
+        on: "Turn it on with `!antinuke module on`, which starts on watch only. It needs View activity log to see what accounts do",
         setup: "Choose a staff channel for alerts with `!logs channel #channel`",
     },
     // Alerts need permissions only in their channels, which NeonFlux checks before each alert
@@ -299,17 +302,61 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
 const featureName = (feature: DashboardOverviewSection | "general") =>
     feature === "general" ? "Replies" : features[feature].name
 const squash = (value: string) => value.toLowerCase().replace(/[\s-]+/g, "")
-// The words that name each feature in !setup <feature>: its ID, its name without spaces and the command its on step uses. An earlier feature wins a shared word, so publish names publishing
-const featureWords = (Object.keys(features) as DashboardOverviewSection[]).map(
-    (id) => [id, [id, squash(features[id].name), /`!(\w+)/.exec(features[id].on)![1]!]] as const,
-)
-/** The feature a word or name means, in any case and in singular or plural */
-export function findFeature(query: string) {
-    const word = squash(query)
-    return featureWords.find(([, words]) =>
-        words.some((known) => known === word || known === `${word}s` || `${known}s` === word),
-    )?.[0]
+// Commands and words people look for that neither a feature's name nor its on step holds
+const otherWords: Partial<Record<DashboardOverviewSection, readonly string[]>> = {
+    moderation: ["automod", "security", "defcon", "appeal", "raid"],
+    leveling: ["rank", "leaderboard", "xp"],
+    alerts: ["invites"],
+    helpdesk: ["solved", "answer", "escalate"],
+    publishing: ["announcements"],
+    freegames: ["epic", "steam"],
 }
+// Words in a feature's name that name nothing on their own
+const plainWords: ReadonlySet<string> = new Set([
+    "and",
+    "for",
+    "only",
+    "wide",
+    "bot",
+    "server",
+    "member",
+    "message",
+    "channel",
+    "command",
+])
+const singular = (word: string) => word.replace(/s$/, "")
+const wordsInName = (id: DashboardOverviewSection) => [
+    ...new Set(
+        features[id].name
+            .toLowerCase()
+            .split(/[\s-]+/)
+            .map(singular),
+    ),
+]
+/**
+ * The words that name each feature in !setup <feature>: its ID, its name without spaces and the command its on step uses, then the other
+ * words above and each word that stands in one name only. An earlier feature wins a shared word, so publish names publishing
+ */
+function learnFeatureWords() {
+    const ids = Object.keys(features) as DashboardOverviewSection[],
+        known = new Map<string, DashboardOverviewSection>(),
+        uses = new Map<string, number>()
+    const learn = (id: DashboardOverviewSection, words: readonly string[]) => {
+        for (const word of words.map(singular)) if (!known.has(word)) known.set(word, id)
+    }
+    for (const id of ids) learn(id, [id, squash(features[id].name), /`!(\w+)/.exec(features[id].on)![1]!])
+    for (const id of ids) learn(id, otherWords[id] ?? [])
+    for (const word of ids.flatMap(wordsInName)) uses.set(word, (uses.get(word) ?? 0) + 1)
+    for (const id of ids)
+        learn(
+            id,
+            wordsInName(id).filter((word) => uses.get(word) === 1 && !plainWords.has(word)),
+        )
+    return known
+}
+const featureWords = learnFeatureWords()
+/** The feature a word or name means, in any case and in singular or plural */
+export const findFeature = (query: string) => featureWords.get(singular(squash(query)))
 
 const staticFeatures: Record<string, FeatureCapability> = {}
 for (const id of Object.keys(features) as DashboardOverviewSection[]) {
@@ -324,8 +371,11 @@ export const neonfluxCapabilities = defineCapabilities({
     features: staticFeatures,
 })
 
-/** The bot's missing permissions for each enabled feature, roles it assigns that rank at or above it, and gateway trouble. Reads Fluxer as the bot */
-export function readSetupProblems(client: Client, serverId: string, status: SetupStatus | undefined) {
+/**
+ * The bot's missing permissions for each enabled feature, roles it assigns that rank at or above it, and gateway trouble. Reads Fluxer as
+ * the bot. audit adds the safety warnings, which cost more reads
+ */
+export function readSetupProblems(client: Client, serverId: string, status: SetupStatus | undefined, audit = true) {
     return Effect.gen(function* () {
         const botId = yield* readAuthenticatedBotId(client)
         const { guild, roles, bot } = yield* readSafetyAuthority(client, serverId, botId)
@@ -375,8 +425,19 @@ export function readSetupProblems(client: Client, serverId: string, status: Setu
         for (const entry of managed) {
             const above = blockedByFeature.get(entry.feature)
             if (above?.length) problems.push({ kind: "hierarchy", feature: entry.feature, roles: above })
+            // A temporary role ends by itself once its role is gone, so nothing is left to take out there
+            const deleted =
+                entry.feature === "temproles"
+                    ? []
+                    : entry.roleIds.filter((id) => !roles.some((role) => role.id === id)).slice(0, SERVER_ROLES)
+            if (deleted.length)
+                problems.push({
+                    kind: "deleted-roles",
+                    feature: entry.feature,
+                    roles: deleted.map((id) => ({ id, name: id })),
+                })
         }
-        if (status) problems.push(...(yield* readSafetyAudit(client, serverId, guild, roles, status)))
+        if (status && audit) problems.push(...(yield* readSafetyAudit(client, serverId, guild, roles, status)))
         const gateway = client.diagnostics()
         if (gateway.state !== "Connected") problems.push({ kind: "gateway", state: gateway.state })
         return problems
@@ -550,7 +611,8 @@ function readSafetyAudit(
             const channel = yield* client.channels
                 .fetch(status.reportChannelId, { timeoutMs: 5000 })
                 .pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (channel?.guildId === serverId && everyoneViews(channel, serverId, roles))
+            const staffRoleIds = Object.values(status.staffRoleIds).flat()
+            if (channel?.guildId === serverId && membersView(channel, serverId, roles, staffRoleIds))
                 problems.push({
                     kind: "security-log-public",
                     feature: "reports",
@@ -617,7 +679,7 @@ function safetyText(problem: Safety) {
     if (problem.kind === "staff-permissions")
         return `The ${problem.staffClass} staff role ${format.roleMention(problem.role.id)} lacks ${labelList(problem.permissions)}, which its ${staffCommands[problem.staffClass]} commands need. Grant ${them(problem.permissions)} to the role`
     if (problem.kind === "security-log-public" && problem.feature === "reports")
-        return `Everyone can read ${format.channelMention(problem.channel.id)}, which is chosen for member reports. NeonFlux posts none there, since a report names who sent it. Restrict View channel to staff roles, or choose another channel with \`!report channel #channel\``
+        return `Members who are not staff can read ${format.channelMention(problem.channel.id)}, which is chosen for member reports, and a report names who sent it. While everyone can read it, NeonFlux posts none there. Restrict View channel to staff roles, or choose another channel with \`!report channel #channel\``
     if (problem.kind === "security-log-public")
         return `Security logs go to ${format.channelMention(problem.channel.id)}, which non-staff members can view. Restrict View channel on that channel to staff roles only or route security logs to a private staff channel`
     return (
@@ -630,6 +692,10 @@ export function problemText(problem: SetupProblem) {
     if (problem.kind === "gateway")
         return `Connection: NeonFlux's connection to Fluxer is ${problem.state.toLowerCase()}. It reconnects on its own. If this lasts, tell the bot operator`
     if (isSafety(problem)) return `Safety: ${safetyText(problem)}`
+    if (problem.kind === "deleted-roles") {
+        const several = problem.roles.length > 1
+        return `${featureName(problem.feature)}: The deleted role${several ? "s" : ""} ${sentenceList(problem.roles.map((role) => code(role.id)))} ${several ? "are" : "is"} still in its settings. Take ${several ? "them" : "it"} out`
+    }
     return `${featureName(problem.feature)}: ${fixSentence(problem.kind === "permissions" ? { permissions: problem.permissions } : { roles: problem.roles.map((role) => role.id) })}`
 }
 
@@ -645,17 +711,21 @@ const DETAIL_PAGE = 10
 /** The bot's permission problems as lines: Each missing permission with the features that need it, then each role it gives that ranks at or above its own */
 function permissionLines(problems: readonly SetupProblem[]) {
     const needs = new Map<string, string[]>(),
-        above = new Map<string, string[]>()
+        above = new Map<string, string[]>(),
+        deleted = new Map<string, string[]>()
     const add = (map: Map<string, string[]>, key: string, name: string) => map.set(key, [...(map.get(key) ?? []), name])
     for (const problem of problems) {
         if (problem.kind === "permissions")
             for (const key of problem.permissions) add(needs, key, featureName(problem.feature))
         if (problem.kind === "hierarchy")
             for (const role of problem.roles) add(above, role.id, featureName(problem.feature))
+        if (problem.kind === "deleted-roles")
+            for (const role of problem.roles) add(deleted, role.id, featureName(problem.feature))
     }
     return {
         permissions: needs.size,
         roles: above.size,
+        deleted: deleted.size,
         features: [
             ...new Set(
                 problems.flatMap((problem) => (problem.kind === "permissions" ? [featureName(problem.feature)] : [])),
@@ -666,6 +736,7 @@ function permissionLines(problems: readonly SetupProblem[]) {
             ...[...above].map(
                 ([id, names]) => `${format.roleMention(id)} ranks at or above NeonFlux's role: ${names.join(", ")}`,
             ),
+            ...[...deleted].map(([id, names]) => `The role ${code(id)} was deleted: ${names.join(", ")}`),
         ],
     }
 }
@@ -710,6 +781,9 @@ export function handleHealthCommand(
         const problems = yield* readSetupProblems(context.client, serverId, status),
             missing = permissionLines(problems),
             safety = problems.filter(isSafety)
+        // The website and !recovery show the latest check, so a problem fixed since then goes from both
+        if (store && status)
+            yield* store.record(serverId, problems.slice(0, SETUP_PROBLEM_LIMIT), true).pipe(Effect.ignore)
         if (view) {
             const lines = view === "permissions" ? missing.lines : safety.map(safetyText),
                 pages = Math.max(1, Math.ceil(lines.length / DETAIL_PAGE)),
@@ -718,6 +792,7 @@ export function handleHealthCommand(
             const fix = [
                 missing.permissions ? "Grant these permissions to the NeonFlux role" : "",
                 missing.roles ? "move the NeonFlux role above these roles" : "",
+                missing.deleted ? "take the deleted roles out of the features named" : "",
             ]
                 .filter(Boolean)
                 .join(" and ")
@@ -757,6 +832,9 @@ export function handleHealthCommand(
                 : "",
             missing.roles
                 ? `${plural(missing.roles, "role")} NeonFlux gives ${missing.roles === 1 ? "ranks" : "rank"} at or above its own role`
+                : "",
+            missing.deleted
+                ? `${plural(missing.deleted, "deleted role")} ${missing.deleted === 1 ? "is" : "are"} still in use`
                 : "",
         ]
             .filter(Boolean)
@@ -826,17 +904,40 @@ export function handleSetupCommand(
             const page = dashboardUrl(config?.websiteUrl, serverId, config?.scope?.mode === "multi", id),
                 feature = features[id],
                 state = status.sections.find((row) => row.id === id)?.state ?? "off"
+            // Only this feature's own permissions and roles. A failed read shows the state without them
+            const problems =
+                state === "off"
+                    ? []
+                    : (yield* readSetupProblems(
+                          context.client,
+                          serverId,
+                          { ...status, sections: status.sections.filter((row) => row.id === id) },
+                          false,
+                      ).pipe(Effect.catch(() => Effect.succeed([] as SetupProblem[])))).filter(
+                          (problem) =>
+                              problem.kind === "permissions" ||
+                              problem.kind === "hierarchy" ||
+                              problem.kind === "deleted-roles",
+                      )
+            const next = state === "on" ? undefined : (state === "setup" && feature.setup) || feature.on
+            const note = [
+                ...(next ? [withPrefix(`Next: ${next}`, prefix)] : []),
+                ...(page ? [`Dashboard: ${page}`] : []),
+            ].join("\n")
             yield* replyCard(context, serverId, {
                 title: feature.name,
                 description:
-                    state === "on" ? "On" : state === "off" ? "Off" : "On, but it needs a step before it works",
-                ...(state === "on"
-                    ? {}
-                    : {
-                          note:
-                              withPrefix(`Next: ${(state === "setup" && feature.setup) || feature.on}`, prefix) +
-                              (page ? `\nDashboard: ${page}` : ""),
-                      }),
+                    state === "off"
+                        ? "Off"
+                        : state === "setup"
+                          ? "On, but it needs a step before it works"
+                          : problems.length
+                            ? "On, but NeonFlux lacks what it needs"
+                            : "On",
+                ...(problems.length
+                    ? { fields: [["What is missing", problems.map(problemText).join("\n")] as const] }
+                    : {}),
+                ...(note ? { note } : {}),
             })
             return
         }
@@ -891,6 +992,7 @@ const areas: Record<Area, string> = {
     feeds: "Bluesky and X feeds",
     counters: "Counter channels",
     boards: "Boards",
+    sticky: "Sticky messages",
     giveaways: "Giveaways",
     removals: "Role removals",
 }
@@ -983,7 +1085,7 @@ export function handleRecoveryCommand(
             for (const entry of inbox.entries) counts.set(areaOf(entry), (counts.get(areaOf(entry)) ?? 0) + 1)
             yield* replyCard(context, serverId, {
                 title: "Recovery inbox",
-                description: `${total}${inbox.truncated || moreRemovals ? " or more things need" : total === 1 ? " thing needs" : " things need"} attention: ${[...counts].map(([id, count]) => `${areas[id]} ${count}${id === "removals" && moreRemovals ? " or more" : ""}`).join(", ")}`,
+                description: `${total}${inbox.truncated || moreRemovals || inbox.cut ? " or more things need" : total === 1 ? " thing needs" : " things need"} attention: ${[...counts].map(([id, count]) => `${areas[id]} ${count}${id === "removals" && moreRemovals ? " or more" : ""}`).join(", ")}`,
                 note: withPrefix(
                     `Send ${code("!recovery <area>")} to see one, for example ${code(`!recovery ${counts.keys().next().value}`)}`,
                     prefix,

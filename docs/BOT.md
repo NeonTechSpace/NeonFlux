@@ -40,6 +40,7 @@ https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permiss
 | `NEONFLUX_CUSTOM_STATUS` | Optional presence text of at most 128 UTF-16 code units, shown at DEFCON 3 in single mode and always in multi mode |
 | `NEONFLUX_BACKUP_KEY` | Optional backup recovery key, see [backup and restore](#selective-backup-and-restore) |
 | `NEONFLUX_CACHE_SNAPSHOT_DIR` | Optional local directory for warm structural cache snapshots (guilds, channels and roles only, never members, users, messages or voice states). Snapshots older than one hour are ignored, and leaving it unset disables disk snapshots. Container images pre-create `/var/cache/neonflux` |
+| `NEONFLUX_HEALTH_PORT` | Optional port for monitoring on `127.0.0.1`. `/livez` answers 200 while the bot runs and `/readyz` while it is connected to Fluxer. The container image asks `/readyz` as its health check, which passes while the port is unset |
 
 The Convex deployment owns the server scope and the website origin. At startup the bot asks the backend for both and adopts them, so `NEONFLUX_SERVER_MODE`, `NEONFLUX_SERVER_ID` and `NEONFLUX_WEBSITE_URL` belong in the deployment, as [the backend guide](BACKEND.md#environment-variables) lists them. With a backend, the bot refuses to start while its environment sets the server mode or ID, with a message naming the variable to remove, and the bot never reads a website origin from its environment. Without a backend, the bot serves the one server `NEONFLUX_SERVER_ID` names. Commands that need no stored data still work, such as `!ping` and `!custom help`, while features that store data are unavailable
 
@@ -51,7 +52,7 @@ Process environment variables take precedence over the file. Missing or invalid 
 
 ### Start and stop
 
-To run the published GHCR container image (`ghcr.io/neontechspace/neonflux-bot:nightly`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux`, no HTTP port) instead of building from source, follow [the self-hosting guide](SELF_HOSTING.md) for Docker Compose, Portainer Stacks or Railway. Only `:nightly` and `:sha-<7>` exist today, while `:latest` and Stable tags publish once Stable releases begin
+To run the published GHCR container image (`ghcr.io/neontechspace/neonflux-bot:nightly`, non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, pre-created `/var/cache/neonflux`, no HTTP port unless `NEONFLUX_HEALTH_PORT` opens one inside) instead of building from source, follow [the self-hosting guide](SELF_HOSTING.md) for Docker Compose, Portainer Stacks or Railway. Only `:nightly` and `:sha-<7>` exist today, while `:latest` and Stable tags publish once Stable releases begin
 
 From a source checkout in `projects/`, run:
 
@@ -63,7 +64,7 @@ pnpm run start
 `pnpm run start` runs the last build in `bot/dist`, so build again after a change. It and the container image start Node with `--optimize-for-size`, which [about halves the memory in use](TECHNOLOGY.md#bot), so a start command of its own should keep it. During development, `pnpm run dev:bot` runs the bot from its source and restarts it when a file changes, without a build.
 Send `!ping` in the server and expect `Pong!`. Press Ctrl+C to stop. SIGINT and SIGTERM give running handlers the SDK's five-second drain window. Set the SDK's `FLUXERLY_DEBUG` variable for more diagnostics
 
-Before connecting, the bot adopts the backend's scope and website origin. Scope variables in the bot environment stop startup before any backend request. A refused key, a backend that is not configured, an unreachable backend and an unknown answer each stop startup with their own message. A backend that is not configured logs the variable to fix in the Convex deployment's logs. Update the backend before the bot
+Before connecting, the bot adopts the backend's scope and website origin. Scope variables in the bot environment stop startup before any backend request. A refused key, a backend that is not configured, an unreachable backend and an unknown answer each stop startup with their own message. A backend that does not answer gets six tries over about a minute first, so one that starts together with the bot is no problem. A backend that is not configured logs the variable to fix in the Convex deployment's logs. Update the backend before the bot
 
 Once its servers are starting, the bot logs one Info line, such as `NeonFlux started in single mode for server <id>, website origin set, backup key not set`. In multi mode it names how many servers Fluxer lists instead. The line says only whether the website origin and the backup key are set, never their values. With a backend, the first answer of the [bill guard](#optional-work-limits-and-the-bill-guard) adds `Backend budget: normal`, `warning`, `paused` or `not set`
 
@@ -145,7 +146,7 @@ The [bill guard](BACKEND.md#bill-guard) adds a monthly budget of backend calls, 
 | `!<command> help`                    | Show a command's most used forms, at most eight, such as `!custom help`. Help for a command with more forms ends with a line pointing to `help all`                                                                                                                             |
 | `!<command> help all [next]`         | List the forms that help leaves out, 10 at a time, such as `!custom help all`                                                                                                                                                                                                   |
 | `!setup`                             | Show how many features are on, counting those that need a step, then name the features that are on, those that are on but need a step, and those that are off                                                                                                                   |
-| `!setup <feature>`                   | Show one feature's state and its next step, such as `!setup tickets`. The feature may be its name, with or without spaces and in singular or plural, or its command, such as `ticket` or `lfg`                                                                                  |
+| `!setup <feature>`                   | Show one feature's state, its next step, the permissions or roles it lacks and its dashboard page, such as `!setup tickets`. The feature may be its name or a word of it, with or without spaces and in singular or plural, or one of its commands, such as `ticket`, `automod` or `goodbye`                                                                                  |
 | `!health`                            | Sum up whether NeonFlux reaches its data service and Fluxer, how many permissions it lacks for the features that are on and which features need them, how many roles it gives rank at or above its own role, and how many safety warnings the audit of the server's roles found |
 | `!health permissions\|safety [next]` | List each missing permission with the features that need it and each role that ranks too high, or each safety warning with its fix, 10 at a time                                                                                                                                |
 | `!recovery`                          | Count what needs attention in each area, such as `Tickets 1, Publishing 2`: work that failed, got stuck or was not confirmed, features that are on but need a step and the permission problems of the latest check                                                              |
@@ -156,7 +157,7 @@ Help lists a command when the member's server permissions open it. Everyone sees
 
 A prefixed word that is not a command and is close to one the member can use gets one reply naming up to five of them, closest first, such as `Did you mean !help?` or `Did you mean !roles or !rules?`. That covers built-in commands open to the member and the server's custom commands the member can use in that channel, except role-limited ones. Close means one missing, extra or changed letter, with two swapped neighboring letters counting as one, and two such mistakes when both the word and the name have seven or more letters and start with the same letter. A changed letter counts only when it is a key next to the right one on a QWERTY or QWERTZ keyboard or sounds alike, so `!oing` and `!halp` get a hint and `!pink` does not. A form of a built-in command gets a hint with at most one word after it, such as `!tickets` or `!appeals list`, not `!tickets are sold out`. A missing or extra letter counts as closer than a changed one. Only the first word is checked, so a mistake in a later word gets that command's own usage reply. Real words close to a command can still get a hint, such as `!stars` for `!stats`. Other text after the prefix gets no reply, and a custom command of that name is never treated as unknown. In a one-to-one DM, a command that works only in a server, such as `!help`, gets one line saying to send it in the server, and a name that is no command gets one line pointing to `!help`
 
-`!health permissions` names each missing permission once with the features that need it, such as `Kick members: Moderation`, and each role NeonFlux gives that ranks at or above its own role, then says to grant the permissions to the NeonFlux role and move it above those roles. It checks the bot's server-wide permissions, so a channel override that denies NeonFlux in one channel is not reported. While the backend cannot be reached, no command passes its DEFCON gate, and `!health` alone still answers and says so. Roles it checks are all those autorole, reservations, reaction and verification panels, the role picker, temporary roles, the newcomer checklist and level rewards assign. The dashboard's overview shows the same check, see [the dashboard guide](WEB.md#dashboard)
+`!health permissions` names each missing permission once with the features that need it, such as `Kick members: Moderation`, and each role NeonFlux gives that ranks at or above its own role, then says to grant the permissions to the NeonFlux role and move it above those roles. It checks the bot's server-wide permissions, so a channel override that denies NeonFlux in one channel is not reported. While the backend cannot be reached, no command passes its DEFCON gate, and `!health` alone still answers and says so. Roles it checks are all those autorole, reservations, reaction and verification panels, the role picker, temporary roles, the newcomer checklist and level rewards assign. A listed role that was deleted is named with the features that still give it, except temporary roles, which end by themselves, and `!setup <feature>` and `!recovery` name it too. The dashboard's overview shows the same check, see [the dashboard guide](WEB.md#dashboard)
 
 `!health safety` reports each finding of the safety audit with its fix:
 
@@ -180,16 +181,17 @@ When a moderation action, a role panel, autorole, verification, role picker or t
 | Role changes | Role changes with an unknown outcome that wait for a check from role panels, rules verification, autorole, temporary roles, level rewards, the role picker and the newcomer checklist |
 | Role removals | Role withdrawals of a panel or autorole that stopped at a role change that needs a check, each with the command that continues it |
 | Temporary roles | Grants with a problem, such as missing Manage roles or a role change NeonFlux could not confirm, except grants that wait for their member |
+| Sticky messages | Stickies that stopped because NeonFlux cannot post in their channel |
 | Tickets | Tickets whose create, close or reopen has an unknown outcome |
-| Message cleanup | Deletions of the last seven days that failed or have an unknown outcome, and enabled channels that are blocked |
+| Message cleanup | Deletions of the last seven days that failed or have an unknown outcome, enabled channels that are blocked and channels whose cleanup NeonFlux turned off because they are gone or hidden from it |
 | Greetings | Welcome, DM and goodbye greetings with an unknown outcome, and failed ones of the last seven days |
-| Scheduled and birthday or anniversary posts | Deliveries waiting because NeonFlux cannot post in their channel |
-| Metadata logs | The number of failed deliveries and deliveries with an unknown outcome, security alerts included |
+| Scheduled and birthday or anniversary posts | Deliveries waiting because NeonFlux cannot post in their channel, and scheduled posts of the last week that were never sent for that reason |
+| Metadata logs | The number of failed deliveries and deliveries with an unknown outcome, security alerts included, and log channels whose posts wait because NeonFlux cannot post there |
 | Help desk | A thread budget warning of the last seven days |
 | YouTube alerts | Followed channels whose alerts NeonFlux turned off because their channel is gone or it cannot post there, with the fix, and channels whose subscription with YouTube keeps failing |
 | DEFCON | A level below 3, which pauses automation |
 | Features | Features that are on but need setup, such as a channel or a first entry. An enabled custom command or autoresponder module needs an enabled definition |
-| Permission check | The problems of the latest dashboard permission check, with the time it ran. `!health` checks again |
+| Permission check | The problems of the latest permission check, with the time it ran. `!health` and the dashboard both check again and replace it |
 
 Each source uses bounded reads and shows up to 10 recent entries. Uncertain tickets are read by state, so newer healthy tickets do not hide them, and the inbox shows at most 100 entries. Role removals list every stopped removal: `!recovery removals` shows 10 at a time with each one's command, and `next` goes on to older ones until the last. Event reminder deliveries without a post, suggestion cards waiting for a channel, level rewards, moderation case and log recovery, backup restore items and dashboard requests are not included. Their own status commands and sections show them
 
@@ -228,7 +230,7 @@ A preset sets several existing settings at once as a starting point. Community p
 
 Server owners and members with Manage community change the prefix with `!prefix <value>`, or read it with `!prefix`. A prefix is one to five of these characters: `! $ % & * + , . ? ~ ^ | : / -`. `!prefix` always works, so a forgotten prefix can be recovered. The dashboard can also change it
 
-The bot caches each server's prefix. A chat change applies at once and a dashboard change applies within 30 seconds. If the backend cannot be read, the bot keeps the last known prefix, or `!` when it has none
+The bot keeps each server's prefix in memory. A chat change applies at once and a dashboard change with the next command after the bot was told of it. It reads the prefix again once an hour, so a change it missed applies then. If the backend cannot be read, the bot keeps the last known prefix, or `!` when it has none, and tries again after 30 seconds
 
 ### Rules for built-in commands
 
@@ -250,15 +252,15 @@ A rule limits where a built-in command works and who can use it, such as `!rank`
 - A refused command answers one line, such as `!rank works in #bot-commands`, at most once per member and command per minute. Help and typo hints still list it
 - The DEFCON refusal comes first, and a form DEFCON treats as critical, such as turning a feature off, ignores the rule so it stays in reach. Website pages and room controls cards are not commands, so rules do not limit them
 
-These commands always work and refuse a rule with the reason: `!commands`, `!help`, `!prefix`, `!defcon`, `!security`, `!mod`, `!automod`, `!lockdown`, `!antinuke`, `!jail`, `!appeal`, `!logs`, `!alerts`, `!invites`, `!recovery`, `!setup`, `!health`, `!preset`, `!backup`, `!export`, `!ticket`, `!verify`, `!milestone`, `!cleanup` and `!mydata`. A new command stays out of reach of rules until it is added to the limitable list
+These commands always work and refuse a rule with the reason: `!commands`, `!help`, `!prefix`, `!defcon`, `!security`, `!mod`, `!automod`, `!lockdown`, `!antinuke`, `!jail`, `!appeal`, `!report`, `!logs`, `!alerts`, `!invites`, `!recovery`, `!setup`, `!health`, `!preset`, `!backup`, `!export`, `!ticket`, `!verify`, `!milestone`, `!cleanup` and `!mydata`. A new command stays out of reach of rules until it is added to the limitable list
 
-Rules are kept in memory with the prefix and arrive with the same read, so they add no backend call. A command with no rule looks only in memory. A chat change applies at once and a dashboard change with the next command after the bot applies it, or within 30 seconds if that fails
+Rules are kept in memory with the prefix and arrive with the same read, so they add no backend call. A command with no rule looks only in memory. A chat change applies at once and a dashboard change with the next command after the bot applies it, or within an hour if that fails
 
 ### Reply style
 
 Status, detail and list replies, such as `!suggest show 1` or `!appeal status`, have a title and labelled fields. Each server chooses whether they arrive as embeds, the default, or as plain text with a bold title and one bold label per line. Short confirmations and errors are one plain sentence in both styles. A change to a single setting answers with one line that names the setting and its new value, and creating something shows its card. Server owners and members with Manage community change the style with `!replies embed` or `!replies text`, and anyone can read it with `!replies`. The dashboard can also change it
 
-The bot keeps the style with the prefix, so a chat change applies at once and a dashboard change applies within 30 seconds. A DM about a server uses that server's style. In both styles members, channels and roles show as mentions that never notify anyone, and times show in each reader's own timezone
+The bot keeps the style with the prefix, so a chat or dashboard change applies like one of the prefix. A DM about a server uses that server's style. In both styles members, channels and roles show as mentions that never notify anyone, and times show in each reader's own timezone
 
 ### Bot nickname
 
@@ -280,11 +282,11 @@ The nickname is applied only on an explicit set or reset. If someone renames the
 
 Send `!afk` to set the reason `Away`, or `!afk Lunch` for a custom reason of up to 200 UTF-16 code units. Sending it again updates the reason. The member's next message or reply in the server, including any other command, clears it
 
-When a message mentions away users, the bot lists up to five of their reasons, excluding the author. The backend keeps only active statuses and no message history. If the backend is unavailable, setting reports that the status could not be confirmed
+When a message mentions away users, the bot lists up to five of their reasons, excluding the author. A channel hears about the same away member again after five minutes, or at once when they went away anew. The backend keeps only active statuses and no message history, and a status is deleted when the member leaves the server. If the backend is unavailable, setting reports that the status could not be confirmed
 
 ### Custom commands and autoresponders
 
-The server owner and members with Administrator manage definitions with `!custom` and `!auto`. Quote text that contains spaces and escape a quote with a backslash
+The server owner and members with Administrator manage definitions with `!custom` and `!auto`. Quote text that contains spaces and escape a quote with a backslash. The curly quotes that phones and Macs type count as straight ones around an argument in every command, and stay as they are inside one. A definition made while its module is off says so with the command that turns it on, and an existing custom command gets no typo hint while custom commands are off
 
 ```text
 !custom create rules text "Read the rules: {args}"
@@ -313,9 +315,11 @@ Use `!auto` in place of `!custom` for autoresponders. `!custom help` shows the c
   message. Messages that start with the server's prefix never trigger autoresponders
 - When several autoresponders match, higher priority wins (-100 to 100, default 0), then `exact` before `contains`, then name order. A message gets at most one response
 - `!auto test <text>` checks the rest of the message as if the member had sent it in this channel with the member's roles, and replies with the autoresponder that would answer, a better match that is cooling down for the member, or that none answers. It sends nothing, starts no cooldown, stores no text and writes no audit entry. Its sample is read like other command words, so quotes group words and are not part of the text
+- A category does not count as a channel, since no message is ever in one
 - Scopes accept up to 500 channels and 250 roles, as many as a server can have, and replies name the first 20 of each and count the rest. When both are set, the message must be in an allowed channel and its author must hold an allowed role
 - Cooldowns default to 5 seconds per definition and user and accept 0 to 3600. Setting 0 also ends a wait that is
   already running
+- The text a member types for `{args}` is cut so that the answer fits its limit
 - Text responses are 1 to 2000 code units. Embeds have a title of up to 256 and a description of up to 4000 code units, with an optional `#RRGGBB` color
 - Placeholders are `{user.name}`, `{user.id}`, `{user.mention}`, `{channel.id}`, `{server.id}` and `{args}`. `{args}` is empty for autoresponders. Unknown placeholders are rejected
 
@@ -388,7 +392,7 @@ No timeout happens in these cases, and the case logs the reason instead:
 
 | Reason ends in | When |
 | --- | --- |
-| `(dry run)` | Automod mode is `dry-run`, also while the automod module is off, since the limit follows the mode that automod enforcement follows. `!automod mode enforce` lets it act |
+| `(watch only)` | Automod mode is `dry-run`, also while the automod module is off, since the limit follows the mode that automod enforcement follows. `!automod mode enforce` lets it act |
 | `(protected member)` | The member is the owner, an Administrator or holds a staff role |
 | `(NeonFlux could not act)` | NeonFlux lacks the permission to time out members, ranks below the member or could not read the member's current timeout |
 | `(a longer timeout stays)` | The member's current timeout ends at or after the new one would, so it stays as it is |
@@ -404,7 +408,7 @@ Members report a message to staff with `!report`. Reports are off until the owne
 | `!report [reason]`                                    | Report the message it replies to. A member can also put a message link before the reason instead of replying                                                                       |
 | `!report help`                                        | Show both ways to report. `!report help all` lists the staff forms                                                                                                                 |
 | `!report status`                                      | Show the staff channel, the limit, open reports, reports not shown to staff yet and how many members are blocked, for moderation staff                                             |
-| `!report channel #channel\|off`                       | Choose the staff channel, which turns reports on, or turn them off, for the owner and Administrators. A channel that everyone can read is refused, since a card names who reported |
+| `!report channel #channel\|off`                       | Choose the staff channel, which turns reports on, or turn them off, for the owner and Administrators. A channel that members other than staff can read is refused, since a card names who reported |
 | `!report limit <1-20>`                                | Set the reports a member can send per hour, 5 by default, for the owner and Administrators                                                                                         |
 | `!report block @member` and `!report unblock @member` | Ignore a member's reports or take them again, for moderation staff, up to 500 members                                                                                              |
 | `!report blocks [next]`                               | List the blocked members, 10 per page                                                                                                                                              |
@@ -415,12 +419,12 @@ A DM to the bot that starts with a message link is a report too, with or without
 
 **Own command:** A server's own custom command named `report` answers instead of every `!report` form in the server while it and the custom command module are on, and nothing is deleted. Reports by DM still work then, and staff change the settings on the dashboard. Rename the custom command to use `!report`
 
-**Staff card:** Each reported message has one card with its text of up to 1,000 characters, a link, the author, the newest five reporters with their reasons, the count of all reports and how many cases `!mod cases` lists for the author. Another report of the same message updates that card, and a card staff deleted is posted again
+**Staff card:** Each reported message has one card with its text of up to 1,000 characters, a link, the author, the newest five reporters with their reasons, the count of all reports and how many cases `!mod cases` lists for the author. Another report of the same message updates that card, and a card staff deleted is posted again. Another report of a message marked handled opens the report again with a new card. With text replies, a card that would not fit one message quotes less of the message and of the reasons
 
-**Staff channel:** Neither `!report channel` nor the dashboard accepts a channel that everyone can read. The bot checks again from memory before each card, since permissions change later. In a public channel it posts no card and adds no reporter to an old one. The report is kept without a card, and so is one whose card could not be posted. The reporter reads that staff could not be reached and should be told directly. Staff see it in three places:
+**Staff channel:** Neither `!report channel` nor the dashboard accepts a channel that members other than staff can read. It decides that as [a lockdown](#server-wide-lockdown) does, from every role that sees the channel, and also counts the roles `!mod staff` names. A channel chosen before that fails the check keeps working. The bot checks again from memory before each card whether everyone can read it, since permissions change later. In a public channel it posts no card and adds no reporter to an old one. The report is kept without a card, and so is one whose card could not be posted. The reporter reads that staff could not be reached and should be told directly. Staff see it in three places:
 
 - The reports section says it needs setup on the dashboard's home, in `!setup` and in `!recovery` while a report waits
-- The permission check, `!health` and `!recovery` name the public channel
+- The permission check, `!health`, `!recovery` and `!report status` name a channel that members other than staff can read
 - `!report status` counts the reports not shown to staff yet
 
 Waiting reports get their cards when the staff channel's own permissions change, when another channel is chosen, or with the next report that reaches staff
@@ -431,7 +435,7 @@ Waiting reports get their cards when the staff channel's own permissions change,
 | ⏳ | Time the author out for 1 hour |
 | ✅ | Mark the report handled |
 
-🗑️ and ⏳ run the same path as `!mod` with its fresh reads, permission, staff role, rank and DEFCON checks, need manual moderation, and open a case whose reason is `Reported message, report #<number>`, which the member can read and which names nobody. ✅ needs Manage messages and the moderation staff role. A reaction that cannot be followed is taken back, with a note that explains it and goes after 10 seconds. Each action works once per card, and both can be used on one. Reactions work only in the current staff channel
+🗑️ and ⏳ run the same path as `!mod` with its fresh reads, permission, staff role, rank and DEFCON checks, need manual moderation, and open a case of the author whose reason is `Reported message, report #<number>`, which the member can read and which names nobody. ✅ needs Manage messages and the moderation staff role. A reaction that cannot be followed is taken back, with a note that explains it and goes after 10 seconds. Each action works once per card, and both can be used on one. Reactions work only in the current staff channel
 
 **Reports about staff** are refused: The owner, members with Administrator, Manage community, Manage messages, Moderate members, Kick members or Ban members, and members with a role of any NeonFlux staff class. The accused could read the card and see who sent it, so the reporter is told to talk to the owner or another member of staff. Reports of one's own messages, of NeonFlux's messages and of system messages are refused too
 
@@ -439,7 +443,7 @@ Reports pass DEFCON 2, since they matter most during trouble, and pause at DEFCO
 
 ### Automod
 
-Automod starts disabled in `dry-run` mode, which records findings without acting. Create rules, check them, then switch to `enforce` and turn the module on
+Automod starts disabled in `dry-run` mode, called watch only in every reply, which records findings without acting. Create rules, check them, then switch to `enforce` and turn the module on
 
 ```text
 !automod create repeated repeat log
@@ -465,7 +469,11 @@ Rule types are `spam`, `repeat`, `mentions`, `mention-rate`, `link-rate`, `chann
 
 Patterns are literal text, not scripts or regular expressions. A `words` pattern matches whole words after stripping invisible zero-width and direction-override characters, so `ass` catches `you ass!` but not `class`. A `*` at the start or end lifts that edge, so `cat*` also catches `cats`, `*cat` catches `bobcat` and `*ass*` matches inside any word. A `*` anywhere else is literal, and a pattern of only `*` marks is refused, since it has no text to match. Words in scripts written without spaces, such as Chinese, Japanese and Thai, match inside text. Matching ignores case and compatibility forms, so fullwidth `ＢＡＤ` matches `bad`. Domain `block` mode matches listed hosts and their subdomains, and `allow` mode flags any other host. The bot never visits a URL. Staff and exempt roles and channels are never sanctioned. A message gets at most one automated sanction across automod and security. When NeonFlux lacks the permission or role position to act on the author, an enforcing rule or honeypot logs the case instead
 
-`deceptive-links` flags three things: A masked link whose label names another address than the one it opens, such as `[discord.com](https://example.net)`, a link whose user name or password reads as an address, such as `https://discord.com@example.net`, and a link to a host that imitates a protected domain. A host imitates one when any of these holds:
+A filter that acts wins over one that only logs, whatever their priority, and a message that was only logged is still judged by the filters that act after an edit. Only a catch that acts keeps a command in the message from running. `timeout` deletes the message as well, and so do probation and honeypots. When the member is timed out already or may not be timed out, the message is still deleted where NeonFlux may do that. A member's further catches by one rule within its window join the case the first one opened, which counts them, and are deleted without a case or log post of their own. Warnings and new timeouts always open a case. An automatic deletion uses the permissions the evaluation read, so it costs one request
+
+A host ends at Markdown marks and quotes, so bold, struck through, spoilered and quoted links match like plain ones. `repeat` compares text, files and stickers, and a message with none of them never counts
+
+`deceptive-links` flags three things: A masked link whose label names another address than the one it opens, such as `[discord.com](https://example.net)`, with or without a title behind the address, a link whose user name or password reads as an address, such as `https://discord.com@example.net`, and a link to a host that imitates a protected domain. A host imitates one when any of these holds:
 
 - A part of its name mixes Latin letters with Greek, Cyrillic or Armenian ones, or consists only of lookalike letters under a Latin ending, so a Russian word under `.рф` passes
 - It looks the same as a protected domain or is one changed, added, removed or swapped letter away from it
@@ -479,7 +487,7 @@ Automod skips messages from webhooks and other bots until `!automod bots on`, so
 
 ### Security
 
-Security starts disabled in `dry-run` mode. Join-burst detection, honeypot channels and the watchlist each need their own switch as well as the security module. They use events seen on the server, not an outside reputation service
+Security starts disabled in `dry-run` mode, called watch only in every reply. Join-burst detection, honeypot channels and the watchlist each need their own switch as well as the security module. They use events seen on the server, not an outside reputation service
 
 | Task | Command |
 | --- | --- |
@@ -493,7 +501,7 @@ Security starts disabled in `dry-run` mode. Join-burst detection, honeypot chann
 | Inspect open recovery | `!security recovery list [next]`, `!security recover <case>` |
 | Configure the module | `!security module on\|off`, `!security mode dry-run\|enforce`, `!security status` |
 
-Quarantine, release, lock and unlock link an earlier case with `case <case-number>` before the reason, like moderation sanctions. Join bursts, honeypot posts, watchlist joins (which expire automatically after 365 days), alt-account join flags, new-member probation catches and coordinated raid waves create cases classified as `join-burst`, `honeypot`, `watchlist`, `alt-guard`, `probation` or `raid-wave`. Review them with `!mod list` and `!mod show`. Alt-account screening uses only server-local, zero-REST Fluxer signals (snowflake account age, default avatar, Fluxer spammer flag, suspicious or lure handles and 7-day in-memory server-local recent ban or jail lookalike names via `guildBanAdd`/`guildBanRemove`), never contacts external reputation services, never correlates across servers and never sends unsolicited DMs to flagged accounts. Active join bursts also suppress DM welcome greetings automatically, and optional `pause-invites on` pauses server invites natively (`INVITES_DISABLED`) during enforced bursts when NeonFlux holds Manage community
+Quarantine, release, lock and unlock link an earlier case with `case <case-number>` before the reason, like moderation sanctions. Join bursts, honeypot posts, watchlist joins (which expire automatically after 365 days), alt-account join flags, new-member probation catches and coordinated raid waves create cases classified as `join-burst`, `honeypot`, `watchlist`, `alt-guard`, `probation` or `raid-wave`. Review them with `!mod list` and `!mod show`. Alt-account screening uses only server-local, zero-REST Fluxer signals (snowflake account age, default avatar, Fluxer spammer flag, suspicious or lure handles and 7-day in-memory server-local recent ban or jail lookalike names via `guildBanAdd`/`guildBanRemove`), never contacts external reputation services, never correlates across servers and never sends unsolicited DMs to flagged accounts. Active join bursts also suppress DM welcome greetings automatically, and optional `pause-invites on` pauses server invites natively (`INVITES_DISABLED`) during enforced bursts when NeonFlux holds Manage community. The case of a burst says that invites are paused or why not, and that DEFCON went to 2. A pause Fluxer did not confirm also posts a note in the staff log channel. A watchlist case names the command that shows the reason, which only security staff may read. The names of banned and jailed members are forgotten at a restart, when the member is unbanned or released, and never count against the member they belong to. A jailed member who rejoins is not jailed again with a new length
 
 Quarantine is a native timeout. A longer existing timeout is kept. Lock changes only the everyone role's Send messages,
 Send messages in threads, Create public threads and Create private threads permissions in that channel, so members can
@@ -501,7 +509,8 @@ neither post in the channel or its threads nor start new threads. Fluxer lets a 
 holds in that channel, and a denial for everyone takes them from NeonFlux too. A lock therefore denies only the thread
 permissions NeonFlux holds server-wide, its reply names any that stay open, and it first allows NeonFlux itself those
 permissions in the channel unless NeonFlux is an Administrator. Unlock leaves that allow in place. Unlock restores
-exactly the permissions its lock changed, as they were, and keeps unrelated later changes. Other role or member grants
+exactly the permissions its lock changed and that are still denied, as they were, and keeps later changes, also when
+staff opened the channel in Fluxer meanwhile. A new lock then replaces the old record. Other role or member grants
 can still let people speak. A thread has no permissions of its own, so locking or unlocking a thread replies with its
 parent channel to lock instead
 
@@ -517,11 +526,11 @@ parent channel to lock instead
 | End live stages when stage channels lock | `!lockdown stages on\|off` |
 | Pause server invites or member DMs during lockdown | `!lockdown invites on\|off`, `!lockdown dms on\|off` |
 
-The server owner, Administrators and security staff with Manage roles can use it, under the same rule as `!security lock`. `!lockdown off` and `!lockdown status` stay reachable for the owner and Administrators at DEFCON 1. NeonFlux needs Manage roles
+The server owner, Administrators and security staff with Manage roles can use it, under the same rule as `!security lock`. `!lockdown on`, `!lockdown off` and `!lockdown status` stay reachable for the owner and Administrators at DEFCON 1. NeonFlux needs Manage roles
 
 A lockdown covers text, announcement, forum, media, voice and stage channels. A voice or stage channel's chat is locked, and members can still join unless `!lockdown stages on` is enabled, in which case locking a stage channel also ends any live stage instance in it via `DELETE /stage-instances/{channel_id}?disconnect_all=true` and disconnects everyone currently in that stage channel. Ending live stages is off by default and needs Manage channels, Mute members and Move members on those stage channels. A channel with no live stage (404) is a no-op, and a refusal to end a live stage logs a warning without failing the channel's chat lockdown overwrite. It leaves out categories, exempt channels, channels only staff can view and channels that already deny every bit, and its reply says how many of each. Before a raid, exempt any staff channel that a role without staff permissions can view, since a lockdown counts it as public. A channel counts as staff only when the everyone role cannot view it and every role that can holds Administrator, Manage community, Manage roles, Manage channels, Manage messages, Ban members, Kick members or Time out members, so a channel shown through a member role is locked, and a ticket shown through a member overwrite is not. Threads follow their parent channel. A channel created during a lockdown is not touched. As with a channel lock, it denies Send messages, and Send messages in threads, Create public threads and Create private threads where NeonFlux holds those server-wide, and it first allows NeonFlux itself those bits in the channel unless NeonFlux is an Administrator. Fluxer's permission order, as Fluxerly documents it and as the SDK's calculation from Fluxer's real data agrees, though Fluxer's own refusal of a post has not been shown live, applies the everyone overwrite first and role and member overwrites after it. A denial for everyone therefore reaches members who have the permission from their roles, including a member role, but a role with its own allow for Send messages in a channel can still post there. A lockdown changes only the everyone role, so the reply counts those channels instead of hiding them
 
-`!lockdown off` gives each channel back only the bits this lockdown changed and that the everyone role is still denied, as they were, so later changes stay. An everyone overwrite that did not exist before and now holds nothing is removed. NeonFlux's own allow goes when it is still exactly what the lockdown set. When `!lockdown invites on` or `!lockdown dms on` was enabled (requiring Manage community), locking adds only the native `INVITES_DISABLED` or `MEMBER_DMS_DISABLED` server toggles that were not already active, and `!lockdown off` restores only the toggles this lockdown itself added. A channel a `!security lock` already held keeps that lock after `!lockdown off`, since the lockdown owns no bit there. `!security lock` is refused on a channel the lockdown holds, since the lock would remember the lockdown's denial as the channel's own. A lockdown already on is not changed by the exempt list
+`!lockdown off` gives each channel back only the bits this lockdown changed and that the everyone role is still denied, as they were, so later changes stay. An everyone overwrite that did not exist before and now holds nothing is removed. NeonFlux's own allow goes when it is still exactly what the lockdown set. When `!lockdown invites on` or `!lockdown dms on` was enabled (requiring Manage community), locking adds only the native `INVITES_DISABLED` or `MEMBER_DMS_DISABLED` server toggles that were not already active, and `!lockdown off` restores only the toggles this lockdown itself added. Both settings take effect at once while a lockdown is on. A toggle change that Fluxer refused goes again up to five tries with growing waits, and one whose answer was lost is read once. `!lockdown status` names what could not be paused and what is still paused, also after the lockdown ended, and `!lockdown on` or `!lockdown off` tries that again. A new lockdown takes over what the last one could not give back. The channels never wait for the toggles. A channel a `!security lock` already held keeps that lock after `!lockdown off`, since the lockdown owns no bit there. `!security lock` is refused on a channel the lockdown holds, since the lock would remember the lockdown's denial as the channel's own. A lockdown already on is not changed by the exempt list
 
 The work runs in batches of 20 channels, in the background, and goes on after a restart. A write known not to have gone through, or that Fluxer answered with a 429, goes again on its own up to five tries with growing waits, then fails. If the lockdown is lifted first, a channel an earlier try reached is read and restored, since NeonFlux's own allow may already be there. A write NeonFlux could not confirm stays uncertain and is never repeated on its own, including one that was running when the process stopped, which becomes uncertain after five minutes. `!lockdown status` reads each uncertain channel, up to 10 at a time, without writing, and settles it as done or as failed. A restore counts as done only once NeonFlux's own allow is gone too. Sending `!lockdown on` or `!lockdown off` again repeats failed channels. While the last lockdown holds channels it could not restore, a new one is refused until `!lockdown off` restored them, since only that lockdown's record knows what to give back. `!lockdown status` shows the state and counts and names at most 10 problem channels, and the [recovery inbox](#recovery-inbox) lists them
 
@@ -541,9 +550,9 @@ A jail takes a member's roles and leaves them only the jail role, whose channel 
 | Jail a member, with an optional length and reason | `!jail @member [length] [reason]` |
 | Release a member | `!unjail @member [reason]` |
 
-`!jail setup` makes a role called Jailed when none is set and a channel called jail when none is set or named, and finds ones an earlier setup left. A worker then writes the role's denial on every other channel, category included, one at a time from a fresh read, and opens the jail channel to the jail role, moderation staff and NeonFlux while the everyone role's view of it stays denied. A channel the everyone role cannot view gets no denial, since a jailed member holds nothing else that opens it. A new channel, or one opened to everyone later, gets the denial 15 seconds after its event while jail is on or anyone is jailed, read from memory, so NeonFlux's own flows finish reading back the channel they made. A change of moderation staff writes the jail channel again, and a role that left the staff keeps what it was given there until someone removes it. A write with an unknown outcome is listed by `!jail status` and never repeated on its own. The next `!jail setup` or start reads each channel first and writes only what is missing. Changing jail needs the owner or an Administrator, and it needs Manage roles and Manage channels for NeonFlux. The jail role must rank below NeonFlux, carry no permissions and not be a staff role, and it cannot change while members are jailed
+`!jail setup` makes a role called Jailed when none is set and a channel called jail when none is set or named, and finds ones an earlier setup left. A worker then writes the role's denial on every other channel, category included, one at a time from a fresh read, and opens the jail channel to the jail role, moderation staff and NeonFlux while the everyone role's view of it stays denied. A channel the everyone role cannot view gets no denial, since a jailed member holds nothing else that opens it, unless the jail role may view it itself, as in an earlier jail channel. A new channel, or one opened to everyone later, gets the denial 15 seconds after its event while jail is on or anyone is jailed, read from memory, so NeonFlux's own flows finish reading back the channel they made. A change of moderation staff writes the jail channel again, and a role that left the staff keeps what it was given there until someone removes it. A write with an unknown outcome is listed by `!jail status` and never repeated on its own. The next `!jail setup` or start reads each channel first and writes only what is missing. Changing jail needs the owner or an Administrator, and it needs Manage roles and Manage channels for NeonFlux. The jail role must rank below NeonFlux, carry no permissions and not be a staff role, and it cannot change while members are jailed
 
-`!mod jail` is a moderation action with a case, the staff log, the member's DM, `!mod recover` and appeals. It needs moderation staff with Manage roles, or the [jail right](#bot-only-staff-rights), follows DEFCON, and is refused on the owner, Administrators, higher-ranked members and NeonFlux, and when NeonFlux does not outrank every role the member holds, since those could not be taken and given back. A length uses the same units as a timeout, from a minute to a year, and a worker releases the member when it ends. A first jail stores the member's role IDs, then one edit sets their roles to exactly the jail role. A later jail of a jailed member changes only its length or reason and never touches the stored roles, and the moderator must outrank those roles as for a release, since a short new length is a release soon after. A timeout the member already has is left alone. When NeonFlux holds Move members a confirmed jail also disconnects the member from voice, once. Without it they stay in the voice channel they are in until they leave, and Connect keeps them out after that
+`!mod jail` is a moderation action with a case, the staff log, the member's DM, `!mod recover` and appeals. It needs moderation staff with Manage roles, or the [jail right](#bot-only-staff-rights), follows DEFCON, and is refused on the owner, Administrators, higher-ranked members and NeonFlux, and when NeonFlux does not outrank every role the member holds, since those could not be taken and given back. A length uses the same units as a timeout, from a minute to a year, and a worker releases the member when it ends. A first jail stores the member's role IDs, then one edit sets their roles to exactly the jail role. A later jail of a jailed member changes only its length or reason and never touches the stored roles. Without a length it removes the end, and the reply says that the jail has no end. The moderator must outrank those roles as for a release, since a short new length is a release soon after. A timeout the member already has is left alone. When NeonFlux holds Move members a confirmed jail also disconnects the member from voice, once. Without it they stay in the voice channel they are in until they leave, and Connect keeps them out after that
 
 `!mod unjail` sets the stored roles back in one edit. A role deleted meanwhile or now ranked above NeonFlux stays out, and the reply and staff log name it. The moderator must outrank the stored roles too, so a low-ranked moderator cannot hand a jailed senior member their roles back. A member who left has no edit, and the record ends. At DEFCON 1 an Administrator can still release. A jail or release with an unknown outcome is never repeated, and both refuse until `!mod recover <case>` has read the member. While a jail's outcome is unknown the member is not held, so nothing sends the edit again, and the role features stay shut. The stored roles end with the release, and neither case keeps them. A reason lives only on the case, so erasing it erases it everywhere
 
@@ -613,7 +622,7 @@ What this cannot do:
 
 ### Anti-nuke
 
-Anti-nuke watches the activity log for one account destroying the server faster than a person works. It starts off and in dry-run, it needs View activity log, and only the server owner or an Administrator can use it. Turning it down, reading incidents and restoring roles stay reachable at DEFCON 1
+Anti-nuke watches the activity log for one account destroying the server faster than a person works. It starts off and on watch only, it needs View activity log, and only the server owner or an Administrator can use it. Turning it down, reading incidents and restoring roles stay reachable at DEFCON 1
 
 | Task | Command |
 | --- | --- |
@@ -630,7 +639,7 @@ The limits start at 10 bans, 10 kicks, 5 channels deleted and 5 roles deleted, e
 
 It cannot stop the owner or anyone ranked at or above NeonFlux, and it never acts on NeonFlux or a trusted account. Those only raise an alert, so keep NeonFlux's role above every role that holds dangerous permissions. The owner and trusted accounts are nobody's partner either, so working beside them never counts against a moderator. `!health safety` names the roles it cannot reach while it is on. NeonFlux's own actions never count. Its moderation commands report what the member did, for bans, kicks and unbans and for everything a [bot-only right](#bot-only-staff-rights) does, since their audit entries name NeonFlux
 
-In enforce, one incident acts once. NeonFlux claims the incident with the backend first, reads the account fresh and makes one native call, and an incident for the same account within five minutes does nothing more. Strip removes every role carrying a dangerous permission that NeonFlux outranks and stores exactly what it removed, and a bot with no such role is kicked. A call Fluxer refused, or one NeonFlux lacks the permission for, fails. One whose outcome is unknown stays uncertain and is never repeated, and `!antinuke incident <number>` reads the exact member and settles it. `!antinuke restore @member` reads the member and gives back only what its newest such incident removed and the member lacks, and forgets the account's count so its next action starts from nothing. A jailed member is refused until the release, since the jail would take the roles away again while the incident counted as settled. A strip that failed holds nothing to give back, so a later demotion by staff cannot be undone. A role that now ranks at or above NeonFlux stays out, the reply names it and the incident can be restored again. A deleted role is named as gone. The account is not told by DM. An incident is recorded in the server's newest 200 with what was observed, what was done and how it ended, shown by `!antinuke incidents` to the owner and Administrators, and under Private cases on the website to the owner and the private data role, even while logs are off. Each adds an `anti-nuke-incident` record to the metadata log's `security` category and a note in the staff log channel. Metadata logs start off, so `!setup antinuke` says it needs a step until one of them can reach staff. In dry-run it records and alerts only
+In enforce, one incident acts once. NeonFlux claims the incident with the backend first, reads the account fresh and makes one native call, and an incident for the same account within five minutes does nothing more. When that call is known to have failed, the staff log says so at once and the account's next action counts again, for up to five tries within those five minutes. Strip removes every role carrying a dangerous permission that NeonFlux outranks and stores exactly what it removed, and a bot with no such role is kicked. A call Fluxer refused, or one NeonFlux lacks the permission for, fails. One whose outcome is unknown stays uncertain and is never repeated, and `!antinuke incident <number>` reads the exact member and settles it. `!antinuke restore @member` reads the member and gives back only what its newest such incident removed and the member lacks, and forgets the account's count so its next action starts from nothing. A jailed member is refused until the release, since the jail would take the roles away again while the incident counted as settled. A strip that failed holds nothing to give back, so a later demotion by staff cannot be undone. A role that now ranks at or above NeonFlux stays out, the reply names it and the incident can be restored again. A deleted role is named as gone. The account is not told by DM. An incident is recorded in the server's newest 200 with what was observed, what was done and how it ended, shown by `!antinuke incidents` to the owner and Administrators, and under Private cases on the website to the owner and the private data role, even while logs are off. Each adds an `anti-nuke-incident` record to the metadata log's `security` category and a note in the staff log channel. Metadata logs start off, so `!setup antinuke` says it needs a step until one of them can reach staff. In dry-run, called watch only in every reply, it records and alerts only
 
 The lockdown starts only when stopping one account cannot contain it: Two accounts fired within five minutes, or an account ranked at or above NeonFlux fired. It needs `!antinuke lockdown on` and enforce, and otherwise the incident says it was not allowed. Lift it with `!lockdown off`
 
@@ -645,10 +654,11 @@ The settings stay in memory, loaded once when a server starts, and the counts st
 | 1     | Only critical owner or Administrator controls                        |
 
 Use `!defcon status`, `!defcon diagnose` and `!defcon set 1|2|3`. Critical controls include status, diagnosis, DEFCON
-changes, disabling protections, recovery checks, the recovery inbox, presets (applying one is still refused at DEFCON
+changes, disabling protections or setting them to watch only, `!lock`, `!lockdown on`, recovery checks, the recovery inbox, presets (applying one is still refused at DEFCON
 1), unlock, release, untimeout and unban. Join bursts can raise the level to 2 when `raid-mode defcon2` is set,
 never to 1. DEFCON limits who can use NeonFlux and locks no channel, which its replies and help say with a pointer to
-`!lockdown on`, the [server-wide lockdown](#server-wide-lockdown). In single mode the bot shows the level in its presence and
+`!lockdown on`, the [server-wide lockdown](#server-wide-lockdown). At level 1 staff who send a command the level stops get one line
+that names it and `!defcon set 3`, and members get no answer. In single mode the bot shows the level in its presence and
 restores it at startup
 
 At level 3 every command passes the DEFCON check, so the bot reads the sender's roles and permissions for that check only while the last answer from the backend reported level 1 or 2, or when the check refuses a command the bot expected at level 3. Commands still read the sender fresh before they act. The check for each member message travels with its message protection while automod or honeypots are on, and the check for a join travels with join protection while it is on
@@ -665,7 +675,11 @@ Members send their `!appeal` commands in a one-to-one DM with the bot. Server me
 !appeal withdraw 3
 ```
 
-Members see only their own cases and appeals. Each case accepts one open appeal per user and 20 appeals per user in all, since closed and withdrawn appeals are kept and submitting and withdrawing again and again would otherwise store appeals without end. Staff use `!appeal review [next]`, `!appeal review open [next]`, `!appeal review <appeal>` and `!appeal approve|reject <appeal> <reason>` in a server channel or a DM with the bot. Details and decisions are sent privately. The list shows every appeal with its status, newest first, and `review open` lists only the appeals still waiting for a decision, oldest first, so a decided appeal leaves it and new ones join its end. Owners and Administrators use `!appeal module on|off`, and `!appeal status` shows whether appeals are on, how many wait for review and who reviews them. Approving an appeal does not reverse the sanction, so staff reverse it separately. The approval card names the command to check the case and the matching ones to reverse it
+Members see only their own cases and appeals. Each case accepts one open appeal per user and 20 appeals per user in all, since closed and withdrawn appeals are kept and submitting and withdrawing again and again would otherwise store appeals without end. Staff use `!appeal review [next]`, `!appeal review open [next]`, `!appeal review <appeal>` and `!appeal approve|reject <appeal> <reason>` in a server channel or a DM with the bot. Details and decisions are sent privately. The list shows every appeal with its status, newest first, and `review open` lists only the appeals still waiting for a decision, oldest first, so a decided appeal leaves it and new ones join its end. Owners and Administrators use `!appeal module on|off`, and `!appeal status` shows whether appeals are on, how many wait for review and who reviews them. Approving an appeal does not reverse the sanction, so staff reverse it separately. The approval card names the one command that does, with the member and the case number
+
+A new appeal posts a note with the member, the case and the command to read it in the staff log channel, unless a metadata log takes appeals. The note leaves the appeal's text out. A decision, in chat or on the website, sends the member one DM with the result and the reason. It is saved first, so closed DMs of the member or the reviewer never undo it, and the reply says which DM did not arrive
+
+Nobody but the server owner may void or reword a case about themselves or decide their own appeal, also not an Administrator
 
 ### Live moderation check
 
@@ -697,7 +711,7 @@ The send reply gives a post number. To change the sent message, update the draft
 | Copy a draft                         | `!publish clone <name> <new-name>`                                                                                          |
 | Work with templates                  | Put `template` after `!publish`, for example `!publish template create welcome`                                             |
 | Copy a template into a draft         | `!publish template clone <name> <new-name> draft`                                                                           |
-| Set text                             | `!publish set <name> content\|title\|description\|url\|timestamp "value"`, `color #RRGGBB`                                  |
+| Set text                             | `!publish set <name> content\|title\|description <text>`, without quotes and with its line breaks, `url "URL"`, `timestamp 2026-01-31T18:00:00Z` or `color #RRGGBB` |
 | Set author and footer                | `!publish set <name> author "name" ["URL"\|none] ["icon URL"\|none]`, `footer "text" ["icon URL"]`                          |
 | Set media                            | `!publish set <name> image\|thumbnail "URL" ["description"]`                                                                |
 | Manage fields                        | `!publish field <name> add "name" "value" [on\|off]`, `set <1-25> ...`, `remove <1-25>`                                     |
@@ -716,7 +730,7 @@ When a send or edit has an unknown outcome, `reconcile` reads the known message,
 Owners and Administrators plan one-off or repeating announcements with `!publish schedule`. Schedules and the scheduling module start disabled. A schedule copies the draft or template as it is when the schedule is created or its content is replaced, so later edits to the source do not change it
 
 ```text
-!publish schedule create news draft notice #announcements 2026-11-01T18:00 Europe/Berlin reject weekly 1 3
+!publish schedule create news draft notice #announcements 2030-06-03T18:00 Europe/Berlin weekly 1 3
 !publish schedule module on
 !publish schedule enable news
 !publish schedule status news
@@ -724,19 +738,19 @@ Owners and Administrators plan one-off or repeating announcements with `!publish
 
 | Task | Command |
 | --- | --- |
-| Create | `!publish schedule create <name> draft\|template <source-name> #channel YYYY-MM-DDTHH:mm IANA/Zone reject\|earlier\|later [daily\|weekly <interval> [<count>\|until YYYY-MM-DD\|ongoing]]` |
+| Create | `!publish schedule create <name> draft\|template <source-name> #channel YYYY-MM-DDTHH:mm IANA/Zone [reject\|earlier\|later] [daily\|weekly <interval> [<count>\|until YYYY-MM-DD\|ongoing]]` |
 | Show or list | `!publish schedule show <name>`, `list [next]` |
 | See the upcoming dates or the post | `!publish schedule dates <name> [next]`, `!publish schedule preview <name>` |
 | Inspect settings or deliveries | `!publish schedule status [<name> [next]]` |
 | Replace content | `!publish schedule update <name> content draft\|template <source-name>` |
-| Replace time | `!publish schedule update <name> time YYYY-MM-DDTHH:mm IANA/Zone reject\|earlier\|later [daily\|weekly <interval> [<count>\|until YYYY-MM-DD\|ongoing]]` |
+| Replace time | `!publish schedule update <name> time YYYY-MM-DDTHH:mm IANA/Zone [reject\|earlier\|later] [daily\|weekly <interval> [<count>\|until YYYY-MM-DD\|ongoing]]` |
 | Change destination | `!publish schedule update <name> destination #channel` |
 | Enable, pause or cancel | `!publish schedule enable\|disable\|cancel <name>` |
 | Check a known post | `!publish schedule reconcile <name> <post-number>` |
 | Forget settled deliveries | `!publish schedule forget <name> [date-number ...] [confirm]` |
 | Turn the module on or off | `!publish schedule module on\|off` |
 
-Each schedule has a unique name. The first date must be in the future and may be any time ahead. A repeat ends after a number of dates, on a date (that day's post included) or never, which is the default when no end is given. A first date whose local time does not exist is rejected, and a repeated one needs `earlier` or `later`
+Each schedule has a unique name. The first date must be in the future and may be any time ahead. A repeat ends after a number of dates, on a date (that day's post included) or never, which is the default when no end is given. A first date whose local time does not exist is rejected, and a repeated one needs `earlier` or `later`. Without a word after the zone, `reject` applies
 
 A repeat stores up to its next 26 dates within 180 days, counted from the first date while that is further ahead, and adds the next one as each comes due. `!publish schedule show` shows the next date, and the dates list shows the stored upcoming dates. A later date whose local time does not exist, or repeats while the schedule uses `reject`, is skipped, never guessed, and `!publish schedule show` names it. A schedule counts toward the limit of 50 while it is not cancelled and has a date left to post
 
@@ -746,7 +760,7 @@ Enabling never catches up on missed dates. A delivery that comes due while the b
 
 Reaction panels, rules verification, autorole and the role picker each start disabled. The owner or an Administrator configures them. The bot needs Manage roles and a role above every role it assigns. It only assigns roles with ordinary permissions, never everyone, roles managed by Fluxer, privileged roles or staff roles, and it does not create roles
 
-The bot adds and removes roles one at a time and keeps unrelated roles. A panel maps up to 20 emojis, since each member reaction makes NeonFlux read every mapped emoji's reactions, and Fluxer allows 30 such reads per channel every 10 seconds and 30 different reactions on a message. It removes a role only if it added it during the member's current stay and no other panel, verification or autorole still needs it
+The bot adds and removes roles one at a time and keeps unrelated roles. A panel maps up to 20 emojis. On a panel with any number of roles a member's reaction makes NeonFlux read that emoji's reactions only, and on one with a single choice every mapped emoji's. Fluxer allows 30 such reads per channel every 10 seconds and 30 different reactions on a message. It removes a role only if it added it during the member's current stay and no other panel, verification or autorole still needs it
 
 ### Reaction role panels
 
@@ -769,14 +783,16 @@ A panel can also be built step by step, for example to post it with an embed. Co
 !roles map colors 🔵 @Blue
 !roles map colors 🟢 @Green
 !roles publish colors #roles colors
-!roles module on
+!roles on
 ```
 
-Toggle panels allow any combination, and exclusive panels allow one choice. Each emoji and each role appears once on a panel, so a role moves to another emoji once its old emoji is unmapped. A posted panel keeps at least one role, so to move its only role to another emoji, change the emoji on the dashboard. Members react or use `!roles choose colors 🔵`, or `!roles choose colors none` to clear. A posted panel changes under its posted message. Mapping and unmapping emojis, required and excluded roles, turning it on or off and a switch to toggle apply at once, and reactions whose role is unchanged keep counting. NeonFlux clears the reactions of an emoji whose role changed and adds its own reaction for each emoji, and a cleared emoji counts again once NeonFlux reported it, so a reaction left under the old meaning never gives the new role. Members react again for the new role. A role the panel no longer gives is taken back at the member's next reaction check, when NeonFlux gave it through the panel and nothing else needs it. A switch to exclusive waits for a new panel message, because members may hold several of the panel's roles
+Toggle panels allow any combination, and exclusive panels allow one choice. Each emoji and each role appears once on a panel, so a role moves to another emoji once its old emoji is unmapped. A posted panel keeps at least one role, so to move its only role to another emoji, change the emoji on the dashboard. Members react or use `!roles choose colors 🔵`, or `!roles choose colors none` to clear. A posted panel changes under its posted message. Mapping and unmapping emojis, required and excluded roles, turning it on or off and a switch to toggle apply at once, and reactions whose role is unchanged keep counting. NeonFlux clears the reactions of an emoji whose role changed and adds its own reaction for each emoji, and a cleared emoji counts again once NeonFlux reported it, so a reaction left under the old meaning never gives the new role. Members react again for the new role. A role the panel no longer gives is taken back at the member's next reaction check, when NeonFlux gave it through the panel and nothing else needs it. A switch to exclusive waits for a new panel message, because members may hold several of the panel's roles. The posted message works under its old settings until then, also when other changes wait beside the switch
 
-A reaction the backend refuses, because the member lacks a required role, has not accepted the rules or NeonFlux may not give the role, is taken back, and a note in the panel's channel says why for 15 seconds, at most five notes at once per server.
+A reaction the backend refuses, because the member lacks a required role, has not accepted the rules or NeonFlux may not give the role, is taken back, and a note in the panel's channel says why for 15 seconds, at most five notes at once per server. A role change Fluxer refuses counts as failed, so the member can ask for the role again once staff fixed the cause. Only a change without a clear answer stays unconfirmed
 
-`!roles publish` on a posted panel posts a fresh message, and the earlier message stops giving roles. This also brings back a panel whose message was deleted. The text of the posted message can be changed with `!publish edit <post-number> <draft>`, and `!roles show` shows the post number and any emojis whose reactions are still to update. When NeonFlux could not clear them, it tries again at the next reaction on the panel, which also removes a reaction on such an emoji, and `!roles reactions <name>` finishes the update at once. That check reads the members the panel already gave a role. A member who reacted while the bot was away and has none of its roles reacts again
+When someone clears the reactions of a posted panel or of one of its emojis, NeonFlux adds its own again, at most once in 30 seconds per message, and every member keeps their roles. After a start or a lost connection it looks at the reactions on posted panels and the rules message, one page a second and up to 60 pages, and handles whoever reacted meanwhile, lacks the role and never got it from the panel. It leaves out emojis with more than 500 people, and on the rules message members who joined more than a day ago
+
+`!roles publish` on a posted panel posts a fresh message, and the earlier message stops giving roles. This also brings back a panel whose message was deleted. The text of the posted message can be changed with `!publish edit <post-number> <draft>`, and `!roles show` shows the post number and any emojis whose reactions are still to update. When NeonFlux could not clear them, it tries again at the next reaction on the panel, which also removes a reaction on such an emoji, and `!roles reactions <name>` finishes the update at once. That check reads the members the panel already gave a role
 
 Reactions on messages that are not role or verification panels or suggestion cards usually cost no Fluxer or backend requests
 
@@ -790,16 +806,18 @@ Reactions on messages that are not role or verification panels or suggestion car
 | Inspect history | `!roles history <name> [next]` |
 | Recheck or finish updating a panel's reactions | `!roles reactions <name>`, `!roles jobs`, `!roles resume <name>` |
 | Check or withdraw a member's roles | `!roles reconcile <name> [@user] [next]`, `!roles withdraw <name> [@user]` |
-| Status and module | `!roles status`, `!roles module on\|off`, `!roles help` |
+| Status and module | `!roles status`, `!roles on\|off`, `!roles help` |
 
-Retire and delete withdraw the roles a panel granted, within the same command. That covers every revision of the panel,
+`!roles history` and `!autorole history` list the kept role changes, the newest first, with the member, the role and what became of it
+
+Retire and delete withdraw the roles a panel granted, within the same command, and go on by themselves until none is left. Delete then removes the posted message as well, and the answer of retire links the message, which stays. That covers every revision of the panel,
 because posting a fresh message leaves the grants of the earlier message behind. A reaction on the current message takes
 none of those away, unless the panel allows one choice. Reacting for the role there and taking that off, or `!roles choose`, does. The panel stops taking choices as soon as its first revision starts to withdraw. If a role
 change has an unknown outcome, `!roles reconcile` checks that member once the attempt window closes, also when the member rejoined since, and
 `!roles next <name>` runs the panel's withdrawal again through every revision, so it continues from the revision that
 stopped, and a stopped deletion is finished by sending `!roles delete <name>` again. `!roles jobs` counts the reaction
 checks that run, wait or stopped and names the stopped panels. Withdraw and reconcile are Administrator recovery
-commands. Settled role history is kept for 180 days
+commands. Withdrawing one member's roles also takes their reactions off the panel, so a later look at missed reactions does not give the roles back. Reconcile also settles an unconfirmed change of someone who left. Settled role history is kept for 180 days, and the role records and accepted rules of someone who left are deleted 30 days later, unless they came back
 
 ### Rules verification
 
@@ -807,7 +825,7 @@ commands. Settled role history is kept for 180 days
 !verify set #rules @Member ✅ "Read the rules and react"
 ```
 
-The command sets the access role and the reaction, posts the message and turns rules verification on. An acceptance belongs to the exact message a member saw, so once a rules panel is posted, another `!verify set` first says that every member would accept again, and the same command with `confirm` at the end posts the new panel. The earlier message then no longer counts
+The command sets the access role and the reaction, posts the message and turns rules verification on. An acceptance belongs to the exact message a member saw, so once a rules panel is posted, another `!verify set` first says that every member would accept again, and the same command with `confirm` right after `set` posts the new panel. `confirm` at the end works too. The earlier message then no longer counts
 
 The same can be done step by step, for example to post the rules with an embed
 
@@ -816,7 +834,7 @@ The same can be done step by step, for example to post the rules with an embed
 !publish set rules content "Read and accept the current server rules"
 !verify configure @Member ✅
 !verify publish #rules rules
-!verify module on
+!verify on
 ```
 
 A member reacts to the rules panel, and the bot sends a private link to the [web check](WEB.md#verification), where
@@ -824,7 +842,8 @@ the member keeps a spark inside a wandering whirl of dots that shows only in mot
 its name, and `!verify configure` creates it as `rules` and explains a name clash. Without a website address, posting the rules and turning verification on are refused.
 `!verify cloudflare on` or the dashboard asks Cloudflare Turnstile too, which is recommended, starts off and is refused without the host's keys. `!verify` always answers in the channel with the next
 step, including when the link could not be sent to the member's direct messages, when the rules panel must be published
-again and when the member is already verified.
+again and when the member is already verified. A reaction on the rules message that brings no link shows the same sentence under the message for 15 seconds.
+Reactions on the rules message have a line of their own in each server, so members who pick roles never hold them up. When NeonFlux cannot give the access role any more, or the server's 500 links of an hour are used up, it posts one note where it posts its note on joining, and another only after a member got in again or after a restart.
 `!verify status` shows whether the acknowledgement was saved and the role granted, and `!roles status` also shows whether Cloudflare is asked, where the host has the keys. Administrators use
 `!verify review <reference>` with the reference from the member's link message to help a member who cannot complete the
 web challenge, and `!verify reconcile [@user] [next]`, `withdraw [@user]`, `retire` and `next` for recovery. A review that fails
@@ -851,9 +870,9 @@ Members claim and drop roles on the [website](WEB.md#role-picker) from menus tha
 | Who may use it                  | `!rolepicker access`, `!rolepicker access allowed\|blocked [next]`, `!rolepicker access allow\|block\|unallow\|unblock role\|user <mentions or IDs>`          |
 | Unconfirmed role change         | `!rolepicker reconcile @user`                                                                                                                                 |
 
-A server has up to 100 menus, which hold up to 1,000 roles together, and a role belongs to one menu. One menu may hold all of them. These bounds keep the role picker within one backend record and one backup segment. `!rolepicker menu list` shows 20 menus a page, and `!rolepicker menu list next` the following one. Menu roles follow the reaction panel rules: Below the bot's top role and the sender's, not everyone, not a staff role and only ordinary member permissions. A block always wins over an allow, and with no allowed roles or users every member who is not blocked may use the role picker. Like other role commands, turning the role picker off and removing a menu still work at DEFCON 1. Removing a menu keeps the roles members already chose
+A server has up to 100 menus, which hold up to 1,000 roles together, and a role belongs to one menu. One menu may hold all of them. These bounds keep the role picker within one backend record and one backup segment. A menu made on the website can have a name in any script for members, which `!rolepicker menu show` lists beside the short name that commands take. `!rolepicker menu list` shows 20 menus a page, and `!rolepicker menu list next` the following one. Menu roles follow the reaction panel rules: Below the bot's top role and the sender's, not everyone, not a staff role and only ordinary member permissions. A block always wins over an allow, and with no allowed roles or users every member who is not blocked may use the role picker. Like other role commands, turning the role picker off and removing a menu still work at DEFCON 1. Removing a menu keeps the roles members already chose
 
-The work dispatcher wakes the server's dashboard worker when website requests are queued, so the bot handles them within a few seconds and an idle server makes no role picker requests. It reads the member fresh, the backend checks the menus, the access lists, verification and the role rules, and the role change uses the same one-time claim as reaction panels. In a single-choice menu a claim first drops the member's other role of that menu, which works only when the role picker added that role and no other feature still needs it. A drop never removes a role the role picker did not add
+The work dispatcher wakes the server's dashboard worker when website requests are queued, so the bot handles them within a few seconds and an idle server makes no role picker requests. It reads the member fresh, the backend checks the menus, the access lists, verification and the role rules, and the role change uses the same one-time claim as reaction panels. In a single-choice menu a claim first drops the member's other role of that menu, which works only when the role picker added that role and no other feature still needs it. A drop never removes a role the role picker did not add. A menu role the bot does not find in the server any more leaves the member page, and asking for it says that it was deleted. A role that is already in another menu is refused with the names of both, and an access list whose allowed roles were all deleted shows that nobody can use the role picker
 
 A role change NeonFlux could not confirm blocks that member's next choice of the role.
 After its few-minute window has passed, an administrator sends `!rolepicker reconcile @user`.
@@ -863,7 +882,9 @@ It records one role change per command and says when another is left, so send it
 
 ### Autorole and reservations
 
-Use `!autorole add|remove @role`, `!autorole list` and `!autorole module on|off`. Autorole applies to future joins only and to humans by default. It gives any of the server's roles, up to the 250 Fluxer allows. A listed role that was deleted, or that NeonFlux may not give any more, is tried last, so members still get the others, and the same goes for a panel's choices. A deleted role in the list never keeps it from being changed. NeonFlux gives a join's autoroles, and the ones a rules verification unlocks, beside its handling of the server's events, so joins, commands and reactions about other members never wait for them. It gives them in rounds of five, and the member's own reactions, `!roles choose`, `!verify` and `!onboarding`, and a staff `reconcile` of that member, run between two rounds, so they wait for at most five of those roles. A command that has to wait says so at once and replies when it is done. Retiring or deleting a panel or the autorole list, and `next`, answer at once too and take back each member's roles in the background, after the server's earlier role work, such as autorole passes, is done. Autorole passes, `withdraw`, retiring, deleting, `next` and `!temprole reconcile` run one at a time per server in the order they came. NeonFlux adds one role per request, and Fluxer allows 20 of them per server every 10 seconds, so a long list takes a while and goes on as soon as Fluxer allows more. A restart forgets the roles that were not given yet. `!autorole humans off` includes bots. When verification is configured, autorole waits for it
+Use `!autorole add|remove @roles...`, `!autorole list` and `!autorole on|off`. Autorole applies to future joins only and to humans by default. It gives any of the server's roles, up to the 250 Fluxer allows. A listed role that was deleted, or that NeonFlux may not give any more, is tried last, so members still get the others, and the same goes for a panel's choices. A deleted role in the list never keeps it from being changed. NeonFlux gives a join's autoroles, and the ones a rules verification unlocks, beside its handling of the server's events, so joins, commands and reactions about other members never wait for them. It gives them in rounds of five, and the member's own reactions, `!roles choose`, `!verify` and `!onboarding`, and a staff `reconcile` of that member, run between two rounds, so they wait for at most five of those roles. A command that has to wait says so at once and replies when it is done. Retiring or deleting a panel or the autorole list, and `next`, answer at once too and take back each member's roles in the background, after the server's earlier role work, such as autorole passes, is done. Autorole passes, `withdraw`, retiring, deleting, `next` and `!temprole reconcile` run one at a time per server in the order they came. NeonFlux adds one role per request, and Fluxer allows 20 of them per server every 10 seconds, so a long list takes a while and goes on as soon as Fluxer allows more. A restart forgets the roles that were not given yet, and `!autorole catchup` gives them. `!autorole humans off` includes bots. When verification is configured, autorole waits for it
+
+A new member whom DEFCON, a timeout, a quarantine or a jail holds back goes on a waiting list, and gets the autoroles once nothing holds them back any more. `!autorole catchup` puts every member who lacks one of the roles on the same list, answers with how many there are and gives them one role a second, less than Fluxer allows, so joins and reactions go on beside it. The list is kept in the backend, so a restart continues it. `!autorole catchup` or `catchup status` shows how many are left, and `catchup stop` empties the list
 
 A reservation gives an exact user ID extra roles when that user joins or rejoins, even before they are a member. Use `!autorole reserve <user-id> @roles...`, `!autorole unreserve <user-id>` and `!autorole reservations [next]`, which counts them and lists 10 at a time, or the dashboard. Up to 200 users can have one to 20 reserved roles, which keeps a change with the whole list inside one bot request. Saving does not grant roles to current members, and removing a reservation does not take roles away. Recovery uses `!autorole retire` once the list and reservations are empty, which withdraws every earlier revision of the list that granted roles first, `next`, `history [next]`, `reconcile @user [next]` and `withdraw @user`. `withdraw` answers at once and takes back every autorole role of the member in the background, with a note when Fluxer's role limit holds back the rest. When it is done it replies with the roles it removed and the claims it released, and counts apart the roles that were already gone, the ones another feature still gives and the ones NeonFlux did not confirm it gave, which it never removes. It stops at a role whose last change is not confirmed and names `reconcile`. A restart stops a withdrawal that has not finished, and sending `withdraw` again continues it
 
@@ -893,14 +914,14 @@ NeonFlux removes only roles it adds, so a role the member already holds cannot b
 - A role that staff already removed is left alone, and the grant ends
 - A role another NeonFlux feature, such as a reaction panel or autorole, still gives stays, and the grant ends
 - A member who leaves loses the role with the membership, and the grant waits until its end time. A member who rejoins before then gets the role back once join protection lets the join through, after the usual checks of DEFCON, timeout, quarantine, rules acceptance and the role's rank, with new role ownership for the new membership. The join moves the grants and NeonFlux gives the roles back right after, beside event handling, so a member's grants and autoroles never hold up the joins after them. A role the member already holds on rejoining is left alone. `!temprole remove @member @role` ends a waiting grant
-- A member who cannot receive the role yet, because they still need to accept the rules or a timeout, quarantine or the DEFCON level blocks it, waits. `!temprole list` and the dashboard say so, and NeonFlux tries again every 10 minutes until the end time and at once when the member accepts the rules. The recovery inbox leaves these grants out, since they need no staff step
+- A member who cannot receive the role yet, because they still need to accept the rules or a timeout, quarantine or the DEFCON level blocks it, waits. `!temprole list` and the dashboard say so, and NeonFlux tries again every 10 minutes until the end time and at once when the member accepts the rules. A rejoin moves the grants also while DEFCON is raised, so the role comes back after it. The recovery inbox leaves these grants out, since they need no staff step
 - A rejoin while the bot is offline moves the grant only when the member accepts the rules or staff run `!temprole reconcile @member`. Otherwise the grant ends at its end time
 - A deleted role ends the grant
 - Fluxer adds or removes 20 roles per server every 10 seconds. When its limit holds back the role change of a running, rejoined or ended grant, NeonFlux tries again as soon as the limit allows, without showing a problem. `!temprole add` that cannot give the role, for this or any other reason except an unconfirmed change, keeps no grant and says so, so send it again
 - When NeonFlux lacks Manage roles or ranks at or below the role, the grant stays with the problem shown in `!temprole list` and the dashboard, and NeonFlux tries again every 10 minutes once the grant has ended. A problem recorded before the end time shows as needing attention in `!temprole list` and waits for the end time as well. `!health` names the fix
 - An end time that passes while the bot is offline is handled soon after the bot starts again
 
-If Fluxer does not confirm a role change, NeonFlux never repeats it. The grant shows the problem until the server owner or an Administrator runs `!temprole reconcile @member`, which reads the member's roles, records what Fluxer shows and settles the member's grants. For a member who left, it settles their grants without a role read. It answers at once and settles the grants in the background, so later commands never wait for it, and it replies with the result when it is done. A restart stops a check that has not finished, so send it again. Giving and renewing need DEFCON 3. Ending, listing and recovery also work at DEFCON 1 and 2 for the server owner and Administrators
+If Fluxer does not confirm a role change, NeonFlux never repeats it. The grant shows the problem until the server owner or an Administrator runs `!temprole reconcile @member`, which reads the member's roles, records what Fluxer shows and settles the member's grants. For a member who left, it settles the unconfirmed change and their grants without a role read. It answers at once and settles the grants in the background, so later commands never wait for it, and it replies with the result when it is done. A restart stops a check that has not finished, so send it again. Giving and renewing need DEFCON 3. Ending, listing and recovery also work at DEFCON 1 and 2 for the server owner and Administrators
 
 Each role change is kept in the role history for 180 days like other managed role changes, and the Fluxer audit log shows `Temporary role` or `Temporary role ended` as its reason. A renewal changes only the end time, so it adds no role history entry
 
@@ -926,6 +947,7 @@ A checklist of up to five steps guides new members through features the server a
 | Choose the greeting that carries it              | `!onboarding delivery welcome\|dm`                                                         |
 | Set or clear the completion role                 | `!onboarding role @role\|none`                                                             |
 | Turn it on or off                                | `!onboarding on\|off`                                                                      |
+| Check an unconfirmed completion role             | `!onboarding reconcile @user`                                                              |
 
 Members finish each step through the feature it names, and NeonFlux follows what those features already record:
 
@@ -934,9 +956,9 @@ Members finish each step through the feature it names, and NeonFlux follows what
 - `menu <name>`: Hold a role from that [role picker](#role-picker) menu
 - `link #channel "line"`: A channel to visit with a line of up to 100 characters. It needs no finishing
 
-A step whose panel, menu or rules verification is not published or turned off is left out until it is back. The checklist goes at the end of the greeting of the chosen route, so that route must be configured and on, see [welcome and goodbye](#welcome-and-goodbye). The greeting copies the checklist when the member joins
+A step whose panel, menu or rules verification is not published or turned off is left out until it is back. A link step whose channel was deleted is left out for good, once the bot sees the deletion or staff send `!onboarding status`, which names it. The checklist goes at the end of the greeting of the chosen route, so that route must be configured and on, see [welcome and goodbye](#welcome-and-goodbye). While it is off, `!onboarding on`, `status` and `delivery` say so, and `!setup` shows the checklist as needing a step. The greeting copies the checklist when the member joins
 
-NeonFlux checks a member's progress when their roles change, while it holds a role of every step, and when they send `!onboarding`. It keeps the checklist and the roles that finish each step in memory and reads them again after its own changes and every ten minutes, so ordinary role changes cost no backend request. A member finishes the checklist once per membership. A finished member is counted for [server analytics](#server-analytics), as a number only, and receives the completion role when one is set. The completion role follows the rules of every role NeonFlux assigns, and a member who is timed out, quarantined or has not accepted configured rules cannot receive it. If Fluxer refuses the role, `!onboarding` tries again. If Fluxer does not confirm it, NeonFlux never repeats it. NeonFlux does not remove the completion role, also not when it is changed or cleared later
+NeonFlux checks a member's progress when their roles change, while it holds a role of every step, and when they send `!onboarding`. It keeps the checklist and the roles that finish each step in memory and reads them again after its own changes and every ten minutes, so ordinary role changes cost no backend request. A member finishes the checklist once per membership. A finished member is counted for [server analytics](#server-analytics), as a number only, and receives the completion role when one is set. The completion role follows the rules of every role NeonFlux assigns, and a member who is timed out, quarantined or has not accepted configured rules cannot receive it. If Fluxer refuses the role, `!onboarding` tries again. If Fluxer does not confirm it, NeonFlux never repeats it, and an Administrator settles it with `!onboarding reconcile @user`. NeonFlux does not remove the completion role, also not when it is changed or cleared later
 
 At DEFCON 1 only turning the checklist off and `!onboarding status` work, for the owner and Administrators. Members use `!onboarding` like other member commands, so DEFCON 2 blocks it for them
 
@@ -959,23 +981,25 @@ A template written with `!publish` can hold an embed, and `configure` chooses it
 !welcome configure arrival #welcome join
 !welcome dm configure private_arrival verified
 !goodbye configure departure #departures
-!welcome module on
-!welcome dm module on
-!goodbye module on
+!welcome on
+!welcome dm on
+!goodbye on
 !welcome preview
 ```
 
-Each of `!welcome`, `!welcome dm` and `!goodbye` supports `set`, `configure`, `module on|off`, `clear`, `preview`, `show`, `status [delivery-number]`, `history [next]`, `member @user` and `help`. `!welcome rate <1-60>` sets the shared sending pace per minute, default 10, and `!welcome retention <30-3650>` sets how many days delivery history is kept, default 30
+Each of `!welcome`, `!welcome dm` and `!goodbye` supports `set`, `configure`, `on|off`, `clear`, `preview`, `show`, `status [delivery-number]`, `history [next]`, `member @user` and `help`. `!welcome rate <1-60>` sets the shared sending pace per minute, default 10, and `!welcome retention <30-3650>` sets how many days delivery history is kept, default 30
 
 - Placeholders are `{user.name}`, `{user.mention}`, `{user.id}`, `{server.name}`, `{server.id}` and `{channel.id}`. `{user.mention}` can notify only the greeted member, and `{channel.id}` works only in channel routes. Fluxer notifies only for mentions in the message text, so a channel greeting whose `{user.mention}` appears only in its embed also starts its text with the mention, unless the text is too long to take it
 - Filled-in placeholders can make a greeting longer than its template. When the message text would pass 2,000 characters, or the embed would pass one of Fluxer's embed limits, every text in that part that grew is cut back to its length in the template, so a valid template always goes out
-- Welcome and DM routes need `join` or `verified` timing. `verified` waits until the member completed rules verification and holds the access role
+- A member who joins while the backend does not answer gets the greeting, autoroles and running temporary roles once it does, for up to 15 minutes after the join
+- Welcome and DM routes need `join` or `verified` timing. `verified` waits until the member completed rules verification and holds the access role. While nobody can accept the rules, the reply and the dashboard say that nobody gets such a greeting
 - Enabling a route does not greet existing members, and the bot greets a join only when it sees the join within 15 minutes
 - Goodbye is sent when a member leaves, including members who joined before the bot started tracking. The bot cannot tell whether a departure was voluntary, a kick or a ban
 - A join or departure while DEFCON is below 3 or while moderation restricts the member, such as a quarantine or, for a join, a timeout, gets no greeting, also not once that ends
 - Preview sends a sample for the invoking staff member in the current channel
-- A delivery with an unknown outcome is never resent
-- A channel greeting that NeonFlux may not post, or whose channel was deleted, waits and is tried again every minute until its 24 hours have passed. The bot posts one note with the fix, where it posts its note on joining, and another only after a greeting went out in that channel again or after a restart
+- A delivery with an unknown outcome is never resent. One that Fluxer refused was not sent, such as a DM to a member with closed direct messages, which the recovery inbox leaves out
+- The bot keeps in memory which routes are on, so joins, departures and member updates cost no greeting request while none is, and it learns of a change at once
+- A channel greeting that NeonFlux may not post, or whose channel was deleted, waits and is tried again after a minute, then less and less often up to once an hour, until its 24 hours have passed. All greetings of the channel wait together. The bot posts one note with the fix, where it posts its note on joining, and another only after a greeting went out in that channel again or after a restart
 - While the [newcomer checklist](#newcomer-checklist) is on, the welcome or DM route it names ends with the checklist and a line naming `!onboarding`. When the greeting is too long for both, only that line is added, and nothing when even that does not fit in 2,000 characters
 - One delivery pass considers at most 20 due greetings and reads at most ten pages of waiting greetings. Greetings beyond that continue a minute later. While DEFCON is below 3 a greeting queued before that waits without Fluxer requests and is checked again every ten minutes, so it is sent up to ten minutes after DEFCON is 3 again, if its 24 hours have not passed. A verified greeting goes out when the member passes verification. Until then it is only checked every ten minutes, so it can lag that long when a disabled, unpublished or edited rules panel becomes usable again
 
@@ -998,6 +1022,7 @@ Ticket commands work in server channels and in a DM with NeonFlux. Text that onl
 | Staff notes and `!ticket intake` | A DM, or a server channel only the ticket's support roles and NeonFlux can see. Never a ticket channel, because the requester reads it |
 | Transcripts | A DM, the private ticket channel, or a server channel only the ticket's support roles, its requester and NeonFlux can see |
 | `!ticket list` | A DM lists every ticket the member can see. A server text channel lists only the tickets whose readers include everyone who can read that channel, and says when it left some out |
+| `!ticket show` | A DM, the ticket's own channel, or a server text channel that would list the ticket |
 | `!ticket answer`, `review`, `submit` and `cancel` | A DM only, because they carry intake answers |
 
 A server channel counts when the everyone role is denied View channel there and every role or member allowed to view it belongs to that audience. Administrators see every channel. Threads and forum posts never count
@@ -1009,6 +1034,7 @@ A server channel counts when the everyone role is denied View channel there and 
 !ticket category set <name> visibility private|public
 !ticket category set <name> parent #category|none
 !ticket category set <name> staff @roles...|none
+!ticket category set <name> mention on|off
 !ticket category set <name> enabled on|off
 !ticket question <category> add <question>
 !ticket question <category> set <1..25> <question>
@@ -1037,7 +1063,7 @@ After `!ticket open`, the bot asks the first question. While a member has exactl
 | `send`         | Creates the ticket for the shown audience, once every question is answered                                  |
 | `cancel`       | Cancels the intake                                                                                          |
 
-The words match without regard to case. An answer with an attachment or sticker is refused, because answers keep text only, and an answer over 2000 characters gets a reply naming the limit. With more than one open intake, a plain DM gets one reply that names each intake, with its server in multi-server mode, and the `!ticket answer` and `!ticket cancel` commands, instead of a guess. Without an open intake, plain DMs get no reply. Each plain DM costs one backend read to look for an open intake
+The words match without regard to case. An answer with an attachment or sticker is refused, because answers keep text only, and an answer over 2000 characters gets a reply naming the limit. With more than one open intake, a plain DM gets one reply that names each intake, with its server in multi-server mode, and the `!ticket answer` command, instead of a guess, while `cancel` stops the one the member was asked about last. Asking for a category again goes on with its unfinished intake and sends the current question, unless the category changed or the member rejoined, which cancels it and starts a new one. While the backend cannot say whether a DM answers an intake, a member who was asked a question within a day learns once that the message was not saved. Without an open intake, a plain DM gets [one line a day](#commands-in-dms) that says where commands work. A plain DM costs one backend read to look for an open intake, and none for five minutes after a read that found none, unless the member opens one meanwhile
 
 Owners and Administrators can post a ticket panel for a category in a text channel
 
@@ -1047,14 +1073,14 @@ Owners and Administrators can post a ticket panel for a category in a text chann
 !ticket panels [next]
 ```
 
-A panel shows the category's name and description and asks members to react with 🎫. NeonFlux checks that it can view, send, add reactions and read history in the channel, posts the panel once, reacts with 🎫 and saves it. A post whose result is unknown is never repeated, and the reply asks staff to check the channel. Each category has one panel, so a new panel replaces the old one and NeonFlux deletes the old message once. Removing a panel, or deleting its category with `!ticket category delete` or on the dashboard, deletes the panel message once. A member's 🎫 sends them a DM that names the category and server, opens the intake there with its first question and removes the member's reaction once. Refusals, such as a full intake limit, go to the DM. Without a DM nothing is posted and the reaction is still removed, so the member can react again once they allow DMs. NeonFlux reads a server's panels on the first reaction after it starts and then keeps them in memory, so reactions on other messages cost nothing
+A panel shows the category's name and description and asks members to react with 🎫. NeonFlux checks that it can view, send, add reactions and read history in the channel, posts the panel once, reacts with 🎫 and saves it. A post whose result is unknown is never repeated, and the reply asks staff to check the channel. Each category has one panel, so a new panel replaces the old one and NeonFlux deletes the old message once. Removing a panel, or deleting its category with `!ticket category delete` or on the dashboard, deletes the panel message once. When someone clears the panel's reactions, NeonFlux puts its 🎫 back. A member's 🎫 sends them a DM that names the category and server, opens the intake there with its first question and removes the member's reaction once. Refusals, such as a full intake limit, go to the DM. Without a DM nothing is posted and the reaction is still removed, so the member can react again once they allow DMs. When Fluxer does not answer the read of the member, the reaction is removed and a DM asks to react again. A new description, from chat or the dashboard, is written into the posted panel. A panel the backend refuses to save is deleted again. After a start or a lost connection NeonFlux looks at each panel for 🎫 it missed, opens an intake for up to 10 of them and removes the rest, up to 100 in all. That needs Manage messages, because without it a 🎫 stays after every request. NeonFlux reads a server's panels on the first reaction after it starts and then keeps them in memory, so reactions on other messages cost nothing
 
 Staff work in the ticket's own channel, where the ticket number may be left out of `show`, `claim`, `unclaim`, `priority`, `reply`, `close` and `reopen`. Requesters can read their own tickets and close or reopen them. Staff can also open a ticket for a help post's author with `!escalate`, see [forum help desk](#forum-help-desk)
 
 | Command | Who | Behavior |
 | --- | --- | --- |
-| `!ticket list [next]` | Staff, requester | List visible tickets, 10 per page. Each page looks through the 25 newest tickets before it, so a page can be empty with a `next` line. Outside a DM it lists only the tickets whose readers cover the channel |
-| `!ticket show [ticket]` | Staff, requester | Show the ticket's state, people, category, priority, channel and transcript |
+| `!ticket list [closed] [next]` | Staff, requester | List visible tickets, 10 per page, open ones first and then the closed ones, or only the closed ones. Each page looks through the 25 newest of either kind before it, so a page can be empty with a `next` line. Outside a DM it lists only the tickets whose readers cover the channel |
+| `!ticket show [ticket]` | Staff, requester | Show the ticket's state, people, category, priority, channel and transcript, and what stops it: A deleted channel, a close that stopped halfway or a person the channel lets in who is not part of the ticket |
 | `!ticket intake <ticket>` | Staff, requester | Show the private intake answers |
 | `!ticket attempt <ticket> [attempt]` | Staff, requester | Show what the ticket's last action did, or one numbered attempt |
 | `!ticket claim\|unclaim [ticket]` | Staff | Take or release the ticket |
@@ -1067,18 +1093,24 @@ Staff work in the ticket's own channel, where the ticket number may be left out 
 | `!ticket transcript <ticket> list [next]` | Staff, requester | List stored transcripts, 10 per page |
 | `!ticket transcript <ticket> show <transcript> [next]` | Staff, requester | Read a transcript in 1500-character pages |
 | `!ticket transcript <ticket> file [transcript]` | Staff, requester | Send a whole transcript as text files of at most 4 MiB each, the ticket's own transcript when no number is given. In a server channel NeonFlux needs Attach files there |
-| `!ticket delete <ticket> confirm` | Owner, Administrator | Delete the closed ticket channel and release it. It waits while the closing transcript is being saved |
+| `!ticket delete <ticket> confirm [anyway]` | Owner, Administrator | Delete the closed ticket channel and release it. It waits while the closing transcript is being saved, and needs `anyway` when that transcript could not be saved |
 | `!ticket erase <ticket> confirm` | Owner, Administrator | Erase stored intake, notes and transcripts |
 | `!ticket abandon <ticket>` | Owner, Administrator | Release the requester's slot after a channel creation whose result stayed unknown |
 
-Creation sets the full conversation audience in the first channel request, and the introduction contains metadata only
-with mentions disabled. Close removes send access for everyone and the requester, including sending in the ticket's
+Creation sets the full conversation audience in the first channel request, and the introduction names the
+requester, the category and the command for the intake answers, never an answer. It mentions up to 20 of the category's
+support roles and notifies nobody else. A new category does that, and `!ticket category set <name> mention off` stops it.
+Fluxer notifies a role that allows mentions, or any role while NeonFlux has Mention everyone. Close removes send access for everyone and the requester, including sending in the ticket's
 threads and starting new ones, as far as NeonFlux holds those thread permissions server-wide. Reopen restores the
 recorded permissions and leaves unrelated ones untouched. Fluxer lets NeonFlux lift a denial only of permissions it
 holds in the channel, so a close first allows NeonFlux itself the thread permissions it holds there, unless it is an
-Administrator. Another role or member allowed to send or post in threads blocks closing until staff remove that grant.
+Administrator. Another role or member allowed to send or post in threads blocks closing until staff remove that grant, and one who can
+see a private ticket blocks replies, closing, reopening, deleting and the transcript. Each refusal names them. Staff may change
+the requester's own right to write by hand, and closing then starts from what the channel allows at that moment.
 Staff keep send access, and Administrator permission still bypasses these overwrites. Renaming or moving a ticket
 channel does not block replies, close, reopen or delete
+
+When Fluxer reports a ticket's channel as deleted, the ticket retires at once and frees the requester's slot.
 
 If close, reopen or creation is interrupted, the ticket stays unresolved until `!ticket reconcile` confirms the live
 state. NeonFlux never retries an operation with an unknown result or searches for a channel by name. When reconcile
@@ -1129,7 +1161,7 @@ Leveling starts disabled with 15 XP per eligible message and a 60-second cooldow
 | `!rank [@user or user ID]`                            | Show XP, level and rank                                                                                                                                                                                                                                                                         |
 | `!leaderboard [next]`                                 | Show 10 rows ordered by XP                                                                                                                                                                                                                                                                      |
 
-Reasons need no quotes. A reset's final word `confirm` confirms it, and the words before it are the reason, so the preview prints the exact command to send. Corrections apply in the order their commands were sent, so an older correction that arrives late is rejected. `!leaderboard next`, `!level audit next` and `!level config <list> next` continue where the member's last page in that channel ended. Rows can shift between pages while XP is awarded. After a server reset, `!leaderboard next` reports the change and forgets its place, so start again with `!leaderboard`. Rank is exact for every member: One plus the members with more XP this season. Members with the same XP share a rank, so the ranks run 1, 2, 2, 4, and the card shows `#26` or, for a member who shares it, `#26, tied with 996 others`. Members with zero XP are unranked. A server that used leveling before exact ranks existed counts its members in the background, 200 at a time, and until then `!rank` answers `Counting, try again in a minute` and `!profile` shows only the level
+Reasons need no quotes. A reset's final word `confirm` confirms it, and the words before it are the reason, so the preview prints the exact command to send. Corrections apply in the order their commands were sent, so an older correction that arrives late is rejected. `!leaderboard next`, `!level audit next` and `!level config <list> next` continue where the member's last page in that channel ended. Rows can shift between pages while XP is awarded. After a server reset, `!leaderboard next` reports the change and forgets its place, so start again with `!leaderboard`. Rank is exact for every member: One plus the members with more XP this season. Members with the same XP share a rank, so the ranks run 1, 2, 2, 4, and the card shows `#26` or, for a member who shares it, `#26, tied with 996 others`. Members with zero XP are unranked. Members who left keep their score, but are in no leaderboard, rank or tie until they return. The bot reports joins and leaves once a minute while leveling is on, and a leaderboard page that would show someone Fluxer no longer has in the server takes them off and is read again. A server that used leveling before exact ranks existed counts its members in the background, 200 at a time, and until then `!rank` answers `Counting, try again in a minute` and `!profile` shows only the level
 
 XP comes only from human ordinary or reply messages in the configured server that pass existing protection and command gates. Bots, system messages, webhooks, DMs, edits, prefix commands and empty text earn nothing. Duplicate text within ten minutes earns nothing. Candidates wait in a memory queue of at most 1,000 accounts with one waiting message for each member. A restart loses the messages waiting at that moment, and a full queue skips a message and counts it in the ten-minute cost line. A message inside a member's cooldown is skipped without a backend call, because it could not earn
 
@@ -1137,7 +1169,7 @@ Level-up messages start off. When on, a member who reaches a new level gets one 
 
 Leveling never stores message text, display names or avatars. It keeps account and message IDs, timestamps and a keyed digest for duplicate detection, retained for ten minutes. Correction and reset audits keep actor, target, XP before and after, reason and time for 180 days
 
-Reward roles use the shared safe-role checks, so NeonFlux needs Manage roles and a role above each reward. By default (`stack`), rewards are cumulative and a member keeps earlier roles as they level up. In `replace` mode (`!level rewards replace`), a member holds only the single highest earned reward role and NeonFlux removes lower leveling rewards it granted itself. Collection itself does not need Manage roles. Awards, corrections, resets, mode switches and mapping changes mark an account for a reward pass, and a failed role change keeps the account marked for a later pass without blocking other roles. A reward whose role was deleted is left out, and giving the level another role checks its members again. While DEFCON is below 3, which refuses new reward grants, an account that is left unsettled only because the backend refused its role changes, which DEFCON does for additions, is tried again after an hour instead of a minute, and setting DEFCON to 3 makes it due at once or within a minute. A removal refused for another reason while DEFCON is below 3 also waits the hour, and so does a role that staff first have to move below NeonFlux. Any other failure is tried again after a minute. Turning leveling off keeps existing rewards, while clearing mappings, resets and demotions still remove rewards NeonFlux granted. A server reset hides old scores at once. A rejoining member keeps XP but must earn role ownership again through a new message or `!level reconcile @user`. NeonFlux removes only roles it granted and confirmed, and preserves roles granted any other way
+Reward roles use the shared safe-role checks, so NeonFlux needs Manage roles and a role above each reward. By default (`stack`), rewards are cumulative and a member keeps earlier roles as they level up. In `replace` mode (`!level rewards replace`), a member holds only the single highest earned reward role and NeonFlux removes lower leveling rewards it granted itself. Collection itself does not need Manage roles. Awards, corrections, resets, mode switches and mapping changes mark an account for a reward pass, and a failed role change keeps the account marked for a later pass without blocking other roles. A reward whose role was deleted is left out, and giving the level another role checks its members again. While DEFCON is below 3, which refuses new reward grants, an account that is left unsettled only because the backend refused its role changes, which DEFCON does for additions, is tried again after an hour instead of a minute, and setting DEFCON to 3 makes it due at once or within a minute. A removal refused for another reason while DEFCON is below 3 also waits the hour, and so does a role that staff first have to move below NeonFlux or one for a member who has not accepted the rules, is quarantined or is jailed. Once the member is free again, the check comes due within a minute. Any other failure is tried again after a minute. Turning leveling off keeps existing rewards, while clearing mappings, resets and demotions still remove rewards NeonFlux granted. A server reset hides old scores at once. A rejoining member keeps XP but must earn role ownership again through a new message or `!level reconcile @user`. NeonFlux removes only roles it granted and confirmed, and preserves roles granted any other way
 
 ### Voice XP
 
@@ -1149,13 +1181,13 @@ The bot counts in memory from the voice states Fluxer already sends, so voice ev
 
 ## Events and RSVPs
 
-Events start disabled and use `!event`. Owners and Administrators manage definitions. Current members read published events and RSVP in the event's destination channel, and `!event list` lists them. Attendee lists show members as mentions, and replies never notify anyone. DMs cannot run event commands
+Events start disabled and use `!event`. Owners and Administrators manage definitions. Current members read published events and RSVP in the event's destination channel, and `!event list` lists them. The owner and Administrators read `!event show` and `!event dates` from any channel, while everyone else is told the event's channel. Attendee lists show members as mentions, and replies never notify anyone. DMs cannot run event commands
 
 Commands name an event by its name, in any letter case. A new event follows this flow, with the channel, date and zone of the event
 
 ```text
 !event create study #channel "Study group" "Bring your questions"
-!event time study 2026-11-01T18:00 Europe/Berlin 60 reject
+!event time study 2030-06-03T18:00 Europe/Berlin 60 reject
 !event repeat study weekly 1 4
 !event dates study
 !event module on
@@ -1164,7 +1196,7 @@ Commands name an event by its name, in any letter case. A new event follows this
 
 | Command | Behavior |
 | --- | --- |
-| `!event list [next]` | List events in this destination |
+| `!event list [past] [next]` | List the events in this destination that are not over by their next date, 10 per page. `past` lists the cancelled and completed ones, newest first |
 | `!event show <name>` | Read one event |
 | `!event dates <name> [next]` | List the dates with their numbers from the earliest date that has not ended, 10 per page, shown in each reader's own timezone |
 | `!event attendees <name> <date> [next]` | List attendees and the waitlist, 10 per page |
@@ -1179,14 +1211,16 @@ Commands name an event by its name, in any letter case. A new event follows this
 | `!event template <name> <template>\|off` | Use a snapshot of the publishing template as it is now |
 | `!event capacity <name> off\|<seats>` | Limit Going seats |
 | `!event reminders <name> off\|<minutes> [minutes …]` | Set up to 20 reminder offsets in minutes before the start. A single date is stored when it is set, so its reminder can come any time before it, and a reminder whose time has already passed is skipped, never sent late. A repeat's reminders are 1 to 257760 minutes (179 days), since its later date is stored once it is 180 days ahead. A repeat with more than 26 dates stores its next 26 and adds each later date with its reminders as an earlier one starts, so its reminders reach at most 26 dates ahead less one day, such as 36000 minutes (25 days) for a daily repeat. A longer reminder, or a repeat change that would need one, is refused with that reason |
-| `!event publish\|cancel <name>` | Publish the card or cancel the event |
+| `!event publish <name>` | Publish the card. On a published event it posts the card again once the bot found its message, or the forum post that held it, deleted, or when the first send failed. Answers, dates and a discussion thread stay, answers given on the old card count on, and in a forum the card gets a new post. While the card stands, the reply links it instead |
+| `!event cancel <name>` | Cancel the event |
 | `!event status [<name> [next]]` | Show the module, or one event's card and reminder outcomes |
 | `!event reconcile <name> [post-number]` | Recheck a known card or reminder message |
-| `!event forget <name> [confirm]` | Remove settled event data in pages |
+| `!event forget <name> [confirm]` | Remove settled event data. A large event finishes in the background |
 | `!event module on\|off` | Turn the module on or off |
 | `!event threads on\|off` | Turn discussion threads on or off for events published afterwards |
+| `!event mentions on\|off` | Choose whether reminders mention the members who are going. It starts on |
 
-Date numbers count across the whole server, so `!event dates` shows the number of each date. A date keeps its number when its time changes. Without a number, an RSVP answers for the event's next date that still takes RSVPs. When no date does, NeonFlux says so and names `!event dates`. Going takes a seat or the next waitlist place. Repeating Going keeps the member's place, and withdrawing then choosing Going again counts as a new answer. Maybe, Not going and None use no seat. RSVPs close at start or cancellation. Waitlisted members are promoted only while they are still members with access and pass verification, timeout and quarantine checks. Members who leave lose their seat
+Date numbers count across the whole server, so `!event dates` shows the number of each date. A date keeps its number when its time changes. Without a number, an RSVP answers for the event's next date that still takes RSVPs. When no date does, NeonFlux says so and names `!event dates`. Going takes a seat or the next waitlist place. Repeating Going keeps the member's place, and withdrawing then choosing Going again counts as a new answer. Maybe, Not going and None use no seat. RSVPs close at start or cancellation. Waitlisted members are promoted only while they are still members with access and pass verification, timeout and quarantine checks. A member whose reaction lands on the waitlist gets one DM that says so, at most once an hour for each date, and one when they get a seat. Members who leave lose their seat. A server where nobody answered an event asks the backend about that once an hour, not at every leave
 
 Times use an exact local minute and an IANA zone, and wall-clock times hold across offset changes. The first date may be
 any time ahead. A repeat ends after a number of dates, on a date (that day's date included) or never. It stores up to
@@ -1205,26 +1239,28 @@ started, `!event repeat` continues from its next date that has not started, with
 move, so `!event time` is refused and `!event repeat` sets a new repeat from the date the series would come to next.
 Reminders follow the new times and the card is edited. Members who replied Going or Maybe to a date a change moved or
 cancelled get one DM per change that lists
-their dates, up to 5 and then a count with a pointer to `!event mine`. A member who left or joined again since replying is
+their dates, up to 5 and then a count with a pointer to `!event mine`. After `!event cancel` the DM says that the event was cancelled and names the first date they had replied to. A member who left or joined again since replying is
 not told. The DM has mentions off. NeonFlux counts each
 member as told before it sends, so a DM is never sent twice, and one that fails is counted and not retried. A change
-before a notice began going out joins it, and a later one gets its own notice once that one is done, so no member hears of
+before a notice began going out joins it and keeps the time members know, so a date moved back in time tells nobody. A later change gets its own notice once that one is done. Members the first notice had not reached yet hear of the latest time from it, so no member hears of
 one change twice. Notices wait while events are off or DEFCON is below 3, and a date that starts
-before its notice goes out is left out. Cancelling the whole event with `!event cancel` sends no DM and drops a notice that
-has not gone out. `!event status <name>` shows how many members were told and how many could not be reached
+before its notice goes out is left out. `!event status <name>` shows how many members were told and how many could not be reached
 
-Each event has one protected publishing card that follows publishing limits. The card shows the event's earliest date
-that has not ended and how it repeats, and ends with an RSVP line, such as ``React ✅, ❔ or ❌, or send `!event rsvp study going` or `maybe` here``. NeonFlux adds ✅ (Going), ❔ (Maybe) and ❌ (Not going) to each published card so members can RSVP in one click, even in a read-only announcement channel. Switching a reaction updates the RSVP and removes conflicting reactions when NeonFlux holds Manage messages, and removing a reaction clears a reaction-set RSVP without touching command-set RSVPs. After a start or a lost connection the bot reads each open card once and follows up to 100 members whose reaction changed meanwhile, of one emoji each. On a repeat that runs for more than a month, a reaction without an answer may belong to an earlier date and is left alone. A reminder's
+Each event has one protected publishing card that follows publishing limits. The card shows the event's next date
+that has not started, which is the one its reactions answer, and how it repeats, and ends with an RSVP line, such as ``React ✅, ❔ or ❌, or send `!event rsvp study going` or `maybe` here``. NeonFlux adds ✅ (Going), ❔ (Maybe) and ❌ (Not going) to each published card so members can RSVP in one click, even in a read-only announcement channel. Switching a reaction updates the RSVP and removes conflicting reactions when NeonFlux holds Manage messages, and removing a reaction clears a reaction-set RSVP without touching command-set RSVPs. After a start or a lost connection the bot reads each open card once and follows up to 100 members whose reaction changed meanwhile, of one emoji each. On a repeat that runs for more than a month, a reaction without an answer may belong to an earlier date and is left alone, unless the bot cleared the card for the date it shows. A reaction that could not be recorded, because Fluxer or the backend did not answer, stays on the card, and the bot reads that card again a minute later. One that is refused is taken back with a note under the card that goes after 15 seconds. When a moderator clears a card's emojis, the bot puts its own back, and the answers stay
+
+When a date of a repeat starts, the bot takes the members' ✅, ❔ and ❌ off the card, edits it to the next date and adds its own three again. The answers stay with the dates they were given for. Without Manage messages the reactions stay and the card still moves on. A cancelled event's card says so and asks for no more answers. A card the bot cannot change is tried again with growing waits, up to six hours, and one whose message is gone waits for `!event publish`
+
+A reminder's
 RSVP line names its date's number. A card whose template leaves no room within the embed limits is posted without the
 line. The line uses the server's prefix when the card is posted or edited, so after a prefix change an existing card
 shows the old prefix until the event changes. `!event show` names the next date that has not ended, or says none are left. Event changes edit
-the card, and RSVPs do not. `!publish` cannot edit or forget event cards. Reminders default to 1440 and 60 minutes
+the card, and RSVPs do not. `!publish` cannot edit or forget event cards. Reminders mention up to 50 members with a seat on their date, whom they notify, unless `!event mentions off` turned that off. They default to 1440 and 60 minutes
 before start, are skipped if already past due on activation and must send before the event starts. Automatic cards and
 reminders send as NeonFlux and need its channel permissions, the module switch and a DEFCON level that
 allows them. DEFCON 2 pauses automatic sends and public RSVPs. A reminder that comes due while events are
 off or DEFCON is below 3 waits without requests and goes out when they allow it again, if its five minutes have not
-passed. Cancellation and disable never delete or edit posted messages, so a cancelled event's card keeps its text, and
-the event's status shows it as cancelled. A send with an unknown result is never repeated, so use `!event status` and
+passed. Turning events off never deletes or edits posted messages, and cancelling an event changes only its card, which then says so. A send with an unknown result is never repeated, so use `!event status` and
 `!event reconcile` to recover it
 
 An event's destination can be a forum or media channel. Its card then becomes the first message of a forum post named after the event, reminders go into that post, and members and staff run event commands in any post of the forum. In a text or announcement channel, commands stay in the channel itself
@@ -1245,13 +1281,13 @@ Members opt into public birthday and membership-anniversary posts with `!milesto
 !milestone remove [birthday|anniversary]
 ```
 
-Consent names the configured public channel as a mention, ID or name. A personal command sent in a server channel gets private instructions and is not stored, but the message itself stays visible. `me` and `remove` work after leaving the server. Staff cannot enroll members or list birthday dates. If the destination changes, members must opt in again. A member can choose to show the month and day of their own birthday on their profile, as [Profiles](#profiles) describes
+Consent names the configured public channel as a mention, ID or name. A personal command sent in a server channel gets private instructions and is not stored, but the message itself stays visible. `me` and `remove` work after leaving the server. Staff cannot enroll members or list birthday dates. If the destination changes, members must opt in again. The reply to that change says how many they are and holds a line for staff to post, since NeonFlux tells no member itself. A member can choose to show the month and day of their own birthday on their profile, as [Profiles](#profiles) describes
 
-Owners and Administrators configure each route from a publishing template. A route follows its template by name, so an edit to the template reaches the next celebration right away. When the template is deleted or an edit makes it invalid for the kind, such as `{years}` in a birthday template, the route sends the copy saved when it was last configured. Templates can use `{user}` and `{server}`, plus `{years}` for anniversaries. Birthday posts never show the date or an age. All milestone replies and previews are private, and posts suppress mentions. `!milestone status` sent in a server channel answers there with `Details sent by DM`
+Owners and Administrators configure each route from a publishing template. A route follows its template by name, so an edit to the template reaches the next celebration right away. When the template is deleted or an edit makes it invalid for the kind, such as `{years}` in a birthday template, the route sends the copy saved when it was last configured. Templates can use `{user.mention}`, `{user}` and `{server}`, plus `{years}` for anniversaries. Birthday posts never show the date or an age. All milestone replies and previews are private. A post notifies only the member it celebrates, when its template mentions them. `!milestone status` sent in a server channel answers there with `Details sent by DM`
 
 | Command                                                                                                        | Behavior                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `!milestone status [birthday\|anniversary [next]]`                                                             | Show configuration and limits, with the stored post records counted against their limit, or delivery history for one route. Birthday history leaves out due times and why a post skipped a clock change, so it never shows a date. `next` shows the following page |
+| `!milestone status [birthday\|anniversary [next]]`                                                             | Show configuration and limits, with the stored post records counted against their limit, or how many members signed up for one route and its posts, newest first. Birthday history leaves out due times and why a post skipped a clock change, so it never shows a date. `next` shows the following page |
 | `!milestone configure birthday\|anniversary #channel <IANA zone> HH:mm earlier\|later\|reject template <name>` | Set a route                                                                                                                                                                                                                                                        |
 | `!milestone preview birthday\|anniversary`                                                                     | Preview the post privately                                                                                                                                                                                                                                         |
 | `!milestone enable\|disable\|clear birthday\|anniversary`                                                      | Control one route                                                                                                                                                                                                                                                  |
@@ -1260,7 +1296,7 @@ Owners and Administrators configure each route from a publishing template. A rou
 | `!milestone forget birthday\|anniversary <settled-post> [confirm]`                                             | Drop settled tracking without deleting the post                                                                                                                                                                                                                    |
 
 Posts go out at the configured local time in the route's zone. February 29 celebrates on February 28 in other years.
-Anniversaries count completed years from one. A late delivery still sends until local midnight, and a missed day does
+Anniversaries count completed years from one. A late delivery still sends until local midnight, a post that failed before NeonFlux sent it is tried again until then, and a missed day does
 not use up that year's birthday. Enrolling skips a celebration already due. Automatic posts send as NeonFlux and need
 its channel permissions, the module switch and DEFCON 3. A post that comes due at DEFCON 1 or 2 waits
 without requests and sends once DEFCON is set to 3 on its local day. A post that comes due while its route or the module
@@ -1290,17 +1326,17 @@ suggestions off. Members use the other commands in the configured destination
 | `!suggest status <number> under-review\|planned\|completed\|declined <reason>` | Owner or Administrator | Change state with a public reason of at most 500 characters. The reason runs to the end of the command and needs no quotes. When someone other than the author changes it, NeonFlux sends the author a DM with the new state and the reason |
 | `!suggest publication <number>` | Owner or Administrator | Show card delivery state |
 | `!suggest reconcile\|replace <number> [confirm]` | Owner or Administrator | Recheck a known card, or replace one confirmed missing |
-| `!suggest forget <number> [confirm]` | Owner or Administrator | Remove settled closed suggestion data in pages |
+| `!suggest forget <number> [confirm]` | Owner or Administrator | Remove settled closed suggestion data. A suggestion with many votes finishes in the background |
 | `!suggest recount <number> [next]` | Owner or Administrator | Count the card's 👍 and 👎 again, such as after NeonFlux was offline. It clears votes whose reaction is gone and counts up to 100 reactors a run, and `next` continues |
 | `!suggest disable` | Owner or Administrator | Stop submissions, votes and cards and keep data |
 
-A status change by someone other than the suggestion's author sends the author one DM, such as `Your suggestion #12 in My Server is now planned. Reason: Ships next week`. The reply to staff notifies nobody, and when the DM cannot be sent, for example because the author does not accept DMs from NeonFlux, the reply says so. Members vote by reacting 👍 or 👎 on the card or with `!suggest vote`, and NeonFlux adds both reactions to each new card. A vote follows the reaction the member holds. Adding 👎 while holding 👍 switches the vote and NeonFlux removes the 👍, and taking the last reaction away clears a vote a reaction set. A vote sent as a command stays until the member clears it or reacts again, so taking a reaction away never undoes it. Reactions pass the same checks as the command, and NeonFlux removes an added reaction it may not count, for example from a timed-out member. When a moderator clears a card's reactions, the votes they set are cleared and NeonFlux adds its two reactions again. A reaction changed while NeonFlux is offline counts at the member's next reaction change or when staff run `!suggest recount`. `!suggest mine` says when a vote came from a reaction. Under-review and planned suggestions accept votes. Completed and declined ones close voting and can be reopened with a reason until they expire. Withdrawn suggestions stay closed. Only the latest status reason, actor and time are kept. Self-votes count, and votes stay after the voter leaves. Editing or deleting a command message does not change the recorded text or vote
+A status change by someone other than the suggestion's author sends the author one DM, such as `Your suggestion #12 in My Server is now planned. Reason: Ships next week`. The reply to staff notifies nobody, and when the DM cannot be sent, for example because the author does not accept DMs from NeonFlux, the reply says so. Members vote by reacting 👍 or 👎 on the card or with `!suggest vote`, and NeonFlux adds both reactions to each new card. A vote follows the reaction the member holds. Adding 👎 while holding 👍 switches the vote and NeonFlux removes the 👍, and taking the last reaction away clears a vote a reaction set. A vote sent as a command stays until the member clears it or reacts again, so taking a reaction away never undoes it. Reactions pass the same checks as the command, and NeonFlux removes an added reaction it may not count, for example from a timed-out member, and says why in a note under the card that goes after 15 seconds. When a moderator clears a card's reactions, the votes they set are cleared and NeonFlux adds its two reactions again. A reaction changed while NeonFlux is offline counts at the member's next reaction change or when staff run `!suggest recount`. `!suggest mine` says when a vote came from a reaction. Under-review and planned suggestions accept votes. Completed and declined ones close voting and can be reopened with a reason until they expire. Withdrawn suggestions stay closed. Only the latest status reason, actor and time are kept. Self-votes count, and votes stay after the voter leaves. Editing or deleting a command message does not change the recorded text or vote
 
 Cards show author, state, vote totals and the latest reason with mentions suppressed. While a suggestion takes votes, its card ends with a Vote line, such as ``React 👍 or 👎, or send `!suggest vote 12 up` or `down` here``, in the server's prefix. There is no public voter list, but database administrators can see voter IDs. Card updates are grouped for about five seconds and sent as NeonFlux, under its channel permissions, the module switch and DEFCON 3. At DEFCON 1 or 2 updates wait without requests and go out after DEFCON is set to 3. A card can lag behind the recorded state. Check `!suggest publication` before recovery. Once Fluxer reports the card's message gone, or its forum post while NeonFlux can still read the forum, NeonFlux stops updating that card, and `!suggest show` and `!suggest publication` say it was deleted. It needs explicit replacement with `!suggest replace`, which keeps the votes, and `!publish` cannot edit or forget suggestion cards. Forgetting data never deletes posted cards
 
 The destination can be a forum or media channel. Each suggestion then becomes its own forum post, named after its number and text, whose first message is the card, and the post is the place to discuss it. Members and staff run `!suggest` commands in any post of the forum. The post carries one status tag that follows the suggestion's state: Under review, Planned, Completed, Declined or Withdrawn. Other tags on the post stay. When the destination is configured, NeonFlux adds the status tags the forum lacks, which needs Manage channels. When it cannot, because it lacks the permission or the forum would pass Fluxer's limit of 20 tags, the reply names the fix, such as removing some tags or adding the five by hand. Status tags must not be moderated, since NeonFlux applies them as the post's creator without Manage threads. A card edit reopens an archived post first. A locked post needs a moderator to unlock it before its card can change
 
-Voting in a forum works the same way, with 👍 and 👎 on the card. A forum's default reaction is no vote. Members can submit either by creating a new forum post directly (NeonFlux registers the post automatically, posts the live numbered vote card inside the thread and applies the Under review status tag, needing Send messages in threads and Manage threads) or by running `!suggest submit` in any post of the forum (if Send messages is denied on the forum so only NeonFlux starts posts)
+Voting in a forum works the same way, with 👍 and 👎 on the card. A forum's default reaction is no vote. Members can submit either by creating a new forum post directly (NeonFlux registers the post automatically, posts the live numbered vote card inside the thread and applies the Under review status tag, needing Send messages in threads and Manage threads) or by running `!suggest submit` in any post of the forum (if Send messages is denied on the forum so only NeonFlux starts posts). When a member's post cannot become a suggestion, NeonFlux replies in the post with the reason, at most five times a minute on a server. After a start or a lost connection it takes in up to 20 posts of the last 23 hours it did not see, without such replies
 
 Limits are 1000 staff and 10000 member commands a day, which keeps one server from flooding the shared backend. A server keeps any number of suggestions, and a suggestion takes any number of voters, by reaction or command. Closed suggestions expire after 180 days. A recount reads each emoji's reactors 100 at a time and counts at most 100 reactors whose vote differs a run, so one command stays short, and `next` goes on where it stopped
 
@@ -1332,7 +1368,10 @@ to 10 pages per channel and 20 pages overall. A channel with history left is due
 pass about three seconds later, and other channels take their turn first. A page whose deletion failed or has an unknown
 result ends the channel's turn, and the channel waits a minute before its next page. A channel whose sweep has read all
 its messages rests 15 minutes before the next sweep starts, so a message that has just passed the age can wait that much
-longer. A page saved more than 50 seconds before it is deleted, for example when NeonFlux restarted, is read again and
+longer. Messages a finished sweep kept, such as those by bots or pinned ones, are read again once a day or after a change to the
+channel's cleanup, so one that was unpinned goes within a day. A channel that cannot be cleaned waits 1, 5 and 15 minutes and
+then 30 minutes between tries. When Fluxer says the channel does not exist, which is also its answer for one NeonFlux may not
+see, its cleanup turns off, one note in the server says so and the recovery inbox lists it. A page saved more than 50 seconds before it is deleted, for example when NeonFlux restarted, is read again and
 deleted message by message. A deletion with an unknown result is never retried
 
 A policy also covers the channel's active threads, under the same age, exclusions and permissions. Each sweep reads the channel's own history first. When it reaches the end, it moves on to the oldest active thread of the channel that was created before the cutoff, since a newer thread holds no message old enough, and so on in order of creation until none is left. Each step costs one read of the server's active threads. Archived threads are left alone until a new message makes them active again, because NeonFlux does not reopen them. Preview samples the channel itself only. The same page budgets apply, so a channel with many threads takes more passes to finish a sweep
@@ -1377,7 +1416,9 @@ The dashboard's Logs section configures the same settings, including per-event o
 
 Each category has a color: Bot Config amber, Moderation crimson, Security pink, Bot Health coral red, Messages cyan, Members green, Server blue and Voice emerald. Shade shows the kind of change, with the darkest tone for destructive actions. A member leaving is neutral and unattributed, while kicks and bans proven by the audit log use the darkest tone. Every Fluxer log post sets zero-ping `allowedMentions` so mentions in log embeds never notify members or roles
 
-Each log post names the members, roles and channels of its record as mentions that notify no one and shows its time in each reader's timezone. Webhooks appear by their escaped name and ID, and by the ID alone when NeonFlux could not learn the name. Emoji, stickers, stage instances and messages an audit entry names appear by their IDs. A channel permission entry names its channel and the role or member it is for. A message edit shows the author, the channel, a link to the message, the earlier and the new text in code blocks and the attachments. A deletion shows the author, the text and the attachments NeonFlux knew. A bulk deletion shows the count and the authors NeonFlux knew with how many messages each wrote, without text. Member, role, channel, server and thread changes show each changed value before and after, such as a nickname, the roles added and removed or the permissions a role gained and lost. Audit log entries show their reason and every value Fluxer recorded before and after. Names and values are escaped, so text in them cannot fake a line or a mention, and a post that would exceed one embed shortens its text blocks with … and counts the change and attachment lines left out
+Each log post names the members, roles and channels of its record as mentions that notify no one and shows its time in each reader's timezone. Webhooks appear by their escaped name and ID, and by the ID alone when NeonFlux could not learn the name. Emoji, stickers, stage instances and messages an audit entry names appear by their IDs. A channel permission entry names its channel and the role or member it is for. A message edit shows the author, the channel, a link to the message, the earlier and the new text in code blocks and the attachments. A deletion shows the author, the text and the attachments NeonFlux knew. A bulk deletion shows the count and the authors NeonFlux knew with how many messages each wrote, without text. Member, role, channel, server and thread changes show each changed value before and after, such as a nickname, the roles added and removed or the permissions a role gained and lost. Audit log entries show their reason and every value Fluxer recorded before and after. Names and values are escaped, so text in them cannot fake a line or a mention, and a post that would exceed one embed shortens its text blocks with … and counts the change and attachment lines left out. A post leaves out what staff cannot use, such as event codes, where the record came from and an unknown cause, which the stored record keeps. Bot Config posts say where a change was made
+
+Fluxer reports many changes twice, as an event and as an audit log entry that names who made it. When both go to the same log channel within 10 seconds and the entry shows every value of the event, only the entry posts, and `!logs events show` of the other record names it. The same holds for NeonFlux's own bans, kicks and timeouts, whose case posts instead of the audit entry. A change without an entry, or whose entry comes late or shows less, posts as before. An update in which NeonFlux finds no changed value makes no record
 
 Logged events cover member joins, updates and removals, role and channel changes, thread and forum post creation, changes and deletion, server updates, message edits and deletions and every action Fluxer records in its audit log, such as kicks, bans, role and member changes, invites, webhooks, emoji, stickers, pins, prunes and message deletions with the member who deleted them. An audit entry without a target, such as a prune, is logged without one. Thread events use the resources category with their own event types `thread-create`, `thread-update` and `thread-delete`, and name the parent channel. A thread change names the changed fields `name`, `archived`, `locked` and `tags` when NeonFlux saw the thread before, since Fluxer sends only the new state. A thread NeonFlux merely joins is not logged as created. Deleting a channel deletes its threads without separate events, so one `thread-delete` record counts the threads NeonFlux knew in that channel. Stage instance events use the resources category with event types `stage-create`, `stage-update` and `stage-delete`, naming the stage instance ID, stage channel, topic and privacy level. A stage update diffs `topic` and `privacyLevel` against the last stage state NeonFlux observed in receipt order, or marks earlier values unavailable and shows the current topic. Records keep IDs, times, proven actors or unknown attribution, the changed values above, message text up to 4000 characters per side, Fluxer's longest message, up to 10 attachment names and links, audit reasons and invite codes. Audit values whose names look like tokens, secrets or passwords are left out. Fluxer sends a deleted message's text but not an edited message's earlier text or the earlier state of a changed member, role, channel or server, so NeonFlux compares with what it saw last. It keeps the last 10000 messages and up to 8 MiB of their text for all servers together, and keeps a server's message text, never a DM's, while its message events reach a log channel. It also keeps the IDs of the last 10000 messages of other bots, webhooks and the system, never their text, since a deletion does not say whether a bot wrote it, so those deletions stay out of logs. It asks the backend about that when the server starts and after each logs change made in chat, on the dashboard or by a restore, and forgets the server's text only when the answer says its message events no longer reach a log channel. Reading logs, help and forgetting a record keep it. So an edit has no earlier text only for a message NeonFlux did not keep: One sent before NeonFlux started or while message events were not logged, one pushed out of the last 10000 messages or 8 MiB of text, or one sent before a lost connection to Fluxer or before its server became available or unavailable, since NeonFlux then forgets that server's messages because it may have missed their edits. It keeps up to 50000 roles, 20000 channels, 20000 members and 5000 servers, learns channels and members from their events and forgets a server's copies when the server becomes available or unavailable. A change NeonFlux has no earlier copy of says that earlier values are unavailable. Settings records cover moderation and log settings, security and DEFCON, metadata configuration and changes saved on the dashboard
 
@@ -1389,8 +1430,8 @@ Edits and deletions of webhook messages are logged as `webhook-message-update` a
 
 Each server keeps at most 10000 records, and the oldest is evicted when a new one arrives. Delivery runs as NeonFlux
 under the server automation policy, and DEFCON 1 pauses it. Eligible queued or retried records targeting the same log
-channel coalesce over a 1.5-second window into multi-embed posts of up to 10 embeds and 5,800 characters (flushing
-immediately once 10 embeds or 4,500 characters are ready). If Fluxer answers `400 invalidFormBody` for a batch, every
+channel coalesce over a 1.5-second window into multi-embed posts of up to 10 embeds and 5,800 characters. If Fluxer
+answers `400 invalidFormBody` for a batch, every
 record in that batch disables batching and retries immediately as a single-embed post. Disabling keeps records, and
 re-enabling can deliver the backlog. A post that waits while logs or its category or event route are off, or while
 DEFCON 1 pauses delivery, costs no requests until they are turned back on or DEFCON is set to 2 or 3, and it is dropped
@@ -1403,9 +1444,11 @@ once its window has passed `!logs metadata forget <record> confirm` removes the 
 Metadata settings change only in a server channel, and a change sent in a DM says so. When Fluxer answers that a log
 channel no longer exists, each post for it fails without being sent and is not tried again. `!logs events show` says so
 for the record, `!logs metadata status` and `!logs metadata categories` name the channel and the [recovery
-inbox](#recovery-inbox) counts the failed posts, so route the category or event to another channel. A post whose channel
-could not be read for another reason, such as a timeout, a rate limit or a Fluxer server error, is tried again a minute
-later. Logs are append-only and settled records expire after 30 days. A record that holds message text, earlier text
+inbox](#recovery-inbox) counts the failed posts, so route the category or event to another channel. When NeonFlux lacks a
+permission in a log channel, all posts for it wait and the recovery inbox names the channel. One check follows after 1, 5 and
+15 minutes and then every 30 minutes, whatever the number of posts, and they go out once it succeeds or when logs or a route are
+turned on again. Bot Health reports it once. When the channel could not be read for another reason, such as a timeout, a rate
+limit or a Fluxer server error, its posts wait 1, 2 and then 5 minutes between checks. Logs are append-only and settled records expire after 30 days. A record that holds message text, earlier text
 or attachments also expires after 30 days while its post is not confirmed, so member text is never kept longer. While logs are off, the bot sends no gateway
 events for a minute after the backend answers that they are off, or until a logs change in chat, on the dashboard or by a
 restore
@@ -1489,7 +1532,7 @@ Room commands act on the room the member owns. Put `#room` after the verb, such 
 
 - A member owns at most one room. Joining a generator again moves them back to their room
 - Fluxer does not let bots move the server owner or members ranked at or above the bot, and refuses a move into an occupied room whose members all use peer-to-peer voice. Their room is still created, and NeonFlux posts a link to it in the generator's text chat so they can join it directly
-- A server has at most 10 generators and 50 live rooms. At the room limit NeonFlux creates no room and posts a notice in the generator's text chat
+- A server has at most 10 generators and 50 live rooms. At the room limit NeonFlux creates no room and posts a notice in the generator's text chat. The same member gets the same notice at most once in five minutes
 - Names and templates have 1 to 100 characters. Templates support only the `{owner}` placeholder
 - Hiding keeps access for the owner and NeonFlux. The owner and NeonFlux cannot be blocked, and blocking does not disconnect a member who is already inside
 - Locking denies Connect to everyone in one change of the room's permissions. The owner, NeonFlux, members inside when it locks and members allowed with `!voice allow` can still join, and a blocked member stays out. A role that has its own Connect allow on the room, such as one inherited from its category, also keeps it. Lock and hide are separate, so `!voice show` leaves a lock on and `!voice unlock` leaves a room hidden. Unlocking removes only the access the lock gave members inside, and keeps allow, block and any grant that was there before. A room whose permissions allowed Connect to everyone gets that allow back on unlock, and `!voice show` does the same for View channel. `!voice lock` waits for Fluxer's list of who is in voice, like `!voice claim`
@@ -1521,13 +1564,13 @@ Each new room, group rooms included, gets a card in its own chat unless its gene
 | 🔽 | Lowers the member limit by one, down to 1. A room with no limit starts at the members inside | Owner, staff |
 | 👑 | Claims the room once its owner left | A member in that room |
 
-A reaction follows the rule of the command it stands for, DEFCON included. NeonFlux removes the member's reaction either way, and a refused reaction gets no reply. Removing a limit stays with `!voice limit 0` and the website. A reaction whose native change cannot be confirmed is not repeated, so the member reacts again after checking the room
+A reaction follows the rule of the command it stands for, DEFCON included. NeonFlux removes the member's reaction either way, and a refused reaction is explained with a note under the card that goes after 15 seconds. Jailed members get none. Removing a limit stays with `!voice limit 0` and the website. A reaction whose native change cannot be confirmed is not repeated, so the member reacts again after checking the room
 
 A reaction on any other message costs no read, since the bot finds cards in memory. After a restart the cards load with the rooms on the server's first voice event, so a reaction before that event does nothing and the member's reaction stays until they try again. Posting the card, the bot's own reactions on it and removing a reaction in a voice room's chat, the bulk permission edit of a lock and Fluxer's refusal of an unknown region have been proven against the real service. A member's own reaction and a room created by joining a generator have not
 
 ### Room deletion
 
-NeonFlux deletes only rooms it created and recorded. Generators and all other channels are never deleted automatically. A room is deleted after it has been empty for 45 seconds, which covers a member whose join Fluxer has not reported yet. Right before deleting, NeonFlux reads the room again and checks that it is still empty. Deleting a room or generator channel by hand removes its record
+NeonFlux deletes only rooms it created and recorded. Generators and all other channels are never deleted automatically. A room is deleted after it has been empty for 45 seconds, which covers a member whose join Fluxer has not reported yet. Right before deleting, NeonFlux reads the room again and checks that it is still empty. When that read or the delete fails, NeonFlux tries again while the room stays empty, first after 90 seconds and then with waits that double up to an hour. Deleting a room or generator channel by hand removes its record
 
 After a restart, a new connection for the server or a server outage, NeonFlux deletes nothing until Fluxer has sent a
 fresh list of who is in voice, so an empty room can last a little longer. Rooms and owners are stored in the backend, so
@@ -1555,7 +1598,7 @@ Members post a group for an activity, others join it, and once the group is full
 | ----------------------------------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `!lfg <activity> <size> [in <time>] [note]`                                   | Members        | Post a group. The size counts the host, from 2 to the server's largest size. A time such as `in 30m`, `in 2h` or `in 1d`, up to 7 days, shows when the host plans to start |
 | `!lfg join <group>`, `!lfg leave <group>`                                     | Members        | Join or leave a group (members can also add or remove ✅ on the group card, and one added while the bot was away counts once it is back, where it has Manage messages). The host cancels instead of leaving                                                           |
-| `!lfg start <group>`                                                          | Host, managers | Start a group before it is full                                                                                                                                            |
+| `!lfg start <group>`                                                          | Host, managers | Start a group before it is full or before its start time. Any member can start a full group whose room is due                                                              |
 | `!lfg cancel <group>`                                                         | Host, managers | Cancel a group                                                                                                                                                             |
 | `!lfg list [next]`                                                            | Members        | Show the open groups, 10 at a time                                                                                                                                         |
 | `!lfg config`                                                                 | Managers       | Show the settings                                                                                                                                                          |
@@ -1573,7 +1616,12 @@ Managers are the server owner and members with Administrator or Manage community
 | Open groups per server                | 20      | 1 to 50    |
 
 - A group with a start time stays open that many minutes after it, otherwise after it was posted. When its time runs out, NeonFlux closes it and marks its card. Expiry runs through the work dispatcher, so open groups cost no backend calls until one is due
-- When the last free place is taken, the group starts on its own. NeonFlux creates a voice room named after the activity
+- Posting and joining by command need what ✅ on a card needs: View channel and Read message history in the group channel, no timeout, jail or quarantine, DEFCON 3 and, with a rules panel, accepted rules. A ✅ that does not count is taken back, and a note under the card says why for 15 seconds. A server shows at most five such notes at once, and a reaction made while the bot was away gets none
+- A full group with a start time stays open and its card says that it is full. The bot opens its room five minutes before the time through the work dispatcher, on behalf of the host, and tries again every five minutes when that failed. A place given back before then opens the group again
+- When a full group gets no room, for example without a voice generator, its card names the reason and `!lfg start <group>` tries again
+- A member who leaves the server is taken out of their groups, and a group whose host leaves closes. Without an open group a leave costs no request
+- When someone clears the reactions of an open group's card, the bot puts its ✅ back
+- When the last free place is taken in a group without a start time, or with one at most five minutes away, the group starts on its own. NeonFlux creates a voice room named after the activity
   in the generator's category and with its region. The room holds the generator's member limit, or the whole group when
   that is larger, and NeonFlux gives NeonFlux and every member View channel and Connect to voice like `!voice allow`,
   hides the room from everyone else, including roles and members its category lets in, and mentions the members once
@@ -1582,7 +1630,7 @@ Managers are the server owner and members with Administrator or Manage community
   `!voice show` to open it to everyone. A host who already owns a room keeps it, and NeonFlux gives the group access to
   that room instead, changing only each member's View channel and Connect on the room's current permissions, so existing
   denies stay
-- A group room waits 10 minutes for its first member, since the group is called in by a mention rather than moved in. After that it follows the [room deletion](#room-deletion) rules, so it is deleted once it has been empty for 45 seconds. A restart in those first 10 minutes shortens the wait to 45 seconds
+- A group room waits 10 minutes for its first member, since the group is called in by a mention rather than moved in. One that opened before the start time waits up to five minutes longer. After that it follows the [room deletion](#room-deletion) rules, so it is deleted once it has been empty for 45 seconds. A restart in those first 10 minutes shortens the wait to 45 seconds
 - If the answer to a start is lost, NeonFlux does not send it again. The host is told when the group may not have
   started, and to check `!lfg list` and start it again if it is still open
 - Turning the feature off pauses posting, joining and starting. Leaving, cancelling and expiry continue
@@ -1594,6 +1642,8 @@ Managers are the server owner and members with Administrator or Manage community
 | View channel and Send messages in the group channel | Cards and the call to the room    |
 | Manage channels                                     | Creating group rooms              |
 | Manage roles                                        | Limiting group rooms to the group |
+| Add reactions                                       | ✅ on the cards                    |
+| Manage messages                                     | Taking back a ✅ that does not count |
 
 ## Sticky messages, dashboard link and member list order
 
@@ -1605,7 +1655,7 @@ A sticky message keeps one bot message at the bottom of a channel. After members
 
 | Command                               | Behavior                                                                         |
 | ------------------------------------- | -------------------------------------------------------------------------------- |
-| `!sticky add #channel "text"`         | Add a sticky, or replace its text, and post it at once                           |
+| `!sticky add #channel <text>`         | Add a sticky, or replace its text, and post it at once                           |
 | `!sticky interval #channel <10-3600>` | Set the shortest time in seconds between reposts, 30 by default                  |
 | `!sticky remove #channel`             | Stop the sticky and delete its last copy. Also works once the channel is deleted |
 | `!sticky list`                        | Show the stickies with their intervals                                           |
@@ -1614,6 +1664,7 @@ A sticky message keeps one bot message at the bottom of a channel. After members
 - A server has at most five sticky channels. The channel must be a text or announcement channel where NeonFlux has View channel and Send messages. Text has 1 to 2000 characters, and mentions in it notify no one
 - A member message reposts the sticky at once when its interval has passed since the last repost. Later messages within the interval lead to one more repost when the interval ends, so a busy channel gets at most one repost per interval. Messages from bots and webhooks, and messages in the channel's threads, cause none
 - NeonFlux deletes only copies it posted. A copy already deleted by someone else counts as deleted
+- When Fluxer refuses a repost because NeonFlux lacks a permission, or says the channel does not exist, which is also its answer for a hidden one, the sticky stops. One note in the server says so, and `!sticky list`, the dashboard and the recovery inbox show the reason. Saving it again starts it
 - A copy NeonFlux could not delete, for example after a temporary access refusal or network failure, is kept in memory
   and deleted again before the channel's next repost and when the sticky is removed, until Fluxer deletes it or says it
   is gone. A channel keeps at most the ten newest such copies, and a restart forgets them. If a copy is still there when
@@ -1694,25 +1745,27 @@ A server gets 20 answers at once and then 30 a minute. The settings are read onc
 
 ## YouTube upload alerts
 
-NeonFlux posts the new uploads of up to 10 YouTube channels per server. It learns about uploads only from YouTube's own push notifications, which arrive through YouTube's public WebSub hub, and uses no YouTube API key. Those notifications look the same for every kind of upload, so livestreams, premieres and Shorts arrive as ordinary new videos, and upcoming streams are not announced. Alerts still come only from push notifications, so an upload YouTube sends no notification for is not posted. NeonFlux reads a channel's public feed once when the channel is added, to learn its name and a recent video for `!youtube test`, and never polls the feed or reads YouTube's pages
+NeonFlux posts the new uploads of up to 10 YouTube channels per server. It learns about uploads only from YouTube's own push notifications, which arrive through YouTube's public WebSub hub, and uses no YouTube API key. Those notifications look the same for every kind of upload, so livestreams, premieres and Shorts arrive as ordinary new videos. Nothing in them tells a planned stream or premiere from an upload, so one can be announced before it starts. Alerts still come only from push notifications, so an upload YouTube sends no notification for is not posted. NeonFlux reads a channel's public feed once when the channel is added, to learn its name and a recent video for `!youtube test`, and never polls the feed or reads YouTube's pages
 
 The commands work for the server owner and members with Administrator or Manage community, read fresh from Fluxer like `!prefix`. DEFCON 2 treats them as staff commands. The dashboard's [YouTube alerts](WEB.md#youtube) section has the same settings, and chat and dashboard changes reach the dashboard's settings history
 
 | Command                              | Behavior                                                                                                                                                                                                                     |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `!youtube add <channel-ID> #channel` | Follow a YouTube channel and post its new uploads in a text, announcement or forum channel. For a channel the server already follows, which can also be given by name, move its alerts to that channel and turn them back on |
+| `!youtube add <name> #channel @role` | The same, and each alert mentions that role. `none` instead of a role stops it                                                                                                                                               |
 | `!youtube remove <name>`             | Stop following the channel                                                                                                                                                                                                   |
 | `!youtube status`                    | Show each followed channel on one line with where its alerts go and whether they are on, and one hint for turning alerts that are off back on. `!youtube` alone does the same                                                |
 | `!youtube status <name>`             | Show one channel: Where its alerts go and the fix when they are off, its last notification, its last post, its newest video and any trouble reaching YouTube                                                                 |
 | `!youtube test <name>`               | Post a test alert for the channel in its alert channel now, built from the newest video its feed or a notification named, with a line that says it is a test. Without one it posts a placeholder that links the channel      |
 | `!youtube help`                      | Show syntax                                                                                                                                                                                                                  |
 
-- A channel ID starts with `UC` and has 24 characters. On YouTube, open the channel, select the more link in its description, then Share channel and Copy channel ID. A link that contains `/channel/UC…` works too. An `@handle` or a custom channel address does not, because looking it up needs YouTube's API
+- A channel ID starts with `UC` and has 24 characters. On YouTube, open the channel, select the more link in its description, then Share channel and Copy channel ID. A link that contains `/channel/UC…` works too. An `@handle` or a custom channel address does not, because looking it up needs YouTube's API. When YouTube has no feed for an ID, NeonFlux reads it once more an hour later, and status and the recovery inbox say that YouTube knows no such channel until a read or a notification proves it
 - `<name>` is the name YouTube gives a followed channel, in any case, or its channel ID or a link with it. NeonFlux learns the name from the channel's public feed when it is added, or from its first notification if that read fails. Until then the channel shows and takes its ID
 - Adding a channel posts nothing for videos published before it was added, so only later uploads are announced. A video published more than seven days before its notification is never announced. The first alert can take a few minutes while YouTube confirms the subscription
 - Each alert is one embed whose title links to the video's `watch?v=` page, with the video's thumbnail, the channel's name and YouTube named in the footer. Mentions in titles are broken up, so they notify no one. In a forum each alert becomes its own post, named after the video
+- A follow may name one role that each alert mentions above its embed, never everyone. Adding the follow again without a role keeps it. A test alert mentions nobody. Fluxer notifies the role only when anyone may mention it or NeonFlux has Mention everyone in the channel, and the reply says when neither is so
 - A video that changes, such as a new title, posts nothing again, and a deleted video changes nothing. Each server gets at most one alert per video
-- NeonFlux needs View channel, Send messages and Embed links in the alert channel and reads them fresh before each alert. When the channel is gone or cannot hold alerts, or NeonFlux lacks those permissions, it turns that channel's alerts off and posts one note in the server's system channel, or else in the first text channel it can write in. The [recovery inbox](#recovery-inbox) shows it too. `!youtube add` with a working channel turns the alerts back on
+- NeonFlux needs View channel, Send messages and Embed links in the alert channel and reads them fresh before each alert. When the channel is deleted or hidden from NeonFlux, which Fluxer answers alike, or cannot hold alerts, or NeonFlux lacks those permissions, it turns that channel's alerts off and posts one note in the server's system channel, or else in the first text channel it can write in. The [recovery inbox](#recovery-inbox) shows it too. `!youtube add` with a working channel turns the alerts back on
 - Alerts go through the [publisher](#drafts-templates-and-posts), so each is sent at most once. They wait while DEFCON is below 3, and an alert that could not be posted within a day is dropped. For an alert with an unknown outcome, `!publish reconcile <post-number>` checks it and `!publish resolve` records it. Both read the message from the alert channel itself, so an alert in a forum can only be recorded with `!publish resolve <post-number> failed`. Alerts cannot be edited or forgotten by hand, and NeonFlux forgets them 30 days after the video's notification
 - Every server that follows a channel shares one subscription with YouTube. NeonFlux renews it before it ends and cancels it once no server follows the channel. A failed request to YouTube is tried again on its own, waiting longer after each failure, and `!youtube status <name>` and the recovery inbox show the latest error
 - A test alert is sent directly and is not tracked. It needs the same permissions as an alert
@@ -1727,6 +1780,7 @@ The commands have the same manager permissions and DEFCON staff rules as [YouTub
 | Command | Behavior |
 | --- | --- |
 | `!twitch add <login-or-link> #channel` | Follow a streamer in a text, announcement or forum channel, or move and restart existing alerts |
+| `!twitch add <login-or-link> #channel @role` | The same, and each alert mentions that role. `none` instead of a role stops it |
 | `!twitch remove <name>` | Stop following a streamer |
 | `!twitch status [name]` | Show all followed streamers, or one streamer's connection, latest stream, notification and post |
 | `!twitch test <name>` | Post a labelled test, using the last known stream or a placeholder |
@@ -1734,7 +1788,7 @@ The commands have the same manager permissions and DEFCON staff rules as [YouTub
 
 A login or `twitch.tv/<login>` link names a streamer. Status, remove and test also accept a followed streamer's display name. The backend resolves a login to the stable numeric broadcaster ID and keeps following that ID after a rename. Notifications refresh the login and display name. An unknown login shows its error in status and the recovery inbox, and needs a current login added instead
 
-Each alert is one embed linking the streamer's Twitch channel, with the display name and Twitch in the footer. A best-effort read adds the title, game and thumbnail, with a two-second deadline and no retry. Mentions in titles are broken up. In a forum, each alert becomes its own post
+Each alert is one embed linking the streamer's Twitch channel, with the display name and Twitch in the footer. A best-effort read adds the title, game and thumbnail, with a two-second deadline and no retry. Mentions in titles are broken up. In a forum, each alert becomes its own post. A follow may name one role its alerts mention, as for [YouTube](#youtube-upload-alerts). A stream that drops and starts again is a new stream to Twitch, so it gets another alert
 
 Delivery uses the same [publisher](#drafts-templates-and-posts) rules as YouTube: Fresh channel permissions, stopped alerts and a staff note for a missing channel or permission, a hold while DEFCON is below 3, at most one send per server and stream, no retry after an unknown outcome, a drop after two hours, since the stream may have ended by then, and 30-day retention. Unknown outcomes stay until resolved. Test alerts are direct and untracked
 
@@ -1742,9 +1796,9 @@ All servers share one Twitch subscription per broadcaster. The last unfollow del
 
 ## Free games
 
-Server managers can run `!feed add epic DE #free-games` and `!feed add steam DE #free-games`. Use `US` for the United States. The store and region identify a follow for `!feed status steam DE`, `!feed test epic DE` and `!feed remove steam DE`. Both stores share the ten-source limit with social feeds
+Server managers can run `!feed add epic DE #free-games` and `!feed add steam DE #free-games`. Use `US` for the United States. A server follows a store for one country at a time, so the store's name is enough in `!feed status steam`, `!feed test epic` and `!feed remove steam`, and another country needs the first follow removed. Both stores share the ten-source limit with social feeds, and a follow may name one role its posts mention
 
-Active offers go out on activation. Each game card stays in its text or announcement channel for deadline and expiry edits. Steam trials and DLC require separate dashboard opt-ins. The [Free games guide](../projects/site/content/docs/nightly/features/free-games.md) covers regional limits
+Active offers go out on activation. Each game card stays in its text or announcement channel for deadline and expiry edits. When a follow moves to another channel, offers that still run get a new card there and the earlier cards stay as they are. An edit that does not reach Fluxer is tried up to 8 times with doubling waits, and a deleted card gets no other one. A store answer without a single offer while posted offers still run counts as a failed read, so no card closes early. Steam trials and DLC require separate dashboard opt-ins. The [Free games guide](../projects/site/content/docs/nightly/features/free-games.md) covers regional limits
 
 ## Bluesky and X feeds
 
@@ -1756,17 +1810,18 @@ The commands work for the server owner and members with Administrator or Manage 
 | --- | --- |
 | `!feed add bluesky <handle-or-link> #channel` | Follow a Bluesky account in a text, announcement or forum channel, or move and restart its posts |
 | `!feed add x <username-or-link> #channel` | The same for an X account. Without an X key on the deployment it answers that X feeds are not available |
+| `!feed add <service> <name> #channel @role` | The same, and each post mentions that role. `none` instead of a role stops it |
 | `!feed remove <name>` | Stop following an account |
 | `!feed status [name]` | Show all followed accounts, or one account's last check, latest post, last post sent and any problem |
 | `!feed test <name>` | Post a labelled test, using the latest post NeonFlux holds or a placeholder. It reads nothing from the service |
 | `!feed help` | Show syntax |
 
-A name is a handle or a display name. When two accounts share one, the service goes first, such as `!feed remove x alice`. A Bluesky name without a dot means its `.bsky.social` handle. The backend looks a handle up once and then follows the stable account, so a renamed account keeps its place. A handle the service does not know shows its error in status and the recovery inbox, and adding it again tries again
+A name is a handle or a display name. When two accounts share one, the service goes first, such as `!feed remove x alice`. A Bluesky name without a dot means its `.bsky.social` handle. The backend looks a handle up once and then follows the stable account, so a renamed account keeps its place. A handle the service does not know shows its error in status and the recovery inbox, and adding it again tries again. A follow may name one role its posts mention, as for [YouTube](#youtube-upload-alerts)
 
 Own posts and quote posts go out. Reposts, retweets, replies including replies to oneself, other authors' posts, pinned posts and broken answers do not. Neither do Bluesky posts labelled `porn`, `sexual`, `nudity` or `graphic-media`, on the post, in its own labels or on its account, posts hidden by moderation or accounts that asked not to be shown to logged-out viewers, or X posts marked `possibly_sensitive`
 
-- The first successful read of an account records its newest post and posts nothing. A server gets only posts newer than its own follow, also when another server followed the account long before
-- An empty answer never counts as no news and moves nothing. An unreadable answer waits longer each time, and a rate limit waits at least as long as the service asks. After three failures in a row the problem shows in status and the recovery inbox
+- The first successful read of an account records its newest post and posts only what was published since the account was followed, so the first post of an empty account goes out. A server gets only posts newer than its own follow, also when another server followed the account long before
+- An empty answer never counts as no news and moves nothing. An unreadable answer waits longer each time, and a rate limit waits at least as long as the service asks. After three failures in a row the problem shows in status and the recovery inbox. Adding the account again reads it at once, unless the service named a time to wait for
 - A change in the form of a service's answers shows at once in status and the recovery inbox, and stays until a read finds posts again
 - After an outage at most the 5 newest posts of an account go out per check, oldest first, and a post more than a day old never does
 - An account no server wants right now, because every follow is off or its server removed NeonFlux, is not read. When a follow comes back, nothing published in between is posted
@@ -1799,7 +1854,7 @@ These commands need the server owner, Administrator or Manage community, and the
 
 NeonFlux checks each server's counters every 10 minutes, and once right after a change, and renames a channel only when the name would change. Fluxer's measured limit on renames is a bucket of 20 with a 0.5 second refill, with no per-channel limit in 14 renames over 24 seconds. Fluxer's edge also answers a plain `429` with `retry-after: 5` on any route while it is busy, and repeated requests during that escalate to a block of about 600 seconds. So the interval is chosen for the channel's noise and the audit log's volume rather than for that limit. Each server's checks start at its own offset, so servers do not rename at once. Counters load once when a server starts and after a change, the timer runs only while a counter is on and a check makes no backend call, so a server without counters costs nothing
 
-A rename Fluxer refuses because NeonFlux lacks the permission, or because the channel is gone, turns that counter off, posts one note in the server and adds a recovery inbox entry. A rename whose outcome is unknown is not repeated blindly. `!counter list` shows it as not confirmed, and the next check reads the channel fresh and renames it only if the name still differs. A count or a channel that cannot be read skips that check. A role counter is refused at `!counter add` when Fluxer answers that NeonFlux holds no permission its member search takes, Manage community, Manage roles, Manage nicknames, Ban members, Kick members or Time out members, or asks for two-factor authentication. If that starts later, the counter stays on, its channel keeps its name, and `!counter list`, the dashboard and the recovery inbox say why until a read works again. A counter's own rename stays out of metadata logs when the name is the only change, the channel change by the rename NeonFlux just sent, once per rename, and the audit entry by the reason NeonFlux gives only for these renames. Fluxer sends that reason back, which a live rename showed. The rename also leaves the structure editor's read current and keeps what the bot remembers of channels and threads
+A rename Fluxer refuses because NeonFlux lacks the permission, or because the channel is gone, turns that counter off, posts one note in the server and adds a recovery inbox entry. So does a deleted role that a counter counts, whose name keeps the last count until another counter replaces it. A rename whose outcome is unknown is not repeated blindly. `!counter list` shows it as not confirmed, and the next check reads the channel fresh and renames it only if the name still differs. A count or a channel that cannot be read skips that check. A role counter is refused at `!counter add` when Fluxer answers that NeonFlux holds no permission its member search takes, Manage community, Manage roles, Manage nicknames, Ban members, Kick members or Time out members, or asks for two-factor authentication. If that starts later, the counter stays on, its channel keeps its name, and `!counter list`, the dashboard and the recovery inbox say why until a read works again. A counter's own rename stays out of metadata logs when the name is the only change, the channel change by the rename NeonFlux just sent, once per rename, and the audit entry by the reason NeonFlux gives only for these renames. Fluxer sends that reason back, which a live rename showed. The rename also leaves the structure editor's read current and keeps what the bot remembers of channels and threads
 
 Counters keep renaming while DEFCON holds other automation, since a rename posts nothing
 
@@ -1855,14 +1910,14 @@ Every form needs the server owner, Administrator or Manage community, and the da
 
 A server runs up to 25 giveaways at once. Each has 1 to 20 winners and runs for 1 minute to 60 days, and its prize holds up to 256 characters on one line, checked against the [automod content rules](#automod). A running giveaway keeps the required role it started with, so a later change applies to new ones
 
-Entries live on Fluxer as reactions, so NeonFlux stores no entry and a reaction costs no backend call. At the draw NeonFlux:
+Entries live on Fluxer as reactions, so NeonFlux stores no entry and a reaction costs no backend call. When someone clears the reactions of a running giveaway's card, the entries are gone, and NeonFlux puts its 🎉 back so members can enter again. At the draw NeonFlux:
 
 - Reads up to 5,000 entries. Fluxer lists them by ascending account ID, so a larger giveaway counts the oldest accounts' entries, and the card and `!giveaway show` say so
 - Leaves out bots, NeonFlux and earlier winners
 - Shuffles the rest with Node's cryptographic random source
 - Reads candidates fresh from Fluxer, in that order, and takes those who are still members and hold the required role, until it has enough winners or the entries run out. A candidate Fluxer does not answer for puts the whole draw off for a minute, so a failed read never costs anyone their entry
 
-A draw is claimed in the backend and its winners are recorded once. NeonFlux then edits the card to name the winners with mentions that do not notify, and tells each winner by DM what they won. A DM that fails stops nothing, and `!giveaway show` names the winners it did not reach. `!giveaway end` and `reroll` answer at once and draw right after, since a large draw reads for some seconds, so the card and `!giveaway show` hold the result
+A draw is claimed in the backend and its winners are recorded once. NeonFlux then edits the card to name the winners with mentions that do not notify, replies to the card with one line that mentions the new winners, and tells each winner by DM what they won. A reply or DM that fails stops nothing, and `!giveaway show` names the winners it did not reach. `!giveaway end` and `reroll` answer at once and draw right after, since a large draw reads for some seconds, so the card and `!giveaway show` hold the result
 
 A reroll reads the reactions again, leaves out earlier winners and adds its winners to the card as a further line. A giveaway records up to 50 winners. `cancel` edits the card and draws nothing
 
@@ -1873,8 +1928,9 @@ Unknown outcomes and problems:
 - A giveaway whose end passes before its card could go out, such as after failed tries or while DEFCON holds it, ends with a problem and posts nothing, since it had no entries to draw from
 - A deleted card or channel ends the giveaway with a problem shown by `!giveaway show` and `!recovery`. A channel NeonFlux cannot post in ends it before its card goes out
 - When NeonFlux cannot read the entries, the draw tries again every 10 minutes and says why
+- When the required role was deleted, the draw waits, since nobody could hold it. `!giveaway end` then draws without the role. No giveaway starts while the role in the settings is deleted
 
-A start is refused while giveaways are off or DEFCON is below 3, since a held card could post after its end and draw from no entries. While giveaways are off or DEFCON is below 3, draws of giveaways already running wait and resume after. A cancel's edit waits only for DEFCON
+A start is refused while giveaways are off or DEFCON is below 3, since a held card could post after its end and draw from no entries. While giveaways are off or DEFCON is below 3, draws of giveaways already running wait and resume after, and `end`, `reroll` and `show` say so. A cancel's edit waits only for DEFCON
 
 An ended or cancelled giveaway expires after 90 days, with its winners and tracked post. See [your data](#your-data) for what `!mydata` deletes
 
@@ -1952,12 +2008,13 @@ The help desk serves forum or media channels that a manager picks. Each new post
 Managers are the server owner and members with Administrator or Manage community. Help desk staff also include members with Manage threads, read in the command's channel. `!solved` is a member command, and DEFCON 2 treats the other commands as staff commands
 
 - NeonFlux needs View channel, Send messages in threads, Read message history and Manage threads in each help desk forum, and `!helpdesk forum add` names what is missing. When NeonFlux also holds Manage channels and the forum has room under Fluxer's 20-tag limit, adding a forum or changing the solved tag creates the missing solved tag automatically
+- A greeting keeps its line breaks and needs no quotes. When the settings could not be read at the start, the next help desk command reads them again
 - `!solved` needs a tag of the configured name in the post's forum, matched exactly or else without regard to case. Without one it names the fix: Add the tag in the forum's settings or choose another name. A post carries at most five tags, so a post that already has five keeps its first four beside the solved tag. NeonFlux replies first and then closes the post, because any message reopens a closed post, and a member reopens it the same way
 - Only a post just created in a help desk forum is greeted and reminded, not a thread NeonFlux merely joins. While
   reminders are on, each new post costs one backend call, which the bill guard pauses like other optional work
 - When a post's wait has passed, NeonFlux reads the post and its 50 newest messages. It reminds the author, mentioning only them, unless the post is closed, locked or deleted or someone other than the author and bots wrote there, which includes staff commands. Each post gets at most one reminder, even when sending fails, and posts of a forum removed from the help desk get none
-- Saved answer names use lowercase letters, digits, `-` and `_`, titles have 1 to 100 characters and text 1 to 2000. Mentions in answers notify no one
-- `!escalate` creates the ticket through the same path as `!ticket submit`, in the category's channel setup and audience, with the post's author as the requester and no intake answers. A post whose ticket is still open is refused with that ticket's number. The staff member must hold a support role of that category or be the owner or an Administrator, tickets must be on and the author can have at most three open tickets. NeonFlux checks the author's membership again right before it creates the channel, and the ticket's introduction links back to the post. The reply in the post links the ticket and notifies only the author
+- Saved answer names use lowercase letters, digits, `-` and `_`, and capitals are turned into small letters. Titles have 1 to 100 characters and text 1 to 2000. Mentions in answers notify no one
+- `!escalate` creates the ticket through the same path as `!ticket submit`, in the category's channel setup and audience, with the post's author as the requester and no intake answers. A post whose ticket is still open is refused with that ticket's number. The staff member must hold a support role of that category or be the owner or an Administrator, tickets must be on and the author can have at most three open tickets. The post of a jailed author needs a category with private tickets. NeonFlux checks the author's membership again right before it creates the channel, and the ticket's introduction links back to the post. The reply in the post links the ticket and notifies only the author
 
 ### Thread budget guard
 
@@ -1982,7 +2039,7 @@ A member posts a showcase on the website with a title of up to 100 characters, t
 
 | Task                                      | Command                                                                                                                                        |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| List showcases, for everyone              | `!showcase list [@member]`                                                                                                                     |
+| List showcases, for everyone              | `!showcase list [@member] [next]`, 10 per page with a link to each post                                                                        |
 | Status, switch and help                   | `!showcase`, `!showcase on\|off`, `!showcase help`                                                                                             |
 | Choose the channel                        | `!showcase channel #channel\|none`                                                                                                             |
 | Limit showcases per member                | `!showcase limit <1-50>\|none`                                                                                                                 |
@@ -1991,7 +2048,7 @@ A member posts a showcase on the website with a title of up to 100 characters, t
 
 `!showcase channel` checks that NeonFlux has View channel, Send messages and Embed links there and names what it lacks. The limit counts showcases that still exist, and the wait counts from the member's newest showcase that still exists. Showcases already posted stay in their channel when the channel changes. The access lists work like the role picker's: A block always wins, and with no allowed roles or users every member who is not blocked may post
 
-Each post goes through publishing as a tracked post, which `!publish status <post>` shows with its showcase number. NeonFlux checks the member's current roles, the switch, the access lists, the limits and the server's automod rules right before it posts, and needs DEFCON 3. A post or edit whose outcome Fluxer does not confirm is never sent again, and the member's request says so. Staff check it with `!publish reconcile <post>` or record it with `!publish resolve`. `!publish edit` and `!publish forget` refuse a showcase's post, so only its author changes it
+Each post goes through publishing as a tracked post, which `!publish status <post>` shows with its showcase number. NeonFlux checks the member's current roles, the switch, the access lists, the limits and the server's automod rules right before it posts, and needs DEFCON 3. A member who is jailed, quarantined or has not accepted the server's rules cannot post or change one, or save a profile, but can still delete their own. A post or edit whose outcome Fluxer does not confirm is never sent again, and the member's request says so. Staff check it with `!publish reconcile <post>` or record it with `!publish resolve`. `!publish edit` and `!publish forget` refuse a showcase's post, so only its author changes it
 
 ### Profiles
 
@@ -2014,14 +2071,14 @@ Before NeonFlux posts or edits a showcase, saves a profile or shows one, the ser
 
 ## Selective backup and restore
 
-Only the current server Owner can use `!backup`, in a verified one-to-one DM with NeonFlux. Running it in the server returns only a private hint. Archives and reports stay private and suppress mentions
+Only the current server Owner can use `!backup`, in a verified one-to-one DM with NeonFlux. Running it in the server returns only a private hint, and a DM from anybody else gets one line that says who may use it. Archives and reports stay private and suppress mentions
 
-An export sends the archive as one file, or as numbered parts such as `neonflux-backup-0123abcd-1of3.nfb` when it holds more than 4 MiB, one DM message per part. To inspect or preview it, attach every part to one message, in any order, with the names unchanged. After `neonflux-backup-` a name may hold up to 128 letters, digits, `-` and `_`, so rename a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` first. A message that lacks a part, or holds a part of another archive, gets a reply that names how many parts the archive has
+An export sends the archive as one file, or as numbered parts such as `neonflux-backup-0123abcd-1of3.nfb` when it holds more than 4 MiB, one DM message per part. To inspect or preview it, attach every part to one message, in any order, with the names unchanged. After `neonflux-backup-` a name may hold up to 128 letters, digits, `-` and `_`, so rename a copy such as `neonflux-backup-0123abcd-1of3 (1).nfb` first. A message that lacks a part, or holds a part of another archive, gets a reply that names how many parts the archive has. An export and a preview answer first that they started, since a large server takes a few minutes. After an export, NeonFlux says how many settings, members with XP and channels the archive holds, and when channels hidden from it are missing there
 
 | Command                              | Behavior                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `!backup help`                       | Show the backup commands                                                                                                                                                                                                                                                                                                    |
-| `!backup export config xp structure` | Export only the named categories                                                                                                                                                                                                                                                                                            |
+| `!backup export config xp structure` | Export only the named categories. `!backup export` alone exports everything                                                                                                                                                                                                                                                 |
 | `!backup inspect`                    | Validate the attached encrypted `.nfb` archive, every part of it, and show its metadata                                                                                                                                                                                                                                     |
 | `!backup preview`                    | With an attached archive, check what a restore would change on the server as it is now and make the restore plan that can be confirmed for a day. It shows the first page of the plan, 10 items to a page, problems first. Without an archive, it shows the first page of the plan shown last. `!backup plan` does the same |
 | `!backup preview match`              | As preview, and the plan also deletes the channels and categories the archive does not hold. It needs the archive                                                                                                                                                                                                           |
@@ -2046,7 +2103,13 @@ reason:
   changed fields
 - Delete: Only with `match`. A channel or category on the server that the archive does not hold
 - Identical: Nothing to do
-- Blocked: A missing permission, a role or channel that no longer exists, a full limit or another reason keeps it out
+- Blocked: A missing permission, a role or channel it cannot work without, a full limit or another reason keeps it out
+- Left alone: Only once a restore runs. The server changed since the check, or the setting's feature refused it. The
+  item keeps the reason, and the rest of the restore goes on
+
+A role or channel that is gone is left out of a setting that works without it, such as an exempt role or a log channel,
+and the preview names what was left out. A list that limits who or where, such as the roles that may use a command, is
+never emptied, because an empty one means everyone. Its setting is blocked instead
 
 The preview also says what a restore gives beyond the server as it is. It counts the items that give more permissions
 than the server has now and names those permissions, and it counts the settings that turn on, because a restore copies
@@ -2060,7 +2123,8 @@ which picks up the newest plan, or to a new preview. The [dashboard](WEB.md#back
 diff, asks NeonFlux to read the archive message and the server again and, for the owner, confirms and runs the plan
 there. A preview names the reason when the archive cannot be read, when it was made by an older NeonFlux, when the restore
 refuses the archive as a whole and when the key is missing. A large archive is checked in parts, and
-`!backup status` says so while the check is still being built. A server has at most 10 restore plans that are not
+`!backup status` says so while the check is still being built. A check that breaks off ends at once and leaves the
+earlier plan in place, and one that got no further for 10 minutes counts as stopped. A server has at most 10 restore plans that are not
 finished, so old checks cannot pile up, and `!backup preview` past that names the limit. **Check again** on the
 dashboard shows its general error then. A plan frees its place when its restore finishes or it is forgotten
 
@@ -2090,10 +2154,13 @@ item runs. A role panel that is missing returns unposted, and the preview warns 
   each scheduled post, the prefix, reply style and bot nickname, analytics, voice generators, looking for group, the
   role picker, the access lists of the role picker, showcases and profiles, temporary role defaults, the newcomer
   checklist, sticky messages, security alerts and their actions, the help desk and its saved answers, showcases,
-  profiles and followed YouTube channels. A restore creates what is missing and updates what differs, so a setting
-  changed since the backup returns to its archived value. Settings that are not in the archive stay. A setting past its
-  feature's own limit, such as an automod rule that would take the server's rules past 2000 patterns together, is
-  blocked with that reason, at the preview or when its step runs, and the rest of the restore goes on
+  profiles, counters, boards and every followed YouTube channel, streamer, account and game store with the role its
+  alerts mention. A restore creates what is missing and updates what differs, so a setting changed since the backup
+  returns to its archived value. Settings that are not in the archive stay. A setting past its feature's own limit, such
+  as an automod rule that would take the server's rules past 2000 patterns together, is blocked with that reason at the
+  preview, or left alone with it when its step runs, and the rest of the restore goes on
+- Channels made again: Where a restore made a deleted channel again, settings that name the old channel, and mentions of
+  it in their texts, name the new one. That covers up to 100 different channels in the texts of one setting
 - Events and schedules: An event always returns as a draft, with no card, responses or discussion thread. A schedule
   that was on returns on, and the preview warns that it posts in its channel. A date that passed never returns and
   nothing is posted for it: A repeat whose first dates passed starts again from its next date ahead, with the dates its
@@ -2107,7 +2174,9 @@ item runs. A role panel that is missing returns unposted, and the preview warns 
   voice generators, security alerts, leveling, the newcomer checklist, suggestion votes, metadata logs, analytics and the prefix, use
   each restored item at once, without a restart. A sticky message posts in its channel again, and the preview warns about
   it. Setting the role
-  that may view private cases is a warning the preview counts. A followed YouTube channel is followed again with a new
+  that may view private cases is a warning the preview counts, and so is a followed game store, which posts the offers
+  that run now. An archive keeps the name of each followed channel, streamer and account beside its ID, so a restore can
+  name it. A followed YouTube channel is followed again with a new
   subscription secret, which an archive never holds. The dashboard link, the member list order and presets are not in an
   archive, because `!sidebar` makes the link again, Fluxer keeps the role order and presets store nothing of their own.
   Ticket panels are not in an archive either, since each belongs to its posted message, so post them again with `!ticket
@@ -2116,9 +2185,10 @@ panel`
   creates missing profiles and sets a differing profile to the archived XP, records the correction in the leveling audit
   and leaves members who are not in the archive alone. A member whose XP changed after the check is left alone too, and
   the item's reason counts them. A member who deleted their data with `!mydata delete` after the backup was made is left
-  out, at the check and again at the restore, and the item's reason counts them without naming them. A new XP season
+  out, at the check and again at the restore, and the item's reason counts them without naming them. That deletion also
+  takes the member's XP out of the checks NeonFlux still holds. A new XP season
   since the check leaves the whole item alone. It queues no reward roles, so they follow at the member's next activity
-- `structure`: Every category, text, announcement, voice, forum and media channel with all its permission overwrites,
+- `structure`: Every category, text, announcement, voice, stage, forum and media channel with all its permission overwrites,
   up to the 500 channels Fluxer allows in a server. A channel keeps up to 4,019 overwrites, as many as one restore check
   reads beside its category. A check reads the members that overwrites name a hundred to a request, and one by one only
   the members Fluxer leaves out, such as members who left. It checks channels in groups that name at most 100 members,
@@ -2128,8 +2198,10 @@ panel`
   work, so a member left out that the check could not read in that time is not taken as gone and blocks only the
   channel that names it, with a reason. A check takes the channels from one read of the server's channel list, while a
   restore reads each channel again before it changes it. Fluxer lists only the channels NeonFlux can view, so a check reads
-  each archived channel the list leaves out by its ID. Only one Fluxer says is gone counts as missing, and one NeonFlux
-  cannot read, such as a channel it cannot view, is blocked with a reason instead of created again. Anything a check read that got too old for the backend before
+  each archived channel the list leaves out by its ID. Fluxer gives the same answer for a deleted channel and for one
+  NeonFlux may not view. Only with Administrator, which sees every channel, does NeonFlux take such a channel as gone
+  and create it again. Without it the channel is blocked, and the reason names both ways on. An export leaves out the
+  channels it cannot view, also when their category is hidden, and says so. Anything a check read that got too old for the backend before
   it was sent, such as during the Owner and DM check, is left out, so only what names it is blocked, with a reason. Names, parents, permissions, topic, NSFW, slowmode, bitrate and user limit are kept, and an announcement
   channel is restored as an announcement channel. Forum and media channels also keep their tags with name, moderation
   and emoji, default reaction, default auto-archive time, sort order, the setting that requires a tag on each post and,
@@ -2144,6 +2216,10 @@ panel`
   channel NeonFlux cannot manage, keep their places. A channel that a restore made and somebody deleted since is made
   again. A role or member that is gone is left out of a channel's permissions, and the preview marks each one it
   dropped. An overwrite for one that the server's channel already holds stays as it is
+- Creations without an answer: When Fluxer never answered to the creation of a channel, that channel stays blocked for
+  a day, unless `!backup reconcile` settles it sooner. The first check after that looks for a new channel with its name
+  and type. It takes the first one made since as its own, and with none the channel can be created again, which
+  needs Administrator for the same reason. The plan can be forgotten after that day too
 - Permissions: Fluxer decides what NeonFlux may write. A change that gives permissions needs NeonFlux to hold them in
   that channel itself, and the preview names the missing permission and the fix when it does not. The preview marks
   every channel that gives more permissions than it has now, with the others
@@ -2161,6 +2237,7 @@ panel`
   not hold and that the bot can see. A channel goes with its messages, files, webhooks and invites, which cannot be
   undone, so the preview counts the deletions, lists each one first and warns before confirmation. NeonFlux does not
   delete a channel that tickets or voice rooms own, one it cannot manage, or a category that would still hold a channel.
+  An archive from before NeonFlux saved stage channels leaves the server's stage channels alone.
   A category whose permissions change waits for a second run while it holds a channel that follows it and that match
   deletes, since the first run deletes the channel and the next check finds the category free. Channels and categories are
   the only things match deletes, and settings and XP converge in both modes
@@ -2185,7 +2262,7 @@ stored on the platform are not durable backup storage
 | `!export`      | Send this server's data as a JSON file in the DM |
 | `!export help` | Show what the export holds                       |
 
-Only the current server Owner can export, in a verified one-to-one DM with NeonFlux, because the file holds private moderation data. Running it in the server returns only a private hint, and anyone else gets no answer. NeonFlux reads the owner and the DM from Fluxer before it starts, at least every 45 seconds while it reads and right before it sends each file. An export larger than about 4 MiB arrives as several numbered files, each a complete file of the same format. The dashboard's [Server export](WEB.md#download-your-settings) section offers the same export as a download. The server's audit log records each export, never its content
+Only the current server Owner can export, in a verified one-to-one DM with NeonFlux, because the file holds private moderation data. Running it in the server returns only a private hint, and anyone else gets no answer. When Fluxer does not say who the owner is, the reply asks to try again. The bot says when an export starts, and a second one waits until the first is done. NeonFlux reads the owner and the DM from Fluxer before it starts, at least every 45 seconds while it reads and right before it sends each file. An export larger than about 4 MiB arrives as several numbered files, each a complete file of the same format. The dashboard's [Server export](WEB.md#download-your-settings) section offers the same export as a download. The server's audit log records each export, never its content
 
 ## Server analytics
 
@@ -2236,7 +2313,7 @@ Some data stays because a rule needs it, and the reply says why:
 - A reported message of the member stays with its report until 30 days after the last one, without naming who reported it, and a block from reporting stays until staff lift it
 - A running jail keeps the roles the member gets back, shown by `!mydata`, since it protects the server as a case does. It ends with the release
 - Tickets are a support record shared with staff. A closed ticket's private content expires after the server's ticket retention, 30 days by default, and staff can erase it sooner
-- The roles NeonFlux gave the member stay recorded while the member may hold them, because NeonFlux removes only roles it can prove it gave
+- The roles NeonFlux gave the member stay recorded while the member is in the server, because NeonFlux removes only roles it can prove it gave. They are deleted 30 days after the member left, or right away when the member asks after leaving
 - The member's temporary voice room, with its last read name, limit, lock and region, stays recorded while it exists. A locked room also lists the members inside when it locked, until it unlocks or goes, which is not part of those members' own export
 - A giveaway the member hosts keeps them as its host until it ends. After that deletion removes them from it, and the card already in the channel stays, as with other messages NeonFlux sent
 - A group the member hosts stays while it is open, at most until its time runs out. Cancel it with `!lfg cancel`
@@ -2245,7 +2322,7 @@ Some data stays because a rule needs it, and the reply says why:
 - A greeting that is being sent stays until it finishes
 - A board post whose outcome is unknown stays until staff settle it with `!publish reconcile` or, after a timeout, `!publish resolve`, and its removal runs then. Deletion queues the removal of every other post, which is best effort
 - A message log record whose post is being sent stays until it finishes, and the log post itself stays in the log channel
-- Security records are not listed: Spam detection counts and verification links keep their own expiry, watchlist entries stay until staff remove them, and security alert records expire after 30 days
+- Security records are not listed: Spam detection counts and verification links keep their own expiry, watchlist entries end after 365 days or when staff remove them, and security alert records expire after 30 days
 - NeonFlux keeps that the member deleted their data in the server and when, nothing else, so restoring a backup made before cannot bring the member's XP back. A backup can be restored at any time, so this record stays while NeonFlux keeps the server's data
 
 One export part reads up to 50 pages or 5,000 records. Large records can make a part shorter. The bot sends numbered JSON files and gives the next command when more remains. Use `!mydata export next` for an all-server export or `!mydata export <server ID> next` for one server. Keep every part. A deletion that has more work left continues with the same confirmation command. Each committed page advances its position, including pages of retained records
@@ -2289,7 +2366,7 @@ An owner can untick permissions when adding the bot. Channel locks and ticket cl
 
 At startup the bot reads the backend's scope, then compares the backend's active installations with the servers its token is in. It registers servers that are missing, records the removal of servers it left while offline and starts the server runtimes four at a time. Servers the bot joins later share the same limit of four starts at once. Startup stops when either list cannot be read
 
-When the bot joins a server, it registers the server with the backend and starts that server's runtime. Repeated join notifications after a reconnect change nothing. A join or a removal starts as soon as Fluxer announces it, whatever the state of the event queues and handler slots, and the joins and removals of one server are applied in the order Fluxer announced them, so a server removed and added again right away ends up served and registered. When the registration starts a new installation, NeonFlux posts one short note that says what it is and names `!help`, `!setup` and the dashboard link when `NEONFLUX_WEBSITE_URL` is set (`<website>` in single mode or `<website>/servers/<server ID>` in multi mode). It posts in the server's system channel when it may send there, otherwise in the first text channel it can send in, otherwise nowhere. A server added while the bot was offline gets the note at startup, and adding the bot again after a removal posts it again. A server that becomes temporarily unavailable keeps its runtime. When the bot is removed from a server, it stops that runtime and records the removal. A removed server keeps its data for 30 days, and adding the bot again within that time restores it. After 30 days the backend deletes that server's data, as the [backend guide](BACKEND.md#server-data-after-removal) describes. A backend scope denial stops only that server's runtime. When a shard comes back with a new session instead of a resume, a server the bot was removed from meanwhile sends nothing, so the bot reads the same two lists as at startup once every local shard is connected again and records the removal of every server that Fluxer no longer lists, unless Fluxer announced that server again meanwhile. New sessions that overlap in time share one check. A resume replays what it missed and reads no list. In multi mode, a failed publishing recovery call or a failed role recovery call at a server's startup is logged and skipped, and the server's other features still start. The backend ages open attempts on its own. A failed first read of the role reaction jobs is logged as well, the reaction checks still run, and the jobs left from before a restart resume at the next restart, in both modes. Single mode stops on a failed publishing recovery call or role recovery call
+When the bot joins a server, it registers the server with the backend and starts that server's runtime. Repeated join notifications after a reconnect change nothing. A registration that fails is tried again after five seconds and with growing pauses up to ten minutes, until it works or the server is removed. The server's events in between are not handled. A join or a removal starts as soon as Fluxer announces it, whatever the state of the event queues and handler slots, and the joins and removals of one server are applied in the order Fluxer announced them, so a server removed and added again right away ends up served and registered. When the registration starts a new installation, NeonFlux posts one short note that says what it is and names `!help`, `!setup` and the dashboard link when `NEONFLUX_WEBSITE_URL` is set (`<website>` in single mode or `<website>/servers/<server ID>` in multi mode). It posts in the server's system channel when it may send there, otherwise in the first text channel it can send in, otherwise nowhere. A server added while the bot was offline gets the note at startup, and adding the bot again after a removal posts it again. A server that becomes temporarily unavailable keeps its runtime. When the bot is removed from a server, it stops that runtime and records the removal. A removed server keeps its data for 30 days, and adding the bot again within that time restores it. After 30 days the backend deletes that server's data, as the [backend guide](BACKEND.md#server-data-after-removal) describes. A backend scope denial stops only that server's runtime. When a shard comes back with a new session instead of a resume, a server the bot was removed from meanwhile sends nothing, so the bot reads the same two lists as at startup once every local shard is connected again and records the removal of every server that Fluxer no longer lists, unless Fluxer announced that server again meanwhile. New sessions that overlap in time share one check. A resume replays what it missed and reads no list. A failed publishing recovery call or a failed role recovery call at a server's startup is logged and skipped, and the server's features still start. The backend ages open attempts on its own. A failed first read of the role reaction jobs is logged as well, the reaction checks still run, and the jobs left from before a restart resume at the next restart. Settings that a feature keeps in memory and could not read, at the start or after a change on the website, are read again after a minute and with growing pauses up to ten minutes, or with the next event that needs them
 
 Events for a server whose runtime is still starting wait and are handled once it has started, so a restart with many
 servers does not stall other servers' handlers. A DM command or intake answer for such a server does not wait, and gets
@@ -2298,6 +2375,8 @@ across servers, and a full queue drops the busiest server's oldest event, which 
 of the connection to Fluxer
 
 ### Commands in DMs
+
+A member's first plain DM in 24 hours that answers no ticket question gets one line that says where commands work and how to open a ticket. Later ones get no reply, and none gets one while the backend cannot say whether a question is open
 
 Commands sent in a server apply to that server. In a one-to-one DM in multi mode, put `--server <serverId>` right after the command name:
 
