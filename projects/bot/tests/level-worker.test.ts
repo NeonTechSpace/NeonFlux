@@ -210,7 +210,9 @@ function unsettledDone(
                     ),
                     complete: options.complete ?? true,
                 })
-                return operations(remote.calls, "done").map((op) => (op.type === "done" ? [op.complete, op.held] : op))
+                return operations(remote.calls, "done").map((op) =>
+                    op.type === "done" ? [op.complete, op.held, ...(op.ineligible ? ["ineligible"] : [])] : op,
+                )
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
@@ -244,6 +246,11 @@ test("an account stays on the minute retry unless the backend's refusal is all t
         minute,
     )
     assert.deepEqual(await unsettledDone(new RolesStoreError({ operation: "evaluate", status: 403 })), hour)
+    // A role NeonFlux may not give waits for staff, whatever the DEFCON
+    assert.deepEqual(
+        await unsettledDone(new RolesStoreError({ operation: "evaluate", status: 403, code: "ROLE_NOT_ELIGIBLE" })),
+        [[false, true, "ineligible"]],
+    )
 })
 
 test("backend dispatch refusal fences a reward without native mutation and keeps the account dirty", async () => {

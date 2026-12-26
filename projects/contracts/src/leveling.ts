@@ -374,6 +374,9 @@ export const LevelingWorkRequest = Schema.Struct({
             mark: Int(),
             complete: Schema.Boolean,
             held: Schema.optionalKey(Schema.Boolean),
+            // Set beside held when every refusal was that NeonFlux may not give the role now, such as one moved above its own. Only
+            // staff can change that, so the backend waits an hour at any DEFCON
+            ineligible: Schema.optionalKey(Schema.Boolean),
         }),
     ]),
 })

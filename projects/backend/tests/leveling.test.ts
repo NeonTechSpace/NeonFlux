@@ -1196,7 +1196,7 @@ test("Accounts that cannot settle while DEFCON is below 3 wait without polling, 
     assert.deepEqual((await f.list()).map((row: any) => row.userId).sort(), ["20", "21"])
 })
 
-test("Only an account whose additions DEFCON refused waits an hour, and removals and other failures keep their minute", async (t) => {
+test("Only an account whose additions DEFCON refused or whose role is out of reach waits an hour, and removals and other failures keep their minute", async (t) => {
     const f = fixture(t)
     const defcon = async (level: 1 | 2 | 3) =>
         read(
@@ -1227,10 +1227,13 @@ test("Only an account whose additions DEFCON refused waits an hour, and removals
     assert.equal(await dueAt("21"), f.now() + 3600000)
     f.advance(60000)
     assert.deepEqual((await f.list()).map((row: any) => row.userId).sort(), ["20", "22"])
-    // The backend holds an hour only while DEFCON is below 3
+    // At DEFCON 3 a refusal waits an hour only when staff have to move the role first
     await defcon(3)
     await done("22", { held: true })
     assert.equal(await dueAt("22"), f.now() + 60000)
+    f.advance(60000)
+    await done("22", { held: true, ineligible: true })
+    assert.equal(await dueAt("22"), f.now() + 3600000)
 })
 
 test("A wake leaves out accounts on the minute retry, so the chain ends with more than twenty failing accounts", async (t) => {

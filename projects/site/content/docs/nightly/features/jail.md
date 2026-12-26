@@ -76,16 +76,16 @@ NeonFlux closes the channels the everyone role can view, since a jailed member h
 
 ## Commands
 
-| Command                           | What it does                                                    |
-| --------------------------------- | --------------------------------------------------------------- |
-| `!jail @member [length] [reason]` | Jails a member. As a reply, it takes the author of that message |
-| `!unjail @member [reason]`        | Releases a member                                               |
-| `!jail list [next]`               | Shows who is jailed, in a staff channel or by DM                |
-| `!jail status`                    | Shows setup progress and the channels it could not close        |
-| `!jail setup [#channel]`          | Makes the role and channel, and closes the other channels       |
-| `!jail role @role`                | Uses a role the server already has                              |
-| `!jail channel #channel`          | Uses a channel the server already has                           |
-| `!jail module on\|off`            | Turns new jails on or off                                       |
+| Command                           | What it does                                                            |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `!jail @member [length] [reason]` | Jails a member. As a reply with a length or reason, it takes the author |
+| `!unjail @member [reason]`        | Releases a member                                                       |
+| `!jail list [next]`               | Shows who is jailed, in a staff channel or by DM                        |
+| `!jail status`                    | Shows setup progress and the channels it could not close                |
+| `!jail setup [#channel]`          | Makes the role and channel, and closes the other channels               |
+| `!jail role @role`                | Uses a role the server already has                                      |
+| `!jail channel #channel`          | Uses a channel the server already has                                   |
+| `!jail module on\|off`            | Turns new jails on or off                                               |
 
 ## Limits
 

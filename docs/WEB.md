@@ -139,7 +139,7 @@ belong to the signed-in account, and a tab keeps at most 50, dropping the oldest
 
 The bot applies each change after checking the manager's current permissions and its own. A saved form does not mean a message was sent or a role assigned. A section shows a request that still waits or went wrong, in one of these states with what to do next. An applied change shows in the settings themselves:
 
-- **Waiting for the bot**: The bot applies it within seconds while it is online. A request the bot does not pick up within two minutes fails, and nothing changes
+- **Waiting for the bot**: The bot applies it within seconds while it is online. A request the bot does not pick up fails after a minute, or after two for jail, lockdown, anti-nuke, messages and assistants, and nothing changes
 - **Saved, publishing the panel** and **Sending**: The bot is publishing a role panel or sending a message
 - **Applied** and **Sent**: Done
 - **Failed**: Nothing was applied or sent. The reason is shown, such as a missing permission. Fix it and try again. A role panel is the exception, since its settings stay saved when only its publishing fails, and the panel then offers its own publish form

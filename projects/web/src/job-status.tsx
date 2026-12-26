@@ -7,7 +7,7 @@ const changes: Record<JobState, Wording> = {
     queued: {
         label: "Waiting for the bot",
         tone: "pending",
-        next: "The bot checks permissions and applies it within seconds while it is online. If the bot does not pick it up within two minutes, it fails and nothing changes",
+        next: "The bot checks permissions and applies it within seconds while it is online. If the bot does not pick it up within a minute or two, it fails and nothing changes",
     },
     configured: {
         label: "Saved, publishing the panel",

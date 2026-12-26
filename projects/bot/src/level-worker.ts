@@ -24,7 +24,8 @@ function applyLevelAccount(
         const native = evidence.member
         let settled = true,
             other = false,
-            refused = false
+            refused = false,
+            ineligible = true
         for (const ref of account.refs) {
             if (native && ref.joinedAt === native.joinedAt) continue
             const skipped = yield* store.work({
@@ -47,14 +48,14 @@ function applyLevelAccount(
                 other = true
             }
         }
-        if (!native) return { settled, refused: false }
+        if (!native) return { settled, refused: false, ineligible: false }
         // The member is read once, and again only after a role change ran, since a target that changes nothing on Fluxer
         // leaves the member as read. An account may earn every reward role, so this keeps a pass to a few reads
         let fresh: Effect.Success<ReturnType<typeof roleMemberContext>> | undefined
         for (const target of account.targets) {
             fresh ??= yield* roleMemberContext(client, serverId, account.userId)
             const context = fresh.context
-            if (context.joinedAt !== native.joinedAt) return { settled: false, refused: false }
+            if (context.joinedAt !== native.joinedAt) return { settled: false, refused: false, ineligible: false }
             let refusal = false
             // One role's failure, such as a rejected unsafe role, keeps the account dirty without blocking later targets
             const applied = yield* Effect.exit(
@@ -71,6 +72,7 @@ function applyLevelAccount(
                             Effect.tapError((error) =>
                                 Effect.sync(() => {
                                     refusal = error.status === 403
+                                    if (refusal && error.code !== "ROLE_NOT_ELIGIBLE") ineligible = false
                                 }),
                             ),
                         )
@@ -89,7 +91,7 @@ function applyLevelAccount(
                 else other = true
             }
         }
-        return { settled, refused: refused && !other }
+        return { settled, refused: refused && !other, ineligible }
     })
 }
 
@@ -122,7 +124,7 @@ export function processLevelAccount(
                 userId: account.userId,
                 mark: account.mark,
                 complete,
-                ...(held ? { held } : {}),
+                ...(held ? { held, ...(applied.value.ineligible ? { ineligible: true } : {}) } : {}),
             },
         })
     })

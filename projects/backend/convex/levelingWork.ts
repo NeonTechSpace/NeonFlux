@@ -151,9 +151,13 @@ export const work = serviceMutation({
                 rewardMark: advance(profile.rewardMark ?? 0),
                 // New reward grants need DEFCON 3, so an account left unsettled only because the backend refused its role changes
                 // waits for DEFCON 3 to wake it and is otherwise tried again only hourly, instead of reading Fluxer for it every
-                // minute. A removal refused for another reason also waits the hour. Any other failure keeps the minute
+                // minute. A removal refused for another reason also waits the hour, and so does a role NeonFlux may not give until staff
+                // move it. Any other failure keeps the minute
                 rewardDueAt:
-                    now + (op.held && (await defconHoldsAutomation(ctx, serverId)) ? LEVELING_HELD : LEVELING_DEFER),
+                    now +
+                    (op.held && (op.ineligible || (await defconHoldsAutomation(ctx, serverId)))
+                        ? LEVELING_HELD
+                        : LEVELING_DEFER),
             })
         return { type: "progress", recorded: true }
     },
