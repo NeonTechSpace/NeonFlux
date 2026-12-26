@@ -1,8 +1,16 @@
 import { spawnSync } from "node:child_process"
+import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { extractTimings, isPureNodeTest, planTestBatches, shardGroupOf } from "./run-tests.mjs"
+import {
+    extractTimings,
+    isPureNodeTest,
+    planTestBatches,
+    runChild,
+    shardGroupOf,
+    testNodeOptions,
+} from "./run-tests.mjs"
 
 test("shardGroupOf keeps stateful, global-timer and custom-hook test files isolated", () => {
     assert.equal(shardGroupOf('import test from "node:test"\ntest("pure", () => {})\n'), "default")
@@ -77,6 +85,7 @@ test("isPureNodeTest identifies tsx-free pure TypeScript web tests", () => {
     assert.equal(isPureNodeTest('import { parse } from "../src/time.ts"\n'), true)
     assert.equal(isPureNodeTest('import { Dashboard } from "../src/dashboard.tsx"\n'), false)
     assert.equal(isPureNodeTest('import { JSDOM } from "jsdom"\n'), false)
+    assert.equal(isPureNodeTest('import { render } from "./play-harness.ts"\n'), false)
     assert.equal(isPureNodeTest('import { registerHooks } from "node:module"\n'), false)
 })
 
@@ -237,4 +246,21 @@ test("The CLI fails empty selections, unmatched globs and fully excluded runs", 
         const result = spawnSync(process.execPath, [runner, "--shard", ...args], { timeout: 10000 })
         assert.equal(result.status, 1, result.stderr.toString())
     }
+})
+
+test("A batch that never ends is stopped with everything it started, and every test process has a memory limit", async () => {
+    const script = `const { spawn } = require("node:child_process")
+        const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" })
+        console.log("child " + child.pid)
+        setInterval(() => {}, 1000)`
+    const result = await runChild(process.execPath, ["-e", script], { limitMs: 1500 })
+    assert.notEqual(result.code, 0)
+    assert.match(result.output, /Ended after 1.5 seconds/)
+    const pid = Number(/child (\d+)/.exec(result.output)?.[1])
+    assert.ok(pid)
+    await sleep(100)
+    assert.throws(() => process.kill(pid, 0))
+    const heap = ["-p", "require('node:v8').getHeapStatistics().heap_size_limit < 4e9"]
+    const env = { ...process.env, NODE_OPTIONS: testNodeOptions(process.cwd(), false, "") }
+    assert.equal((await runChild(process.execPath, heap, { env })).output.trim(), "true")
 })

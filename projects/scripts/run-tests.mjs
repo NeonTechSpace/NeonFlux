@@ -105,7 +105,7 @@ const nodeStatefulPattern =
 
 const adapterFixturePattern = /\badapterFixture\b|adapter-fixture/
 
-const tsxOnlyPattern = /\.tsx["']|\bJSDOM\b|@testing-library\/|\bregisterHooks\b|\bjsx\b/
+const tsxOnlyPattern = /\.tsx["']|play-harness|\bJSDOM\b|@testing-library\/|\bregisterHooks\b|\bjsx\b/
 
 const tsxStatefulPattern =
     /\b(?:process\.env|registerHooks|localStorage|sessionStorage)\b|(?<![.\w$])mock\.(?:timers|method|getter|setter|restoreAll)\b|delete\s+window\.|Object\.defineProperty\(\s*window\b/
@@ -334,18 +334,68 @@ function parseCli(argv) {
     return { useTsx, shard, autoNative, isolate, priority, exclude, flags, files }
 }
 
-function runChild(command, args, { shell = false } = {}) {
+/** The memory one test process may use for its values, and how long one batch may run. Both are far above what any batch needs */
+const TEST_HEAP_MB = 3072
+export const BATCH_LIMIT_MS = 5 * 60 * 1000
+
+/** The options every test process starts with. Tests that render pages also load what keeps a failed comparison of elements small */
+export function testNodeOptions(cwd, useTsx, inherited = process.env.NODE_OPTIONS) {
+    const guard = join(cwd, "tests", "assert-elements.mjs")
+    return [
+        inherited,
+        `--max-old-space-size=${TEST_HEAP_MB}`,
+        ...(useTsx && existsSync(guard) ? [`--import=${pathToFileURL(guard).href}`] : []),
+    ]
+        .filter(Boolean)
+        .join(" ")
+}
+
+const running = new Set()
+/** Ends a process with everything it started, since a test that never returns keeps its parent waiting and outlives it */
+function endTree(child) {
+    try {
+        if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"])
+        else process.kill(-child.pid, "SIGKILL")
+    } catch {
+        child.kill("SIGKILL")
+    }
+}
+
+export function runChild(
+    command,
+    args,
+    { shell = false, limitMs = BATCH_LIMIT_MS, env = process.env, inherit = false } = {},
+) {
     return new Promise((done) => {
         const chunks = []
-        const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], shell })
-        child.stdout.on("data", (chunk) => chunks.push(chunk))
-        child.stderr.on("data", (chunk) => chunks.push(chunk))
-        child.on("error", (error) => done({ code: 1, output: `Could not start tests: ${error.message}\n` }))
-        child.on("close", (code) => done({ code: code ?? 1, output: Buffer.concat(chunks).toString("utf8") }))
+        const child = spawn(command, args, {
+            stdio: ["ignore", inherit ? "inherit" : "pipe", inherit ? "inherit" : "pipe"],
+            shell,
+            env,
+            detached: process.platform !== "win32",
+        })
+        running.add(child)
+        const timer = setTimeout(() => {
+            chunks.push(Buffer.from(`\nEnded after ${limitMs / 1000} seconds without a result\n`))
+            if (inherit) console.error(`Ended after ${limitMs / 1000} seconds without a result`)
+            endTree(child)
+        }, limitMs)
+        const finish = (result) => {
+            clearTimeout(timer)
+            running.delete(child)
+            done(result)
+        }
+        child.stdout?.on("data", (chunk) => chunks.push(chunk))
+        child.stderr?.on("data", (chunk) => chunks.push(chunk))
+        child.on("error", (error) => finish({ code: 1, output: `Could not start tests: ${error.message}\n` }))
+        child.on("close", (code) => finish({ code: code ?? 1, output: Buffer.concat(chunks).toString("utf8") }))
     })
 }
 
 async function main() {
+    // Batches run in groups of their own, so a stopped run has to end them itself
+    process.on("exit", () => running.forEach(endTree))
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(130))
     const cli = parseCli(process.argv.slice(2))
     const expanded = cli.files.flatMap((pattern) => {
         const matches = expandFileArgs([pattern])
@@ -361,6 +411,7 @@ async function main() {
     const localTsx = join(cwd, "node_modules", ".bin", tsxName)
     const tsxCommand = existsSync(localTsx) ? localTsx : tsxName
     const commandFor = (runner) => (runner === "tsx" ? tsxCommand : process.execPath)
+    const env = { ...process.env, NODE_OPTIONS: testNodeOptions(cwd, cli.useTsx) }
     const timingsCachePath = join(cwd, "node_modules", ".cache", "neonflux-test-timings.json")
     const cachedTimings = readTimingsCache(timingsCachePath)
 
@@ -382,13 +433,13 @@ async function main() {
 
     if (batches.length === 1 && batches[0].kind === "single-runner") {
         const batch = batches[0]
-        const result = spawnSync(
+        const result = await runChild(
             commandFor(batch.runner),
             ["--test", `--test-concurrency=${workers}`, ...cli.flags, ...batch.files],
-            { stdio: "inherit", shell: batch.runner === "tsx" && process.platform === "win32" },
+            { inherit: true, env, shell: batch.runner === "tsx" && process.platform === "win32" },
         )
-        if (result.error) console.error(`Could not start tests: ${result.error.message}`)
-        process.exit(result.status ?? 1)
+        if (result.output) console.error(result.output.trim())
+        process.exit(result.code)
     }
 
     const hasCustomReporter = cli.flags.some((flag) => flag.startsWith("--test-reporter"))
@@ -428,6 +479,7 @@ async function main() {
                       : ["--test", ...cli.flags, ...batch.files]
             const startedAt = performance.now()
             const rawResult = await runChild(commandFor(batch.runner), args, {
+                env,
                 shell: batch.runner === "tsx" && process.platform === "win32",
             })
             const elapsedMs = Math.max(10, Math.round(performance.now() - startedAt))
@@ -444,7 +496,13 @@ async function main() {
 
     await Promise.all(Array.from({ length: Math.min(workers, batches.length) }, worker))
     for (const failure of failures) {
-        process.stderr.write(`\n--- Failed test batch (${failure.batch.files.join(", ")}) ---\n${failure.output}`)
+        // A pipe takes long output in parts, and leaving before the last one would hide which test failed
+        await new Promise((done) =>
+            process.stderr.write(
+                `\n--- Failed test batch (${failure.batch.files.join(", ")}) ---\n${failure.output}`,
+                done,
+            ),
+        )
     }
     if (failures.length > 0) process.exit(1)
     writeTimingsCache(timingsCachePath, observedTimings)
