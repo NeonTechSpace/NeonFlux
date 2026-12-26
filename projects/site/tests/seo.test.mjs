@@ -90,8 +90,6 @@ test("The sitemap lists the homepage, every feature page and the docs, with last
     const redirects = readFileSync(join(dist, "_redirects"), "utf8")
     assert.match(redirects, /^\/docs\/latest \/docs\/ 302$/m)
     assert.match(redirects, /^\/docs\/latest\/\* \/docs\/:splat 302$/m)
-    assert.match(redirects, /^\/docs\/nightly \/docs\/ 302$/m)
-    assert.match(redirects, /^\/docs\/nightly\/\* \/docs\/:splat 302$/m)
 })
 
 test("Per-route lastmod resolution, redirects, noindex headers and version disallow prefixes stay accurate across releases", () => {

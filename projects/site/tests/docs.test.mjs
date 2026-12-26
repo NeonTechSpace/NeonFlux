@@ -132,12 +132,13 @@ test("Every link inside the built docs reaches a page, and every section link re
 
 test("The built docs have a search index, and alias version prefixes redirect via _redirects instead of stub HTML", () => {
     assert.ok(existsSync(join(dist, "pagefind/pagefind.js")))
-    assert.equal(versions.length, 1)
-    assert.equal(existsSync(join(dist, "docs/nightly/index.html")), false)
-    assert.equal(existsSync(join(dist, "docs/nightly/features/tickets/index.html")), false)
-    const redirects = readFileSync(join(dist, "_redirects"), "utf8")
-    assert.match(redirects, /^\/docs\/nightly \/docs\/ 302$/m)
-    assert.match(redirects, /^\/docs\/nightly\/\* \/docs\/:splat 302$/m)
+    // The version at /docs/ has no pages under its own name, which leads there
+    const own = docsTargets(versions)[0].alias
+    assert.equal(existsSync(join(dist, own, "index.html")), false)
+    assert.equal(existsSync(join(dist, own, "features/tickets/index.html")), false)
+    const redirects = readFileSync(join(dist, "_redirects"), "utf8").split("\n")
+    assert.ok(redirects.includes(`${own.slice(0, -1)} /docs/ 302`))
+    assert.ok(redirects.includes(`${own}* /docs/:splat 302`))
     assert.doesNotMatch(readFileSync(join(dist, "docs/features/tickets/index.html"), "utf8"), /name="robots"/)
 })
 
