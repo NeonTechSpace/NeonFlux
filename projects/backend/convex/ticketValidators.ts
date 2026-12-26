@@ -99,6 +99,7 @@ export const ticketGrant = v.object({
     requesterJoinedAt: v.string(),
     visibility: ticketVisibility,
     supportRoleIds: v.array(v.string()),
+    guestIds: v.optional(v.array(v.string())),
     action: ticketAction,
     dispatchExpiresAt: v.number(),
     nativeDeadlineMs: v.literal(5000),

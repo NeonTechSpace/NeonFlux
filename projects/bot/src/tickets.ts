@@ -21,6 +21,7 @@ import {
     verifyTicketChannelIdentity,
     verifyTicketPrivateAuthor,
 } from "./ticket-permissions.ts"
+import { letGuestsWrite, silenceGuests } from "./ticket-guests.ts"
 import type { TicketStore } from "./ticket-store.ts"
 
 export class TicketHandlingError extends Data.TaggedError("TicketHandlingError")<{
@@ -37,6 +38,8 @@ const bits = (entry: TicketOverwrite | undefined, mask: bigint) => ({
     allow: BigInt(entry?.allow ?? "0") & mask,
     deny: BigInt(entry?.deny ?? "0") & mask,
 })
+const isGuest = (grant: TicketActionGrant, entry: TicketOverwrite) =>
+    entry.type === "member" && grant.guestIds?.includes(entry.id) === true
 const target = (channel: TicketChannelSnapshot, id: string) => channel.overwrites.find((entry) => entry.id === id)
 const sameOwned = (
     a: TicketChannelSnapshot,
@@ -64,7 +67,8 @@ function mergeTicketSendOverwrite(current: TicketChannelSnapshot, desired: Ticke
     }
 }
 
-function noDefeatingSend(channel: TicketChannelSnapshot, grant: TicketActionGrant) {
+/** guests says that the ticket's guests may still write, which holds until a step of a close took that away */
+function noDefeatingSend(channel: TicketChannelSnapshot, grant: TicketActionGrant, guests: boolean) {
     const mask = ownedPostingBits(grant)
     return channel.overwrites.every(
         (entry) =>
@@ -72,6 +76,7 @@ function noDefeatingSend(channel: TicketChannelSnapshot, grant: TicketActionGran
             entry.id === channel.serverId ||
             entry.id === grant.requesterId ||
             entry.id === grant.botId ||
+            (guests && isGuest(grant, entry)) ||
             (entry.type === "role" && grant.supportRoleIds.includes(entry.id)),
     )
 }
@@ -87,6 +92,7 @@ function audienceMatches(channel: TicketChannelSnapshot, grant: TicketActionGran
                 !(BigInt(entry.allow) & Permissions.ViewChannel) ||
                 entry.id === grant.botId ||
                 entry.id === grant.requesterId ||
+                isGuest(grant, entry) ||
                 (entry.type === "role" && grant.supportRoleIds.includes(entry.id)),
         )
     )
@@ -113,7 +119,8 @@ export function performTicketGrant(
             channel: TicketChannelSnapshot | undefined
         let observedAt: number | undefined,
             channelAbsent = false,
-            nativeDeleteConfirmed = false
+            nativeDeleteConfirmed = false,
+            silentGuests: readonly string[] = []
         const write = Effect.gen(function* () {
             canAbandon = true
             if ((yield* Clock.currentTimeMillis) >= grant.dispatchExpiresAt)
@@ -184,7 +191,7 @@ export function performTicketGrant(
                             grant.requesterId,
                             ownedPostingBits(grant),
                         ) ||
-                        !noDefeatingSend(current, grant) ||
+                        !noDefeatingSend(current, grant, true) ||
                         !grant.targetOverwrite ||
                         !grant.desiredChannel ||
                         ![serverId, grant.requesterId].includes(grant.targetOverwrite.id)
@@ -282,6 +289,7 @@ export function performTicketGrant(
                 channelAbsent = true
                 observedAt = yield* Clock.currentTimeMillis
             } else {
+                const closing = grant.action.startsWith("close-")
                 channelId = grant.channelId
                 const overwrite = (yield* nativeTicketOverwrites([merged!]))[0]!
                 // Closing denies the bot's own posting bits too, and Fluxer lets it lift a denial only of bits it holds
@@ -299,14 +307,26 @@ export function performTicketGrant(
                         { timeoutMs: 5000 },
                     )
                 }
-                yield* client.channels.setPermissionOverwrite(channelId!, overwrite, { timeoutMs: 5000 })
+                const open = authority.context.channel!,
+                    guests = grant.guestIds ?? [],
+                    // A guest's own right to write would outlast a close, so it goes first
+                    silenced = closing ? yield* silenceGuests(client, open, guests, ownedPostingBits(grant)) : []
+                yield* client.channels.setPermissionOverwrite(channelId!, overwrite, { timeoutMs: 5000 }).pipe(
+                    Effect.tapError((error) =>
+                        // The first step of a close that Fluxer refused leaves the ticket open, for its guests too
+                        grant.action === "close-everyone" && errors.classifyWrite(error) === "rejected"
+                            ? letGuestsWrite(client, open, silenced)
+                            : Effect.void,
+                    ),
+                )
                 nativeStage = false
+                if (grant.action === "reopen-everyone") silentGuests = yield* letGuestsWrite(client, open, guests)
                 const after = yield* client.channels.fetch(channelId!).pipe(Effect.timeout("5 seconds"))
                 yield* verifyTicketChannelIdentity(after, { serverId, channelId: channelId! })
                 channel = yield* snapshotTicketChannel(after)
                 if (
                     !sameOwned(channel, grant.desiredChannel!, serverId, grant.requesterId, ownedPostingBits(grant)) ||
-                    !noDefeatingSend(channel, grant) ||
+                    !noDefeatingSend(channel, grant, !closing) ||
                     !audienceMatches(channel, grant)
                 )
                     return yield* Effect.fail(new TicketHandlingError({ stage: "snapshot" }))
@@ -322,7 +342,8 @@ export function performTicketGrant(
                 : noDispatch
                   ? ("failed" as const)
                   : ("uncertain" as const)
-            if (!ownsClaim && (claimRequested || !canAbandon)) return { outcome: "uncertain" as const, recorded: false }
+            if (!ownsClaim && (claimRequested || !canAbandon))
+                return { outcome: "uncertain" as const, recorded: false, silentGuests }
             const acknowledgement = yield* store
                 .outcome({
                     ...binding,
@@ -348,6 +369,8 @@ export function performTicketGrant(
                 ...(channelId ? { channelId } : {}),
                 ...(messageId ? { messageId } : {}),
                 nativeDeleteConfirmed,
+                /** Guests who did not get their right to write back with a reopen */
+                silentGuests,
             }
         })
         return complete.pipe(

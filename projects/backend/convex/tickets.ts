@@ -7,6 +7,7 @@ import {
     TICKET_CANNED_BYTES,
     TICKET_CATEGORY_PAGE,
     TICKET_CLOSE_PERMISSIONS,
+    TICKET_GUESTS,
     TICKET_SUPPORT_ROLES,
     TICKET_VIEW,
     sameTicketChannelIdentity,
@@ -105,6 +106,52 @@ function verifySupport(serverId: string, roles: unknown, supportRoleIds: string[
     const snapshots = roleSnapshots(roles)
     for (const id of supportRoleIds)
         if (id === serverId || !snapshots.some((r) => r.roleId === id)) fail(400, "Invalid ticket support role")
+}
+
+/**
+ * The guests of a ticket with one more or one less. The list only says who may be in the channel, so it is saved before the bot changes the
+ * channel, and the same command again finishes a change that stopped in between
+ */
+async function changedGuests(
+    ctx: MutationCtx,
+    ticket: Doc<"tickets">,
+    context: TicketContext,
+    userId: string,
+    add: boolean,
+) {
+    const guests = ticket.guestIds ?? [],
+        name = `ticket #${ticket.ticketNo}`,
+        inside = guests.includes(userId)
+    if (!context.channel || !context.botAuthorized || context.botId !== ticket.botId)
+        fail(409, "Known ticket channel required")
+    if (ticket.category.visibility !== "private")
+        fail(409, `The conversation of ${name} is public, so everyone can already read it and write in it`, "REFUSED")
+    if (userId === ticket.requesterId)
+        fail(409, `<@${userId}> opened ${name}${add ? ", so they are already in it" : " and stays in it"}`, "REFUSED")
+    if (userId === ticket.botId) fail(409, `NeonFlux is always in ${name}`, "REFUSED")
+    if (!add) {
+        const left = context.channel.overwrites.some(
+            (row) => row.type === "member" && row.id === userId && (BigInt(row.allow) & TICKET_VIEW) !== 0n,
+        )
+        if (!inside && !left) fail(404, `<@${userId}> was not added to ${name}`, "REFUSED")
+        return guests.filter((id) => id !== userId)
+    }
+    if (ticket.state !== "open")
+        fail(409, `Ticket #${ticket.ticketNo} is not open, so nobody can be added to it`, "REFUSED")
+    const current = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
+    if (ticketAttemptBlocks(current))
+        fail(
+            409,
+            "An earlier action on this ticket is not confirmed yet. Check it with the ticket reconcile command first",
+            "REFUSED",
+        )
+    // A jail keeps its member away from everyone but the staff
+    if (await jailHolds(ctx, ticket.serverId, userId))
+        fail(409, `<@${userId}> is jailed, so they cannot be added to a ticket`, "REFUSED")
+    if (inside) return guests
+    if (guests.length >= TICKET_GUESTS)
+        fail(409, `A ticket holds at most ${TICKET_GUESTS} added members. Take somebody out first`, "REFUSED")
+    return [...guests, userId]
 }
 
 // Staff turn a help desk post into a ticket for its author, through the same creation path as an intake. The ticket has no
@@ -324,6 +371,15 @@ export const manage = serviceMutation({
                 ticket: await publicTicket(ctx, (await ctx.db.get(ticket._id))!),
             }
         }
+        if (op.type === "guest-add" || op.type === "guest-remove") {
+            const guests = await changedGuests(ctx, ticket, context, op.userId, op.type === "guest-add")
+            await ctx.db.patch(ticket._id, { guestIds: guests.length ? guests : undefined })
+            return {
+                duplicate: false,
+                type: "ticket",
+                ticket: await publicTicket(ctx, (await ctx.db.get(ticket._id))!),
+            }
+        }
         if (op.type === "priority") {
             await ctx.db.patch(ticket._id, {
                 priority: op.priority,
@@ -427,7 +483,10 @@ export const manage = serviceMutation({
         // A new close owns SendMessages and the thread bits the bot holds. Another grant of any of them would defeat it
         const closeBits = ownedPostingBits(TICKET_CLOSE_PERMISSIONS, context.botPostingPermissions)
         if (op.type !== "delete")
-            rejectExtraSend(ticket, context.channel, op.type === "close" && !ticket.transition ? closeBits : undefined)
+            rejectExtraSend(ticket, context.channel, {
+                mask: op.type === "close" && !ticket.transition ? closeBits : undefined,
+                guests: true,
+            })
         rejectTicketAudience(ticket, context.channel)
         const previous = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
         if (ticketAttemptBlocks(previous))

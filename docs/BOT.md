@@ -1075,7 +1075,7 @@ Owners and Administrators can post a ticket panel for a category in a text chann
 
 A panel shows the category's name and description and asks members to react with 🎫. NeonFlux checks that it can view, send, add reactions and read history in the channel, posts the panel once, reacts with 🎫 and saves it. A post whose result is unknown is never repeated, and the reply asks staff to check the channel. Each category has one panel, so a new panel replaces the old one and NeonFlux deletes the old message once. Removing a panel, or deleting its category with `!ticket category delete` or on the dashboard, deletes the panel message once. When someone clears the panel's reactions, NeonFlux puts its 🎫 back. A member's 🎫 sends them a DM that names the category and server, opens the intake there with its first question and removes the member's reaction once. Refusals, such as a full intake limit, go to the DM. Without a DM nothing is posted and the reaction is still removed, so the member can react again once they allow DMs. When Fluxer does not answer the read of the member, the reaction is removed and a DM asks to react again. A new description, from chat or the dashboard, is written into the posted panel. A panel the backend refuses to save is deleted again. After a start or a lost connection NeonFlux looks at each panel for 🎫 it missed, opens an intake for up to 10 of them and removes the rest, up to 100 in all. That needs Manage messages, because without it a 🎫 stays after every request. NeonFlux reads a server's panels on the first reaction after it starts and then keeps them in memory, so reactions on other messages cost nothing
 
-Staff work in the ticket's own channel, where the ticket number may be left out of `show`, `claim`, `unclaim`, `priority`, `reply`, `close` and `reopen`. Requesters can read their own tickets and close or reopen them. Staff can also open a ticket for a help post's author with `!escalate`, see [forum help desk](#forum-help-desk)
+Staff work in the ticket's own channel, where the ticket number may be left out of `show`, `claim`, `unclaim`, `priority`, `reply`, `add`, `remove`, `close` and `reopen`. Requesters can read their own tickets and close or reopen them. Staff can also open a ticket for a help post's author with `!escalate`, see [forum help desk](#forum-help-desk)
 
 | Command | Who | Behavior |
 | --- | --- | --- |
@@ -1087,6 +1087,7 @@ Staff work in the ticket's own channel, where the ticket number may be left out 
 | `!ticket priority [ticket] low\|normal\|high\|urgent` | Staff | Set priority |
 | `!ticket reply <text>`, `!ticket reply <ticket> "text"` or `!ticket reply [ticket] canned <name>` | Staff | Post a reply in the ticket channel. After a ticket number the text needs quotes, since the number could belong to it |
 | `!ticket note <ticket> add <text>`, `list [next]` or `show <note>` | Staff | Private staff notes, kept apart from intake and channel history. The list shows 5 notes per page as short snippets, and `show` reads one in full |
+| `!ticket add\|remove [ticket] @user` | Staff | Let one more member into an open private ticket, up to 10, or take them out. They can read the whole channel and write until the ticket closes, and no ticket command answers them |
 | `!ticket close\|reopen [ticket]` | Staff, requester | Remove or restore send access |
 | `!ticket reconcile <ticket>` | Staff, requester | Recheck a partial close, reopen or create against the live channel |
 | `!ticket transcript <ticket> capture` | Staff, requester | Bring the ticket's transcript up to date in the background |
@@ -1102,9 +1103,12 @@ requester, the category and the command for the intake answers, never an answer.
 support roles and notifies nobody else. A new category does that, and `!ticket category set <name> mention off` stops it.
 Fluxer notifies a role that allows mentions, or any role while NeonFlux has Mention everyone. Close removes send access for everyone and the requester, including sending in the ticket's
 threads and starting new ones, as far as NeonFlux holds those thread permissions server-wide. Reopen restores the
-recorded permissions and leaves unrelated ones untouched. Fluxer lets NeonFlux lift a denial only of permissions it
+recorded permissions and leaves unrelated ones untouched. Members added with `!ticket add` have an overwrite of their
+own, so a close takes the right to write from them first and a reopen gives it back. When that fails for one of them, the
+answer names them, and `!ticket add` does it again. A bot, the requester and a jailed member are refused, and so is a public
+ticket. Fluxer lets NeonFlux lift a denial only of permissions it
 holds in the channel, so a close first allows NeonFlux itself the thread permissions it holds there, unless it is an
-Administrator. Another role or member allowed to send or post in threads blocks closing until staff remove that grant, and one who can
+Administrator. Another role or member that was not added with `!ticket add` and is allowed to send or post in threads blocks closing until staff remove that grant, and one who can
 see a private ticket blocks replies, closing, reopening, deleting and the transcript. Each refusal names them. Staff may change
 the requester's own right to write by hand, and closing then starts from what the channel allows at that moment.
 Staff keep send access, and Administrator permission still bypasses these overwrites. Renaming or moving a ticket

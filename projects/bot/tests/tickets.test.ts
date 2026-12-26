@@ -215,6 +215,23 @@ test("ticket commands read fixed words in any case and numbers with a #, and a m
     assert.match(mistake("nonsense"), /!ticket help/)
 })
 
+test("add and remove name one member, in the ticket's channel or with a number", () => {
+    for (const verb of ["add", "remove"] as const) {
+        assert.deepEqual(parseTicketCommand([verb, "<@77>"]), { type: verb, userId: "77" })
+        assert.deepEqual(parseTicketCommand([verb, "#12", "1456074443980800004"]), {
+            type: verb,
+            ticketNo: 12,
+            userId: "1456074443980800004",
+        })
+        for (const wrong of [[verb], [verb, "everyone"], [verb, "12", "<@&77>"], [verb, "<@77>", "<@78>"]])
+            assert.match(
+                (parseTicketCommand(wrong) as { error: string }).error,
+                /`!ticket add\|remove \[number\] @user`/,
+                wrong.join(" "),
+            )
+    }
+})
+
 test("ticket grammar binds exact operation numbers, private configuration and explicit confirmations", () => {
     const f = createFixtures(),
         roleId = f.nextId(),
@@ -977,6 +994,48 @@ test("ticket close and reopen own only posting bits, reverse exact steps and pre
                     assert(
                         BigInt(ticket.channel!.overwrites.find((o) => o.id === f.ids.user)!.allow) &
                             Permissions.AddReactions,
+                    )
+                }),
+            ),
+        )
+    }
+})
+
+test("a close takes the right to write from the ticket's guests first, and gives it back when Fluxer refuses the close", async () => {
+    for (const refused of [false, true]) {
+        const remote = ticketBoundary()
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot({ token: "synthetic-ticket-token" }),
+                        p = native(bot),
+                        f = bot.fixtures,
+                        guest = f.nextId()
+                    const { source, ticket, grant } = yield* seed(remote, bot)
+                    yield* performTicketChain(remote.store, f.ids.guild, bot.client, grant)
+                    ticket.guestIds = [guest]
+                    const access = Permissions.ViewChannel | Permissions.ReadMessageHistory | Permissions.SendMessages,
+                        row = { id: guest, type: 1, allow: (access | Permissions.AddReactions).toString(), deny: "0" }
+                    p.state.channel.permission_overwrites!.push(row)
+                    ticket.channel!.overwrites.push({ ...row, type: "member" })
+                    ticket.generation++
+                    const close = { ...remote.grant(ticket, source, "close-everyone"), guestIds: [guest] }
+                    if (refused)
+                        bot.rest.respond(`PUT /channels/${f.ids.channel}/permissions/${f.ids.guild}`, {
+                            status: 403,
+                            body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" },
+                        })
+                    const result = yield* performTicketGrant(remote.store, f.ids.guild, bot.client, close)
+                    assert.equal(result.outcome, refused ? "uncertain" : "succeeded")
+                    const now = p.state.channel.permission_overwrites!.find((entry) => entry.id === guest)!
+                    // Whatever else staff gave the guest stays
+                    assert.equal(
+                        BigInt(now.allow),
+                        (refused ? access : access & ~Permissions.SendMessages) | Permissions.AddReactions,
+                    )
+                    assert.deepEqual(
+                        p.overwrite.requests().map((request) => request.path.split("/").at(-1)),
+                        refused ? [guest, guest] : [guest, f.ids.guild],
                     )
                 }),
             ),

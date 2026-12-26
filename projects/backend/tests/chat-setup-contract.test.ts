@@ -568,6 +568,61 @@ test("a member opens a ticket with two clicks and plain messages, staff find it,
     )
 })
 
+test("staff let one more member into a private ticket, a close silences them too, a reopen lets them write again, and they can be taken out", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, bot, world, one, say } = kit
+            // Without support roles the owner is the only staff, so the moderator is a member like any other here
+            yield* one("!ticket category create help private none none")
+            yield* one("!ticket module on")
+            yield* say("!ticket open help", "member")
+            const asked = [...world.messages.values()].find((message) => message.content?.includes("Reply send"))!
+            yield* one("send", "member", { channel_id: asked.channel_id, guild_id: undefined })
+            const found = [...world.channels.values()].find((channel) => channel.name === "ticket-1")
+            assert.ok(found)
+            const inside = { channel_id: found.id },
+                mara = `<@${ids.moderator}>`
+            // What the channel gives Mara herself, by permission
+            const may = (permission: bigint) => {
+                const rows = world.channels.get(found.id)!.permission_overwrites as
+                    readonly { id: string; allow: string }[] | undefined
+                return (BigInt(rows?.find((row) => row.id === ids.moderator)?.allow ?? "0") & permission) !== 0n
+            }
+            const guests = () =>
+                Effect.promise(() =>
+                    f.backend.run(async (ctx) => (await ctx.db.query("tickets").collect())[0]!.guestIds ?? []),
+                )
+
+            assert.match((yield* one(`!ticket add ${mara}`, "member", inside)).text, /can't do that/)
+            assert.deepEqual(yield* guests(), [])
+            assert.match((yield* one(`!ticket add ${ids.outsider}`, "owner", inside)).text, /not in this server/)
+            assert.match((yield* one(`!ticket add @jo`, "owner", inside)).text, /already in it/)
+
+            // The notice in the ticket is what tells her about it
+            const notice = yield* one(`!ticket add ${mara}`, "owner", inside)
+            assert.ok(notice.text.startsWith(mara), notice.text)
+            assert.ok(may(Permissions.ViewChannel) && may(Permissions.SendMessages))
+            assert.match((yield* one("!ticket show", "owner", inside)).text, new RegExp(`Also in it: ${mara}`))
+            // The channel still counts as private, so staff can answer in it and close it
+            const reply = yield* say("!ticket reply We are on it", "owner", inside)
+            assert.ok(reply.some(({ text }) => text.includes("We are on it")))
+
+            assert.match((yield* one("!ticket close", "owner", inside)).text, /Ticket #1 closed/)
+            assert.ok(may(Permissions.ViewChannel) && !may(Permissions.SendMessages))
+            assert.match((yield* one(`!ticket add ${mara}`, "owner", inside)).text, /not open/)
+            assert.match((yield* one("!ticket reopen", "owner", inside)).text, /Ticket #1 reopened$/)
+            assert.ok(may(Permissions.SendMessages))
+
+            assert.match((yield* one(`!ticket remove 1 ${mara}`, "owner")).text, /no longer in ticket #1/)
+            assert.ok(!may(Permissions.ViewChannel) && !may(Permissions.SendMessages))
+            assert.deepEqual(yield* guests(), [])
+            assert.match((yield* one(`!ticket remove ${mara}`, "owner", inside)).text, /was not added/)
+            assert.match((yield* one("!ticket close", "owner", inside)).text, /Ticket #1 closed/)
+            yield* bot.idle()
+        }),
+    )
+})
+
 test("curly quotes, a new command while its feature is off and !setup words people use all work in chat", async (t) => {
     await server(t, (kit) =>
         Effect.gen(function* () {

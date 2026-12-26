@@ -342,7 +342,7 @@ question. Private answers, staff notes and transcripts need fresh membership and
 or a `destination`: a fresh snapshot of the server text channel the command came from. `ticketAudienceWithin` in the
 ticket contracts accepts a destination whose everyone overwrite denies `ViewChannel` and whose every overwrite allowing
 it names one of the audience's roles or members. Staff notes and intake answers need the `staff` audience, the ticket's
-support roles and the bot. Entries and transcripts need `readers`, which adds the requester, so the private ticket
+support roles and the bot. Entries and transcripts need `readers`, which adds the requester and the ticket's guests, so the private ticket
 channel passes for them and never for notes. Outside a DM the `tickets` list keeps only the tickets whose readers
 include the destination and sets `hidden` when it left some out, and an attempt answers without its posted text.
 Category, question and canned reply changes need an Administrator, in a DM or not. The `ticket` query also takes
@@ -353,7 +353,10 @@ sends the full permission set in the initial request. Close and reopen change on
 `ownedPermissions` until reopen completes, and each close or reopen grant carries the bits it owns. Another overwrite
 allowing an owned bit blocks the close, and deletion needs explicit confirmation on a closed channel, with
 `withoutTranscript` once its transcript could not be saved. A first close or reopen step starts from whatever posting bits
-the channel has, and one whose channel changed after the first step starts over. The bot first
+the channel has, and one whose channel changed after the first step starts over. `guest-add` and `guest-remove` change a private
+ticket's `guestIds`, at most 10 members its channel may let in besides the requester. The list is saved before the bot changes
+the channel, so a command that stopped in between is simply sent again. Guests may still write when a close starts, and a
+step of a close counts as done only once none of them can. The list goes when the ticket's channel does. The bot first
 allows itself the owned bits in the channel, because Fluxer lets it lift a denial only of bits it holds there. A
 reconcile that finds a first close or reopen step unchanged restores the ticket's state before the command (open or
 closed, with its slot and body expiry), and one that finds an established channel gone retires the ticket, starting body

@@ -30,7 +30,7 @@ import {
     type BotEventContext,
     type Client,
 } from "@neontechspace/fluxerly/effect"
-import { Clock, Effect, type Types } from "effect"
+import { Cause, Clock, Effect, Exit, type Types } from "effect"
 import type { BotConfig } from "./config.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { ago, code, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
@@ -51,7 +51,8 @@ import type { PublishingStore } from "./publishing-store.ts"
 import { transcriptFileParts } from "./ticket-transcripts.ts"
 import { readTicketPanels, type TicketPanelIndex } from "./ticket-panels.ts"
 import { performTicketChain, TicketHandlingError } from "./tickets.ts"
-import { warnFailure } from "./contained.ts"
+import { letGuestIn, takeGuestOut } from "./ticket-guests.ts"
+import { contained, warnFailure } from "./contained.ts"
 import { remember } from "./optional-work.ts"
 
 /** Entries per page of a ticket list in chat */
@@ -191,6 +192,9 @@ function ticketCard(ticket: TicketRecord, invoke: string, live?: TicketChannelSn
         fields: [
             ["Status", status],
             ["Requester", format.userMention(ticket.requesterId)],
+            ...(ticket.guestIds
+                ? [["Also in it", ticket.guestIds.map((id) => format.userMention(id)).join(", ")] as const]
+                : []),
             ["Claimed by", ticket.claimedBy ? format.userMention(ticket.claimedBy) : "Nobody"],
             ["Category", `${ticket.categoryName}, ${ticket.visibility} conversation`],
             ["Priority", capital(ticket.priority)],
@@ -637,11 +641,12 @@ export function handleTicketCommand(
                             result.grant,
                             privateInvocation ? message.channelId : undefined,
                         )).at(-1)
+                        const silent = final?.silentGuests.map((id) => format.userMention(id)).join(", ")
                         if (final && "ticket" in final && final.ticket)
                             yield* reply(
                                 final.outcome === "succeeded"
                                     ? final.recorded
-                                        ? ticketDone(command, final.ticket)
+                                        ? `${ticketDone(command, final.ticket)}${silent ? `. ${silent} cannot write in it yet. ${code(`${invoke} add ${ticketNo} @user`)} gives them that back` : ""}`
                                         : `${ticketDone(command, final.ticket)}, but NeonFlux could not save the result. Check ${show} before you try again`
                                     : final.outcome === "failed"
                                       ? `Fluxer did not finish the change to ticket #${ticketNo}. ${unfinished(final.ticket, invoke) ?? `Check ${show}`}`
@@ -1164,14 +1169,27 @@ export function handleTicketCommand(
         }
         if (
             !("ticketNo" in command) &&
-            !["show", "claim", "unclaim", "close", "reopen", "priority", "reply", "reply-canned"].includes(command.type)
+            ![
+                "show",
+                "claim",
+                "unclaim",
+                "close",
+                "reopen",
+                "priority",
+                "reply",
+                "reply-canned",
+                "add",
+                "remove",
+            ].includes(command.type)
         )
             return yield* Effect.fail(new TicketHandlingError({ stage: "identity" }))
         const number = "ticketNo" in command ? command.ticketNo : undefined
         // In a ticket's own channel the number may be left out
         if (number === undefined && privateInvocation) {
             yield* reply(
-                `Name the ticket, such as ${code(`${invoke} ${command.type === "reply-canned" ? "reply" : command.type} 12`)}`,
+                `Name the ticket, such as ${code(
+                    `${invoke} ${command.type === "reply-canned" ? "reply" : command.type} 12${"userId" in command ? ` ${command.userId}` : ""}`,
+                )}`,
             )
             return
         }
@@ -1482,6 +1500,63 @@ export function handleTicketCommand(
             return
         }
         const base = { ticketNo: ticket.ticketNo, expectedGeneration }
+        if (command.type === "add" || command.type === "remove") {
+            const { userId } = command,
+                member = format.userMention(userId),
+                again = code(`${invoke} ${command.type} ${ticket.ticketNo} ${userId}`)
+            if (command.type === "add") {
+                const found = yield* client.members
+                    .fetch({ guildId: serverId, userId }, { timeoutMs: 5000 })
+                    .pipe(notFoundToUndefined("member"))
+                if (!found || found.isBot) {
+                    yield* reply(
+                        found
+                            ? `${member} is a bot, and only members can be added to a ticket`
+                            : `${member} is not in this server`,
+                    )
+                    return
+                }
+            }
+            const result = yield* manage({
+                ...base,
+                type: command.type === "add" ? "guest-add" : "guest-remove",
+                userId,
+            })
+            const channel = facts.context.channel
+            if (result.duplicate || result.type !== "ticket" || !channel) return
+            const changed = yield* Effect.exit(
+                (command.type === "add" ? letGuestIn : takeGuestOut)(client, channel, userId),
+            )
+            if (Exit.isFailure(changed)) {
+                if (Cause.hasInterrupts(changed.cause)) return yield* Effect.failCause(changed.cause)
+                yield* warnFailure("A ticket channel's permissions could not be changed for a member", changed.cause)
+                yield* reply(
+                    command.type === "add"
+                        ? `Fluxer did not let ${member} into ticket #${ticket.ticketNo}. NeonFlux needs Manage roles in its channel. Then try ${again} again`
+                        : `Fluxer did not take ${member} out of ticket #${ticket.ticketNo}, so they may still see it. NeonFlux needs Manage roles in its channel. Then try ${again} again`,
+                )
+                return
+            }
+            const here = channel.channelId === message.channelId
+            if (command.type === "remove") {
+                yield* reply(`${member} is no longer in ticket #${ticket.ticketNo}`)
+                return
+            }
+            // The mention brings the new member to the channel, which nothing else would tell them about
+            yield* contained(
+                client.messages.send(
+                    channel.channelId,
+                    {
+                        content: `${member} can now read this ticket and write in it. ${format.userMention(actorId)} added them`,
+                        allowedMentions: { users: [userId], roles: [], everyone: false, repliedUser: false },
+                    },
+                    { timeoutMs: 5000 },
+                ),
+                "A member added to a ticket could not be told",
+            )
+            if (!here) yield* reply(`${member} is now in ticket #${ticket.ticketNo}`)
+            return
+        }
         let operation: TicketManageOperation
         if (command.type === "reply") operation = { ...base, type: "reply", content: { content: command.text } }
         else if (command.type === "reply-canned")

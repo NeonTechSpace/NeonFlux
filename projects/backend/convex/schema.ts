@@ -2137,6 +2137,8 @@ export default defineSchema({
         completedSteps: v.number(),
         closedAt: v.optional(v.number()),
         retiredAt: v.optional(v.number()),
+        // Members staff let into a private ticket besides its requester
+        guestIds: v.optional(v.array(v.string())),
         tombstoneExpiresAt: v.optional(v.number()),
         bodyExpiresAt: v.optional(v.number()),
         erased: v.boolean(),

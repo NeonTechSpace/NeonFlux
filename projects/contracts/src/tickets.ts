@@ -48,6 +48,11 @@ const description = Schema.Union([Schema.Literal(""), Text(1000)])
 export const TICKET_QUESTIONS = 25
 /** Support roles per category, as many roles as Fluxer allows in a server */
 export const TICKET_SUPPORT_ROLES = 250
+/** Members staff can let into one private ticket besides its requester */
+export const TICKET_GUESTS = 10
+/** What a member of a private ticket may do in its channel: view it, read its history and write */
+export const TICKET_MEMBER_PERMISSIONS =
+    Permissions.ViewChannel | Permissions.ReadMessageHistory | Permissions.SendMessages
 export const TicketQuestions = List(Text(200), TICKET_QUESTIONS)
 const roles = List(RolesRoleSnapshot, 1000)
 const ticketNo = Int(1),
@@ -148,16 +153,21 @@ export function ticketAudienceExtra(
         ),
     }
 }
-/** Who may read a ticket's private text where it answers: staff are its support roles and the bot, readers add the requester */
+/** Who may read a ticket's private text where it answers: staff are its support roles and the bot, readers add the requester and its guests */
 export type TicketAudience = "staff" | "readers"
 export const ticketAudience = (
-    ticket: { readonly supportRoleIds: readonly string[]; readonly botId: string; readonly requesterId: string },
+    ticket: {
+        readonly supportRoleIds: readonly string[]
+        readonly botId: string
+        readonly requesterId: string
+        readonly guestIds?: readonly string[] | undefined
+    },
     audience: TicketAudience,
     serverId: string,
 ) => ({
     serverId,
     roleIds: ticket.supportRoleIds,
-    memberIds: audience === "staff" ? [ticket.botId] : [ticket.botId, ticket.requesterId],
+    memberIds: audience === "staff" ? [ticket.botId] : [ticket.botId, ticket.requesterId, ...(ticket.guestIds ?? [])],
 })
 /** One channel snapshot equals another when its identity and every overwrite match */
 export const ticketChannelsEqual = (a: TicketChannelSnapshot, b: TicketChannelSnapshot) =>
@@ -262,6 +272,8 @@ export const TicketAction = Schema.Literals([
     "delete",
 ])
 export type TicketAction = typeof TicketAction.Type
+/** Members staff let into a private ticket besides its requester. Left out while there are none, since an earlier bot refuses the field */
+const guestIds = optional(Ids(TICKET_GUESTS))
 const grantFields = {
     attemptId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,256}$/)),
     attemptNo: Int(1),
@@ -274,6 +286,7 @@ const grantFields = {
     requesterJoinedAt: IsoTime,
     visibility: TicketVisibility,
     supportRoleIds: Ids(TICKET_SUPPORT_ROLES),
+    guestIds,
     action: TicketAction,
     dispatchExpiresAt: Int(1),
     nativeDeadlineMs: Schema.Literal(5000),
@@ -309,6 +322,7 @@ const recordFields = {
     ticketNo,
     requesterId: Id,
     supportRoleIds: Ids(TICKET_SUPPORT_ROLES),
+    guestIds,
     state: TicketState,
     generation,
     botId: Id,
@@ -436,6 +450,8 @@ const ticketOp = { ticketNo, expectedGeneration: generation }
 export const TicketManageOperation = Schema.Union([
     ...configurationOperations,
     Schema.Struct({ type: Schema.Literals(["claim", "unclaim"]), ...ticketOp }),
+    /** Records who may see a private ticket before the bot lets them into its channel, or before it takes them out */
+    Schema.Struct({ type: Schema.Literals(["guest-add", "guest-remove"]), ...ticketOp, userId: Id }),
     Schema.Struct({
         type: Schema.Literal("priority"),
         ...ticketOp,

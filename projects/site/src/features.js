@@ -327,6 +327,7 @@ export const FE = [
             "A transcript can be downloaded as a text file",
             "Transcripts and answers are kept for 30 days after closing, or the days staff set, up to a year",
             "A member can have three open tickets at a time",
+            "Staff can let up to 10 more members into a private ticket",
             "Support roles are separate from moderation roles",
             "One command turns a help desk post into a ticket, with the post linked",
             "A jailed member can still open a private ticket",

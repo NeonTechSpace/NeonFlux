@@ -70,6 +70,7 @@ Staff write in the ticket's channel like in any other. Commands sent there need 
 - `!ticket priority high` marks what is urgent
 - `!ticket reply We are looking into it` answers in NeonFlux's name
 - `!ticket close` takes away the member's send access, and `!ticket reopen` gives it back. The member who opened the ticket can do both too
+- `!ticket add @Robin` lets one more member into a private ticket, up to 10, and mentions them there. `!ticket remove @Robin` takes them out again. They can write until the ticket closes, and staff commands stay with the staff
 - `!ticket intake 12` shows the answers the member gave before ticket 12 opened, in a DM with NeonFlux or in a channel only the support roles can see
 - `!ticket list` shows the open tickets first, and `!ticket list closed` only the closed ones. In a channel, both leave out tickets that others there may not see, and `!ticket show` follows the same rule
 - `!ticket note 12 add Paid twice, waiting for the bank` keeps a note about ticket 12 that the member never sees. Notes work in a DM with NeonFlux or in a channel only the support roles can see
@@ -120,6 +121,7 @@ For staff. The member who opened the ticket can use the rows marked with request
 | -------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------- |
 | `!ticket claim [ticket]`, `!ticket unclaim [ticket]`                                   | Support            | Takes or releases a ticket                                    |
 | `!ticket priority [ticket] low\|normal\|high\|urgent`                                  | Support            | Sets the priority                                             |
+| `!ticket add [ticket] @user`, `!ticket remove [ticket] @user`                          | Support            | Lets one more member into a private ticket, or takes them out |
 | `!ticket reply <text>`                                                                 | Support            | Posts a reply in the ticket the command was sent in           |
 | `!ticket reply <ticket> "text"`                                                        | Support            | Posts a reply in another ticket. The text needs the quotes    |
 | `!ticket reply [ticket] canned <name>`                                                 | Support            | Posts a ready answer                                          |

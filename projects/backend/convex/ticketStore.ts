@@ -183,7 +183,7 @@ export function privateTicketContext(context: TicketContext) {
 /** Whether a ticket's private text may answer where the command was sent: a verified DM, or a server channel only this audience can see */
 export function privateDestinationAllows(
     context: TicketContext,
-    ticket: Pick<Doc<"tickets">, "serverId" | "botId" | "requesterId" | "category">,
+    ticket: Pick<Doc<"tickets">, "serverId" | "botId" | "requesterId" | "guestIds" | "category">,
     audience: TicketAudience,
 ) {
     const destination = context.destination
@@ -203,7 +203,7 @@ export function privateDestinationAllows(
 }
 export function privateDestination(
     context: TicketContext,
-    ticket: Pick<Doc<"tickets">, "serverId" | "botId" | "requesterId" | "category">,
+    ticket: Pick<Doc<"tickets">, "serverId" | "botId" | "requesterId" | "guestIds" | "category">,
     audience: TicketAudience,
 ) {
     if (!privateDestinationAllows(context, ticket, audience)) fail(403, "Private ticket access required")
@@ -363,6 +363,7 @@ export async function publicTicket(ctx: TicketRead, row: Doc<"tickets">): Promis
         categoryRevision: row.category.revision,
         visibility: row.category.visibility,
         supportRoleIds: row.category.supportRoleIds,
+        ...(row.guestIds ? { guestIds: row.guestIds } : {}),
         state: row.state,
         generation: row.generation,
         botId: row.botId,
@@ -452,11 +453,14 @@ const named = (row: { id: string; type: "role" | "member" }) => (row.type === "r
 // A refusal names up to five of them, so it fits one message
 const someNamed = (rows: readonly { id: string; type: "role" | "member" }[]) =>
     `${rows.slice(0, 5).map(named).join(", ")}${rows.length > 5 ? ` and ${rows.length - 5} more` : ""}`
-/** Another grant of an owned bit would defeat closing. A new close passes the bits it is about to own */
+/**
+ * Another grant of an owned bit would defeat closing. A new close passes the bits it is about to own. guests says that the ticket's guests may
+ * still write, which holds until a step of a close took that away
+ */
 export function rejectExtraSend(
     ticket: Doc<"tickets">,
     channel: NonNullable<TicketContext["channel"]>,
-    mask = ticketMask(ticket),
+    { mask = ticketMask(ticket), guests = false }: { mask?: bigint | undefined; guests?: boolean } = {},
 ) {
     const others = channel.overwrites.filter(
         (row) =>
@@ -464,7 +468,10 @@ export function rejectExtraSend(
             !(
                 (row.type === "role" &&
                     (row.id === ticket.serverId || ticket.category.supportRoleIds.includes(row.id))) ||
-                (row.type === "member" && (row.id === ticket.botId || row.id === ticket.requesterId))
+                (row.type === "member" &&
+                    (row.id === ticket.botId ||
+                        row.id === ticket.requesterId ||
+                        (guests && ticket.guestIds?.includes(row.id) === true)))
             ),
     )
     if (others.length)
@@ -483,7 +490,11 @@ export function rejectTicketAudience(ticket: Doc<"tickets">, channel: NonNullabl
     if (everyone || others.length)
         fail(
             409,
-            `Ticket #${ticket.ticketNo} is private, and its channel also lets ${everyone ? "everyone" : someNamed(others)} see it. Remove that in its channel permissions, then try again`,
+            `Ticket #${ticket.ticketNo} is private, and its channel also lets ${everyone ? "everyone" : someNamed(others)} see it. Remove that in its channel permissions${
+                everyone || others.some((row) => row.type === "role")
+                    ? ""
+                    : ", or let them in with the ticket add command"
+            }, then try again`,
             "REFUSED",
         )
 }
@@ -557,6 +568,7 @@ export async function reserveTicket(
         requesterJoinedAt: ticket.requesterJoinedAt,
         visibility: ticket.category.visibility,
         supportRoleIds: ticket.category.supportRoleIds,
+        ...(ticket.guestIds ? { guestIds: ticket.guestIds } : {}),
         action,
         dispatchExpiresAt,
         nativeDeadlineMs: 5000,

@@ -92,7 +92,7 @@ export const dispatch = serviceMutation({
             if (grant.expectedChannel && !ticketChannelsEqual(context.channel, grant.expectedChannel))
                 fail(409, "Ticket dispatch snapshot changed")
             if (recovery && grant.action !== "delete") {
-                rejectExtraSend(ticket, context.channel)
+                rejectExtraSend(ticket, context.channel, { guests: true })
                 if (!ownedChannelMatches(ticket, context.channel)) fail(409, "Ticket ownership changed")
             }
             if ((grant.action === "reply" || grant.action === "introduction") && !context.actor.canSend)
@@ -230,6 +230,8 @@ async function retireTicket(ctx: MutationCtx, ticket: Doc<"tickets">) {
         retiredAt: Date.now(),
         active: false,
         transition: undefined,
+        // Nobody can be in a channel that is gone
+        guestIds: undefined,
         // Bodies kept without an expiry, such as an open ticket's, start the configured retention now
         ...(!bodiesGone(ticket) && ticket.bodyExpiresAt === undefined
             ? {
@@ -370,7 +372,7 @@ export const outcome = serviceMutation({
                 )
                     fail(409, "Ticket transition readback changed")
                 rejectTicketAudience(ticket, channel)
-                rejectExtraSend(ticket, channel)
+                rejectExtraSend(ticket, channel, { guests: grant.action.startsWith("reopen-") })
             } else {
                 if (!messageId) fail(400, "Invalid request")
                 if (channelId !== ticket.channelId) fail(409, "Ticket message channel changed")
@@ -497,10 +499,15 @@ export const reconcile = serviceMutation({
                 createReadback(ticket, attempt, channel)
                 resolution = "desired"
             } else if (attempt.grant.action.startsWith("close-") || attempt.grant.action.startsWith("reopen-")) {
-                rejectExtraSend(ticket, channel)
-                if (attempt.grant.desiredChannel && ownedChannelMatches(ticket, channel, attempt.grant.desiredChannel))
+                rejectExtraSend(ticket, channel, { guests: true })
+                if (
+                    attempt.grant.desiredChannel &&
+                    ownedChannelMatches(ticket, channel, attempt.grant.desiredChannel)
+                ) {
+                    // A step of a close is done only once no guest can write either
+                    if (attempt.grant.action.startsWith("close-")) rejectExtraSend(ticket, channel)
                     resolution = "desired"
-                else if (
+                } else if (
                     attempt.grant.expectedChannel &&
                     ownedChannelMatches(ticket, channel, attempt.grant.expectedChannel)
                 )

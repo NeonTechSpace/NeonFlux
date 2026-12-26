@@ -43,6 +43,7 @@ export type TicketCommand =
     | { type: "list"; closed?: true; next?: true }
     // In a ticket's own channel these may leave the number out
     | { type: "show" | "claim" | "unclaim" | "close" | "reopen"; ticketNo?: number }
+    | { type: "add" | "remove"; ticketNo?: number; userId: string }
     | { type: "intake" | "reconcile" | "abandon"; ticketNo: number }
     | { type: "attempt"; ticketNo: number; attemptNo?: number }
     | { type: "erase"; ticketNo: number; confirmed: true }
@@ -65,7 +66,7 @@ export const ticketHelp = [
     "!ticket open [category]: Open a ticket. NeonFlux asks its questions privately",
     "!ticket list [closed] [next]: The tickets you can see, open ones first, or only the closed ones. A server channel lists only those whose readers include everyone who reads it",
     "!ticket show [number]: A ticket's state, people and channel. In the ticket's own channel the number may be left out",
-    "!ticket claim [number]: Take a ticket",
+    "!ticket claim|unclaim [number]: Take a ticket, or release it",
     '!ticket reply <text> | <number> "text": Reply in this ticket\'s channel, or in the one you name',
     "!ticket close|reopen [number]: Close a ticket or open it again",
     "!ticket category create <name> private|public #parent|none @roles|none: Add a category",
@@ -93,7 +94,7 @@ export const ticketHelpAll = [
     "!ticket review|cancel <number>: Check your answers or stop, in a DM",
     "!ticket submit <number> private|public: Send your answers and open the ticket, in a DM",
     "!ticket intake <number>: A ticket's opening answers, privately or in a channel only its support roles see",
-    "!ticket unclaim [number]: Release a ticket you took",
+    "!ticket add|remove [number] @user: Let one more member into a private ticket, or take them out again",
     "!ticket priority [number] low|normal|high|urgent: Set a ticket's priority",
     "!ticket reply [number] canned <name>: Post a canned reply",
     "!ticket note <number> add <text> | list [next] | show <note>: Staff notes, privately or in a channel only its support roles see",
@@ -264,6 +265,11 @@ export function parseTicketCommand(input: readonly string[], source?: string): T
     if (verb === "reply" && args.length === 1 && text(args[0])) return { type: "reply", text: args[0]! }
     if (verb === "reply" && args.length > 1 && args[0] !== "canned" && !/^#?\d/.test(args[0]!))
         return text(ending(0)) ? { type: "reply", text: ending(0) } : (long(0, 2000, "A reply") ?? error)
+    if ((verb === "add" || verb === "remove") && args.length && args.length <= 2) {
+        const userId = commands.parseArgument(args.at(-1), argument.user),
+            ticketNo = args.length === 2 ? number(args[0]) : undefined
+        if (userId && (args.length === 1 || ticketNo)) return { type: verb, userId, ...(ticketNo ? { ticketNo } : {}) }
+    }
     const no = number(args[0])
     const answerIndex = verb === "answer" ? commands.parseArgument(args[1], questionIndex) : undefined
     if (verb === "answer" && no && answerIndex)

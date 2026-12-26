@@ -3353,6 +3353,65 @@ test("The ticket list answers the open tickets or the closed ones, however many 
     assert.equal((await list({})).tickets[0].ticketNo, 129)
 })
 
+test("Staff add up to ten members to a private ticket, and a close is done only once none of them can write", async (test) => {
+    const f = fixture(test),
+        open = await f.opened()
+    const add = (userId: string, ticket = open.ticket, actor = support, channel = open.channel) =>
+        f.manage(act("guest-add", ticket, { userId }), actor, channel)
+    assert.match(await refusal(await add("20"), 409), /already in it/)
+    await status(await add("77", open.ticket, requester), 403)
+    let channel = open.channel
+    for (let index = 0; index < 10; index++) {
+        const { ticket } = await read(await add(String(500 + index)))
+        assert.equal(ticket.guestIds.length, index + 1)
+        channel = { ...channel, overwrites: [...channel.overwrites, { ...seen(String(500 + index)), allow: "68608" }] }
+    }
+    // The same one again changes nothing, so a command that stopped halfway can be repeated
+    assert.equal((await read(await add("500"))).ticket.guestIds.length, 10)
+    assert.match(await refusal(await add("510"), 409), /at most 10/)
+
+    // They count as readers of the ticket, and a close is done only once none of them can write
+    const started = await read(await f.manage(act("close", open.ticket), support, channel))
+    assert.equal(started.grant.guestIds.length, 10)
+    await read(await f.dispatch(started.grant, support, channel))
+    const after = (writing: boolean) => ({
+        ...started.grant.desiredChannel,
+        overwrites: started.grant.desiredChannel.overwrites.map((row: { id: string }) =>
+            row.id.length === 3 && row.id.startsWith("50") && !writing ? { ...row, allow: "66560" } : row,
+        ),
+    })
+    const finish = (writing: boolean) =>
+        f.outcome(started.grant, "succeeded", { channel: after(writing), observedAt: f.now() })
+    assert.match(await refusal(await finish(true), 409), /lets <@500>/)
+    const half = await read(await finish(false))
+    await read(await f.dispatch(half.grant, support, after(false)))
+    const closed = await read(
+        await f.outcome(half.grant, "succeeded", { channel: half.grant.desiredChannel, observedAt: f.now() }),
+    )
+    assert.equal(closed.ticket.state, "closed")
+    assert.match(await refusal(await add("500", closed.ticket, support, half.grant.desiredChannel), 409), /not open/)
+    // Someone is taken out of a closed ticket too
+    const left = await read(
+        await f.manage(act("guest-remove", closed.ticket, { userId: "500" }), support, half.grant.desiredChannel),
+    )
+    assert.equal(left.ticket.guestIds.includes("500"), false)
+})
+
+test("A jailed member is not added to a ticket", async (test) => {
+    const f = fixture(test),
+        open = await f.opened(await f.configure(), support)
+    await jailRequester(f)
+    const refused = await f.manage(act("guest-add", open.ticket, { userId: requester.userId }), owner, open.channel)
+    assert.match(await refusal(refused, 409), /jailed/)
+})
+
+test("A public ticket needs nobody added", async (test) => {
+    const f = fixture(test),
+        open = await f.opened(await f.configure("public", ["Synthetic question"], "90"))
+    const refused = await f.manage(act("guest-add", open.ticket, { userId: "77" }), owner, open.channel)
+    assert.match(await refusal(refused, 409), /public, so everyone/)
+})
+
 test("A ticket closes and reopens after staff changed who may write in it by hand", async (test) => {
     const f = fixture(test),
         open = await f.opened()
