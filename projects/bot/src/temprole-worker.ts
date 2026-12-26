@@ -25,6 +25,9 @@ const refusals = {
     ROLE_NOT_ELIGIBLE: "role",
     MEMBER_NOT_READY: "waiting",
 } as const satisfies Record<string, TemporaryRoleProblem>
+/** Each running server's way to look for temporary roles at the next rejoin again, after a grant made on the website */
+export const temporaryRoleRechecks = new Map<string, () => void>()
+
 /** Due grants are listed this many at a time, and one pass reads at most this many pages */
 const PAGES_PER_PASS = 10
 

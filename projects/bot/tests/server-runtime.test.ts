@@ -76,19 +76,51 @@ test("the bot adopts the backend's scope and website and discards any scope its 
     const other = await adopted(carried)
     assert.ok(typeof other !== "string")
     assert.deepEqual([other.scope, other.serverId], [{ mode: "single", serverIds: ["20"] }, "20"])
-    // Authentication, configuration, connection and unknown answers each get their own startup error
+    // Authentication, configuration and unknown answers each get their own startup error, at once and without another try
     for (const [answer, message] of [
         [Response.json({ error: "Unauthorized" }, { status: 401 }), /NEONFLUX_BOT_API_SECRET/],
         [Response.json({ error: "Backend not configured" }, { status: 503 }), /logs name the variable/],
-        [new Error("Synthetic connection lost"), /could not be reached.*CONVEX_URL/],
         [{ mode: "multi" }, /not one this bot understands/],
         [{ scope: { mode: "single", serverIds: [] }, websiteUrl: null }, /not one this bot understands/],
     ] as const) {
+        let asked = 0
         respond = () => {
-            if (answer instanceof Error) throw answer
+            asked++
             return answer instanceof Response ? answer.clone() : answer
         }
         assert.match(String(await adopted(unscoped)), message)
+        assert.equal(asked, 1)
+    }
+})
+
+test("a backend that is not reachable when the bot starts gets about a minute before the bot stops", async () => {
+    const { scope: _scope, ...unscoped } = config
+    // The answers before the backend works, and whether the bot starts
+    for (const [failures, starts] of [
+        [3, true],
+        [Infinity, false],
+    ] as const) {
+        let asked = 0
+        respond = () => {
+            if (asked++ < failures) throw new Error("Synthetic connection lost")
+            return { scope: { mode: "multi" }, websiteUrl: null }
+        }
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkScoped(Effect.exit(adoptBackendScope(unscoped)))
+                    // Each step lets one failed request settle before the clock moves on to the next
+                    for (let second = 0; second < 90; second++) {
+                        yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))
+                        yield* TestClock.adjust("1 second")
+                    }
+                    const exit = yield* Fiber.join(starting)
+                    assert.equal(exit._tag, starts ? "Success" : "Failure")
+                    if (!starts) assert.match(JSON.stringify(exit), /could not be reached.*CONVEX_URL/)
+                }),
+            ).pipe(Effect.provide(TestClock.layer())),
+        )
+        assert.equal(asked, starts ? failures + 1 : 6)
     }
 })
 
@@ -434,6 +466,76 @@ test("guildCreate registers a server once and guildDelete keeps unavailable serv
                 assert.equal(bot.failures().length, 0)
             }),
         ),
+    )
+})
+
+// Fluxer announces a server once, so nothing else would bring back one whose registration failed
+for (const added of ["while the bot runs", "while the bot was offline"] as const)
+    test(`a server added ${added} is served once the backend registers it, however often that failed before`, async () => {
+        const backendState = scriptedBackend([]),
+            scripted = respond
+        let down = true,
+            tries = 0
+        respond = (call) => {
+            if (call.path === "/service/installations/join") {
+                tries++
+                if (down) throw new Error("Synthetic connection lost")
+            }
+            return scripted(call)
+        }
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const { bot, sent } = yield* multiBot(added === "while the bot runs" ? [] : [serverD])
+                    if (added === "while the bot runs") {
+                        yield* bot.emit(
+                            "GUILD_CREATE",
+                            bot.fixtures.guildCreate({ guild: { id: serverD }, channels: [] }),
+                        )
+                        yield* bot.idle()
+                    }
+                    assert.equal(tries, 1)
+                    assert.equal(yield* exchange(bot, sent, "!ping", serverD), undefined)
+                    // An outage of two hours costs a few requests, not one after another
+                    yield* TestClock.adjust("2 hours")
+                    yield* bot.idle()
+                    assert.ok(tries > 5 && tries < 25, `${tries} tries`)
+                    down = false
+                    yield* TestClock.adjust("10 minutes")
+                    yield* bot.idle()
+                    assert.deepEqual(backendState.changes, [`join ${serverD}`])
+                    assert.equal(yield* exchange(bot, sent, "!ping", serverD), "Pong!")
+                    const settled = tries
+                    yield* TestClock.adjust("2 hours")
+                    assert.equal(tries, settled)
+                }),
+            ).pipe(Effect.provide(TestClock.layer())),
+        )
+    })
+
+test("a server removed while its registration waits for another try is not registered again", async () => {
+    const backendState = scriptedBackend([]),
+        scripted = respond
+    let down = true
+    respond = (call) => {
+        if (down && call.path === "/service/installations/join") throw new Error("Synthetic connection lost")
+        return scripted(call)
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const { bot, sent } = yield* multiBot([])
+                yield* bot.emit("GUILD_CREATE", bot.fixtures.guildCreate({ guild: { id: serverD }, channels: [] }))
+                yield* bot.idle()
+                down = false
+                yield* bot.emit("GUILD_DELETE", { id: serverD })
+                yield* bot.idle()
+                yield* TestClock.adjust("1 hour")
+                yield* bot.idle()
+                assert.deepEqual(backendState.changes, [`leave ${serverD}`])
+                assert.equal(yield* exchange(bot, sent, "!ping", serverD), undefined)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
     )
 })
 
@@ -1355,17 +1457,12 @@ for (const failing of [undefined, "/publishing/observe", "/roles/observe", "/rol
         },
     )
 
-// Single mode serves one server, and a bot that cannot recover its publishing attempts stops instead of running
-// without them, unlike multi mode, where the other servers go on. The control shows that nothing else stops it
-for (const [failing, title] of [
-    [false, "a working /publishing/observe call keeps a single-server bot running"],
-    [true, "a failed /publishing/observe call stops a single-server bot"],
-] as const)
-    test(title, { timeout: 20000 }, async () => {
+// Nobody may be there to start a single-server bot again, and the backend ages open attempts on its own
+for (const failing of ["/publishing/observe", "/roles/observe"])
+    test(`a failed ${failing} call does not stop a single-server bot`, { timeout: 20000 }, async () => {
         const [target] = ids(1)
         respond = (call) => {
-            if (call.path === "/publishing/observe" && failing)
-                return Response.json({ error: "Backend unavailable" }, { status: 503 })
+            if (call.path === failing) return Response.json({ error: "Backend unavailable" }, { status: 503 })
             if (call.path === "/publishing/observe" || call.path === "/roles/observe") return { uncertainAttempts: 0 }
             if (call.path === "/roles/reaction-jobs") return { type: "jobs", jobs: [] }
             return Response.json({ error: "Backend unavailable" }, { status: 503 })
@@ -1385,7 +1482,7 @@ for (const [failing, title] of [
                 }),
             ).pipe(Effect.provide(TestClock.layer())),
         )
-        assert.equal(exit._tag, failing ? "Failure" : "Success")
+        assert.equal(exit._tag, "Success")
     })
 
 // A message event reports its channel's type, and 1 is a DM, so the bot reads no channel for it. Without the type it

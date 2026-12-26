@@ -169,7 +169,7 @@ export async function cleanupEvents(ctx: MutationCtx, now: number) {
             .first()
         const occurrence = await ctx.db
             .query("eventOccurrences")
-            .withIndex("by_event", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
+            .withIndex("by_number", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
             .first()
         if (occurrence) {
             if (

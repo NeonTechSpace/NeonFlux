@@ -76,12 +76,23 @@ test("Scope parser trims a single server and accepts multi mode alone", () => {
     assert.deepEqual(parseServerScope({ NEONFLUX_SERVER_MODE: "multi" }), { mode: "multi" })
 })
 
+test("Scope parser treats an empty entry as not set and ignores spaces around a value", () => {
+    for (const mode of ["", " ", "single "])
+        assert.deepEqual(parseServerScope({ NEONFLUX_SERVER_MODE: mode, NEONFLUX_SERVER_ID: "10" }), {
+            mode: "single",
+            serverIds: ["10"],
+        })
+    for (const id of ["", " "])
+        assert.deepEqual(parseServerScope({ NEONFLUX_SERVER_MODE: "multi ", NEONFLUX_SERVER_ID: id }), {
+            mode: "multi",
+        })
+})
+
 test("Scope parser rejects malformed and ambiguous inputs without echoing them", () => {
     const invalid = [
         {},
         { NEONFLUX_SERVER_MODE: "" },
         { NEONFLUX_SERVER_MODE: "synthetic-mode", NEONFLUX_SERVER_ID: "10" },
-        { NEONFLUX_SERVER_MODE: "multi", NEONFLUX_SERVER_ID: "" },
         { NEONFLUX_SERVER_MODE: "multi", NEONFLUX_SERVER_ID: "10" },
     ]
     assert.throws(

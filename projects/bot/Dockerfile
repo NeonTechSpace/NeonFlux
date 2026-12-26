@@ -73,6 +73,10 @@ USER node
 
 STOPSIGNAL SIGTERM
 
+# Reports whether the bot is connected to Fluxer once NEONFLUX_HEALTH_PORT names a port. Without one there is nothing to ask, so it passes
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD [ "${NEONFLUX_HEALTH_PORT:-0}" = 0 ] || exec node -e 'fetch("http://127.0.0.1:" + process.env.NEONFLUX_HEALTH_PORT.trim() + "/readyz", { signal: AbortSignal.timeout(4000) }).then((r) => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))'
+
 # The bot holds little live data, but V8 lets its heap grow to several times that before it collects. This setting collects sooner,
 # which about halves the memory in use for a little more CPU
 CMD ["node", "--optimize-for-size", "dist/main.js"]

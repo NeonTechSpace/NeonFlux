@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 const require = createRequire(
@@ -144,6 +153,32 @@ test("Workflows default to read-only permissions, grant writes only to reviewed 
   }
 });
 
+test("the whitespace check in ci.yml fails on a committed conflict marker", () => {
+  const step = workflows
+    .get("ci.yml")
+    .jobs.preflight.steps.find(
+      (item) => item.name === "Check whitespace and conflict markers",
+    );
+  const root = mkdtempSync(join(tmpdir(), "neonflux-whitespace-"));
+  const run = (command, args) =>
+    spawnSync(command, args, { cwd: root, encoding: "utf8" }).status;
+  const commit = (text) => {
+    writeFileSync(join(root, "guide.md"), text);
+    run("git", ["add", "."]);
+    const author = ["-c", "user.name=test", "-c", "user.email=test@invalid"];
+    assert.equal(run("git", [...author, "commit", "-qm", "test"]), 0);
+  };
+  try {
+    run("git", ["init", "-q"]);
+    commit("A line\n");
+    assert.equal(run("bash", ["-ec", step.run]), 0);
+    commit("<<<<<<< ours\nA line\n=======\nAnother\n>>>>>>> theirs\n");
+    assert.notEqual(run("bash", ["-ec", step.run]), 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("ci.yml aggregator waits for every job and jobs use filtered installs with main-only cache saves", () => {
   const ci = workflows.get("ci.yml");
   assert.ok(ci, "ci.yml must exist");
@@ -178,7 +213,7 @@ test("ci.yml aggregator waits for every job and jobs use filtered installs with 
   const expectedFilters = {
     "contracts-site":
       "pnpm install --frozen-lockfile --filter . --filter @neonflux/contracts... --filter @neonflux/site",
-    web: "pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot...",
+    web: "pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot... --filter @neonflux/site",
     bot: "pnpm install --frozen-lockfile --filter . --filter @neonflux/bot...",
     backend:
       "pnpm install --frozen-lockfile --filter . --filter @neonflux/backend... --filter @neonflux/bot... --filter @neonflux/web",

@@ -75,7 +75,8 @@ jobs:
           restore-keys: |
             prettier-cache-${{ runner.os }}-${{ hashFiles('projects/pnpm-lock.yaml', 'projects/.prettierrc.json', 'projects/.prettierignore') }}-
       - name: Check whitespace and conflict markers
-        run: git diff --check
+        # A fresh checkout has no changes of its own, so the whole commit is compared with an empty tree
+        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
       - name: Check formatting
         working-directory: projects
         run: pnpm run format:check
@@ -138,7 +139,7 @@ jobs:
           save-cache: false
       - name: Install web dashboard dependencies
         working-directory: projects
-        run: pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot...
+        run: pnpm install --frozen-lockfile --filter @neonflux/web... --filter @neonflux/bot... --filter @neonflux/site
       - name: Restore web typecheck and test timing caches
         id: web_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -159,6 +160,9 @@ jobs:
       - name: Replay dashboard journeys through the bot offline
         working-directory: projects/web
         run: pnpm run test:browser
+      - name: Run the public site's scripts in the same browser
+        working-directory: projects
+        run: pnpm --filter @neonflux/site run build && pnpm --filter @neonflux/site run test:browser
       - name: Verify Cloudflare Workers bundle compiles
         working-directory: projects
         run: pnpm --filter @neonflux/web run build:cloudflare

@@ -1,5 +1,6 @@
-// Offline workspace health check for developers and coding agents. Verifies the Node and pnpm version pins, workspace
-// packages, Convex _generated module parity, lockfile sanity, em-dash absence and environment template completeness.
+// Offline workspace health check for developers and coding agents. Verifies the Node and pnpm version pins, also in the
+// Dockerfiles, workspace packages, Convex _generated module parity, lockfile sanity, em-dash absence and environment
+// template completeness.
 // Usage: node scripts/doctor.mjs [repository], where the repository defaults to the parent of projects/
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
@@ -127,6 +128,28 @@ export function runDoctor(root, env = process.env) {
         return actual === expected
             ? `pnpm ${actual} matches pin ${expected}`
             : `pnpm ${actual} matches pinned major ${expectedMajor} (exact pin ${expected})`
+    })
+
+    // The images build and run with the versions the tests used
+    check("docker-pins", () => {
+        const node = readFileSync(join(workspace, ".node-version"), "utf8").trim(),
+            pnpm = /^pnpm@(.+)$/.exec(
+                JSON.parse(readFileSync(join(workspace, "package.json"), "utf8")).packageManager,
+            )?.[1]
+        const files = ["bot/Dockerfile", "web/Dockerfile"]
+        for (const file of files) {
+            const text = readFileSync(join(workspace, file), "utf8"),
+                pins = [
+                    ...[...text.matchAll(/^FROM node:([^\s-]+)/gm)].map((match) => ["Node", match[1], node]),
+                    ...[...text.matchAll(/^ARG PNPM_VERSION=(\S+)/gm)].map((match) => ["pnpm", match[1], pnpm]),
+                ]
+            for (const name of ["Node", "pnpm"])
+                if (!pins.some(([pin]) => pin === name)) throw new Error(`projects/${file} names no ${name} version`)
+            for (const [name, found, expected] of pins)
+                if (found !== expected)
+                    throw new Error(`projects/${file} uses ${name} ${found}, but the workspace pins ${expected}`)
+        }
+        return `${files.length} Dockerfiles use Node ${node} and pnpm ${pnpm}`
     })
 
     // 3. Workspace packages

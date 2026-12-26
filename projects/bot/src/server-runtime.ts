@@ -76,12 +76,31 @@ const unavailable = (error: BackendRequestError) =>
                     ? "The backend could not be reached. Check CONVEX_URL and the connection, then restart"
                     : "The backend refused the startup request. Deploy the backend and the bot from the same version",
     })
+// The pauses between the tries of a startup request that never reached the backend, about a minute together, so a backend that starts
+// with the bot or is slow for a moment does not end it
+const startupPausesMs = [2000, 4000, 8000, 16000, 30000]
+const untilReached = <A>(
+    request: Effect.Effect<A, BackendRequestError>,
+    tries = 0,
+): Effect.Effect<A, BackendRequestError> =>
+    request.pipe(
+        Effect.catch((error) => {
+            const pause = startupPausesMs[tries]
+            if (error.status !== null || pause === undefined) return Effect.fail(error)
+            return Effect.logWarning(
+                `The backend could not be reached. The bot tries again in ${pause / 1000} seconds`,
+            ).pipe(
+                Effect.andThen(Effect.sleep(pause)),
+                Effect.andThen(Effect.suspend(() => untilReached(request, tries + 1))),
+            )
+        }),
+    )
 // The backend owns the server scope and the website origin, and the bot adopts both before it builds any runtime, discarding any
 // scope its configuration carried. Without a backend, the bot serves the one server its environment names
 export function adoptBackendScope(config: BotRootConfig): Effect.Effect<BotRootConfig, ServerScopeError> {
     const { backend, serverId: _serverId, scope: _scope, websiteUrl: _websiteUrl, ...root } = config
     if (!backend) return Effect.succeed(config)
-    return createBackendRequest(backend)("/service/scope", {}).pipe(
+    return untilReached(createBackendRequest(backend)("/service/scope", {})).pipe(
         Effect.mapError(unavailable),
         // An answer with any other key is not one this bot understands
         Effect.flatMap((value) =>

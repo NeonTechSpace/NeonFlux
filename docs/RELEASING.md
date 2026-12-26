@@ -7,7 +7,7 @@ For operator environment setup, see [the self-hosting guide](SELF_HOSTING.md)
 
 NeonFlux uses two release channels: Nightly and Stable
 
-- **Nightly:** Follows `main` with SemVer prerelease versions in the form `CORE-nightly.YYYYMMDD.N` (for example `1000.0.1-nightly.20261205.12`), while Nightly container image OCI labels use `nightly-YYYYMMDD.N` (UTC build date and workflow run number). It can include breaking changes at any time and never moves Stable container tags or `/docs/` once a Stable exists
+- **Nightly:** Follows `main`, but only when a maintainer starts the `Container images` workflow by hand, so its images can be older than `main`, and security updates of their system packages arrive only with such a build. It uses SemVer prerelease versions in the form `CORE-nightly.YYYYMMDD.N` (for example `1000.0.1-nightly.20261205.12`), while Nightly container image OCI labels use `nightly-YYYYMMDD.N` (UTC build date and workflow run number). It can include breaking changes at any time and never moves Stable container tags or `/docs/` once a Stable exists
 - **Stable:** Promotes reviewed `main` code already verified on Nightly to an exact Epoch SemVer version with no suffix, starting at `1000.0.0`
 
 ## Version bumps
@@ -38,7 +38,7 @@ Container images published to GitHub Container Registry (GHCR) map tags to relea
 
 | GHCR tag | Meaning | Moves `:latest` |
 | --- | --- | --- |
-| `:nightly` | Latest Nightly build from `main` | No |
+| `:nightly` | Latest Nightly build from `main`, started by hand | No |
 | `:1000.0.0` | Immutable Stable release matching Git tag `v1000.0.0` | No |
 | `:1000.0` | Rolling minor tag for Stable releases in `1000.0.x` | No |
 | `:latest` | Newest Stable release | Yes |

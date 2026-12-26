@@ -1,6 +1,6 @@
 import { defaultRightsSettings, type RightsSettings } from "@neonflux/contracts/rights"
 import { Effect, type Scope } from "effect"
-import { contained } from "./contained.ts"
+import { contained, createLastingRead } from "./contained.ts"
 import { forgetRights, rememberRights, rightsRuntimes, type RightsRuntime } from "./rights-memory.ts"
 import type { RightsStore } from "./rights-store.ts"
 
@@ -20,9 +20,12 @@ export function createRights(store: RightsStore, serverId: string, notify: () =>
         Effect.tap((result) => Effect.sync(() => apply(result.settings))),
         Effect.asVoid,
     )
+    const lastingRead = createLastingRead()
+    let scope: Scope.Scope | undefined
     const runtime: RightsRuntime & { start: () => Effect.Effect<void, never, Scope.Scope> } = {
         start: () =>
             Effect.gen(function* () {
+                scope = yield* Effect.scope
                 rightsRuntimes.set(serverId, runtime)
                 yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
@@ -31,11 +34,15 @@ export function createRights(store: RightsStore, serverId: string, notify: () =>
                     }),
                 )
                 yield* Effect.forkScoped(
-                    contained(load, "Bot-only rights could not be loaded. Help leaves them out until a reload"),
+                    lastingRead(
+                        load,
+                        "Bot-only rights could not be loaded. Help leaves them out until they are read again",
+                        scope,
+                    ),
                 )
             }),
         changed: (next) => Effect.sync(() => apply(next)),
-        reload: () => contained(load, "Bot-only rights could not be refreshed"),
+        reload: () => lastingRead(load, "Bot-only rights could not be refreshed. They are read again", scope),
         notify,
         // Settings that could not load still suspend, since the backend knows whether rights are on
         antiNukeFired: (userId) =>

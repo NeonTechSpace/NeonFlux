@@ -34,6 +34,16 @@ No prior Docker, Portainer, Convex, Railway or Cloudflare background is assumed:
 https://fluxer.com/oauth2/authorize?client_id=<application ID>&scope=bot&permissions=9008694797888758
 ```
 
+### Code that fits the image
+
+The database code has to come from the commit the bot image was built from. A newer database can answer in a way the older bot does not know, and the bot then stops with a message about different versions. The image names its commit in the label `org.opencontainers.image.revision`, so this runs in `projects/` before the first `pnpm run deploy:prod` and before each one of an update:
+
+```sh
+docker pull ghcr.io/neontechspace/neonflux-bot:nightly
+git fetch origin
+git checkout "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ghcr.io/neontechspace/neonflux-bot:nightly)"
+```
+
 ## Generate private secrets
 
 Create independent random secrets once with either OpenSSL or Node.js, and keep them in a private password manager (never reuse the Fluxer bot token, OAuth client secret or Convex keys):
@@ -60,7 +70,7 @@ node -e 'console.log("WEB_SESSION_SECRET=" + crypto.randomBytes(32).toString("he
 
 See [the Docker Compose guide](../projects/site/content/docs/nightly/self-hosting/docker-compose.md) for the full beginner walkthrough with reverse-proxy examples. Summary of steps:
 
-1. Clone NeonFlux, enter `projects/` and copy [projects/docker-compose.self-hosted.example.yml](../projects/docker-compose.self-hosted.example.yml) to `projects/docker-compose.yml`
+1. Clone NeonFlux, enter `projects/`, check out [the code the bot image was built from](#code-that-fits-the-image) and copy [projects/docker-compose.self-hosted.example.yml](../projects/docker-compose.self-hosted.example.yml) to `projects/docker-compose.yml`
 2. For a public VPS with a domain, create `projects/.env` setting `CONVEX_CLOUD_ORIGIN=https://convex.example.com`, `CONVEX_SITE_ORIGIN=https://convex-site.example.com` and `NEXT_PUBLIC_DEPLOYMENT_URL=https://convex.example.com`. Skip this file for local or bot-only hosting without a domain
 3. Start self-hosted Convex first:
 
@@ -97,15 +107,15 @@ See [the Portainer guide](../projects/site/content/docs/nightly/self-hosting/por
 - **No relative `env_file:` paths:** Portainer's Web editor does not support `env_file: - ./bot/.env`. Use `environment:` mapped to `${VAR}` variables entered in Portainer's **Environment variables** UI (or **Load variables from .env**)
 - **Named volumes only:** Use `convex-data:/convex/data` and `bot-cache:/var/cache/neonflux` with no host bind mounts
 - **Generate the admin key in Portainer:** Open **Containers -> `neonflux-convex-backend-1` -> Console -> Connect** and run `./generate_admin_key.sh`
-- **Push functions once from Node 26 + pnpm 12:** Set `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY` in `projects/backend/.env.local` (leave `CONVEX_DEPLOY_KEY` unset) and run `pnpm install --frozen-lockfile && pnpm run deploy:prod` from `projects/`
+- **Push functions once from Node 26 + pnpm 12:** Check out [the code the bot image was built from](#code-that-fits-the-image), set `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY` in `projects/backend/.env.local` (leave `CONVEX_DEPLOY_KEY` unset) and run `pnpm install --frozen-lockfile && pnpm run deploy:prod` from `projects/`
 - **Set NeonFlux backend variables in Convex UI:** Open the Convex admin UI on port `6791` (locally or via SSH tunnel) and enter `NEONFLUX_BOT_API_SECRET` and `NEONFLUX_SERVER_ID` (or `NEONFLUX_SERVER_MODE=multi`) under **Settings -> Environment Variables**, then restart `neonflux-bot-1`
-- **Updates:** Run `pnpm run deploy:prod` first, then open **Stacks -> `neonflux` -> Editor -> Update the stack** with **Re-pull image and redeploy** enabled
+- **Updates:** Check out [the code the new image was built from](#code-that-fits-the-image), run `pnpm install --frozen-lockfile` and `pnpm run deploy:prod` first, then open **Stacks -> `neonflux` -> Editor -> Update the stack** with **Re-pull image and redeploy** enabled
 
 ## Route 3: Managed cloud (Convex Cloud, Railway and Cloudflare Workers)
 
 See [the Managed cloud guide](../projects/site/content/docs/nightly/self-hosting/managed-cloud.md) for the full step-by-step walkthrough:
 
-1. **Convex Cloud (`dashboard.convex.dev`):** Create a deployment, copy the `.convex.cloud` Deployment URL (never `.convex.site`), set `NEONFLUX_BOT_API_SECRET` and `NEONFLUX_SERVER_ID` (or `NEONFLUX_SERVER_MODE=multi`, plus dashboard variables if used) in **Settings -> Environment Variables**, put the Deploy Key in `projects/backend/.env.local` as `CONVEX_DEPLOY_KEY` only, and run `pnpm install --frozen-lockfile && pnpm run deploy:prod` (or `pnpm run deploy:dev` for a development deploy key) from `projects/`
+1. **Convex Cloud (`dashboard.convex.dev`):** Create a deployment, copy the `.convex.cloud` Deployment URL (never `.convex.site`), set `NEONFLUX_BOT_API_SECRET` and `NEONFLUX_SERVER_ID` (or `NEONFLUX_SERVER_MODE=multi`, plus dashboard variables if used) in **Settings -> Environment Variables**, put the Deploy Key in `projects/backend/.env.local` as `CONVEX_DEPLOY_KEY` only, check out [the code the bot image was built from](#code-that-fits-the-image), and run `pnpm install --frozen-lockfile && pnpm run deploy:prod` (or `pnpm run deploy:dev` for a development deploy key) from `projects/`
 2. **Railway (Bot):** Click **New Project -> Deploy a Docker Image**, enter `ghcr.io/neontechspace/neonflux-bot:nightly`, choose a region close to Convex Cloud (for example US East Virginia), leave public domains disabled and add `FLUXER_BOT_TOKEN`, `CONVEX_URL` (`.convex.cloud`) and `NEONFLUX_BOT_API_SECRET` in **Variables** (never `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE`)
 3. **Cloudflare Workers (Optional dashboard):** Register `https://<dashboard-domain>/auth/fluxer/callback` in Fluxer OAuth, build from `projects/` with `pnpm --filter @neonflux/web run build:cloudflare` and deploy with `pnpm --dir web dlx wrangler deploy` (or configure Cloudflare Workers Git integration with root `projects`, build command `pnpm --filter @neonflux/web run build:cloudflare` and deploy command `pnpm --dir web dlx wrangler deploy`), set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optional `TURNSTILE_SITE_KEY` (verification works without it), and add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*`
 
@@ -163,11 +173,12 @@ docker build -f projects/web/Dockerfile -t neonflux-dashboard projects
 | `WEB_SESSION_SECRET` | No | No | Yes | No |
 | `FLUXER_BOT_TOKEN` | No | Yes | No | No |
 | `NEONFLUX_CACHE_SNAPSHOT_DIR` | No | Optional (`/var/cache/neonflux` in containers) | No | No |
+| `NEONFLUX_HEALTH_PORT` | No | Optional (a port for `/livez`, `/readyz` and the image's health check) | No | No |
 | `TRUST_PROXY` | No | No | `cloudflare` or `forwarded` | No |
 
 ### Production guardrails
 
-- **Update order:** Deploy the Convex backend first, then update and restart the bot and dashboard so schema and contract versions stay aligned
+- **Update order:** Check out [the code the new image was built from](#code-that-fits-the-image), deploy the Convex backend first, then update and restart the bot and dashboard so schema and contract versions stay aligned
 - **Convex cost cap:** Set `NEONFLUX_MONTHLY_CALL_BUDGET` in Convex Cloud so the built-in bill guard warns at 65% and pauses optional work at 90% before hard limits stop moderation
 - **Cloudflare edge rate limiting:** Add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*` so rate limits apply across Worker isolates. The visual check of verification asks `/api/verification` up to 150 times a minute for each member who plays, so the rule has to leave room for that
 - **Single vs multi mode:** Single mode serves `NEONFLUX_SERVER_ID` and keeps data forever. Multi mode serves every server the bot joins and purges departed servers after 30 days

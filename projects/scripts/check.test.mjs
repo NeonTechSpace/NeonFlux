@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readdirSync } from "node:fs"
+import { existsSync, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
@@ -10,6 +10,7 @@ import {
     filterStepsByGroups,
     parseCheckArgs,
     planCheckSteps,
+    quotedSources,
     runDag,
 } from "./check.mjs"
 import { FORMAT_BUCKET_NAMES, parseFormatArgs, planFormatBuckets, planFormatCommands } from "./format.mjs"
@@ -273,7 +274,7 @@ test("parseCheckArgs and filterStepsByGroups support explicit groups, --changed,
     const lintOnly = new Map(filterStepsByGroups(all, ["lint"]).map((step) => [step.name, step]))
     assert.deepEqual(
         [...lintOnly.keys()].sort((a, b) => a.localeCompare(b)),
-        ["lint:bot", "lint:web", "lint:workspace"],
+        ["doctor", "lint:bot", "lint:web", "lint:workspace"],
     )
     assert.deepEqual(lintOnly.get("lint:web").after, [])
 
@@ -306,7 +307,17 @@ test("changedGroups maps changed files to affected groups and falls back to full
         "contracts",
         "lint",
         "format",
+        "scripts",
     ])
+    // The detector cases run bot, backend and contract code, also what those files import, and the homepage quotes lines of some
+    for (const file of ["bot/src/help.ts", "bot/src/closest-name.ts", "backend/convex/moderationLinks.ts"])
+        assert.ok(changedGroups([`projects/${file}`]).includes("scripts"), file)
+    const quoted = quotedSources()
+    assert.ok(quoted.size > 0)
+    for (const file of quoted) {
+        assert.ok(existsSync(join(workspaceDir, "..", file)), file)
+        assert.ok(changedGroups([file]).includes("site"), file)
+    }
     assert.deepEqual(changedGroups(["projects/evals/alt-guard/train.json"]), ["format", "scripts"])
     assert.deepEqual(changedGroups(["docs/REPOSITORY.md"]), ["lint"])
     assert.deepEqual(changedGroups(["AGENTS.md"]), ["lint"])

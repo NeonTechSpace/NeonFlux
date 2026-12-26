@@ -2,8 +2,8 @@
 // host CPU budget. Independent checks overlap immediately without phase barriers or nested package-manager wrappers,
 // and each step's output stays buffered so failures print cleanly without interleaved logs
 import { execFileSync, spawn } from "node:child_process"
-import { existsSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { hostBudget, positiveInt } from "./workers.mjs"
 
@@ -138,10 +138,44 @@ export function changedFiles(root = repoRoot) {
 const FULL_CHECK_CONFIG_PATTERN =
     /^projects\/(?:\.oxlintrc\.json|\.prettierrc\.json|\.prettierignore|\.node-version|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/
 
+const sourceOf = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "")
+const repositoryPath = (path) => relative(repoRoot, path).replaceAll("\\", "/")
+
+/** The sources of other packages that the detector cases in scripts/evals.mjs run, with everything those import */
+export function detectorSources() {
+    const found = new Set()
+    const visit = (file) => {
+        for (const [, target] of sourceOf(file).matchAll(
+            /^(?:import|export)\s(?!type\s)[^"']*?from\s+["']([^"']+)["']/gm,
+        )) {
+            const path = target.startsWith("@neonflux/contracts/")
+                ? join(workspace, "contracts", "src", `${target.slice("@neonflux/contracts/".length)}.ts`)
+                : target.startsWith(".")
+                  ? resolve(dirname(file), target)
+                  : undefined
+            if (path === undefined || found.has(repositoryPath(path))) continue
+            found.add(repositoryPath(path))
+            visit(path)
+        }
+    }
+    visit(join(workspace, "scripts", "evals.mjs"))
+    return found
+}
+
+/** The sources whose lines the homepage quotes, as site/src/excerpts.js names them */
+export const quotedSources = () =>
+    new Set(
+        [...sourceOf(join(workspace, "site", "src", "excerpts.js")).matchAll(/^\s*file: "([^"]+)"/gm)].map(
+            ([, file]) => `projects/${file}`,
+        ),
+    )
+
 /** Maps changed repository paths to affected check groups, falling back to full check on shared config changes */
 export function changedGroups(files = changedFiles()) {
     if (files.length === 0) return []
-    const groups = new Set()
+    const groups = new Set(),
+        detectors = detectorSources(),
+        quoted = quotedSources()
     for (const rawFile of files) {
         const file = rawFile.replaceAll("\\", "/")
         if (
@@ -152,6 +186,8 @@ export function changedGroups(files = changedFiles()) {
         ) {
             return [...CHECK_GROUPS]
         }
+        if (detectors.has(file)) groups.add("scripts")
+        if (quoted.has(file)) groups.add("site")
         if (file.startsWith("projects/contracts/")) {
             for (const group of ["contracts", "backend", "bot", "web", "lint", "format"]) groups.add(group)
             continue
@@ -547,6 +583,19 @@ export function planCheckSteps(
             shell: process.platform === "win32",
         },
         // Fast workspace gates and post-build single-file checks fill freed single-token slots
+        // The workspace invariants, such as a new Convex module that the generated code lacks or a wrong Node version. They belong to the
+        // lint group, since nearly every change selects it
+        {
+            name: "doctor",
+            group: "lint",
+            cwd: workspaceDir,
+            command: process.execPath,
+            args: ["scripts/doctor.mjs"],
+            env,
+            weight: cap(1),
+            priority: 87,
+            after: [],
+        },
         {
             name: "scripts:test",
             group: "scripts",

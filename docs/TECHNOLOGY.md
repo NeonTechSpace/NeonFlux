@@ -76,7 +76,7 @@ The calls below come with activity on a server that has seen a message of the me
 | Message of the owner, an Administrator or staff | None at DEFCON 3                                                                                                                                                                                         |
 | Message that earns XP                           | 1 more                                                                                                                                                                                                   |
 | Text that fires no autoresponder's trigger      | None                                                                                                                                                                                                     |
-| Reread of what the bot remembers                | At most once an hour while such events arrive: 1 for log routing, 2 for role panels, 1 for suggestion cards and 1 for event cards. Changes are read at once, so this only bounds a change the bot missed |
+| Reread of what the bot remembers                | At most once an hour while such events arrive: 1 for the prefix, reply style and command rules, 1 for log routing, 2 for role panels, 1 for suggestion cards and 1 for event cards. Changes are read at once, so this only bounds a change the bot missed |
 | Analytics                                       | 1 every five minutes while members are active and analytics is on                                                                                                                                        |
 
 [Free games](BACKEND.md#free-games) shares the feed poller. At the normal 15-minute interval each active store and region adds up to 96 checks per day across all servers. Epic uses one HTTP request per check. Steam uses one for discovery and one batched storefront request when there are candidates
@@ -124,7 +124,7 @@ See [the dashboard guide](WEB.md) for setup
 
 ## Public site
 
-The homepage, feature pages and public docs show every visitor the same thing, so Astro builds them into static files that any static host can serve. Only the dashboard and the verification page need a server, so they stay on TanStack Start at their own address. `compressHTML` is off because Astro's compression joins a word to an inline tag on the next line. The homepage's WebGL2 animation is written without a library. Each feature page has its own address and first HTML for search engines, and moving between them stays inside the page so the animation keeps running.
+The homepage, feature pages and public docs show every visitor the same thing, so Astro builds them into static files that any static host can serve. Only the dashboard and the verification page need a server, so they stay on TanStack Start at their own address. `compressHTML` is on, so a space between a word and an inline tag on the next line has to be written out. The homepage's WebGL2 animation is written without a library. Each feature page has its own address and first HTML for search engines. Every move is a full page load, and the browser's own view transitions carry the shared parts across.
 The docs are Markdown rendered with Astro's own Markdown tools and a custom code colour theme, and Pagefind builds their search index after the site build. Each version sits in its own folder, so a version's text never changes when a newer one is written. See [the dashboard guide](WEB.md#public-site) for running it and [the contributing guide](CONTRIBUTING.md#public-docs) for changing the docs
 
 ## Versioning and release stages
@@ -142,7 +142,7 @@ The suffix identifies the release channel separately from the core numbers
 
 | Suffix                | Meaning                                                                                                                                                               |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-nightly.YYYYMMDD.N` | Continuous build of `main`, where `YYYYMMDD` is the UTC build date and `N` is the monotonic build or workflow run number. It can include breaking changes at any time |
+| `-nightly.YYYYMMDD.N` | Build of `main` that a maintainer starts by hand, where `YYYYMMDD` is the UTC build date and `N` is the monotonic build or workflow run number. It can include breaking changes at any time |
 | No suffix             | Stable release supported for public use                                                                                                                               |
 
 There is no literal `-none` suffix.

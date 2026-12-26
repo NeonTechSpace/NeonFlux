@@ -151,6 +151,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
         yield* Effect.gen(function* () {
             // probed is the pass that started the current backoff interval, once a changed signal has spent that interval's one early probe
             let lastPass: number | undefined,
+                startedAt: number | undefined,
                 failures = 0,
                 cursor: string | null = null,
                 warned = false,
@@ -166,6 +167,7 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                         yield* pushFailure === undefined
                             ? Effect.logWarning(unavailable)
                             : warnFailure(unavailable, pushFailure)
+                    else yield* Effect.logInfo("Background work push works again")
                 }
                 // During a backoff a changed work signal gets one early probe per interval, so new work, such as a dashboard job that
                 // expires after two minutes, does not wait out a five-minute backoff when the backend is back
@@ -187,7 +189,10 @@ export function startWorkDispatcher(backend: BackendConfig, wake: WorkWake, noti
                     yield* Effect.raceFirst(Queue.take(pokes), Effect.sleep(Duration.millis(target - now)))
                     continue
                 }
-                if (lastPass !== undefined && !pushConfirmed && !pushFailed && !socketLost) socketLost = true
+                // The first connection may take a while, so only one that is still missing after a degraded poll's wait counts as lost
+                startedAt ??= now
+                if (now - startedAt >= workDegradedPollMs && !pushConfirmed && !pushFailed && !socketLost)
+                    socketLost = true
                 if (probe && now < retry) probed = now
                 // A cursor reads only the sources it names, so a pass that a signal or a due time started reads its first
                 // page fresh and holds the cursor for the backend to go on with

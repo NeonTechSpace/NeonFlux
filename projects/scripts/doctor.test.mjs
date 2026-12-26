@@ -19,6 +19,12 @@ function makeHealthyRepo() {
     const root = mkdtempSync(join(tmpdir(), "neonflux-doctor-"))
     write(root, "projects/.node-version", "26.13.1\n")
     write(root, "projects/package.json", JSON.stringify({ name: "neonflux", packageManager: "pnpm@12.23.0" }))
+    for (const file of ["bot/Dockerfile", "web/Dockerfile"])
+        write(
+            root,
+            `projects/${file}`,
+            "FROM node:26.13.1-slim AS builder\nARG PNPM_VERSION=12.23.0\nFROM node:26.13.1-slim AS runtime\n",
+        )
     write(root, "projects/pnpm-workspace.yaml", "packages:\n  - contracts\n  - backend\n  - bot\n  - web\n  - site\n")
     for (const pkg of ["contracts", "backend", "bot", "web", "site"])
         write(root, `projects/${pkg}/package.json`, JSON.stringify({ name: `@neonflux/${pkg}` }))
@@ -73,7 +79,7 @@ test("doctor passes on the real NeonFlux repository offline", () => {
             .map((item) => `${item.name}: ${item.detail}`)
             .join("\n"),
     )
-    assert.equal(report.checks.length, 7)
+    assert.equal(report.checks.length, 8)
 })
 
 test("doctor passes on a healthy isolated workspace and catches every planted failure", () => {
@@ -103,6 +109,17 @@ test("doctor passes on a healthy isolated workspace and catches every planted fa
     const badPnpm = withFixture(() => {}, { ...cleanEnv, NEONFLUX_DOCTOR_PNPM_VERSION: "9.0.0" })
     assert.equal(badPnpm.ok, false)
     assert.equal(badPnpm.checks.find((c) => c.name === "pnpm-version")?.ok, false)
+
+    // An image that stayed on an older Node or pnpm version, or names none
+    for (const text of [
+        "FROM node:26.13.1-slim AS builder\nARG PNPM_VERSION=12.23.0\nFROM node:26.12.0-slim AS runtime\n",
+        "FROM node:26.13.1-slim AS builder\nARG PNPM_VERSION=12.22.0\n",
+        "FROM node:26.13.1-slim AS builder\n",
+    ]) {
+        const badImage = withFixture((root) => write(root, "projects/web/Dockerfile", text))
+        assert.equal(badImage.ok, false)
+        assert.equal(badImage.checks.find((c) => c.name === "docker-pins")?.ok, false)
+    }
 
     // 3. Missing workspace package manifest
     const badPkg = withFixture((root) => rmSync(join(root, "projects/bot/package.json")))

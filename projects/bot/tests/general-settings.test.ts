@@ -4,7 +4,14 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
-import { prefixTtlMs, type GeneralSettingsStore } from "../src/general-settings.ts"
+import {
+    createPrefixReader,
+    forgetPrefix,
+    prefixRetryMs,
+    prefixTtlMs,
+    refreshPrefix,
+    type GeneralSettingsStore,
+} from "../src/general-settings.ts"
 import type { AfkStore } from "../src/afk-store.ts"
 import { BackendRequestError } from "../src/backend-http.ts"
 import { fakeClient, quietSignal } from "./backend-fake.ts"
@@ -103,7 +110,51 @@ test("gateway dispatch caches the shared prefix, refreshes dashboard changes aft
     )
 })
 
-test("a failed first prefix read caches the ! fallback for the refresh interval", async () => {
+test("symbols at the start of ordinary messages read the prefix once in an hour", async () => {
+    let reads = 0
+    const general = {
+        get: () => Effect.sync(() => ({ prefix: "!", replyStyle: "text" as const, revision: ++reads })),
+    } as unknown as GeneralSettingsStore
+    await Effect.runPromise(
+        Effect.gen(function* () {
+            const readPrefix = createPrefixReader(general, "1")
+            for (let minute = 0; minute < 59; minute++) {
+                yield* readPrefix
+                yield* TestClock.adjust("1 minute")
+            }
+            assert.equal(reads, 1)
+            yield* TestClock.adjust("1 minute")
+            yield* readPrefix
+            assert.equal(reads, 2)
+            forgetPrefix("1")
+        }).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("a prefix changed while the bot was reading it is read again by the next command", async () => {
+    let saved = "!",
+        reads = 0
+    const general = {
+        get: () =>
+            Effect.sync(() => {
+                const answer = { prefix: saved, replyStyle: "text" as const, revision: 1 }
+                // The website saves a new prefix after this answer was made and before it arrives
+                if (!reads++) {
+                    saved = "?"
+                    refreshPrefix("1")
+                }
+                return answer
+            }),
+    } as unknown as GeneralSettingsStore
+    const readPrefix = createPrefixReader(general, "1")
+    assert.equal(await Effect.runPromise(readPrefix), "!")
+    assert.equal(await Effect.runPromise(readPrefix), "?")
+    assert.equal(await Effect.runPromise(readPrefix), "?")
+    assert.equal(reads, 2)
+    forgetPrefix("1")
+})
+
+test("a failed first prefix read caches the ! fallback for the retry interval", async () => {
     const fixtures = createFixtures()
     let reads = 0
     const general: GeneralSettingsStore = {
@@ -132,7 +183,7 @@ test("a failed first prefix read caches the ! fallback for the refresh interval"
                     bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content })).pipe(Effect.andThen(bot.idle()))
                 for (const content of ["!ping", "?ping", "!ping"]) yield* send(content)
                 assert.equal(reads, 1)
-                yield* TestClock.adjust(prefixTtlMs)
+                yield* TestClock.adjust(prefixRetryMs)
                 yield* send("!ping")
                 assert.equal(reads, 2)
                 assert.equal(replies.requests().length, 3)

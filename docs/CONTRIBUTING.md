@@ -168,9 +168,11 @@ To run one test file, run its package's runner from that package's folder, such 
 | Package | Command |
 | --- | --- |
 | Bot and backend | `node ../scripts/heavy.mjs node --test tests/<file>.test.ts` |
-| Website | `node ../scripts/heavy.mjs pnpm exec tsx --test tests/<file>.test.ts` |
+| Website | `node ../scripts/heavy.mjs node ../scripts/run-tests.mjs --tsx tests/<file>.test.ts` |
 
-Add `--test-name-pattern="<part of the name>"` after `--test` to run one test of a file.
+Website tests run through [run-tests.mjs](../projects/scripts/run-tests.mjs) and never through `tsx` directly. It loads [assert-elements.mjs](../projects/web/tests/assert-elements.mjs), without which a failed comparison of two page elements prints React's whole tree until the computer has no memory left. It also limits the memory of each test process and ends a batch without a result after five minutes
+
+Add `--test-name-pattern="<part of the name>"` after `--test`, or after `--tsx` for the website, to run one test of a file.
 `bot/tests/main.test.ts` starts the built bot from `bot/dist/`, so run `pnpm run build` in `projects/bot/` first.
 The [heavy-task gate](TECHNOLOGY.md#build-and-check-constraints) queues machine-heavy commands so parallel runs do not overload the machine
 
@@ -239,6 +241,6 @@ A new feature or backend table usually has to be registered in several places. E
 | Backup configuration families | The backup snapshot and restore in `backend/convex/backup.ts` | `backend/tests/backup.test.ts` |
 | Feature navigation | The feature table in [the repository guide](REPOSITORY.md#find-a-feature), or a link from the guide for a file outside a feature | `pnpm run lint`, through [repository-guide.mjs](../projects/scripts/repository-guide.mjs) |
 | Public docs | A page or section in `site/content/docs/nightly/features/`, as [public docs](#public-docs) describes | Review only, since nothing checks that a new feature has a page |
-| Public feature pages | An entry in `FE` in `site/src/features.js` with its headline, search title and introduction, its picture in `OBJECTS` in `site/src/pictures.js`, and an example in `site/src/components/examples/` and a script of the same name in `site/src/scripts/examples/` | Review only, since a feature need not have a page. `site/tests/home.test.mjs` then checks its picture, example and commands, and `site/tests/seo.test.mjs` its address, heading and docs link |
+| Public feature pages | An entry in `FE` in `site/src/features.js` with its headline, search title and introduction, its picture in `OBJECTS` in `site/src/pictures.js`, its preview from `node scripts/previews.mjs` in `site/`, and an example in `site/src/components/examples/` and a script of the same name in `site/src/scripts/examples/` | Review only, since a feature need not have a page. `site/tests/home.test.mjs` then checks its picture, example and commands, and `site/tests/seo.test.mjs` its address, heading, preview and docs link |
 
 Document the feature's usable behavior and limits in [the bot guide](BOT.md), [the backend guide](BACKEND.md) or [the dashboard guide](WEB.md)
