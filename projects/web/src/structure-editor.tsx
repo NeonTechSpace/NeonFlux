@@ -633,7 +633,17 @@ export function StructureSection({
                 clearDraft(scope, "draft")
             } else updateDraft<Start>(scope, "base", ({ sent: _, ...start }) => start)
         }
-        line?.add({ form, lane: form, values: {}, keys: [], auto: false, state: "queued" })
+        line?.add({
+            form,
+            lane: form,
+            group: "",
+            context: "",
+            seen: 0,
+            values: {},
+            keys: [],
+            auto: false,
+            state: "queued",
+        })
         stop = watch.onUpdate(look)
         look()
         if (over) stop()

@@ -42,6 +42,11 @@ export interface PendingSave {
     form: string
     /** Saves of one section go one after the other, because each moves the revision the next one builds on */
     lane: string
+    /** The list item it changes, or nothing for the section's own settings and new items */
+    group: string
+    /** What the form applied to when it was saved, and the revision the page showed then */
+    context: string
+    seen: number
     values: FormValues
     keys: readonly string[]
     /** A flipped switch, which goes back when it is refused */
@@ -61,28 +66,39 @@ export type SaveEnd =
           /** The section's revision after it, and how many changes it made to get there */
           revision?: number
           changes?: number
+          /** The revision it was built on, when that is newer than the one its form knew */
+          base?: number
           /** What went wrong although the settings are saved */
           problem?: string | undefined
       }
     | {
           saved: false
           error?: string
-          /** What to do with the draft the form keeps. A switch keeps none */
-          kept?: string
+          /** What to do about it */
+          advice?: string
           message?: ReactNode
       }
 type Ended = (save: PendingSave, end: SaveEnd) => void
+/** An end its form could not show, because it was not open or held the next item already */
+export interface MissedEnd {
+    save: PendingSave
+    end: SaveEnd
+}
 
 /** How long a save waits for the page to hear about the one before it */
 const CATCH_UP_MS = 1500
+const noEnds: readonly MissedEnd[] = []
 /** The saves on their way. They are kept above the pages, so they go on when their page is left */
 function createSaveLine() {
     let saves: readonly PendingSave[] = []
     const listeners = new Set<() => void>(),
         /** The open forms, which hear how their saves end */
         forms = new Map<string, Ended>(),
-        /** The revision after the last save of a lane, and the one since which nobody else changed anything */
-        known = new Map<string, { since: number; revision: number; at: number }>()
+        /** The revision after the last save of a lane, the one since which nobody else changed anything, and the last one that each
+         *  list item or the section's own settings got from here */
+        known = new Map<string, { since: number; revision: number; at: number; groups: Map<string, number> }>(),
+        missed = new Map<string, readonly MissedEnd[]>()
+    let refused = 0
     const set = (next: readonly PendingSave[]) => {
         saves = next
         for (const listener of [...listeners]) listener()
@@ -98,8 +114,17 @@ function createSaveLine() {
         forms,
         /** Ends the way a save goes on without its form */
         carriers: new Map<string, () => void>(),
-        /** A refusal that came while the form was not open */
-        missed: new Map<string, { save: PendingSave; end: SaveEnd }>(),
+        /** No form asks before it is left any more, since the person already agreed to sign out */
+        over: false,
+        /** How many saves were refused so far */
+        refusals: () => refused,
+        missed: (form: string) => missed.get(form) ?? noEnds,
+        anyMissed: () => missed.size > 0,
+        miss: (form: string, ends: readonly MissedEnd[]) => {
+            if (ends.length) missed.set(form, ends)
+            else if (!missed.delete(form)) return
+            set([...saves])
+        },
         add: (save: PendingSave) => set([...saves, save]),
         update: (save: PendingSave, change: Partial<PendingSave>) => {
             Object.assign(save, change)
@@ -112,18 +137,22 @@ function createSaveLine() {
         },
         /** Ends a save. Its form hears of it when it is open, and settle takes care of the stored draft when it is not */
         end: (save: PendingSave, end: SaveEnd, settle: Ended) => {
-            if (end.saved && end.revision !== undefined && save.base !== undefined) {
+            const from = end.saved ? (end.base ?? save.base) : undefined
+            if (!end.saved) refused++
+            else if (end.revision !== undefined && from !== undefined) {
                 const last = known.get(save.lane),
-                    alone = end.revision === save.base + (end.changes ?? 1)
+                    alone = end.revision === from + (end.changes ?? 1)
                 known.set(save.lane, {
-                    since: !alone ? end.revision : last?.revision === save.base ? last.since : save.base,
+                    since: !alone ? end.revision : last?.revision === from ? last.since : from,
                     revision: end.revision,
                     at: Date.now(),
+                    groups: new Map(last?.groups).set(save.group, end.revision),
                 })
             }
+            saves = saves.filter((other) => other !== save)
             const hear = forms.get(save.form) ?? settle
             hear(save, end)
-            set(saves.filter((other) => other !== save))
+            set([...saves])
         },
         /** How long to wait until a page at this revision has heard of the last save */
         behind: (lane: string, revision: number) => {
@@ -135,6 +164,9 @@ function createSaveLine() {
             const last = known.get(lane)
             return from === to || (last !== undefined && last.revision === to && from >= last.since)
         },
+        /** Whether a save from here changed this list item, or the section's own settings, after that revision */
+        touched: (lane: string, group: string, revision: number) =>
+            (known.get(lane)?.groups.get(group) ?? 0) > revision,
     }
 }
 
@@ -176,6 +208,32 @@ function storeOf(client: ConvexReactClient | undefined): SaveStore {
     if (client) stores.set(client, store)
     return store
 }
+/** Waits for the saves of a connection that are on their way, and says how that went */
+export async function savesEnd(client: ConvexReactClient | undefined, ms: number) {
+    const line = client && stores.get(client)?.line
+    if (!line?.read().length) return "done"
+    const before = line.refusals()
+    return new Promise<"done" | "waiting" | "refused">((resolve) => {
+        const finish = () => {
+            clearTimeout(late)
+            stop()
+            const end = line.read().length ? "waiting" : line.refusals() > before ? "refused" : "done"
+            // A form whose save just ended lets go of its draft with the next render
+            setTimeout(() => resolve(end), 50)
+        }
+        const late = setTimeout(finish, ms),
+            stop = line.listen(() => {
+                if (!line.read().length) finish()
+            })
+    })
+}
+/** Gives up what is not saved, for someone who was asked and leaves anyway */
+export function giveUpSaves(client: ConvexReactClient | undefined) {
+    const line = client && stores.get(client)?.line
+    if (!line) return
+    line.over = true
+    line.drop(() => true)
+}
 export function SaveBarProvider({ children }: { children: ReactNode }) {
     const client = useMemberSearch()?.client,
         store = useMemo(() => storeOf(client), [client])
@@ -194,32 +252,36 @@ export function SaveBarProvider({ children }: { children: ReactNode }) {
 const nothing: ReadonlyMap<string, SaveEntry> = new Map()
 const none: readonly PendingSave[] = []
 
-/** A section as a save sees it: The revision of its settings and the changes the bot still works on */
+/** A section as a save sees it: The revision of its settings, the changes the bot still works on and the settings themselves */
 export interface LiveSettings {
     configRevision: number
     jobs: readonly SettingsJob[]
+    data?: unknown
 }
 /** Hears a family's live settings without its page, for a save that goes on after the page was left */
 export function followFamily<Remote = LiveSettings>(
     { client, sessionToken, serverId }: MemberSearch,
     family: DashboardConfigurationFamily,
     hear: (remote: Remote) => void,
+    failed?: () => void,
 ) {
-    return follow(client.watchQuery(dashboardApi.configurationSnapshot, { sessionToken, serverId, family }), (remote) =>
-        hear(remote as Remote),
+    return follow(
+        client.watchQuery(dashboardApi.configurationSnapshot, { sessionToken, serverId, family }),
+        (remote) => hear(remote as Remote),
+        failed,
     )
 }
 function follow<T>(
     watch: { localQueryResult: () => T | undefined; onUpdate: (listener: () => void) => () => void },
     hear: (view: T) => void,
+    failed?: () => void,
 ) {
     const look = () => {
         let view: T | undefined
         try {
             view = watch.localQueryResult()
         } catch {
-            // Without an answer the save ends by its own time limit
-            return
+            return failed?.()
         }
         if (view) hear(view)
     }
@@ -235,18 +297,26 @@ const families: Partial<Record<string, DashboardConfigurationFamily>> = {
     freegames: "feeds",
     reports: "moderation",
 }
-export function followSection(connection: MemberSearch, section: string, hear: (live: LiveSettings) => void) {
+export function followSection(
+    connection: MemberSearch,
+    section: string,
+    hear: (live: LiveSettings) => void,
+    failed: () => void,
+) {
     const { client, sessionToken, serverId } = connection
     if (section === "reaction" || section === "autorole" || section === "verification")
-        return follow(client.watchQuery(dashboardApi.roles, { sessionToken, serverId }), ({ roles }) =>
-            hear({ configRevision: roles.revision, jobs: roles.jobs }),
+        return follow(
+            client.watchQuery(dashboardApi.roles, { sessionToken, serverId }),
+            ({ roles }) => hear({ configRevision: roles.revision, jobs: roles.jobs }),
+            failed,
         )
     if (section === "logs")
         return follow(
             client.watchQuery(dashboardApi.metadataSnapshot, { sessionToken, serverId }),
             ({ settings, jobs }) => hear({ configRevision: settings.configRevision, jobs }),
+            failed,
         )
-    return followFamily(connection, families[section] ?? (section as DashboardConfigurationFamily), hear)
+    return followFamily(connection, families[section] ?? (section as DashboardConfigurationFamily), hear, failed)
 }
 
 const SAVED_MS = 1800
@@ -282,7 +352,7 @@ export function SaveBar({
         sent.current = list.filter(([, entry]) => entry.busy).map(([key]) => key)
         const refused = before.find((key) => entries.get(key)?.stuck)
         if (refused) entries.get(refused)!.reveal()
-        else if (before.length && !list.length && !store.line.missed.size) setSaved(true)
+        else if (before.length && !list.length && !store.line.anyMissed()) setSaved(true)
     }, [entries, line])
     useEffect(() => {
         if (!saved) return

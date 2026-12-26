@@ -52,8 +52,9 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                 section={props}
                 title="Showcases"
                 on={settings.enabled}
-                operation={(enabled) => ({ type: "settings", ...settings, enabled })}
-                expectedBase={(enabled) => ({ ...settings, enabled })}
+                carries
+                operation={(enabled, now) => ({ type: "settings", ...now.settings, enabled })}
+                expectedBase={(enabled, now) => ({ ...now.settings, enabled })}
             />
             <Plain>
                 <ConfigForm<"showcase">
@@ -77,9 +78,10 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                             intervalMinutes: settings.intervalMinutes === null ? "" : String(settings.intervalMinutes),
                         },
                     }}
-                    operation={(values) => ({
+                    data={props.remote.data}
+                    operation={(values, _, now) => ({
                         type: "settings",
-                        enabled: settings.enabled,
+                        enabled: now.settings.enabled,
                         channelId: typeof values.channelId === "string" && values.channelId ? values.channelId : null,
                         maxPerMember: optionalNumber(values.maxPerMember, 1, 50, "a limit of 1 to 50 showcases"),
                         intervalMinutes: optionalNumber(
@@ -89,8 +91,8 @@ export function ShowcaseSettings(props: ConfigSectionProps<"showcase">) {
                             "a wait of 1 to 10080 minutes",
                         ),
                     })}
-                    expectedBase={(meta) => ({
-                        enabled: settings.enabled,
+                    expectedBase={(meta, _, now) => ({
+                        enabled: now.settings.enabled,
                         channelId: meta.baseValues.channelId || null,
                         maxPerMember: meta.baseValues.maxPerMember ? Number(meta.baseValues.maxPerMember) : null,
                         intervalMinutes: meta.baseValues.intervalMinutes
@@ -177,8 +179,9 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                 section={props}
                 title="Profiles"
                 on={settings.enabled}
-                operation={(enabled) => ({ type: "settings", ...settings, enabled })}
-                expectedBase={(enabled) => ({ ...settings, enabled })}
+                carries
+                operation={(enabled, now) => ({ type: "settings", ...now.settings, enabled })}
+                expectedBase={(enabled, now) => ({ ...now.settings, enabled })}
             />
             <Plain>
                 <ConfigForm<"profile">
@@ -196,13 +199,14 @@ export function ProfileSettings(props: ConfigSectionProps<"profile">) {
                             cooldownSeconds: settings.cooldownSeconds === null ? "" : String(settings.cooldownSeconds),
                         },
                     }}
-                    operation={(values) => ({
+                    data={props.remote.data}
+                    operation={(values, _, now) => ({
                         type: "settings",
-                        enabled: settings.enabled,
+                        enabled: now.settings.enabled,
                         cooldownSeconds: optionalNumber(values.cooldownSeconds, 1, 3600, "a wait of 1 to 3600 seconds"),
                     })}
-                    expectedBase={(meta) => ({
-                        enabled: settings.enabled,
+                    expectedBase={(meta, _, now) => ({
+                        enabled: now.settings.enabled,
                         cooldownSeconds: meta.baseValues.cooldownSeconds
                             ? Number(meta.baseValues.cooldownSeconds)
                             : null,

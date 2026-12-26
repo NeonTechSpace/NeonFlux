@@ -95,8 +95,13 @@ export function TicketSettings(props: Props) {
                 section={props}
                 title="Tickets"
                 on={settings.enabled}
-                operation={(enabled) => ({ type: "settings", enabled, retentionDays: settings.retentionDays })}
-                expectedBase={(enabled) => ({ enabled, retentionDays: settings.retentionDays })}
+                carries
+                operation={(enabled, now) => ({
+                    type: "settings",
+                    enabled,
+                    retentionDays: now.settings.retentionDays,
+                })}
+                expectedBase={(enabled, now) => ({ enabled, retentionDays: now.settings.retentionDays })}
                 waiting={saved.length > 0 && "Tickets are off, so nobody can open one"}
             />
             {categories.length > 0 && (
@@ -133,9 +138,10 @@ export function TicketSettings(props: Props) {
                             ...snapshotOf(props.remote),
                             values: { retentionDays: String(settings.retentionDays) },
                         }}
-                        operation={(values) => ({
+                        data={data}
+                        operation={(values, _, now) => ({
                             type: "settings",
-                            enabled: settings.enabled,
+                            enabled: now.settings.enabled,
                             retentionDays: numberValue(values.retentionDays, 1, 365, "a number of days"),
                         })}
                         fields={(values, edit, disabled) => (
@@ -278,8 +284,7 @@ function CategoryFields({
 
 /** Creates a category, adds its questions and posts its message. The first category also turns tickets on */
 function NewCategory({ props }: { props: Props }) {
-    const { categories } = props.remote.data,
-        run = useSteps<"tickets">(props),
+    const run = useSteps<"tickets">(props),
         made = useMade("Create ticket category")
     return (
         <SettingsForm
@@ -295,15 +300,17 @@ function NewCategory({ props }: { props: Props }) {
                 const name = nameValue(values.name, "category name"),
                     { questions, ...category } = categoryPatch(values),
                     channelId = values.panelChannelId ? idValue(values.panelChannelId, "channel") : undefined
-                // One made by an earlier try is still the first
-                const first = categories.every((row) => row.name === name)
+                let first = false
                 const result = await run(
                     [
-                        // A second try after a refused step finds the category the first one made
-                        (current) =>
-                            made.name() === name && findCategory(current.categories, name)
+                        (current) => {
+                            // One made by an earlier try is still the first
+                            first = current.categories.every((row) => row.name === name)
+                            // A second try after a refused step finds the category the first one made
+                            return made.name() === name && findCategory(current.categories, name)
                                 ? undefined
-                                : { type: "category-create", name, ...category },
+                                : { type: "category-create", name, ...category }
+                        },
                         (current) => {
                             made.keep(name)
                             const row = findCategory(current.categories, name)

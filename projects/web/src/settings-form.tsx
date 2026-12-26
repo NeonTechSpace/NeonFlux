@@ -5,6 +5,7 @@ import { createPortal } from "react-dom"
 import type { DashboardSaveResult, FieldChangeSource, FieldRevisionMeta } from "@neonflux/backend/dashboard-contracts"
 import {
     clearDraft,
+    hasDraft,
     readDraft,
     rowForm,
     storageKey,
@@ -21,7 +22,7 @@ import { NamesContext, useNamed } from "./mentions"
 import { canAnimateUi, useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { createSaveStore, followSection, useSaveStore } from "./save-bar"
-import type { LiveSettings, PendingSave, SaveEnd, SentChange } from "./save-bar"
+import type { LiveSettings, MissedEnd, PendingSave, SaveEnd, SentChange } from "./save-bar"
 
 export { NamesContext }
 export type { FieldChangeSource, FieldRevisionMeta }
@@ -31,7 +32,7 @@ export class FormInputError extends Error {}
 export type FormSaveResult =
     | DashboardSaveResult
     /** Several changes that were made one after the other */
-    | { saved: true; revision: number; changes: number }
+    | { saved: true; revision: number; changes: number; base: number }
     | { queued: true; jobId: string; revision: number }
 export interface FieldConflict {
     key: string
@@ -46,6 +47,8 @@ export interface FormSaveMeta {
     baseValues: Values
     dirtyKeys: ReadonlySet<string>
     baseFieldRevs: Readonly<Record<string, number>>
+    /** The section's settings when the save goes out after its page was left. Nobody else changed them since */
+    now?: unknown
 }
 export interface SettingsJob {
     id: string
@@ -90,6 +93,8 @@ interface StoredDraft {
     dirtyKeys?: string[]
     baseFieldRevs?: Record<string, number>
     queued?: { id: string; values: Values }
+    /** Items of an adding form that were refused, with the reason */
+    refused?: Array<{ values: Values; keys: string[]; error?: string }>
 }
 type Event =
     | { type: "remote"; snapshot: Snapshot }
@@ -104,6 +109,8 @@ type Event =
     | { type: "saved"; revision: number }
     /** back are the values of a switch that returns to what is saved */
     | { type: "refused"; back?: Values | undefined }
+    /** Puts an item that was refused earlier back into an adding form */
+    | { type: "take"; values: Values }
 
 const pick = (values: Values, keys: Iterable<string>): Values =>
     Object.fromEntries([...keys].flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
@@ -309,6 +316,12 @@ function reduce(state: Draft, event: Event): Draft {
             context: current.context,
         })
     }
+    if (event.type === "take") {
+        const { own, base } = state
+        const values = { ...state.current.values, ...event.values },
+            dirtyKeys = Object.keys(values).filter((key) => values[key] !== (own?.sent[key] ?? base.values[key]))
+        return { ...state, values, dirtyKeys: new Set(dirtyKeys), conflicts: {} }
+    }
     if (event.type === "refused") {
         const { back = {} } = event,
             values = { ...state.values },
@@ -472,6 +485,8 @@ export interface SettingsFormProps {
     persistDraft?: boolean
     /** The list row the form belongs to, which stays in view after its removal while one of its forms holds a draft */
     row?: string
+    /** The save takes the settings it sends along from meta.now, so it fits whatever saves from here left behind */
+    carries?: boolean | undefined
     /** Optional editing-state callback for active presence reporting */
     onActivityChange?: (activity: { dirty: boolean; focused: boolean }) => void
     /** Omits the sheet and visually hides the heading when embedded inside another card */
@@ -516,7 +531,7 @@ function storedDraft(value: unknown, snapshot: Snapshot): StoredDraft | undefine
     const dirtyKeys = (
         draft.dirtyKeys ?? Object.keys(mergedValues).filter((key) => mergedValues[key] !== mergedBaseValues[key])
     ).filter((key) => !VOLATILE_CONFIRM_KEYS.has(key))
-    if (!dirtyKeys.length && equal(mergedValues, mergedBaseValues) && !draft.queued) return
+    if (!dirtyKeys.length && equal(mergedValues, mergedBaseValues) && !draft.queued && !draft.refused) return
     const baseFieldRevs = stripConfirmRevs(draft.baseFieldRevs)
     return {
         base: { ...draft.base, values: mergedBaseValues },
@@ -524,6 +539,7 @@ function storedDraft(value: unknown, snapshot: Snapshot): StoredDraft | undefine
         dirtyKeys,
         ...(baseFieldRevs ? { baseFieldRevs } : {}),
         ...(draft.queued ? { queued: draft.queued } : {}),
+        ...(draft.refused ? { refused: draft.refused } : {}),
     }
 }
 const usualLabels: Record<string, string> = {
@@ -650,12 +666,12 @@ function jobEnd(job: SettingsJob, revision: number, labels?: Record<string, stri
         return {
             saved: false,
             error: `Not applied: The settings changed elsewhere before the bot applied this change${namedFields(job.conflictKeys, labels)}`,
-            kept: "Your draft has been kept. Review the current settings, then save again",
+            advice: "Review the current settings, then save again",
         }
     return {
         saved: false,
         error: `Not applied: ${job.error ?? "The bot could not apply this change"}`,
-        kept: "Your draft has been kept. Fix the cause, then save again",
+        advice: "Fix the cause, then save again",
     }
 }
 /** What is left of a stored draft after a save of its form went through while the form was not open */
@@ -672,14 +688,42 @@ function leftOver(
     if (!typed.length) return undefined
     // A form that adds starts empty again, so what it holds is the next item as a whole
     if (adds) return stored
-    const revs = Object.fromEntries(Object.keys(sent).map((key) => [key, revision ?? base.revision]))
     return {
         base: { ...base, values: { ...base.values, ...stripConfirmKeys(sent) } },
         values,
         dirtyKeys: typed,
-        baseFieldRevs: { ...stored.baseFieldRevs, ...stripConfirmRevs(revs) },
+        baseFieldRevs: { ...stored.baseFieldRevs, ...stripConfirmRevs(revisionsOf(sent, revision ?? base.revision)) },
     }
 }
+const revisionsOf = (values: Values, revision: number) =>
+    Object.fromEntries(Object.keys(values).map((key) => [key, revision]))
+/** Refused items as a stored draft keeps them */
+const refusedItems = (ends: readonly MissedEnd[]) =>
+    ends.flatMap(({ save: { values, keys }, end }) =>
+        end.saved || !keys.length
+            ? []
+            : [
+                  {
+                      values: stripConfirmKeys(values),
+                      keys: keys.filter((key) => !VOLATILE_CONFIRM_KEYS.has(key)),
+                      ...(end.error ? { error: end.error } : {}),
+                  },
+              ],
+    )
+const refusedEnd = ({ values, keys, error }: NonNullable<StoredDraft["refused"]>[number]): MissedEnd => ({
+    save: { form: "", lane: "", group: "", context: "", seen: 0, values, keys, auto: false, state: "next" },
+    end: { saved: false, ...(error ? { error } : {}) },
+})
+/** Whether a form shows what a save holds */
+const shows = (values: Values, save: PendingSave) => save.keys.every((key) => values[key] === save.values[key])
+/** The words for a refused save. draftKept says whether the form still holds what was refused */
+function refusal({ keys, auto }: PendingSave, { error, advice }: SaveEnd & { saved: false }, draftKept: boolean) {
+    if (!error || !advice || auto) return error ?? ""
+    const typed = keys.some((key) => !VOLATILE_CONFIRM_KEYS.has(key))
+    return `${error}. ${typed && draftKept ? "Your draft has been kept. " : ""}${typed ? advice : advice.replace(/save again$/, "try again")}`
+}
+/** Submit labels of forms that make something new. They start empty again, and one can send several items in a row */
+export const makesNew = (submitLabel: string) => /^(add|create|follow|grant|start|run)\b/i.test(submitLabel)
 
 export function SettingsForm({
     title,
@@ -698,6 +742,7 @@ export function SettingsForm({
     draftKey = title,
     persistDraft = true,
     row,
+    carries = false,
     onActivityChange,
     embedded = false,
     power = false,
@@ -718,7 +763,7 @@ export function SettingsForm({
             ("confirmText" in snapshot.values && snapshot.values.confirmText === ""),
         isDestructiveLabel = /^(remove|delete|forget|clear|reset|start lockdown|revoke|suspend)\b/i.test(submitLabel),
         destructiveAction = (confirmOnly && !/^apply\b/i.test(submitLabel)) || isDestructiveLabel,
-        isCreateAction = /^(add|create|follow|grant|start|run)\b/i.test(submitLabel) && !isDestructiveLabel
+        isCreateAction = makesNew(submitLabel) && !isDestructiveLabel
     const names = useContext(NamesContext),
         named = useNamed(),
         wordsFor = (field: string) => fieldWords?.[field] ?? usualWords[field]
@@ -737,7 +782,9 @@ export function SettingsForm({
     useDraftRegistration(scope, key)
     const unplaced = useId(),
         formId = scope ? storageKey(scope, key) : unplaced,
-        lane = scope ? storageKey(scope, "") : ""
+        // A form that saves without the bot has a revision of its own, such as the prefix beside the nickname
+        lane = scope ? storageKey(scope, jobs ? "" : "direct") : "",
+        group = row ?? ""
     // The line changes in the same step as the form's own state, so a save never goes out with what stood here before the last one
     const [, look] = useReducer((times: number) => times + 1, 0)
     useEffect(() => line.listen(look), [line])
@@ -777,38 +824,79 @@ export function SettingsForm({
             if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
         }
     }, [])
+    const missed = line.missed(formId)
     const receive = (save: PendingSave, end: SaveEnd) => {
         if (end.saved) {
             dispatch({ type: "saved", revision: end.revision ?? 0 })
             setMessage(inBar ? "" : end.message)
             if (end.problem) setError(end.problem)
+        } else if (isCreateAction && !shows(draft.values, save)) {
+            // The form holds the next item by now, so the refused one waits beside it
+            dispatch({ type: "refused" })
+            line.miss(formId, [...line.missed(formId), { save, end }])
         } else {
             dispatch({ type: "refused", back: save.auto ? pick(save.values, save.keys) : undefined })
             setMessage(end.message ?? "")
-            if (end.error) setError(end.kept && !save.auto ? `${end.error}. ${end.kept}` : end.error)
+            if (end.error) setError(refusal(save, end, shows(draft.values, save)))
         }
         triggerFeedback(end.saved && !end.problem ? "saved" : "error")
     }
     // What a save still needs once its form is gone, which is how the form was when it was last shown
-    const self = useRef({ draft, save, receive })
-    self.current = { draft, save, receive }
+    const context = JSON.stringify(snapshot.context) ?? "",
+        self = useRef({ draft, save, receive, context, revision: 0 })
+    self.current = { draft, save, receive, context, revision: Math.min(draft.base.revision, snapshot.revision) }
+    /** Whether someone else changed what a waiting save applies to, such as the item it removes, and nobody looked at it since */
+    const unseen = (save: PendingSave, now: string, revision: number) =>
+        save.context !== now && !line.onlyOwn(lane, save.seen, revision)
+    const unseenEnd: SaveEnd = {
+        saved: false,
+        error: "Not done: What this applies to changed in the meantime",
+        advice: "Look at it, then save again",
+    }
+    const reviewTitle = row || title.includes(":") ? "" : title
     const settle = (save: PendingSave, end: SaveEnd) => {
-        if (!end.saved || end.problem) line.missed.set(formId, { save, end })
-        if (!end.saved) {
-            if (scope && keepsDraft)
-                updateDraft<StoredDraft>(scope, key, ({ queued: _, ...rest }) => rest, "Save failed")
-            return
-        }
         const change = save.change ?? { sent: {}, before: {} },
             { draft: last } = self.current
-        if (!isCreateAction)
-            self.current.draft = { ...last, base: { ...last.base, values: { ...last.base.values, ...change.sent } } }
-        if (scope && keepsDraft)
-            updateDraft<StoredDraft>(scope, key, (left) => leftOver(left, change, isCreateAction, end.revision))
+        if (!end.saved || end.problem) line.miss(formId, [...line.missed(formId), { save, end }])
+        else if (!isCreateAction) {
+            const { base, baseFieldRevs } = last
+            self.current.draft = {
+                ...last,
+                base: { ...base, values: { ...base.values, ...change.sent } },
+                baseFieldRevs: { ...baseFieldRevs, ...revisionsOf(change.sent, end.revision ?? base.revision) },
+            }
+        }
+        if (!scope || !keepsDraft) return
+        const kept = refusedItems(line.missed(formId))
+        updateDraft<StoredDraft>(
+            scope,
+            key,
+            ({ queued: _, refused: __, ...left }) => {
+                const rest = end.saved ? leftOver(left, change, isCreateAction, end.revision) : left
+                return rest && (isCreateAction && kept.length ? { ...rest, refused: kept } : rest)
+            },
+            kept.length || !end.saved ? "Save failed" : undefined,
+        )
+        // Nothing else is in the form, so what was refused takes its place there
+        if (isCreateAction && kept.length && !hasDraft(scope, key)) {
+            const { values, keys } = kept[0]!,
+                { base } = last
+            writeDraft(
+                scope,
+                key,
+                {
+                    base: { ...base, values: stripConfirmKeys(base.values) },
+                    values: { ...stripConfirmKeys(base.values), ...pick(values, keys) },
+                    dirtyKeys: keys,
+                    refused: kept,
+                } satisfies StoredDraft,
+                { title: reviewTitle, status: "Save failed" },
+            )
+        }
     }
-    /** Sends a save whose turn it is, built on what the form knows of the current settings. revision is newer when only saves from
-     *  here changed anything since */
-    const send = async (save: PendingSave, revision = self.current.draft.base.revision) => {
+    /** Sends a save whose turn it is. It names the revision it was built on, which is the one the form was last shown with, so the
+     *  backend merges or refuses it when something it does not know changed since */
+    const send = async (save: PendingSave, revision = self.current.revision, now?: unknown) => {
         const { base, baseFieldRevs } = self.current.draft,
             keys = save.keys.filter((field) => save.values[field] !== base.values[field]),
             finish = (end: SaveEnd) => line.end(save, end, settle)
@@ -823,6 +911,7 @@ export function SettingsForm({
                 baseValues: base.values,
                 dirtyKeys: new Set(keys),
                 baseFieldRevs,
+                ...(now === undefined ? {} : { now }),
             })
             if ("queued" in result) line.update(save, { state: "queued", jobId: result.jobId })
             else if (result.saved)
@@ -830,7 +919,7 @@ export function SettingsForm({
                     saved: true,
                     message: "Settings saved",
                     revision: result.revision,
-                    ...("changes" in result ? { changes: result.changes } : {}),
+                    ...("changes" in result ? { changes: result.changes, base: result.base } : {}),
                 })
             else
                 finish({
@@ -839,7 +928,13 @@ export function SettingsForm({
                         result.conflicts?.map((item) => item.key),
                         fieldLabels,
                     )}`,
-                    kept: "Wait for the current settings, then review your draft",
+                    advice: "Wait for the current settings, then review it",
+                    ...(line.forms.has(formId)
+                        ? {}
+                        : {
+                              error: "Not saved: Another change went first after this page was left",
+                              advice: "Look at the current settings, then save again",
+                          }),
                 })
         } catch (saveError) {
             const reason = saveError instanceof FormInputError ? saveError.message : requestError(saveError, "")
@@ -849,7 +944,7 @@ export function SettingsForm({
                     : {
                           saved: false,
                           error: "Save failed",
-                          kept: "Your draft has been kept. Check your connection and permission, then try again",
+                          advice: "Check your connection and permission, then try again",
                       },
             )
         }
@@ -878,18 +973,23 @@ export function SettingsForm({
             if (!line.read().some(isMine)) return stop()
             const save = line.first(lane)
             if (!live || !save || !isMine(save)) return
-            const { configRevision, jobs: listed } = live,
-                from = self.current.draft.base.revision,
+            const { configRevision, jobs: listed, data } = live,
+                known = self.current.revision,
                 job = listed.find((value) => value.id === save.jobId)
             if (save.state === "queued") {
                 if (!job) overdue = setTimeout(() => line.end(save, unknownEnd, settle), QUEUED_JOB_SAFETY_TIMEOUT_MS)
                 else if (!waitsForBot(job)) line.end(save, jobEnd(job, configRevision, fieldLabels), settle)
-            } else if (
-                save.state === "next" &&
-                !listed.some((value) => !value.background && waitsForBot(value)) &&
-                !line.behind(lane, configRevision)
-            )
-                void send(save, line.onlyOwn(lane, from, configRevision) ? configRevision : from)
+                return
+            }
+            if (save.state !== "next") return
+            if (listed.some((value) => !value.background && waitsForBot(value)) || line.behind(lane, configRevision))
+                return
+            if (unseen(save, self.current.context, known)) return line.end(save, unseenEnd, settle)
+            // The page showed nothing of what came after it. That matters to no new item, and to no form whose own item or settings
+            // stayed as they were. Everyone else's changes always do
+            const alone = line.onlyOwn(lane, known, configRevision),
+                fits = alone && (carries || isCreateAction || !line.touched(lane, group, known))
+            void send(save, fits ? configRevision : known, alone ? data : undefined)
         }
         const unlisten = line.listen(go)
         const stop = () => {
@@ -899,10 +999,22 @@ export function SettingsForm({
             line.carriers.delete(formId)
         }
         line.carriers.set(formId, stop)
-        unfollow = followSection(connection, scope.section, (settings) => {
-            live = settings
+        const alone = () => {
+            live ??= { configRevision: self.current.revision, jobs: [] }
             go()
-        })
+        }
+        // A save without the bot waits for nothing but the one before it
+        if (!jobs) alone()
+        else
+            unfollow = followSection(
+                connection,
+                scope.section,
+                (settings) => {
+                    live = settings
+                    go()
+                },
+                alone,
+            )
         // The first look can have ended everything already
         if (!line.read().some(isMine)) stop()
     }
@@ -927,6 +1039,9 @@ export function SettingsForm({
         line.add({
             form: formId,
             lane,
+            group,
+            context: "",
+            seen: snapshot.revision,
             values: before.values,
             keys,
             auto: false,
@@ -967,18 +1082,37 @@ export function SettingsForm({
         }
         dispatch({ type: "remote", snapshot })
     }, [snapshotKey, effectiveFresh, draft.hydrated])
+    // Takes what came while the form was not open, as if it had been
+    const [settled, setSettled] = useState(false)
     useEffect(() => {
-        const missed = effectiveFresh && draft.hydrated ? line.missed.get(formId) : undefined
-        if (!missed) return
-        line.missed.delete(formId)
-        receive(missed.save, missed.end)
+        if (settled || !effectiveFresh || !draft.hydrated) return
+        setSettled(true)
+        const left = stored?.refused?.filter(({ keys }) => keys.length) ?? [],
+            ends = missed.length ? missed : left.map((item) => refusedEnd(item))
+        line.miss(formId, [])
+        for (const { save, end } of ends) receive(save, end)
     }, [line, formId, effectiveFresh, draft.hydrated])
+    const takeBack = (item: MissedEnd) => {
+        // What stands in the form and is not on its way changes places with it
+        const aside = dirty && !busy ? [refusedEnd({ values: draft.values, keys: [...draft.dirtyKeys] })] : []
+        line.miss(formId, [...missed.filter((other) => other !== item), ...aside])
+        dispatch({ type: "take", values: pick(item.save.values, item.save.keys) })
+        setMessage("")
+        setError(item.end.saved ? "" : refusal(item.save, item.end, true))
+    }
+    // An empty form takes a refused item back by itself, once the page shows what became of the ones after it
+    const free = settled && effectiveFresh && !dirty && !mine.length && draft.current.revision <= snapshot.revision,
+        returning = free && isCreateAction ? missed[0] : undefined
+    useEffect(() => {
+        if (returning) takeBack(returning)
+    }, [returning])
     useEffect(() => {
         if (!scope || !effectiveFresh || !draft.hydrated) return
         const persistableValues = stripConfirmKeys(draft.values)
         const persistableBaseValues = stripConfirmKeys(draft.base.values)
         const hasPersistableEdits = persistableDirtyKeys.length > 0 || !equal(persistableValues, persistableBaseValues)
-        if (hasPersistableEdits && keepsDraft) {
+        const refused = refusedItems(missed)
+        if ((hasPersistableEdits || refused.length) && keepsDraft) {
             const persistableFieldRevs = stripConfirmRevs(draft.baseFieldRevs)
             writeDraft(
                 scope,
@@ -989,9 +1123,10 @@ export function SettingsForm({
                     dirtyKeys: persistableDirtyKeys,
                     ...(persistableFieldRevs ? { baseFieldRevs: persistableFieldRevs } : {}),
                     ...(queued?.jobId ? { queued: { id: queued.jobId, values: queued.values } } : {}),
+                    ...(refused.length ? { refused } : {}),
                 } satisfies StoredDraft,
                 {
-                    title: row || title.includes(":") ? "" : title,
+                    title: reviewTitle,
                     status: queued
                         ? "Waiting for bot"
                         : error
@@ -1020,7 +1155,7 @@ export function SettingsForm({
             clearDraft(scope, key)
             setRestored(false)
         }
-    }, [scope, key, keepsDraft, draft, dirty, queued, effectiveFresh, error, title])
+    }, [scope, key, keepsDraft, draft, dirty, queued, missed, effectiveFresh, error, title])
     useEffect(() => {
         const activeDirty = effectiveFresh && dirty
         const activeFocused = effectiveFresh && focused
@@ -1074,7 +1209,7 @@ export function SettingsForm({
     }, [queued?.jobId, listed])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
-            if (effectiveFresh && dirty) {
+            if (effectiveFresh && dirty && !line.over) {
                 event.preventDefault()
                 event.returnValue = ""
             }
@@ -1096,6 +1231,7 @@ export function SettingsForm({
         if (!turn || awaitingBot || !connected || !effectiveFresh || !draft.hydrated) return
         // The end of the change before it can show a moment before the draft took over what that change left
         if (draft.current.revision < snapshot.revision) return
+        if (unseen(next, context, snapshot.revision)) return line.end(next, unseenEnd, settle)
         const wait = line.behind(lane, draft.current.revision)
         if (!wait) return void send(next)
         const timer = setTimeout(look, wait)
@@ -1182,6 +1318,16 @@ export function SettingsForm({
     const conflictPresence = useAnimatedMount(changed, 220)
     const displayedAutoMerged = showAutoMerge ? autoMergedLabels : lastAutoMergedRef.current
     const displayedConflicts = changed ? conflictList : lastConflictsRef.current
+    /** What was in the form, for an item that is not in it any more */
+    const itemName = ({ values, keys }: PendingSave) => {
+        const said = keys
+            .map(
+                (field) =>
+                    `${fieldLabel(field, fieldLabels)} ${formatFieldValue(values[field], names, wordsFor(field))}`,
+            )
+            .join(", ")
+        return said.length > EXCERPT ? said.slice(0, EXCERPT) + "…" : said
+    }
     const heading = !(embedded || (isSectionId(scope?.section) && sectionNames[scope.section] === title))
     const powerKey = power && fieldKeys.length === 1 ? fieldKeys[0]! : undefined
     const on = powerKey ? Boolean(draft.values[powerKey]) : false
@@ -1430,6 +1576,9 @@ export function SettingsForm({
                         line.add({
                             form: formId,
                             lane,
+                            group,
+                            context,
+                            seen: snapshot.revision,
                             values: draft.values,
                             keys: [...draft.dirtyKeys],
                             auto: flipped,
@@ -1462,12 +1611,39 @@ export function SettingsForm({
                         {named(error)}
                     </p>
                 )}
+                {isCreateAction && missed.length > 0 && (
+                    <ul className="request-list" aria-label="Not added" aria-live="polite">
+                        {missed.map((item, index) => (
+                            <li key={index} className="notice list-action-row">
+                                <span>
+                                    <strong>{itemName(item.save)}</strong>
+                                    {!item.end.saved && item.end.error && <>: {named(item.end.error)}</>}
+                                </span>
+                                <button type="button" className="secondary" onClick={() => takeBack(item)}>
+                                    Put back into the form
+                                </button>
+                                <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() =>
+                                        line.miss(
+                                            formId,
+                                            missed.filter((other) => other !== item),
+                                        )
+                                    }
+                                >
+                                    Drop
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
                 {(queued ?? next ?? message) && (
                     <p className={queued || next ? "muted" : "success"} role="status">
                         {queued
                             ? "Waiting for the bot to apply this change"
                             : next
-                              ? "This is saved as soon as the change before it is done"
+                              ? "This goes out as soon as the change before it is done"
                               : message}
                     </p>
                 )}

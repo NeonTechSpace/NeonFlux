@@ -17,7 +17,7 @@ import { hasDraft, storageKey, useDraftScope, useDraftVersion, hasRowDraft, rowF
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { useMemberSearch } from "./member-search"
 import { NewItem } from "./page-parts"
-import { followFamily } from "./save-bar"
+import { followFamily, useSaveStore } from "./save-bar"
 import { FormInputError } from "./settings-form"
 import type { FormSaveResult, FormValues } from "./settings-form"
 import type { SectionProps } from "./dashboard-sections"
@@ -34,6 +34,14 @@ export function snapshotOf(remote: AnyRemote) {
     return { revision: remote.configRevision, ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}) }
 }
 
+/** Whether an operation says nothing but on or off, so no setting it sends along can be outdated */
+function onlyFlips(on: unknown, off: unknown): boolean {
+    if (!on || !off || typeof on !== "object" || typeof off !== "object") return on !== off
+    const a = on as Record<string, unknown>,
+        b = off as Record<string, unknown>
+    return Object.keys({ ...a, ...b }).every((key) => key === "type" || key === "kind" || onlyFlips(a[key], b[key]))
+}
+
 /** The section's On and Off switch in the page's header. It changes only the switch and leaves every other setting as saved */
 export function PowerForm<F extends DashboardConfigurationFamily>({
     section,
@@ -41,6 +49,7 @@ export function PowerForm<F extends DashboardConfigurationFamily>({
     on,
     operation,
     expectedBase,
+    carries = false,
     waiting,
 }: {
     section: ConfigSectionProps<F>
@@ -48,11 +57,15 @@ export function PowerForm<F extends DashboardConfigurationFamily>({
     on: boolean
     /** Said while the feature is off although something is set up in it, with a button that turns it on */
     waiting?: string | false | undefined
-    operation: (enabled: boolean) => DashboardConfigurationOperationMap[F]
+    operation: (enabled: boolean, now: DashboardConfigurationDataMap[F]) => DashboardConfigurationOperationMap[F]
     /** What the change is based on, for an operation that also carries other settings */
-    expectedBase?: ((enabled: boolean) => Record<string, unknown>) | undefined
+    expectedBase?: ((enabled: boolean, now: DashboardConfigurationDataMap[F]) => Record<string, unknown>) | undefined
+    /** The operation sends more than the switch, and takes all of it from now */
+    carries?: boolean | undefined
 }) {
-    const remote: AnyRemote = section.remote
+    const remote: AnyRemote = section.remote,
+        data = section.remote.data as DashboardConfigurationDataMap[F],
+        fits = carries || onlyFlips(operation(true, data), operation(false, data))
     return (
         <ConfigForm<F>
             queue={section.queue}
@@ -65,9 +78,12 @@ export function PowerForm<F extends DashboardConfigurationFamily>({
             description=""
             fieldLabels={{ enabled: title }}
             snapshot={{ ...snapshotOf(remote), values: { enabled: on } }}
-            operation={(values) => operation(Boolean(values.enabled))}
-            expectedBase={(meta) =>
-                expectedBase?.(Boolean(meta.baseValues.enabled)) ?? { enabled: Boolean(meta.baseValues.enabled) }
+            data={fits ? data : undefined}
+            operation={(values, _, now) => operation(Boolean(values.enabled), now ?? data)}
+            expectedBase={(meta, _, now) =>
+                expectedBase?.(Boolean(meta.baseValues.enabled), now ?? data) ?? {
+                    enabled: Boolean(meta.baseValues.enabled),
+                }
             }
             fields={() => null}
         />
@@ -97,7 +113,10 @@ type Step<F extends DashboardConfigurationFamily> = (
  *  nothing: The run then reads the section's settings by itself */
 export function useSteps<F extends DashboardConfigurationFamily>(section: ConfigSectionProps<F>) {
     const fresh = useContext(ConfigurationFreshContext),
-        connection = useMemberSearch()
+        connection = useMemberSearch(),
+        line = useSaveStore()?.line,
+        scope = useDraftScope(),
+        lane = scope ? storageKey(scope, "") : ""
     const latest = useRef({ section, fresh, connection })
     latest.current = { section, fresh, connection }
     const waiting = useRef(new Map<() => void, ReturnType<typeof setTimeout>>())
@@ -168,16 +187,20 @@ export function useSteps<F extends DashboardConfigurationFamily>(section: Config
         })
     async function runSteps(steps: readonly Step<F>[], firstRevision?: number): Promise<FormSaveResult> {
         let first = firstRevision,
+            base: number | undefined,
             changes = 0
         for (const step of steps) {
             // The page was left and its settings are not read again yet
             if (!open.current && !latest.current.fresh) await until(() => true)
             const operation = step(remote().data)
             if (!operation) continue
-            const expected = first ?? remote().configRevision,
+            const live = remote().configRevision
+            // Every step is built from the settings as they are now, so after the page was left only someone else's change matters
+            const expected = first === undefined || (!open.current && line?.onlyOwn(lane, first, live)) ? live : first,
                 key = JSON.stringify([operation, expected]),
                 id = requests.current.get(key) ?? crypto.randomUUID()
             first = undefined
+            base ??= expected
             // The same change keeps its request ID when it is tried again after a lost answer, so it is never applied twice
             requests.current.set(key, id)
             const result = await latest.current.section.queue(operation, expected, id)
@@ -203,7 +226,8 @@ export function useSteps<F extends DashboardConfigurationFamily>(section: Config
             })
             changes++
         }
-        return { saved: true, revision: remote().configRevision, changes }
+        const revision = remote().configRevision
+        return { saved: true, revision, changes, base: base ?? revision }
     }
     return async function run(steps: readonly Step<F>[], firstRevision?: number): Promise<FormSaveResult> {
         runs.current++

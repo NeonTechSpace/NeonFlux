@@ -360,12 +360,13 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
             description=""
             fieldLabels={{ power: title }}
             snapshot={{ revision, values: { power: powerOf(settings[`${kind}Enabled`], settings[`${kind}Mode`]) } }}
-            operation={(values) => ({
+            data={data}
+            operation={(values, _, now) => ({
                 type: "settings",
-                patch: powerPatch(kind, values.power as Power, settings),
+                patch: powerPatch(kind, values.power as Power, now.settings),
             })}
-            expectedBase={(_, op) =>
-                op.type === "settings" ? pickBase(settings as Record<string, unknown>, op.patch) : undefined
+            expectedBase={(_, op, now) =>
+                op.type === "settings" ? pickBase(now.settings as Record<string, unknown>, op.patch) : undefined
             }
             fields={(values, edit, disabled) => (
                 <Choices

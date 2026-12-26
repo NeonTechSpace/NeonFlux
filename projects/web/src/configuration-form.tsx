@@ -69,7 +69,10 @@ export function rowCard<P extends { connected: boolean }>(common: P, removed: st
 /** The rows still saved, for list limits and duplicate checks, without those kept only for their unsaved drafts */
 export const savedRows = <T,>(rows: readonly T[], removed: string[] | undefined, row: (value: T) => string) =>
     removed?.length ? rows.filter((value) => !removed.includes(row(value))) : rows
-type QueuedFormProps<O> = Omit<SettingsFormProps, "save"> & {
+/** An operation that also sends along settings the form does not change takes data and builds on now, which is the section's settings
+ *  as they are when it goes out. One that takes them from anywhere else is sent as built on what the page last showed */
+type QueuedFormProps<O, D = undefined> = Omit<SettingsFormProps, "save" | "carries"> & {
+    data?: D | undefined
     queue: (
         operation: O,
         expectedConfigRevision: number,
@@ -77,23 +80,35 @@ type QueuedFormProps<O> = Omit<SettingsFormProps, "save"> & {
         expectedBase?: Record<string, unknown>,
         expectedFieldRevs?: Record<string, number>,
     ) => Promise<DashboardConfigurationQueueResult>
-    operation: (values: FormValues, meta: FormSaveMeta) => O
-    expectedBase?: (meta: FormSaveMeta, operation: O) => Record<string, unknown> | undefined
+    operation: (values: FormValues, meta: FormSaveMeta, now: D) => O
+    expectedBase?: ((meta: FormSaveMeta, operation: O, now: D) => Record<string, unknown> | undefined) | undefined
 }
-type ConfigFormProps<F extends DashboardConfigurationFamily> = QueuedFormProps<DashboardConfigurationOperationMap[F]>
+type ConfigFormProps<F extends DashboardConfigurationFamily> = QueuedFormProps<
+    DashboardConfigurationOperationMap[F],
+    DashboardConfigurationDataMap[F]
+>
 /** A settings form that queues or directly commits one operation, retrying with the same request ID until its input changes */
-export function QueuedForm<O>({ queue, operation, expectedBase, ...props }: QueuedFormProps<O>) {
+export function QueuedForm<O, D = undefined>({
+    queue,
+    operation,
+    expectedBase,
+    data,
+    ...props
+}: QueuedFormProps<O, D>) {
     const request = useRef<{ key: string; id: string } | undefined>(undefined)
     async function save(values: FormValues, expectedRevision: number, meta: FormSaveMeta): Promise<FormSaveResult> {
-        const next = operation(values, meta),
-            base = expectedBase?.(meta, next),
+        const now = (data === undefined ? undefined : (meta.now ?? data)) as D,
+            next = operation(values, meta, now),
+            base = expectedBase?.(meta, next, now),
             key = JSON.stringify({ next, expectedRevision })
         let fieldRevs: Record<string, number> | undefined
-        if (base && props.snapshot.fieldMeta) {
+        if (base) {
             const picked: Record<string, number> = {}
             for (const fieldKey of Object.keys(base)) {
                 const rev = meta.baseFieldRevs[fieldKey]
-                if (rev !== undefined && props.snapshot.fieldMeta[fieldKey] !== undefined) picked[fieldKey] = rev
+                // A newer one than the save names comes from an earlier save of this form
+                if (rev !== undefined && (props.snapshot.fieldMeta?.[fieldKey] !== undefined || rev > expectedRevision))
+                    picked[fieldKey] = rev
             }
             if (Object.keys(picked).length) fieldRevs = picked
         }
@@ -111,10 +126,10 @@ export function QueuedForm<O>({ queue, operation, expectedBase, ...props }: Queu
         if (!result.queued || !result.jobId) throw new Error("Change was not queued")
         return { queued: true, jobId: result.jobId, revision: result.revision }
     }
-    return <SettingsForm {...props} save={save} resetAfterApplied />
+    return <SettingsForm {...props} save={save} carries={data !== undefined} resetAfterApplied />
 }
 export function ConfigForm<F extends DashboardConfigurationFamily>(props: ConfigFormProps<F>) {
-    return <QueuedForm<DashboardConfigurationOperationMap[F]> {...props} />
+    return <QueuedForm<DashboardConfigurationOperationMap[F], DashboardConfigurationDataMap[F]> {...props} />
 }
 export function ConfigurationPages({
     nextCursors,

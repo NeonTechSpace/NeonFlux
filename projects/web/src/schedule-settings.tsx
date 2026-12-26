@@ -130,7 +130,12 @@ export function ScheduleSettings(props: Props) {
                 section={props}
                 title="Schedules"
                 on={data.settings.enabled}
-                operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
+                carries
+                operation={(enabled, now) => ({
+                    type: "settings",
+                    expectedRevision: now.settings.revision,
+                    enabled,
+                })}
                 waiting={saved.some((row) => row.enabled) && "Scheduling is off, so nothing is posted"}
             />
             {rows.length > 0 && (
@@ -344,8 +349,7 @@ function WhenFields({ values, edit, disabled }: { values: FormValues; edit: Edit
 
 /** Creates a schedule and starts it. The first one also turns scheduling on, since nothing else could start with it */
 function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] }) {
-    const { settings, schedules } = props.remote.data,
-        run = useSteps<"schedules">(props),
+    const run = useSteps<"schedules">(props),
         made = useMade("Create schedule")
     return (
         <SettingsForm
@@ -363,9 +367,7 @@ function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] 
                 const source = templateValue(values.source),
                     channelId = idValue(values.channelId, "channel"),
                     calendar = calendarAhead(values),
-                    name = nameValue(values.name || freeName(source.name, taken, made.name()), "name"),
-                    // Others that wait while scheduling is off would start with it
-                    paused = !settings.enabled && schedules.some((row) => row.enabled && row.name !== name)
+                    name = nameValue(values.name || freeName(source.name, taken, made.name()), "name")
                 const result = await run(
                     [
                         // A second try after a refused start finds the schedule the first one made
@@ -380,8 +382,9 @@ function NewSchedule({ props, taken }: { props: Props; taken: readonly string[] 
                                 ? { type: "enable", scheduleNo: row.scheduleNo, expectedRevision: row.revision }
                                 : undefined
                         },
-                        ({ settings: now }) =>
-                            now.enabled || paused
+                        // Others that wait while scheduling is off would start with it
+                        ({ settings: now, schedules: rows }) =>
+                            now.enabled || rows.some((row) => row.enabled && row.name !== name)
                                 ? undefined
                                 : { type: "settings", expectedRevision: now.revision, enabled: true },
                     ],

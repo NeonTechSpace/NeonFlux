@@ -923,7 +923,12 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                 section={props}
                 title="Birthdays and anniversaries"
                 on={data.settings.enabled}
-                operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
+                carries
+                operation={(enabled, now) => ({
+                    type: "settings",
+                    expectedRevision: now.settings.revision,
+                    enabled,
+                })}
                 waiting={
                     data.routes.some((row) => row.enabled) &&
                     "Birthdays and anniversaries are off, so nothing is posted"
@@ -1007,17 +1012,21 @@ export function MilestoneSettings(props: ConfigSectionProps<"milestones">) {
                                                 }
                                             const revision = (rows: typeof data.routes) =>
                                                 rows.find((row) => row.kind === kind)?.revision ?? 0
+                                            let started = false
                                             return run(
                                                 [
-                                                    ({ routes }) => ({
-                                                        type: "configure",
-                                                        kind,
-                                                        expectedRevision: revision(routes),
-                                                        ...settings,
-                                                    }),
+                                                    ({ routes }) => {
+                                                        started = routes.some((row) => row.kind === kind)
+                                                        return {
+                                                            type: "configure",
+                                                            kind,
+                                                            expectedRevision: revision(routes),
+                                                            ...settings,
+                                                        }
+                                                    },
                                                     // A first setup starts at once, as its button says
                                                     ({ routes }) =>
-                                                        route || routes.find((row) => row.kind === kind)?.enabled
+                                                        started || routes.find((row) => row.kind === kind)?.enabled
                                                             ? undefined
                                                             : {
                                                                   type: "enable",

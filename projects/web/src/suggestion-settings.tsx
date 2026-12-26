@@ -91,7 +91,12 @@ export function SuggestionSettings(props: Props) {
                 section={props}
                 title="Suggestions"
                 on={settings.enabled}
-                operation={(enabled) => ({ type: "settings", expectedRevision: settings.revision, enabled })}
+                carries
+                operation={(enabled, now) => ({
+                    type: "settings",
+                    expectedRevision: now.settings.revision,
+                    enabled,
+                })}
             />
             <section className="panel" aria-label="Channel for suggestions">
                 <SettingsForm
@@ -113,14 +118,17 @@ export function SuggestionSettings(props: Props) {
                             ? idValue(String(values.ownerId).trim() || props.defaultOwnerId, "ID of the server owner")
                             : undefined
                         // The first channel turns suggestions on, since choosing one is all they need
-                        const first = !settings.channelId
+                        let first = false
                         return run(
                             [
-                                ({ settings: now }) => ({
-                                    type: "configure",
-                                    expectedRevision: now.revision,
-                                    ...(channelId ? { channelId, ownerId: ownerId! } : { channelId: null }),
-                                }),
+                                ({ settings: now }) => {
+                                    first = !now.channelId
+                                    return {
+                                        type: "configure",
+                                        expectedRevision: now.revision,
+                                        ...(channelId ? { channelId, ownerId: ownerId! } : { channelId: null }),
+                                    }
+                                },
                                 ({ settings: now }) =>
                                     first && channelId && !now.enabled
                                         ? { type: "settings", expectedRevision: now.revision, enabled: true }

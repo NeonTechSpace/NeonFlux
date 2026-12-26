@@ -644,7 +644,12 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                 section={props}
                 title="Events"
                 on={data.settings.enabled}
-                operation={(enabled) => ({ type: "settings", expectedRevision: data.settings.revision, enabled })}
+                carries
+                operation={(enabled, now) => ({
+                    type: "settings",
+                    expectedRevision: now.settings.revision,
+                    enabled,
+                })}
                 waiting={active.length > 0 && "Events are off, so no reminders go out and nobody can answer"}
             />
             {active.length > 0 && <Items label="Events">{active.map(item)}</Items>}
@@ -777,9 +782,10 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                     description=""
                     fieldLabels={{ threads: "Discussion threads" }}
                     snapshot={{ ...snapshot, values: { threads: data.settings.threads } }}
-                    operation={(values) => ({
+                    data={data}
+                    operation={(values, _, now) => ({
                         type: "threads",
-                        expectedRevision: data.settings.revision,
+                        expectedRevision: now.settings.revision,
                         enabled: Boolean(values.threads),
                     })}
                     fields={(values, edit, disabled) => (
@@ -801,9 +807,10 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                     description=""
                     fieldLabels={{ mentions: "Mentions in reminders" }}
                     snapshot={{ ...snapshot, values: { mentions: data.settings.mentions ?? true } }}
-                    operation={(values) => ({
+                    data={data}
+                    operation={(values, _, now) => ({
                         type: "mentions",
-                        expectedRevision: data.settings.revision,
+                        expectedRevision: now.settings.revision,
                         enabled: Boolean(values.mentions),
                     })}
                     fields={(values, edit, disabled) => (

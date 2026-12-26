@@ -1,265 +1,17 @@
 import assert from "node:assert/strict"
-import { afterEach, test } from "node:test"
-import { ConvexError } from "convex/values"
-import { getFunctionName } from "convex/server"
-import type { ConvexReactClient } from "convex/react"
-import { createElement } from "react"
-import type {
-    DashboardConfigurationDataMap,
-    DashboardConfigurationOperationMap,
-} from "@neonflux/backend/dashboard-contracts"
-import { ConfigurationSection, preloadForms } from "../src/configuration-section.tsx"
-import type { SectionId } from "../src/dashboard-location.ts"
-import { DraftScopeProvider, clearAllDrafts, useDraftForms } from "../src/drafts.ts"
-import { MemberSearchProvider } from "../src/member-search.tsx"
-import { SaveBar, SaveBarProvider } from "../src/save-bar.tsx"
-import {
-    act,
-    catalog,
-    cleanup,
-    fireEvent,
-    openAll,
-    pick,
-    render,
-    section,
-    submit,
-    type,
-    within,
-} from "./play-harness.ts"
+import { test } from "node:test"
+import { clearAllDrafts } from "../src/drafts.ts"
+import { act, choose, cleanup, fireEvent, openAll, pick, section, submit, type, within } from "./play-harness.ts"
+import { server, type Data } from "./saving-harness.ts"
 
-// The pages of a server over a backend that knows revisions and requests as the real one does, with a bot that works only when told to
-await preloadForms()
-afterEach(() => {
-    cleanup()
-    clearAllDrafts()
-})
-type Data = Pick<DashboardConfigurationDataMap, "feeds" | "tickets" | "suggestions" | "events">
-type Family = keyof Data
-type Operation = DashboardConfigurationOperationMap[Family]
-interface Job {
-    id: string
-    family: Family
-    state: "queued" | "applied" | "failed" | "conflict"
-    operation: Operation
-    expected: number
-    error?: string
-}
-const users = { userId: "1", serverId: "2" }
-/** What the backend makes of a change the bot allows */
-function apply(data: Data, operation: Operation): Data {
-    const { tickets, feeds, suggestions, events } = data,
-        op = operation as { type: string } & Record<string, unknown>
-    const category = (name: unknown, change: (row: (typeof tickets.categories)[number]) => object) => ({
-        ...data,
-        tickets: {
-            ...tickets,
-            categories: tickets.categories.map((row) =>
-                row.name === name ? { ...row, ...change(row), revision: row.revision + 1 } : row,
-            ),
-        },
-    })
-    switch (op.type) {
-        case "add":
-            return {
-                ...data,
-                feeds: {
-                    ...feeds,
-                    subscriptions: [
-                        ...feeds.subscriptions,
-                        { ...op, enabled: true, createdAt: 1, status: {} } as never,
-                    ],
-                },
-            }
-        case "category-create": {
-            const { type: _, ...rest } = op
-            return {
-                ...data,
-                tickets: {
-                    ...tickets,
-                    categories: [
-                        ...tickets.categories,
-                        { revision: 1, enabled: true, questions: [], cannedReplies: [], ...rest } as never,
-                    ],
-                },
-            }
-        }
-        case "create": {
-            const { type: _, ...rest } = op
-            return {
-                ...data,
-                events: {
-                    ...events,
-                    events: [{ ...rest, eventNo: 4, revision: 1, state: "draft", reminderOffsets: [] } as never],
-                },
-            }
-        }
-        case "calendar":
-            return {
-                ...data,
-                events: { ...events, events: events.events.map((row) => ({ ...row, calendar: op.calendar as never })) },
-            }
-        case "category-update":
-            return category(op.name, () => op.patch as object)
-        case "category-delete":
-            return { ...data, tickets: { ...tickets, categories: [] } }
-        case "panel-post":
-            return {
-                ...data,
-                tickets: {
-                    ...tickets,
-                    panels: [
-                        {
-                            categoryName: String(op.categoryName),
-                            channelId: String(op.channelId),
-                            messageId: "777",
-                            createdAt: 1,
-                        },
-                    ],
-                },
-            }
-        case "settings":
-            return "retentionDays" in op
-                ? { ...data, tickets: { ...tickets, settings: { ...tickets.settings, enabled: Boolean(op.enabled) } } }
-                : {
-                      ...data,
-                      suggestions: {
-                          ...suggestions,
-                          settings: { ...suggestions.settings, enabled: Boolean(op.enabled) },
-                      },
-                  }
-        default:
-            throw new Error(`The backend stand-in does not know ${op.type}`)
-    }
-}
-function server(first: SectionId, start: Partial<Data> = {}) {
-    let data: Data = {
-        feeds: { xConfigured: false, xPaused: false, subscriptions: [] },
-        tickets: { settings: { enabled: false, retentionDays: 7 }, categories: [] },
-        suggestions: {
-            settings: {
-                enabled: false,
-                revision: 1,
-                channelId: "321",
-            } as Data["suggestions"]["settings"],
-        },
-        events: { settings: { enabled: true, revision: 1 }, events: [] } as never,
-        ...start,
-    }
-    const revisions = { feeds: 4, tickets: 4, suggestions: 4, events: 4 } as Record<Family, number>,
-        calls: Operation[] = [],
-        listeners = new Set<() => void>()
-    let jobs: Job[] = []
-    const snapshot = (family: Family) => ({
-        family,
-        serverId: "2",
-        configRevision: revisions[family],
-        data: data[family],
-        jobs: jobs.filter((job) => job.family === family),
-    })
-    let shown = new Map<string, unknown>()
-    const publish = () => {
-        shown = new Map()
-        for (const listener of [...listeners]) listener()
-    }
-    const client = {
-        watchQuery: (ref: unknown, args: { family?: Family }) => {
-            const name = getFunctionName(ref as never)
-            return {
-                localQueryResult: () => {
-                    if (name === "dashboardViews:general") return { serverId: "2", prefix: "!", revision: 1 }
-                    if (name !== "dashboardConfiguration:snapshot") return undefined
-                    if (!shown.has(args.family!)) shown.set(args.family!, snapshot(args.family!))
-                    return shown.get(args.family!)
-                },
-                onUpdate: (listener: () => void) => {
-                    listeners.add(listener)
-                    return () => listeners.delete(listener)
-                },
-            }
-        },
-        action: async (_: unknown, args: { family: Family; operation: Operation; expectedConfigRevision: number }) => {
-            const { family, operation, expectedConfigRevision: expected } = args
-            if (expected !== revisions[family]) return { queued: false, conflict: true, revision: revisions[family] }
-            if (jobs.some((job) => job.family === family && job.state === "queued"))
-                throw new ConvexError({ status: 409, error: "A configuration change is still pending" })
-            calls.push(operation)
-            const job: Job = { id: `job${calls.length}`, family, state: "queued", operation, expected }
-            jobs = [job, ...jobs]
-            queueMicrotask(publish)
-            return { queued: true, conflict: false, revision: expected, jobId: job.id }
-        },
-    } as unknown as ConvexReactClient
-    let page: SectionId = first
-    function Bar() {
-        const drafts = useDraftForms(users.userId, users.serverId)
-        return createElement(SaveBar, { section: page, drafts, openDraft: () => {}, discardAll: () => {} })
-    }
-    const element = () =>
-        createElement(
-            MemberSearchProvider,
-            { value: { client, sessionToken: "synthetic", serverId: "2" } },
-            createElement(
-                SaveBarProvider,
-                null,
-                createElement(
-                    DraftScopeProvider,
-                    { key: page, value: { ...users, section: page } },
-                    createElement(ConfigurationSection, {
-                        section: page as "feeds",
-                        client,
-                        sessionToken: "synthetic",
-                        serverId: "2",
-                        connected: true,
-                        catalog: { ...catalog, ownerId: "99" },
-                        catalogLoading: false,
-                        catalogError: false,
-                    }),
-                ),
-                createElement(Bar),
-            ),
-        )
-    const ui = render(element())
-    return {
-        ui,
-        calls,
-        data: () => data,
-        open: (next: SectionId) =>
-            act(async () => {
-                page = next
-                ui.rerender(element())
-            }),
-        /** The bot is done with the change that waits, or refuses it */
-        bot: (error?: string) =>
-            act(async () => {
-                const job = jobs.findLast((value) => value.state === "queued")
-                assert.ok(job, "a change waits for the bot")
-                if (error) Object.assign(job, { state: "failed", error })
-                else {
-                    data = apply(data, job.operation)
-                    revisions[job.family]++
-                    job.state = "applied"
-                }
-                jobs = jobs.map((value) => ({ ...value }))
-                publish()
-            }),
-        /** Another admin's change, which waits for the bot like every other */
-        other: (family: Family, operation: Operation) =>
-            act(async () => {
-                jobs = [
-                    { id: "other", family, state: "queued", operation, expected: revisions[family] },
-                    ...jobs.filter((job) => job.id !== "other"),
-                ]
-                publish()
-            }),
-        bar: () => ui.queryByRole("complementary", { name: "Unsaved changes" })?.textContent ?? "",
-    }
-}
 const follow = (account: string) => ({
     type: "add" as const,
     provider: "bluesky" as const,
     accountId: `pending:${account}`,
     channelId: "123",
 })
+const account = (form: ReturnType<typeof section>) =>
+    form.getByLabelText("Bluesky handle or link") as unknown as HTMLInputElement
 const names = (data: Data) => data.feeds.subscriptions.map((row) => row.accountId.replace("pending:", ""))
 const button = (form: ReturnType<typeof section>) =>
     form.getAllByRole<HTMLButtonElement>("button", { hidden: true }).find((item) => item.type === "submit")!
@@ -278,12 +30,22 @@ test("Every add is taken at once and goes out when the one before it is done, an
     assert.equal(page.calls.length, 1, "the bot gets one change at a time")
     assert.equal(button(form()).textContent, "Next in line…")
     await page.bot("NeonFlux may not post in that channel")
-    assert.match(form().getByRole("alert", { hidden: true }).textContent!, /may not post in that channel/)
+    const item = () => form().getByRole("list", { name: "Not added", hidden: true }).textContent!
+    assert.match(item(), /one\.example\.test.*may not post in that channel/, "it says which one")
     assert.deepEqual(page.calls.at(-1), follow("two.example.test"))
     await page.bot()
     await page.bot()
     assert.deepEqual(names(page.data()), ["two.example.test", "three.example.test"])
-    assert.equal(form().getByLabelText<HTMLInputElement>("Bluesky handle or link").value, "", "ready for the next one")
+    // Nothing else is in the form any more, so what was refused is back in it
+    assert.equal(account(form()).value, "one.example.test")
+    assert.match(
+        form().getByRole("alert", { hidden: true }).textContent!,
+        /may not post in that channel\. Your draft has been kept/,
+    )
+    await submit(form())
+    await page.bot()
+    assert.equal(names(page.data()).at(-1), "one.example.test")
+    assert.equal(account(form()).value, "", "ready for the next one")
 })
 
 test("Another admin's change on its way holds up no click, and an untouched form does not say it waits", async () => {
@@ -349,7 +111,7 @@ test("A save that waits is not written over someone else's change after its page
     assert.match(page.bar(), /Unsaved changes on 1 other page/)
     await page.open("feeds")
     assert.ok(form().getByDisplayValue("mine.example.test"), "the draft waits there")
-    assert.match(form().getByRole("alert", { hidden: true }).textContent!, /Settings changed before your save/)
+    assert.match(form().getByRole("alert", { hidden: true }).textContent!, /Another change went first after this page/)
 })
 
 async function createCategory(page: ReturnType<typeof server>) {
@@ -485,4 +247,95 @@ test("A refused switch goes back and says why beside it, also after its page was
     assert.equal(power().checked, false)
     assert.match(reason(), /still may not write in that channel$/)
     assert.equal(page.bar(), "")
+})
+
+test("Several refused adds are all kept, on the page, after leaving it and after a reload", async () => {
+    const page = server("feeds"),
+        form = () => section(page.ui, "Follow an account"),
+        list = () => form().queryByRole("list", { name: "Not added", hidden: true })?.textContent ?? "",
+        put = (name: string) =>
+            act(
+                async () =>
+                    void fireEvent.click(
+                        within(
+                            within(form().getByRole("list", { name: "Not added", hidden: true }))
+                                .getByText(new RegExp(name))
+                                .closest("li")!,
+                        ).getByRole("button", { name: "Put back into the form", hidden: true }),
+                    ),
+            )
+    pick(form(), "Post in", "wel")
+    for (const name of ["one.example.test", "two.example.test", "three.example.test"]) {
+        type(form(), "Bluesky handle or link", name)
+        await submit(form())
+    }
+    await page.bot("No room for one")
+    await page.open("suggestions")
+    await page.bot("No room for two")
+    await page.bot()
+    assert.deepEqual(names(page.data()), ["three.example.test"])
+    assert.match(page.bar(), /Unsaved changes on 1 other page/)
+    await page.open("feeds")
+    assert.equal(account(form()).value, "one.example.test")
+    assert.match(form().getByRole("alert", { hidden: true }).textContent!, /No room for one/)
+    assert.match(list(), /two\.example\.test.*No room for two/)
+    // What stands in the form changes places with what is put back, and nothing is sent by that
+    await put("two\\.example")
+    assert.equal(account(form()).value, "two.example.test")
+    assert.match(list(), /one\.example\.test/)
+    assert.equal(page.calls.length, 3)
+    page.reload()
+    await act(async () => {})
+    assert.equal(account(form()).value, "two.example.test")
+    assert.match(list(), /one\.example\.test/)
+})
+
+test("A save that waits while another admin changes the same setting asks first, and never writes over it after leaving", async () => {
+    for (const leaves of [false, true]) {
+        const page = server("tickets"),
+            form = () => section(page.ui, "Closed tickets")
+        await openAll(page.ui)
+        await page.other("tickets", { type: "settings", enabled: false, retentionDays: 30 })
+        choose(form(), "Keep what was written in a closed ticket for", "90 days")
+        await submit(form())
+        if (leaves) await page.open("feeds")
+        await page.bot()
+        assert.equal(page.calls.length, 0)
+        assert.equal(page.data().tickets.settings.retentionDays, 30)
+        if (leaves) assert.match(page.bar(), /Unsaved changes on 1 other page/)
+        else assert.ok(form().getByText("Changed elsewhere"))
+        cleanup()
+        clearAllDrafts()
+    }
+})
+
+test("A waiting removal goes on after the person's own change to the item, and not after someone else's", async () => {
+    const tickets = { settings: { enabled: false, retentionDays: 7 }, categories: [category] },
+        remove = async (page: ReturnType<typeof server>) => {
+            await openAll(page.ui)
+            await submit(section(page.ui, "Delete ticket category: help"))
+        }
+    const theirs = server("tickets", { tickets })
+    await openAll(theirs.ui)
+    await theirs.other("tickets", {
+        type: "category-update",
+        name: "help",
+        expectedRevision: 3,
+        patch: { description: "Theirs" },
+    })
+    await remove(theirs)
+    await theirs.bot()
+    assert.equal(theirs.calls.length, 0)
+    const said = section(theirs.ui, "Delete ticket category: help").getByRole("alert", { hidden: true }).textContent!
+    assert.match(said, /^Not done: What this applies to changed in the meantime\. Look at it, then try again$/)
+    cleanup()
+    clearAllDrafts()
+    const own = server("tickets", { tickets })
+    await openAll(own.ui)
+    type(section(own.ui, "Ticket category: help"), "What it is for", "Mine")
+    await submit(section(own.ui, "Ticket category: help"))
+    await remove(own)
+    await own.bot()
+    await own.bot()
+    assert.deepEqual(own.data().tickets.categories, [])
 })
