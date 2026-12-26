@@ -216,6 +216,11 @@ export async function roleOwner(
         )
         .unique()
 }
+/** Whether the member gave a role up on the website. A reaction that could not be taken off with it is no new pick */
+export async function droppedOnWebsite(ctx: RolesRead, owner: Doc<"roleOwnership"> | null) {
+    const last = owner?.attemptId ? await ctx.db.get(owner.attemptId) : null
+    return last?.action === "remove" && last.outcome === "succeeded" && last.consumerKey.startsWith("picker:")
+}
 export async function ensureOwner(
     ctx: MutationCtx,
     serverId: string,

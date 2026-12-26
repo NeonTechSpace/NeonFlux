@@ -235,7 +235,7 @@ pnpm --dir backend exec convex env set FLUXER_CLIENT_ID
 1. In **Images**, pull `ghcr.io/neontechspace/neonflux-bot:latest`, and `ghcr.io/neontechspace/neonflux-dashboard:latest` if the dashboard runs. The running containers keep the old image for now
 2. Open the new image and copy `org.opencontainers.image.revision` from its labels
 3. On the computer with Node.js, run the block below in `NeonFlux/projects`, with that value in place of `REVISION`
-4. Open the stack's **Editor** and choose **Update the stack**. The bot starts with the new image
+4. Open the stack's **Editor** and choose **Update the stack**. The bot starts with the new image. A stack from a nightly build still names `:nightly`, and needs `:latest` in both places first
 
 ```sh
 git fetch origin

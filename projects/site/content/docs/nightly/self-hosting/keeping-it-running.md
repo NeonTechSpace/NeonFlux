@@ -8,6 +8,8 @@ Two things need a hand now and then: updates and backups. After a crash or a res
 
 ## Update
 
+> **From a nightly build:** `docker-compose.yml` still names `neonflux-bot:nightly` and `neonflux-dashboard:nightly`. Both need `latest` in place of `nightly` first, or the old bot keeps running on a newer database
+
 With Docker Compose, this block in `NeonFlux/projects` does everything. It downloads the new bot, picks the code that fits it, updates the database and only then replaces the running bot
 
 ```sh
@@ -126,7 +128,7 @@ A plain restart, `docker compose restart bot`, is right after a change of the se
 - **Security updates** of the system inside an image come only with a new version, so an installation that never updates misses them
 - **The commit of an image** is in its label `org.opencontainers.image.revision`. The functions in the database come from the same commit
 - **A fixed version:** `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/neontechspace/neonflux-bot:latest` prints the name with its digest. In `docker-compose.yml` in place of the name with `latest`, it keeps the bot at that version until the line is changed. `1000.0.0` in place of `latest` does the same
-- **A checked pair:** Each build of both images on GitHub leaves a file `neonflux-release.json` with their digests and the commit. `node scripts/release-manifest.mjs check` and the path of that file compare it with the checkout and the registry
+- **A checked pair:** Each build of both images on GitHub leaves a file `neonflux-release.json` with their digests and the commit. `node scripts/release-manifest.mjs check` and the path of that file compare it with the checkout and the registry. It needs the code of the release itself, which `git checkout v1000.0.0` picks
 - **The Convex images** are named `latest` in the Compose file and can be fixed to a digest the same way
 
 ## Restore drill

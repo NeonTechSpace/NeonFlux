@@ -14,6 +14,7 @@ import {
 } from "./rolesDomain.ts"
 import {
     desiredReference,
+    droppedOnWebsite,
     dropUndesiredReferences,
     ensureOwner,
     grantEligibility,
@@ -464,7 +465,8 @@ export const evaluate = serviceMutation({
                 }
             await dropUndesiredReferences(ctx, owner._id)
             await ctx.db.patch(owner._id, { owned: false, protected: false, updatedAt: now })
-            if (!(await ownerReferences(ctx, owner._id)).length) {
+            // The row of a role given up on the website stays, so a reaction that is still there never brings the role back
+            if (!(await ownerReferences(ctx, owner._id)).length && !(await droppedOnWebsite(ctx, owner))) {
                 await ctx.db.delete(owner._id)
             }
         }

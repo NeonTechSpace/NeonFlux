@@ -15,6 +15,7 @@ import {
     postCard,
     renderEmbeds,
     renderText,
+    replyCard,
     sendMemberCard,
     type Card,
 } from "../src/reply-style.ts"
@@ -205,6 +206,32 @@ test("a command's help shows each form as code in the server's prefix, with clos
         },
     ])
     assert.equal(commandHelp("!", "lfg", help, true).title, "More !lfg commands")
+})
+
+test("an answer goes out as text where NeonFlux may not post embeds, so a command that worked never reads as failed", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-token" }),
+                    { guild, channel } = bot.fixtures.ids
+                const posts = bot.rest.respond("POST /channels/:id/messages", (request) =>
+                    (request.body as { embeds?: unknown }).embeds
+                        ? { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" } }
+                        : { body: bot.fixtures.message({ channel_id: channel, author: bot.fixtures.botUser() }) },
+                )
+                const reply = (body: Parameters<typeof bot.client.messages.send>[1]) =>
+                    bot.client.messages.send(channel, body)
+                yield* replyCard({ reply } as Parameters<typeof replyCard>[0], guild, {
+                    title: "Done",
+                    description: "It worked",
+                })
+                assert.deepEqual(
+                    posts.requests().map((request) => shown(request.body)),
+                    ["Done\nIt worked", "**Done**\nIt worked"],
+                )
+            }),
+        ),
+    )
 })
 
 test("a card NeonFlux posts goes out as text where it may not post embeds, and calls one member in the message text", async () => {

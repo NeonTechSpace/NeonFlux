@@ -125,7 +125,7 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
             )
             // A lookup answers with what the changes before it left
             for (const job of lookups) {
-                if (!(yield* ready())) return
+                if (!(yield* ready())) break
                 yield* handle(job, undefined, chains.size > 0)
             }
             const dropped = [...gone].filter((id) => !held?.has(id))

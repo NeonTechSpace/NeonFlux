@@ -8,6 +8,7 @@ import {
 import { serviceMutation } from "./serviceGuard.ts"
 import type { MutationCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
+import { droppedOnWebsite, roleOwner } from "./roleClaims.ts"
 import { consumerKey, ROLES_DAY } from "./rolesDomain.ts"
 import { ownerReferences, readRolesSettings, type RolesRead } from "./rolesStore.ts"
 import { decode, fail, requireReadMember, integer } from "./validation.ts"
@@ -262,13 +263,13 @@ export const manage = serviceMutation({
                 const handled =
                     panel.kind === "verification"
                         ? await verificationSeen(ctx, serverId, member, now)
-                        : await panelGave(
+                        : (await panelGave(
                               ctx,
                               serverId,
                               member,
                               panel.published.exclusive ? undefined : op.roleId,
                               panel.name,
-                          )
+                          )) || (await droppedOnWebsite(ctx, await roleOwner(ctx, serverId, member, op.roleId)))
                 if (!handled) userIds.push(member.userId)
             }
             return { type: "unhandled", userIds }

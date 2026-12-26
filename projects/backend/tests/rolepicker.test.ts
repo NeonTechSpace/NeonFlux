@@ -745,11 +745,25 @@ test("Roles picked by reaction in chat and on the website are one choice, and th
         assert.deepEqual([done.job.state, done.job.error], ["applied", undefined])
         return done.roleIds
     }
+    /** Who reacted for a role on the panel and still waits for it, as far as the bot can tell after it was away */
+    const missed = async (roleId: string) =>
+        (
+            (await f.http("/roles/reaction-jobs", {
+                operation: {
+                    type: "unhandled",
+                    messageId: "700",
+                    roleId,
+                    members: ["20", "21"].map((userId) => ({ userId, joinedAt: context([]).joinedAt })),
+                },
+            })) as { userIds: string[] }
+        ).userIds
     // Picked in chat, changed on the website, and the reaction that still says otherwise takes nothing when it goes
     let held = await react([], "🐧")
     assert.deepEqual(held, ["40"])
     held = await pick("claim", "41", held)
     assert.deepEqual(held, ["41"])
+    // A reaction the bot could not take off is no new pick once it looks again
+    assert.deepEqual(await missed("40"), ["21"])
     held = await react(held)
     assert.deepEqual(held, ["41"])
     // Picked on the website, changed in chat, then dropped on the website
@@ -757,6 +771,7 @@ test("Roles picked by reaction in chat and on the website are one choice, and th
     assert.deepEqual(held, ["40"])
     held = await pick("drop", "40", held)
     assert.deepEqual(held, [])
+    assert.deepEqual(await missed("40"), ["21"])
     // Picked in both places, and the reaction taken off
     held = await react(await pick("claim", "40", held), "🐧")
     assert.deepEqual(held, ["40"])
