@@ -11,6 +11,7 @@ import {
 import type { DashboardStructure, StructureEntry } from "@neonflux/backend/dashboard-contracts"
 import {
     createMcpHandler,
+    MCP_EARLIER_VERSIONS,
     MCP_PROTOCOL_VERSION,
     MCP_TOOLS,
     type McpBackendClient,
@@ -364,15 +365,17 @@ test("rejects missing/malformed tokens, non-POST methods, bad origins, and stric
     const missingHeaderJson = (await missingHeader.json()) as { error: { code: number } }
     assert.equal(missingHeaderJson.error.code, -32020)
 
-    // An assistant that is too old reads which version it needs and that it has to be updated, however it introduces itself
-    const old = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }
-    for (const protocolVersion of [null, "2025-06-18"]) {
-        const response = await handler.handle(mcpRequest(old, { token: VALID_TOKEN, protocolVersion }))
-        const { error } = (await response.json()) as { error: { message: string; data: { supported: string[] } } }
-        assert.equal(response.status, 400)
-        assert.match(error.message, new RegExp(`needs MCP version ${MCP_PROTOCOL_VERSION}.*Update the assistant`))
-        assert.deepEqual(error.data.supported, [MCP_PROTOCOL_VERSION])
-    }
+    // A version nobody here knows reads which ones there are
+    const strange = await handler.handle(
+        mcpRequest(
+            { jsonrpc: "2.0", id: 1, method: "tools/list" },
+            { token: VALID_TOKEN, protocolVersion: "2031-01-01" },
+        ),
+    )
+    const { error } = (await strange.json()) as { error: { message: string } }
+    assert.equal(strange.status, 400)
+    for (const part of [MCP_PROTOCOL_VERSION, ...MCP_EARLIER_VERSIONS.slice(-1), "asked for 2031-01-01"])
+        assert.ok(error.message.includes(part), error.message)
 
     // Mismatched header vs _meta protocolVersion -> -32020 HeaderMismatch
     const mismatchedVer = await handler.handle(
@@ -385,7 +388,7 @@ test("rejects missing/malformed tokens, non-POST methods, bad origins, and stric
     const mismatchedVerJson = (await mismatchedVer.json()) as { error: { code: number } }
     assert.equal(mismatchedVerJson.error.code, -32020)
 
-    // Legacy v1 protocol version -> -32022 UnsupportedProtocolVersion with supported list (no v1 fallback)
+    // An earlier version in the new form -> -32022 UnsupportedProtocolVersion, since only its handshake reaches it
     const legacyV1 = await handler.handle(
         mcpRequest(
             { jsonrpc: "2.0", id: 1, method: "server/discover", params: v2Params({}, "2025-03-26") },
@@ -421,7 +424,7 @@ test("rejects missing/malformed tokens, non-POST methods, bad origins, and stric
     assert.equal(badNameHeader.status, 400)
     assert.equal(((await badNameHeader.json()) as { error: { code: number } }).error.code, -32020)
 
-    // Legacy v1 initialize and ping methods are rejected with -32601 Method not found
+    // The new version has no initialize and no ping
     const legacyInit = await handler.handle(
         mcpRequest({ jsonrpc: "2.0", id: 3, method: "initialize", params: v2Params() }, { token: VALID_TOKEN }),
     )
@@ -431,6 +434,54 @@ test("rejects missing/malformed tokens, non-POST methods, bad origins, and stric
         mcpRequest({ jsonrpc: "2.0", id: 4, method: "ping", params: v2Params() }, { token: VALID_TOKEN }),
     )
     assert.equal(((await legacyPing.json()) as { error: { code: number } }).error.code, -32601)
+})
+
+test("An assistant with an earlier version connects with its handshake, uses the tools and reads why an ended key is refused", async () => {
+    const handler = makeHandler()
+    const ask = async (body: object, protocolVersion: string | null, use = handler) => {
+        const response = await use.handle(
+            mcpRequest(
+                { jsonrpc: "2.0", id: 1, ...body },
+                { token: VALID_TOKEN, protocolVersion, mcpMethod: null, mcpName: null },
+            ),
+        )
+        const text = await response.text()
+        return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : undefined }
+    }
+    for (const version of MCP_EARLIER_VERSIONS) {
+        const params = { protocolVersion: version, capabilities: {}, clientInfo: { name: "Synthetic", version: "1" } }
+        const hello = await ask({ method: "initialize", params }, null)
+        assert.equal(hello.status, 200)
+        assert.equal(hello.body.result.protocolVersion, version)
+        assert.deepEqual(hello.body.result.capabilities, { tools: {} })
+        assert.equal(hello.headers.get("mcp-protocol-version"), version)
+        assert.equal(hello.headers.get("mcp-session-id"), null)
+
+        // The first of these versions names itself in no later request
+        const header = version === "2025-03-26" ? null : version
+        const ready = await ask({ id: undefined, method: "notifications/initialized" }, header)
+        assert.deepEqual([ready.status, ready.body], [202, undefined])
+        assert.deepEqual((await ask({ method: "ping" }, header)).body.result, {})
+        const { result: list } = (await ask({ method: "tools/list" }, header)).body
+        assert.deepEqual(Object.keys(list).sort(), ["_meta", "tools"])
+        assert.equal(list.tools.length, MCP_TOOLS.length - 1)
+        const call = { method: "tools/call", params: { name: "neonflux_get_overview", arguments: {} } }
+        const { result } = (await ask(call, header)).body
+        assert.equal(result.structuredContent.serverId, "10")
+        assert.equal("resultType" in result, false)
+    }
+    // Someone who asks for a version from before this transport is offered the newest of the earlier ones
+    const oldest = await ask({ method: "initialize", params: { protocolVersion: "2024-11-05" } }, null)
+    assert.equal(oldest.body.result.protocolVersion, MCP_EARLIER_VERSIONS[0])
+
+    const ended = makeHandler({
+        capabilities: async () => {
+            throw new ConvexError({ status: 401, error: "This AI access key ended or was removed" })
+        },
+    })
+    const refused = await ask({ method: "initialize", params: { protocolVersion: "2025-11-25" } }, null, ended)
+    assert.equal(refused.status, 401)
+    assert.match(refused.body.error, /key ended/)
 })
 
 test("Discovery checks only capabilities and read grants advertise previews without edits", async () => {

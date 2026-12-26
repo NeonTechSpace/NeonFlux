@@ -44,7 +44,12 @@ import {
 import { apiSecurityHeaders } from "./security-headers.ts"
 
 export const MCP_PROTOCOL_VERSION = "2026-07-28"
-export const MCP_SUPPORTED_VERSIONS = [MCP_PROTOCOL_VERSION] as const
+/**
+ * Earlier versions, newest first. Such an assistant starts with an initialize request and names the agreed version in a header afterwards,
+ * which 2025-03-26 does not know yet. NeonFlux keeps no session for it, since every request carries the key
+ */
+export const MCP_EARLIER_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"] as const
+const isEarlierVersion = (version: string) => MCP_EARLIER_VERSIONS.some((known) => known === version)
 const MCP_META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
 const MCP_META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 const MCP_SERVER_INFO = { name: "neonflux-mcp", version: "2.0.0" } as const
@@ -723,6 +728,58 @@ function jsonRpcError(
     )
 }
 
+/**
+ * What is wrong with a 2026-07-28 request, whose headers have to repeat its version, its method and the name of the tool it calls. Assistants
+ * show the text to the person who connects them
+ */
+function headerRefusal(
+    method: string,
+    tool: unknown,
+    metaVersion: string | undefined,
+    header: Readonly<Record<"version" | "method" | "name", string | undefined>>,
+): { code: number; message: string; data?: Record<string, unknown> } | undefined {
+    const spoken = header.version ?? metaVersion,
+        unknown = `NeonFlux speaks MCP ${MCP_PROTOCOL_VERSION} and, with their own handshake, ${MCP_EARLIER_VERSIONS.at(-1)} to ${MCP_EARLIER_VERSIONS[0]}. This assistant asked for ${spoken?.slice(0, 40)}`
+    if (!header.version || !metaVersion)
+        return {
+            code: MCP_ERROR_HEADER_MISMATCH,
+            message:
+                spoken === MCP_PROTOCOL_VERSION
+                    ? "Missing MCP-Protocol-Version header or params._meta['io.modelcontextprotocol/protocolVersion']"
+                    : unknown,
+            data: { supported: [MCP_PROTOCOL_VERSION, ...MCP_EARLIER_VERSIONS] },
+        }
+    if (header.version !== metaVersion)
+        return {
+            code: MCP_ERROR_HEADER_MISMATCH,
+            message:
+                "MCP-Protocol-Version header does not match params._meta['io.modelcontextprotocol/protocolVersion']",
+        }
+    // An earlier version in the new form counts as unknown too, since only its handshake reaches it
+    if (header.version !== MCP_PROTOCOL_VERSION)
+        return {
+            code: MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION,
+            message: unknown,
+            data: { supported: [MCP_PROTOCOL_VERSION], requested: header.version },
+        }
+    if (header.method !== method)
+        return { code: MCP_ERROR_HEADER_MISMATCH, message: "Mcp-Method header must match JSON-RPC method" }
+    if (method === "tools/call" && (!header.name || header.name !== tool))
+        return { code: MCP_ERROR_HEADER_MISMATCH, message: "Mcp-Name header must match tools/call params.name" }
+    if (method !== "tools/call" && header.name !== undefined)
+        return {
+            code: MCP_ERROR_HEADER_MISMATCH,
+            message: "Mcp-Name header is only valid for targeted methods such as tools/call",
+        }
+    return undefined
+}
+
+/** What an assistant reads about using the tools when it connects */
+const instructionsFor = (grant: McpCapabilities) =>
+    grant.scope === "read-write"
+        ? "Call neonflux_get_overview, neonflux_list_channels, neonflux_list_roles, neonflux_read_config, and neonflux_describe_family before calling write tools so you pass the latest revision, real server IDs, and valid operation payloads"
+        : "Use neonflux_get_overview and neonflux_read_config to inspect settings. Structure changes can only be previewed"
+
 function toolResult(data: unknown, isError = false) {
     const structured =
         !isError && data !== null && typeof data === "object" && !Array.isArray(data)
@@ -1240,7 +1297,7 @@ export interface McpHandlerDeps {
     creatorChecks?: Map<string, number>
 }
 
-/** Creates a stateless MCP v2 (2026-07-28) Streamable HTTP handler for /api/mcp */
+/** Creates a stateless Streamable HTTP handler for /api/mcp, which speaks MCP v2 (2026-07-28) and the earlier versions with a handshake */
 export function createMcpHandler(deps: McpHandlerDeps) {
     const now = deps.now ?? Date.now
     const sleep = deps.sleep ?? delay
@@ -1254,7 +1311,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
 
     return {
         async handle(request: Request): Promise<Response> {
-            const headers = baseHeaders()
+            let headers = baseHeaders()
             if (request.method !== "POST") {
                 return new Response(null, { status: 405, headers: { ...headers, Allow: "POST" } })
             }
@@ -1327,69 +1384,28 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 typeof meta?.[MCP_META_PROTOCOL_VERSION] === "string"
                     ? (meta[MCP_META_PROTOCOL_VERSION] as string).trim() || undefined
                     : undefined
-            const headerMethod = request.headers.get("mcp-method")?.trim() || undefined
-            const headerName = request.headers.get("mcp-name")?.trim() || undefined
 
-            // MCP v2 (2026-07-28) requires matching transport headers and per-request _meta with no v1 fallback. Assistants show this text to
-            // the person who connects them
-            const spoken = headerVersion ?? metaVersion,
-                outdated = `NeonFlux needs MCP version ${MCP_PROTOCOL_VERSION}, and this assistant ${spoken ? `uses ${spoken.slice(0, 40)}` : "uses an older one"}. Update the assistant, then connect it again`
-            if (!headerVersion || !metaVersion) {
-                return jsonRpcError(
-                    id,
-                    MCP_ERROR_HEADER_MISMATCH,
-                    spoken === MCP_PROTOCOL_VERSION
-                        ? "Missing MCP-Protocol-Version header or params._meta['io.modelcontextprotocol/protocolVersion']"
-                        : outdated,
-                    400,
-                    headers,
-                    { supported: [...MCP_SUPPORTED_VERSIONS] },
-                )
+            // An earlier version names itself only in the header or not at all, while 2026-07-28 always repeats itself in _meta
+            const earlier =
+                metaVersion === undefined && (headerVersion === undefined || isEarlierVersion(headerVersion))
+                    ? (headerVersion ?? MCP_EARLIER_VERSIONS.at(-1)!)
+                    : undefined
+            if (earlier) headers = { ...headers, "MCP-Protocol-Version": earlier }
+            /** A result as the assistant's version has it. The fields that 2026-07-28 added to every result are unknown before */
+            const result = (value: Record<string, unknown>) => {
+                if (!earlier) return value
+                const { resultType: _type, ttlMs: _ttl, cacheScope: _scope, ...rest } = value
+                return rest
             }
-            if (headerVersion !== metaVersion) {
-                return jsonRpcError(
-                    id,
-                    MCP_ERROR_HEADER_MISMATCH,
-                    "MCP-Protocol-Version header does not match params._meta['io.modelcontextprotocol/protocolVersion']",
-                    400,
-                    headers,
-                )
-            }
-            if (headerVersion !== MCP_PROTOCOL_VERSION) {
-                return jsonRpcError(id, MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION, outdated, 400, headers, {
-                    supported: [...MCP_SUPPORTED_VERSIONS],
-                    requested: headerVersion,
-                })
-            }
-            if (!headerMethod || headerMethod !== rpc.method) {
-                return jsonRpcError(
-                    id,
-                    MCP_ERROR_HEADER_MISMATCH,
-                    "Mcp-Method header must match JSON-RPC method",
-                    400,
-                    headers,
-                )
-            }
-            if (rpc.method === "tools/call") {
-                const toolName = typeof params?.name === "string" ? params.name : ""
-                if (!headerName || !toolName || headerName !== toolName) {
-                    return jsonRpcError(
-                        id,
-                        MCP_ERROR_HEADER_MISMATCH,
-                        "Mcp-Name header must match tools/call params.name",
-                        400,
-                        headers,
-                    )
-                }
-            } else if (headerName !== undefined) {
-                return jsonRpcError(
-                    id,
-                    MCP_ERROR_HEADER_MISMATCH,
-                    "Mcp-Name header is only valid for targeted methods such as tools/call",
-                    400,
-                    headers,
-                )
-            }
+
+            const refusal = earlier
+                ? undefined
+                : headerRefusal(rpc.method, params?.name, metaVersion, {
+                      version: headerVersion,
+                      method: request.headers.get("mcp-method")?.trim() || undefined,
+                      name: request.headers.get("mcp-name")?.trim() || undefined,
+                  })
+            if (refusal) return jsonRpcError(id, refusal.code, refusal.message, 400, headers, refusal.data)
 
             // Notifications carry no id and receive 202 Accepted with no body
             if (rpc.id === undefined) {
@@ -1441,19 +1457,34 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 }
             }
 
-            if (rpc.method === "server/discover") {
+            if (earlier && rpc.method === "ping") return jsonRpcSuccess(id, {}, headers)
+            if (earlier && rpc.method === "initialize") {
+                // An ended key is refused here, so the assistant says that instead of offering tools it cannot use
+                const grant = await verifyToken()
+                if (grant instanceof Response) return grant
+                const wanted = params?.protocolVersion,
+                    version = typeof wanted === "string" && isEarlierVersion(wanted) ? wanted : MCP_EARLIER_VERSIONS[0]
+                return jsonRpcSuccess(
+                    id,
+                    {
+                        protocolVersion: version,
+                        capabilities: { tools: {} },
+                        serverInfo: MCP_SERVER_INFO,
+                        instructions: instructionsFor(grant),
+                    },
+                    { ...headers, "MCP-Protocol-Version": version },
+                )
+            }
+            if (!earlier && rpc.method === "server/discover") {
                 const grant = await verifyToken()
                 if (grant instanceof Response) return grant
                 return jsonRpcSuccess(
                     id,
                     {
                         resultType: "complete",
-                        supportedVersions: [...MCP_SUPPORTED_VERSIONS],
+                        supportedVersions: [MCP_PROTOCOL_VERSION],
                         capabilities: { tools: {} },
-                        instructions:
-                            grant.scope === "read-write"
-                                ? "Call neonflux_get_overview, neonflux_list_channels, neonflux_list_roles, neonflux_read_config, and neonflux_describe_family before calling write tools so you pass the latest revision, real server IDs, and valid operation payloads"
-                                : "Use neonflux_get_overview and neonflux_read_config to inspect settings. Structure changes can only be previewed",
+                        instructions: instructionsFor(grant),
                         ttlMs: MCP_DISCOVER_TTL_MS,
                         cacheScope: "private",
                         _meta: {
@@ -1469,7 +1500,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 if (grant instanceof Response) return grant
                 return jsonRpcSuccess(
                     id,
-                    {
+                    result({
                         resultType: "complete",
                         tools: toolsForGrant(grant),
                         ttlMs: MCP_DISCOVER_TTL_MS,
@@ -1477,7 +1508,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                         _meta: {
                             [MCP_META_SERVER_INFO]: MCP_SERVER_INFO,
                         },
-                    },
+                    }),
                     headers,
                 )
             }
@@ -1495,7 +1526,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                 try {
                     const data = await invokeTool(deps.backend, bearerToken, toolName, params?.arguments, sleep, now)
                     keyWorked()
-                    return jsonRpcSuccess(id, toolResult(data), headers)
+                    return jsonRpcSuccess(id, result(toolResult(data)), headers)
                 } catch (error) {
                     keyRefused(error)
                     // invokeTool throws plain { status, message } objects. An Error comes from the backend, whose own message holds the
@@ -1514,7 +1545,7 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                             { status: 401, headers: { ...headers, "WWW-Authenticate": 'Bearer realm="NeonFlux MCP"' } },
                         )
                     }
-                    return jsonRpcSuccess(id, toolResult(detail.message, true), headers)
+                    return jsonRpcSuccess(id, result(toolResult(detail.message, true)), headers)
                 }
             }
 

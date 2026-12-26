@@ -526,7 +526,7 @@ The check that [Cases](#cases) uses has to find the owner. A download that outla
 
 ### AI access
 
-Creates keys for AI assistants that speak MCP v2 (`2026-07-28`) over Streamable HTTP at `/api/mcp`. A client sends `Authorization: Bearer <key>`, the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, and the same version in `params._meta["io.modelcontextprotocol/protocolVersion"]`. There is no handshake and no version 1 fallback. An assistant that speaks another version is refused with the version it needs and the advice to update it. `tools/list` returns the tools a key may use, and [mcp.ts](../projects/web/src/server/mcp.ts) defines them
+Creates keys for AI assistants that speak MCP over Streamable HTTP at `/api/mcp`. A client sends `Authorization: Bearer <key>`. With version `2026-07-28` it also sends the headers `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, and the same version in `params._meta["io.modelcontextprotocol/protocolVersion"]`, without a handshake. The versions `2025-11-25`, `2025-06-18` and `2025-03-26` start with `initialize`, which checks the key, so an ended key is named there. NeonFlux gives them no session ID, since every request carries the key, and leaves the fields that `2026-07-28` added out of their answers. Any other version is refused with the ones there are. `tools/list` returns the tools a key may use, and [mcp.ts](../projects/web/src/server/mcp.ts) defines them
 
 - **See settings:** Reads settings, the permission check, problems, changes, channels, roles and backup summaries, and previews channel changes
 - **See settings and read chat:** Reads the same, and up to 50 messages a call from the chosen channels
