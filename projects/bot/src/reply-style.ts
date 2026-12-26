@@ -121,17 +121,17 @@ export function renderText(card: Card): RenderedReply[] {
 export const renderCard = (card: Card, style: ReplyStyle) => (style === "text" ? renderText(card) : renderEmbeds(card))
 
 type Replier = Pick<BotEventContext<"messageCreate">, "reply">
-/**
- * Reply with a card in the server's chosen style, never notifying anyone, and return the IDs of the messages it sent. A command that worked
- * always gets its answer, as text where NeonFlux may not post embeds
- */
-export const replyCardIds = (context: Replier, serverId: string, card: Card) =>
+// A command that worked always gets its answer, as text where NeonFlux may not post embeds
+const answerCard = (context: Replier, serverId: string, card: Card) =>
     inPostableStyle(serverReplyStyle(serverId), (style) =>
-        Effect.forEach(renderCard(card, style), (body) => Effect.map(context.reply(body), (sent) => sent.id)),
+        Effect.forEach(renderCard(card, style), (body) => context.reply(body)),
     )
-/** The same without the IDs */
+/** Reply with a card in the server's chosen style, never notifying anyone */
 export const replyCard = (context: Replier, serverId: string, card: Card) =>
-    Effect.asVoid(replyCardIds(context, serverId, card))
+    Effect.asVoid(answerCard(context, serverId, card))
+/** The same, returning the IDs of the messages it sent */
+export const replyCardIds = (context: Replier, serverId: string, card: Card) =>
+    Effect.map(answerCard(context, serverId, card), (sent) => sent.map((message) => message.id))
 /** Reply with plain text, split to fit message text limits, never notifying anyone */
 export const replyText = (context: Replier, content: string) =>
     Effect.forEach(text.split(content, { maxLength: LIMIT.content }), (piece) => context.reply({ content: piece }), {
