@@ -22,6 +22,7 @@ import {
     rememberLfgChannel,
     seedLfgReaction,
     syncLfgCards,
+    inGroup,
     updateLfgCard,
 } from "./lfg-worker.ts"
 import { readNativeMember } from "./member-evidence.ts"
@@ -99,6 +100,21 @@ export function handleLfgCardReaction(
                     reactionEchoKey(card.channelId, event.id, event.userId, lfgJoinEmoji) ??
                     `${serverId}:${event.id}:${event.userId}`
                 const message = { id: event.id, channelId: card.channelId }
+                const change = (request: Parameters<LfgStore["manage"]>[0]) =>
+                    inGroup(
+                        client,
+                        serverId,
+                        card.groupNo,
+                        store
+                            .manage(request)
+                            .pipe(
+                                Effect.tap((result) =>
+                                    result.type === "group"
+                                        ? updateLfgCard(client, serverId, result.group, { state: "open" })
+                                        : Effect.void,
+                                ),
+                            ),
+                    )
                 if (!added) {
                     if (suppressorFor(client, now).consume(key)) return
                     const native = yield* readNativeMember(client, serverId, event.userId, {
@@ -106,7 +122,7 @@ export function handleLfgCardReaction(
                         allowAbsent: true,
                     }).pipe(Effect.catch(() => Effect.succeed(undefined)))
                     if (native?.member?.isBot) return
-                    const result = yield* store.manage({
+                    const result = yield* change({
                         serverId,
                         originServerId: serverId,
                         messageId: event.id,
@@ -115,11 +131,8 @@ export function handleLfgCardReaction(
                         managerAuthorized: false,
                         operation: { type: "leave", groupNo: card.groupNo },
                     })
-                    if (result.type === "refused") {
-                        if (result.reason === "missing") forgetLfgCard(client, serverId, event.id)
-                        return
-                    }
-                    if (result.type === "group") yield* updateLfgCard(client, serverId, result.group, { state: "open" })
+                    if (result.type === "refused" && result.reason === "missing")
+                        forgetLfgCard(client, serverId, event.id)
                     return
                 }
                 const refuseReaction = (reason?: string) =>
@@ -170,7 +183,7 @@ export function handleLfgCardReaction(
                     messageId: event.id,
                     createdAt: now,
                 }
-                const result = yield* store.manage({
+                const result = yield* change({
                     ...source,
                     actor: lfgMemberActor(serverId, event.userId),
                     managerAuthorized: false,
@@ -184,7 +197,6 @@ export function handleLfgCardReaction(
                 }
                 if (result.type !== "group") return
                 const group = result.group
-                yield* updateLfgCard(client, serverId, group, { state: "open" })
                 if (group.memberIds.length >= group.size)
                     yield* openFullLfgGroup(store, rooms, client, source, event.userId, group)
             }),

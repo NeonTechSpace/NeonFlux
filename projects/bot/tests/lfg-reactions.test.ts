@@ -369,6 +369,30 @@ test("LFG card seeds ✅, reaction join updates card, removing ✅ leaves, and l
     )
 })
 
+test("the card ends with everyone who joined at the same moment, even when an earlier answer comes back late", async () => {
+    const memory = lfgMemory(),
+        { manage } = memory.store
+    memory.store.manage = (input) =>
+        manage(input).pipe(
+            Effect.tap(() =>
+                input.operation.type === "join" && input.actor.userId === aliceId
+                    ? Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)))
+                    : Effect.void,
+            ),
+        )
+    await run(memory, (bot, native, react) =>
+        Effect.gen(function* () {
+            yield* say(bot, hostId, '!lfg "Deep Rock" 5')
+            const cardId = memory.groups.get(1)!.messageId!
+            yield* Effect.all([react(cardId, lfgChannelId, aliceId, true), react(cardId, lfgChannelId, bobId, true)], {
+                concurrency: 2,
+            })
+            assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, aliceId, bobId])
+            assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /3 of 5/)
+        }),
+    )
+})
+
 test("missing AddReactions never breaks LFG group posting", async () => {
     const memory = lfgMemory()
     await run(

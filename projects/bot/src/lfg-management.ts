@@ -31,6 +31,7 @@ import {
     rememberLfgChannel,
     seedLfgReaction,
     syncLfgCards,
+    inGroup,
     updateLfgCard,
     lfgJoinEmoji,
 } from "./lfg-worker.ts"
@@ -372,7 +373,12 @@ export function startLfgGroup(
                 Effect.asVoid,
                 Effect.catch((error) => warnFailure("A group could not be called to its room", error)),
             )
-        yield* updateLfgCard(client, serverId, result.group, { state: "started", roomId })
+        yield* inGroup(
+            client,
+            serverId,
+            groupNo,
+            updateLfgCard(client, serverId, result.group, { state: "started", roomId }),
+        )
         return {
             ok: true as const,
             text: `Group #${groupNo} started in ${format.channelMention(roomId)}${result.created ? "" : ", the host's room"}${problem ? `. Only the group should see it, but NeonFlux could not limit it: ${problem}` : ""}`,
@@ -617,14 +623,24 @@ export function handleLfgCommand(
                           .query({ serverId, operation: { type: "start", groupNo } })
                           .pipe(Effect.map((found) => (found.type === "start" ? found.group?.channelId : undefined)))
                     : undefined
-            const result = yield* asReader(channelId, { type: command.type, groupNo })
+            const result = yield* inGroup(
+                client,
+                serverId,
+                groupNo,
+                asReader(channelId, { type: command.type, groupNo }).pipe(
+                    Effect.tap((changed) =>
+                        changed.type === "group"
+                            ? updateLfgCard(client, serverId, changed.group, { state: "open" })
+                            : Effect.void,
+                    ),
+                ),
+            )
             if (result.type === "refused") {
                 yield* reply(lfgRefusalText(result))
                 return
             }
             if (result.type !== "group") return
             const group = result.group
-            yield* updateLfgCard(client, serverId, group, { state: "open" })
             if (command.type === "leave") {
                 // The reaction would go on saying the member is in. Without Manage messages it stays
                 if (group.messageId)
@@ -651,7 +667,12 @@ export function handleLfgCommand(
             }
             if (result.type !== "closed") return
             forgetLfgCard(client, serverId, result.group.messageId)
-            yield* updateLfgCard(client, serverId, result.group, { state: "cancelled" })
+            yield* inGroup(
+                client,
+                serverId,
+                groupNo,
+                updateLfgCard(client, serverId, result.group, { state: "cancelled" }),
+            )
             yield* reply(`Group #${groupNo} cancelled`)
             return
         }

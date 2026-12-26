@@ -3,6 +3,7 @@ import { AllowedMentions, format, type Client, type MessageReference } from "@ne
 import { Cause, Clock, Effect } from "effect"
 import { replyPrefix } from "./general-settings.ts"
 import type { LfgStore } from "./lfg-store.ts"
+import { inLine } from "./roles.ts"
 import { panelIndexTtlMs } from "./role-panel-index.ts"
 import { at, code } from "./reply-style.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
@@ -184,6 +185,12 @@ export function lfgCard(group: LfgGroup, card: LfgCardState, prefix: string) {
         footer,
     ].join("\n")
 }
+/**
+ * Runs a change of a group with the edit of its card, after the changes of that group before it. Members join side by side, and without this
+ * an older list of members could reach the card last
+ */
+export const inGroup = <A, E, R>(client: Client, serverId: string, groupNo: number, work: Effect.Effect<A, E, R>) =>
+    inLine(client, `group:${serverId}:${groupNo}`, work)
 /** Brings a group's card up to date. A card that cannot be edited, for example because staff deleted it, stays as it is */
 export function updateLfgCard(client: Client, serverId: string, group: LfgGroup, card: LfgCardState) {
     if (!group.messageId) return Effect.void
