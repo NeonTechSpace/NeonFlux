@@ -75,6 +75,7 @@ function setup(options: SetupOptions = {}) {
         stream?: DashboardTimelineStream
         source?: DashboardAuditSource
         feature?: string
+        until?: number
     }> = []
     const details: string[] = []
     const privateCalls: DashboardPrivateView[] = []
@@ -153,6 +154,7 @@ function setup(options: SetupOptions = {}) {
                 stream?: DashboardTimelineStream
                 source?: DashboardAuditSource
                 feature?: string
+                until?: number
                 entryId?: string
             },
         ) => {
@@ -176,6 +178,7 @@ function setup(options: SetupOptions = {}) {
                 ...(args.stream && args.stream !== "all" ? { stream: args.stream } : {}),
                 ...(args.source ? { source: args.source } : {}),
                 ...(args.feature ? { feature: args.feature } : {}),
+                ...(args.until ? { until: args.until } : {}),
             })
             return {
                 localQueryResult: () => {
@@ -936,6 +939,14 @@ test("An explicit search jumps to an older matching page without loading private
     assert.equal(asked.at(-1)?.cursor, "older")
     assert.equal(rows(ui).length, 1)
     assert.equal(privateCalls.length, 0)
-    fireEvent.change(ui.getByLabelText("Until"), { target: { value: "2020-01-01" } })
-    assert.deepEqual(rows(ui), [])
+})
+
+test("A chosen day starts the history there instead of hiding newer entries of the page", async () => {
+    const { ui, asked } = setup({ includeCases: true })
+    await act(async () => {
+        fireEvent.change(ui.getByLabelText("Until"), { target: { value: "2020-01-01" } })
+    })
+    const { until, cursor } = asked.at(-1)!
+    assert.equal(until, new Date(2020, 0, 2).getTime())
+    assert.equal(cursor, null)
 })

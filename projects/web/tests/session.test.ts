@@ -49,11 +49,8 @@ test("a hidden tab pauses background sign-in refreshes, re-verifies on focus and
         mode: "single",
         servers: [],
     } satisfies WebSession
-    const responses = [
-        Response.json(session),
-        Response.json({ error: "Session refresh unavailable. Try again" }, { status: 503 }),
-        Response.json(session),
-    ]
+    const outage = () => Response.json({ error: "Session refresh unavailable. Try again" }, { status: 503 })
+    const responses = [Response.json(session), ...Array.from({ length: 4 }, outage), Response.json(session)]
     let calls = 0
     context.mock.method(globalThis, "fetch", async () => responses[calls++]!)
     focusManager.setFocused(false)
@@ -64,13 +61,19 @@ test("a hidden tab pauses background sign-in refreshes, re-verifies on focus and
     context.mock.timers.tick(9 * 60 * 1000)
     await act(() => new Promise((resolve) => setImmediate(resolve)))
     assert.equal(calls, 1)
-    // Returning focus refreshes immediately, and transient failures recover on the next visible interval
+    // Returning focus refreshes immediately. An outage of some seconds shows nothing, and a longer one is checked again soon
     focusManager.setFocused(true)
+    await until(() => calls === 2)
+    for (const [index, wait] of [2000, 3000, 5000].entries()) {
+        await act(() => new Promise((resolve) => setImmediate(resolve)))
+        assert.equal(text(), "Synthetic user")
+        context.mock.timers.tick(wait)
+        await until(() => calls === index + 3)
+    }
     await until(() => text() === "Synthetic user error")
-    assert.equal(calls, 2)
-    context.mock.timers.tick(3 * 60 * 1000)
+    context.mock.timers.tick(30_000)
     await until(() => text() === "Synthetic user")
-    assert.equal(calls, 3)
+    assert.equal(calls, 6)
 })
 
 test("expired sign-in never renders stale server data and shows the sign-in screen", async (context) => {

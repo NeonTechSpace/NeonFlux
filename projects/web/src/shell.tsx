@@ -81,6 +81,8 @@ export interface Account {
     avatar?: string | null | undefined
     signingOut: boolean
     onSignOut: () => void
+    /** Ends the sign-ins on every other device too */
+    onSignOutEverywhere: () => void
     /** A problem with the sign-in, shown above the page */
     notice?: ReactNode
 }
@@ -181,6 +183,9 @@ function AccountMenu({ account }: { account: Account }) {
                         onClick={account.onSignOut}
                     >
                         {account.signingOut ? "Signing out…" : "Sign out"}
+                    </button>
+                    <button type="button" disabled={account.signingOut} onClick={account.onSignOutEverywhere}>
+                        Sign out everywhere
                     </button>
                 </div>
             )}
@@ -366,6 +371,26 @@ export function FeatureNav({
     )
 }
 
+/** A row of tabs that scrolls when it is too long, with the open one in sight */
+export function TabStrip({ label, open, children }: { label: string; open: string | undefined; children: ReactNode }) {
+    const tabs = useRef<HTMLElement>(null)
+    useEffect(() => {
+        const center = () => {
+            const strip = tabs.current,
+                tab = strip?.querySelector<HTMLElement>("[aria-current]")
+            if (strip && tab) strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2
+        }
+        center()
+        // The names get wider once the font is there
+        const fonts = (document as { fonts?: FontFaceSet }).fonts
+        if (fonts?.status === "loading") void fonts.ready.then(center)
+    }, [open])
+    return (
+        <nav className="feature-tabs" ref={tabs} aria-label={label}>
+            {children}
+        </nav>
+    )
+}
 /** The head of a feature: Its picture, name, on and off switch, and tabs when it has several parts */
 export function FeatureHead({
     section,
@@ -381,18 +406,6 @@ export function FeatureHead({
     powerRef: (element: HTMLElement | null) => void
 }) {
     const { area, feature } = placeOf(section)!
-    const tabs = useRef<HTMLElement>(null)
-    useEffect(() => {
-        const center = () => {
-            const strip = tabs.current,
-                tab = strip?.querySelector<HTMLElement>("[aria-current]")
-            if (strip && tab) strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2
-        }
-        center()
-        // The names get wider once the font is there
-        const fonts = (document as { fonts?: FontFaceSet }).fonts
-        if (fonts?.status === "loading") void fonts.ready.then(center)
-    }, [section])
     const single = feature.tabs.length === 1
     return (
         <header className="feature-head" data-parts={single ? undefined : "true"}>
@@ -422,7 +435,7 @@ export function FeatureHead({
                 }
             />
             {!single && (
-                <nav className="feature-tabs" ref={tabs} aria-label={`${feature.name} pages`}>
+                <TabStrip label={`${feature.name} pages`} open={section}>
                     {feature.tabs.map(([id, name]) => (
                         <a
                             key={id}
@@ -439,7 +452,7 @@ export function FeatureHead({
                             )}
                         </a>
                     ))}
-                </nav>
+                </TabStrip>
             )}
         </header>
     )

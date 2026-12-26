@@ -4,7 +4,7 @@ import type {
     DashboardCatalog,
     DashboardConfigurationDataMap,
     DashboardConfigurationFamily,
-    DashboardConfigurationJob,
+    DashboardListedJob,
     DashboardConfigurationOperationMap,
     DashboardOverviewState,
     FieldRevisionMeta,
@@ -24,7 +24,7 @@ import { DisclosureCollapse } from "./neonflux-art"
 
 interface AnyRemote {
     configRevision: number
-    jobs: DashboardConfigurationJob[]
+    jobs: DashboardListedJob[]
     fieldMeta?: Record<string, FieldRevisionMeta>
 }
 /** A form's view of the section's shared revision, with who changed what when the server knows it */
@@ -39,10 +39,13 @@ export function PowerForm<F extends DashboardConfigurationFamily>({
     on,
     operation,
     expectedBase,
+    waiting,
 }: {
     section: ConfigSectionProps<F>
     title: string
     on: boolean
+    /** Said while the feature is off although something is set up in it, with a button that turns it on */
+    waiting?: string | false | undefined
     operation: (enabled: boolean) => DashboardConfigurationOperationMap[F]
     /** What the change is based on, for an operation that also carries other settings */
     expectedBase?: ((enabled: boolean) => Record<string, unknown>) | undefined
@@ -54,6 +57,7 @@ export function PowerForm<F extends DashboardConfigurationFamily>({
             connected={section.connected}
             jobs={remote.jobs}
             power
+            powerWaiting={waiting}
             draftKey="power"
             title={title}
             description=""
@@ -590,7 +594,7 @@ interface SavedSource {
 }
 type Binding = Pick<TemplateOption, "kind" | "name" | "revision">
 const bind = ({ kind, name, revision }: Binding) => JSON.stringify({ kind, name, revision })
-/** Chooses one of the saved messages. What uses it keeps the version it chose until the newer one is taken, unless it follows changes */
+/** Chooses one of the saved messages. onWrite leads to where one is written for this very place. What uses it keeps the version it chose until the newer one is taken, unless it follows changes */
 export function SavedPicker({
     section,
     label,
@@ -599,8 +603,10 @@ export function SavedPicker({
     kinds = ["template"],
     follows = false,
     disabled,
+    onWrite,
 }: {
     section: SavedSource
+    onWrite?: (() => void) | undefined
     label: string
     value: string
     onChange: (value: string) => void
@@ -619,13 +625,14 @@ export function SavedPicker({
             : row.name
     const options = rows.map((row) => ({ id: same(row) ? value : bind(row), name: named(row) }))
     if (chosen && !latest) options.unshift({ id: value, name: named(chosen) })
-    const { openSection } = section
+    const { openSection } = section,
+        write = onWrite ?? (openSection && (() => openSection("publishing")))
     if (!options.length && !section.templatesLoading && !section.templatesError && !section.templatesHasMore)
         return (
             <div className="notice">
                 <p>There is no saved message yet</p>
-                {openSection && (
-                    <button type="button" className="secondary" onClick={() => openSection("publishing")}>
+                {write && (
+                    <button type="button" className="secondary" disabled={disabled} onClick={write}>
                         Write one
                     </button>
                 )}
@@ -641,6 +648,11 @@ export function SavedPicker({
                 disabled={disabled}
                 loading={Boolean(section.templatesLoading) && !chosen}
             />
+            {onWrite && (
+                <button type="button" className="secondary" disabled={disabled} onClick={onWrite}>
+                    Write one
+                </button>
+            )}
             {!follows && chosen && latest && latest.revision > chosen.revision && (
                 <p className="notice" role="status">
                     <span>{chosen.name} was changed since. The older text is still used here</span>
@@ -675,3 +687,100 @@ export function SavedPicker({
 
 /** A chat name such as bad-words as people write it: Bad words */
 export const plainName = (name: string) => name.slice(0, 1).toUpperCase() + name.slice(1).replace(/[-_]+/g, " ")
+/** A button whose press asks first. The question says what goes away, and only its own button does it */
+export function AskFirst({
+    children,
+    question,
+    confirm,
+    onConfirm,
+    disabled = false,
+    className = "secondary",
+    label,
+}: {
+    children: ReactNode
+    question: string
+    /** The words of the button that does it */
+    confirm: string
+    onConfirm: () => void
+    disabled?: boolean | undefined
+    className?: string
+    /** Names the button where its words alone could mean several things */
+    label?: string | undefined
+}) {
+    const [asking, setAsking] = useState(false),
+        root = useRef<HTMLDivElement>(null),
+        opener = useRef<HTMLButtonElement>(null),
+        asked = useRef(false)
+    // The pressed button is gone once the question stands there, so the focus goes along, first to the way back
+    useEffect(() => {
+        if (asking) root.current?.querySelector<HTMLElement>("[data-back]")?.focus()
+        else if (asked.current) opener.current?.focus()
+        asked.current = asking
+    }, [asking])
+    if (!asking)
+        return (
+            <button
+                ref={opener}
+                type="button"
+                className={className}
+                aria-label={label}
+                disabled={disabled}
+                onClick={() => setAsking(true)}
+            >
+                {children}
+            </button>
+        )
+    return (
+        <div
+            ref={root}
+            className="notice ask-first"
+            role="group"
+            aria-label={question}
+            onKeyDown={(event) => {
+                if (event.key !== "Escape") return
+                event.stopPropagation()
+                setAsking(false)
+            }}
+        >
+            <span role="alert">{question}</span>
+            <div className="actions">
+                <button
+                    type="button"
+                    className="danger-button"
+                    disabled={disabled}
+                    onClick={() => {
+                        setAsking(false)
+                        onConfirm()
+                    }}
+                >
+                    {confirm}
+                </button>
+                <button type="button" className="quiet" data-back="" onClick={() => setAsking(false)}>
+                    No
+                </button>
+            </div>
+        </div>
+    )
+}
+
+/** Who may change what follows, for a viewer who is known not to be the server's owner. The page does not know who is an Administrator */
+export function OwnerNote({
+    section: { userId, defaultOwnerId },
+    children = "Only the server owner and Administrators can change this",
+}: {
+    section: { userId?: string | undefined; defaultOwnerId?: string | undefined }
+    children?: ReactNode
+}) {
+    if (!userId || !defaultOwnerId || userId === defaultOwnerId) return null
+    return (
+        <p className="notice" role="note">
+            {children}
+        </p>
+    )
+}
+
+/** What people call something: The name as it was typed, or else its chat name as people write it */
+export const titleOf = (thing: { name: string; title?: string | undefined }) => thing.title ?? plainName(thing.name)
+/** The words of a few choices by their stored value, for the list of unsaved changes */
+export const wordsOf = (options: readonly Choice[]): Readonly<Record<string, string>> =>
+    Object.fromEntries(options.map(({ value, label }) => [value, typeof label === "string" ? label : value]))

@@ -22,7 +22,14 @@ import {
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateMetadataMerge, isDirectCommitMetadataEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
-import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobStatus,
+    configurationScopes,
+    numberRequest,
+    requestTargets,
+    retriedRequests,
+} from "./configurationScope.ts"
 import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import {
     applyMetadataConfiguration,
@@ -62,18 +69,21 @@ export async function readMetadataSnapshotForServer(
     ctx: QueryCtx,
     serverId: string,
 ): Promise<DashboardMetadataSnapshot> {
-    const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", "settings")
+    const fieldMeta = await readScopeFieldRevisions(ctx, serverId, "metadata", "settings"),
+        rows = await ctx.db
+            .query("dashboardMetadataJobs")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .order("desc")
+            .take(10),
+        retried = retriedRequests(rows, (row) => requestTargets("metadata", row.operation))
     return {
         serverId,
         settings: publicMetadataSettings(await readMetadataSettings(ctx, serverId)),
         ...(fieldMeta ? { fieldMeta } : {}),
-        jobs: (
-            await ctx.db
-                .query("dashboardMetadataJobs")
-                .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                .order("desc")
-                .take(10)
-        ).map(publicDashboardMetadataJob),
+        jobs: rows.map((row) => ({
+            ...publicDashboardMetadataJob(row),
+            ...(retried.has(row) ? { retried: true as const } : {}),
+        })),
     }
 }
 
@@ -85,7 +95,154 @@ export const snapshot = query({
     },
 })
 
-export async function queueMetadataJobForMcp(
+type MetadataJobGrant =
+    | {
+          kind: "session"
+          sessionId: Doc<"dashboardSessions">["_id"]
+          actorId: string
+          actorName: string
+          expiresAt: number
+      }
+    | { kind: "mcp"; mcpTokenId: Doc<"dashboardMcpTokens">["_id"]; actorId: string; expiresAt: number }
+
+/** Queues a change to the logs for the bot. The dashboard and AI access share it, and a signed-in manager's simple change applies at once */
+async function queueMetadataJob(
+    ctx: MutationCtx,
+    grant: MetadataJobGrant,
+    input: {
+        serverId: string
+        requestId: string
+        expectedConfigRevision: number
+        operation: unknown
+        expectedBase?: unknown
+        expectedFieldRevs?: unknown
+    },
+): Promise<DashboardMetadataQueueResult> {
+    const operation = metadataConfigurationOperation(input.operation)
+    integer(input.expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
+        fail(400, "Invalid configuration request")
+    const existing =
+        grant.kind === "session"
+            ? await ctx.db
+                  .query("dashboardMetadataJobs")
+                  .withIndex("by_request", (q) =>
+                      q
+                          .eq("sessionId", grant.sessionId)
+                          .eq("serverId", input.serverId)
+                          .eq("requestId", input.requestId),
+                  )
+                  .unique()
+            : await ctx.db
+                  .query("dashboardMetadataJobs")
+                  .withIndex("by_mcp_request", (q) =>
+                      q
+                          .eq("mcpTokenId", grant.mcpTokenId)
+                          .eq("serverId", input.serverId)
+                          .eq("requestId", input.requestId),
+                  )
+                  .unique()
+    const settings = publicMetadataSettings(await readMetadataSettings(ctx, input.serverId)),
+        revision = settings.configRevision
+    if (existing) {
+        if (
+            existing.expectedConfigRevision !== input.expectedConfigRevision ||
+            canonicalJson(existing.operation) !== canonicalJson(operation)
+        )
+            fail(409, "Configuration request already used")
+        if (existing.state === "applied" && existing.expiresAt === existing.createdAt)
+            return { queued: false, applied: true, conflict: false, revision, jobId: existing._id }
+        return { queued: true, conflict: false, revision, jobId: existing._id }
+    }
+    const expectedBase = validExpectedBase(input.expectedBase)
+    const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
+    let resolvedOperation = operation
+    let mergedFromRevision: number | undefined
+    if (revision !== input.expectedConfigRevision) {
+        const merge = await evaluateMetadataMerge(
+            ctx,
+            input.serverId,
+            operation,
+            expectedBase,
+            expectedFieldRevs,
+            input.expectedConfigRevision,
+        )
+        if (!merge.mergeable)
+            return {
+                queued: false,
+                conflict: true,
+                revision,
+                ...(merge.conflicts.length ? { conflicts: merge.conflicts } : {}),
+            }
+        resolvedOperation = merge.operation
+        mergedFromRevision = input.expectedConfigRevision
+    }
+    const createdAt = Date.now(),
+        scopeKeys = configurationScopes("metadata", resolvedOperation)
+    const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, "metadata", scopeKeys, createdAt)
+    if (jobStatus.overlapping) fail(409, "A logging configuration change is still pending")
+    if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
+    const requestNo = await numberRequest(ctx, () =>
+        ctx.db.query("dashboardMetadataJobs").withIndex("by_server", (q) => q.eq("serverId", input.serverId)),
+    )
+    const request = {
+        serverId: input.serverId,
+        actorId: grant.actorId,
+        ...(grant.kind === "session" ? { sessionId: grant.sessionId } : { mcpTokenId: grant.mcpTokenId }),
+        requestId: input.requestId,
+        expectedConfigRevision: input.expectedConfigRevision,
+        operation,
+        scopeKeys,
+        ...(expectedBase ? { expectedBase } : {}),
+        createdAt,
+        cleanupAt: createdAt + 86400000,
+        requestNo,
+    }
+    if (grant.kind === "session" && isDirectCommitMetadataEligible(resolvedOperation)) {
+        const moderation = await ctx.db
+            .query("moderationSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
+            .unique()
+        if (moderation?.config.defcon === 1 && !metadataConfigurationCritical(resolvedOperation))
+            fail(403, "This setting cannot be changed while DEFCON 1 is active")
+        const id = await ctx.db.insert("dashboardMetadataJobs", { ...request, state: "applied", expiresAt: createdAt })
+        const result = await applyMetadataConfiguration(
+            ctx,
+            input.serverId,
+            { userId: grant.actorId, name: grant.actorName, source: "dashboard" },
+            resolvedOperation,
+        )
+        await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
+        await markRuntimeReload(ctx, input.serverId, "metadata")
+        return {
+            queued: false,
+            applied: true,
+            conflict: false,
+            revision: result.settings.configRevision,
+            jobId: id,
+            ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+        }
+    }
+    const expiresAt = Math.min(createdAt + METADATA_JOB_EXPIRY_MS, grant.expiresAt)
+    const id = await ctx.db.insert("dashboardMetadataJobs", {
+        ...request,
+        ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
+        state: "queued",
+        expiresAt,
+    })
+    await ctx.scheduler.runAt(expiresAt, internal.dashboardMetadata.expire, { id })
+    await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
+    await ringWork(ctx)
+    return {
+        queued: true,
+        conflict: false,
+        revision,
+        jobId: id,
+        ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
+    }
+}
+
+export const queueMetadataJobForMcp = (
     ctx: MutationCtx,
     input: {
         serverId: string
@@ -96,63 +253,12 @@ export async function queueMetadataJobForMcp(
         expectedConfigRevision: number
         operation: unknown
     },
-): Promise<DashboardMetadataQueueResult> {
-    const operation = metadataConfigurationOperation(input.operation)
-    integer(input.expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
-    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
-        fail(400, "Invalid configuration request")
-    const existing = await ctx.db
-        .query("dashboardMetadataJobs")
-        .withIndex("by_mcp_request", (q) =>
-            q.eq("mcpTokenId", input.mcpTokenId).eq("serverId", input.serverId).eq("requestId", input.requestId),
-        )
-        .unique()
-    const settings = publicMetadataSettings(await readMetadataSettings(ctx, input.serverId)),
-        revision = settings.configRevision
-    if (existing) {
-        if (
-            existing.expectedConfigRevision !== input.expectedConfigRevision ||
-            canonicalJson(existing.operation) !== canonicalJson(operation)
-        )
-            fail(409, "Configuration request already used")
-        return { queued: true, conflict: false, revision, jobId: existing._id }
-    }
-    if (revision !== input.expectedConfigRevision) return { queued: false, conflict: true, revision }
-    const retained = await ctx.db
-        .query("dashboardMetadataJobs")
-        .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
-        .take(201)
-    if (retained.length >= 200)
-        fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
-    const createdAt = Date.now(),
-        scopeKeys = configurationScopes("metadata", operation)
-    const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, "metadata", scopeKeys, createdAt)
-    if (jobStatus.overlapping) fail(409, "A logging configuration change is still pending")
-    if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
-    const expiresAt = Math.min(createdAt + METADATA_JOB_EXPIRY_MS, input.tokenExpiresAt)
-    const id = await ctx.db.insert("dashboardMetadataJobs", {
-        serverId: input.serverId,
-        actorId: input.actorId,
-        mcpTokenId: input.mcpTokenId,
-        requestId: input.requestId,
-        expectedConfigRevision: input.expectedConfigRevision,
-        operation,
-        scopeKeys,
-        state: "queued",
-        createdAt,
-        expiresAt,
-        cleanupAt: createdAt + 86400000,
-    })
-    await ctx.scheduler.runAt(expiresAt, internal.dashboardMetadata.expire, { id })
-    await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
-    await ringWork(ctx)
-    return {
-        queued: true,
-        conflict: false,
-        revision,
-        jobId: id,
-    }
-}
+) =>
+    queueMetadataJob(
+        ctx,
+        { kind: "mcp", mcpTokenId: input.mcpTokenId, actorId: input.actorId, expiresAt: input.tokenExpiresAt },
+        input,
+    )
 
 export const queue = action({
     args,
@@ -168,127 +274,18 @@ export const queue = action({
 export const enqueue = internalMutation({
     args: { ...args, identity: renewalIdentity },
     handler: async (ctx, { identity, ...input }): Promise<DashboardMetadataQueueResult> => {
-        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity),
-            operation = metadataConfigurationOperation(input.operation)
-        integer(input.expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
-        if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(input.requestId))
-            fail(400, "Invalid configuration request")
-        const existing = await ctx.db
-            .query("dashboardMetadataJobs")
-            .withIndex("by_request", (q) =>
-                q.eq("sessionId", session._id).eq("serverId", input.serverId).eq("requestId", input.requestId),
-            )
-            .unique()
-        const settings = publicMetadataSettings(await readMetadataSettings(ctx, input.serverId)),
-            revision = settings.configRevision
-        if (existing) {
-            if (
-                existing.expectedConfigRevision !== input.expectedConfigRevision ||
-                canonicalJson(existing.operation) !== canonicalJson(operation)
-            )
-                fail(409, "Configuration request already used")
-            if (existing.state === "applied" && existing.expiresAt === existing.createdAt)
-                return { queued: false, applied: true, conflict: false, revision, jobId: existing._id }
-            return { queued: true, conflict: false, revision, jobId: existing._id }
-        }
-        const expectedBase = validExpectedBase(input.expectedBase)
-        const expectedFieldRevs = validExpectedFieldRevs(input.expectedFieldRevs)
-        let resolvedOperation = operation
-        let mergedFromRevision: number | undefined
-        if (revision !== input.expectedConfigRevision) {
-            const merge = await evaluateMetadataMerge(
-                ctx,
-                input.serverId,
-                operation,
-                expectedBase,
-                expectedFieldRevs,
-                input.expectedConfigRevision,
-            )
-            if (!merge.mergeable)
-                return {
-                    queued: false,
-                    conflict: true,
-                    revision,
-                    ...(merge.conflicts.length ? { conflicts: merge.conflicts } : {}),
-                }
-            resolvedOperation = merge.operation
-            mergedFromRevision = input.expectedConfigRevision
-        }
-        const retained = await ctx.db
-            .query("dashboardMetadataJobs")
-            .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
-            .take(201)
-        if (retained.length >= 200)
-            fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
-        const createdAt = Date.now(),
-            scopeKeys = configurationScopes("metadata", resolvedOperation)
-        const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, "metadata", scopeKeys, createdAt)
-        if (jobStatus.overlapping) fail(409, "A logging configuration change is still pending")
-        if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
-        if (isDirectCommitMetadataEligible(resolvedOperation)) {
-            const moderation = await ctx.db
-                .query("moderationSettings")
-                .withIndex("by_server", (q) => q.eq("serverId", input.serverId))
-                .unique()
-            if (moderation?.config.defcon === 1 && !metadataConfigurationCritical(resolvedOperation))
-                fail(403, "This setting cannot be changed while DEFCON 1 is active")
-            const id = await ctx.db.insert("dashboardMetadataJobs", {
-                serverId: input.serverId,
-                actorId: session.userId,
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
+        return queueMetadataJob(
+            ctx,
+            {
+                kind: "session",
                 sessionId: session._id,
-                requestId: input.requestId,
-                expectedConfigRevision: input.expectedConfigRevision,
-                operation,
-                scopeKeys,
-                ...(expectedBase ? { expectedBase } : {}),
-                state: "applied",
-                createdAt,
-                expiresAt: createdAt,
-                cleanupAt: createdAt + 86400000,
-            })
-            const result = await applyMetadataConfiguration(
-                ctx,
-                input.serverId,
-                { userId: session.userId, name: session.userName, source: "dashboard" },
-                resolvedOperation,
-            )
-            await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
-            await markRuntimeReload(ctx, input.serverId, "metadata")
-            return {
-                queued: false,
-                applied: true,
-                conflict: false,
-                revision: result.settings.configRevision,
-                jobId: id,
-                ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
-            }
-        }
-        const expiresAt = Math.min(createdAt + METADATA_JOB_EXPIRY_MS, session.expiresAt)
-        const id = await ctx.db.insert("dashboardMetadataJobs", {
-            serverId: input.serverId,
-            actorId: session.userId,
-            sessionId: session._id,
-            requestId: input.requestId,
-            expectedConfigRevision: input.expectedConfigRevision,
-            operation,
-            scopeKeys,
-            ...(expectedBase ? { expectedBase } : {}),
-            ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
-            state: "queued",
-            createdAt,
-            expiresAt,
-            cleanupAt: createdAt + 86400000,
-        })
-        await ctx.scheduler.runAt(expiresAt, internal.dashboardMetadata.expire, { id })
-        await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardMetadata.cleanup, { id })
-        await ringWork(ctx)
-        return {
-            queued: true,
-            conflict: false,
-            revision,
-            jobId: id,
-            ...(mergedFromRevision !== undefined ? { mergedFromRevision } : {}),
-        }
+                actorId: session.userId,
+                actorName: session.userName,
+                expiresAt: session.expiresAt,
+            },
+            input,
+        )
     },
 })
 

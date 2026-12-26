@@ -2,9 +2,12 @@ import { antiNukeRestorable } from "@neonflux/contracts/anti-nuke"
 import type { AntiNukeIncident } from "@neonflux/contracts/anti-nuke"
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
+import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi } from "./dashboard-api"
+import { roleName } from "./form-parts"
 import { JobStatus } from "./job-status"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { localTime } from "./time"
@@ -39,7 +42,6 @@ const lockdownText: Record<AntiNukeIncident["lockdown"], string> = {
     "already-on": "Lockdown already on",
     failed: "Lockdown could not start",
 }
-const roles = (ids: readonly string[]) => ids.map((id) => `Role ${id}`).join(", ")
 const acted: Record<AntiNukeIncident["response"], string> = {
     alert: "Staff were told",
     strip: "Its dangerous roles were taken away",
@@ -47,10 +49,11 @@ const acted: Record<AntiNukeIncident["response"], string> = {
     ban: "Banned",
 }
 /** What one incident did, with what its restore left out */
-function incidentResult(row: AntiNukeIncident) {
+function incidentResult(row: AntiNukeIncident, catalog: DashboardCatalog | undefined) {
+    const roles = (ids: readonly string[]) => ids.map((id) => roleName(catalog, id)).join(", ")
     return [
         row.mode === "dry-run"
-            ? "Only watched"
+            ? "Watch only, nothing was done"
             : row.outcome === "succeeded"
               ? acted[row.response]
               : outcomeText[row.outcome],
@@ -88,6 +91,7 @@ export function AntiNukeIncidents({
     connected = true,
     incidents,
     changed,
+    catalog,
 }: {
     client: ConvexReactClient
     sessionToken: string
@@ -95,6 +99,7 @@ export function AntiNukeIncidents({
     connected?: boolean | undefined
     incidents: readonly AntiNukeIncident[]
     changed: () => void
+    catalog?: DashboardCatalog | undefined
 }) {
     const family = { sessionToken, serverId, family: "antinuke" as const }
     const snapshot = useLiveQuery(client, dashboardApi.configurationSnapshot, family)
@@ -170,11 +175,7 @@ export function AntiNukeIncidents({
     if (!incidents.length) return <Empty title="No incidents" />
     return (
         <>
-            {snapshot.error && (
-                <p className="notice error" role="alert">
-                    Anti-nuke settings are unavailable. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {snapshot.error && <LoadProblem>The state of the incidents could not be loaded</LoadProblem>}
             {newest && (
                 <p role="status">
                     {newest.operation.type === "restore" ? "Giving roles back" : "Checking the account"} for incident{" "}
@@ -190,9 +191,9 @@ export function AntiNukeIncidents({
                 {incidents.map((row) => (
                     <li key={row.incidentNo}>
                         <strong>{caught[row.rule]}</strong>
-                        <p>{incidentResult(row)}</p>
+                        <p>{incidentResult(row, catalog)}</p>
                         <small>
-                            Incident {row.incidentNo}, {localTime(row.createdAt)}, account {row.actorId}
+                            Incident {row.incidentNo}, {localTime(row.createdAt)}, member {row.actorId}
                         </small>
                         {row.outcome === "uncertain" && (
                             <button

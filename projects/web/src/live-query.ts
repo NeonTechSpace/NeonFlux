@@ -74,6 +74,25 @@ function cacheArgsKey(args: unknown): string {
     return JSON.stringify({ ...record, sessionToken: sessionIdentity(record.sessionToken) })
 }
 
+const failedQueries = new Set<() => void>()
+/** Runs every live query again that failed. One that works starts again by itself */
+export function retryFailedQueries(): void {
+    for (const again of [...failedQueries]) again()
+}
+/** Counts the retries of a live query. Its subscription starts anew with each */
+export function useRetries(failed: boolean): number {
+    const [retries, setRetries] = useState(0)
+    useEffect(() => {
+        if (!failed) return
+        const again = () => setRetries((current) => current + 1)
+        failedQueries.add(again)
+        return () => {
+            failedQueries.delete(again)
+        }
+    }, [failed])
+    return retries
+}
+
 /** One live Convex subscription for as long as the component is mounted and args is set. Passing undefined subscribes to nothing.
  *  Recently received snapshots stay warm in a client-scoped SWR cache so switching sections paints immediately without waiting.
  *  Rotating session capability windows for the same query and session preserve fresh state while re-subscribing in the background.
@@ -123,6 +142,7 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
                   error: false,
               }
     })
+    const retries = useRetries(state.error)
     useEffect(() => {
         if (args === undefined) {
             setState((current) =>
@@ -217,7 +237,7 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
         const unsubscribe = watch.onUpdate(update)
         update()
         return unsubscribe
-    }, [client, key, sessionScope, cacheKey, normalizedArgsKey])
+    }, [client, key, sessionScope, cacheKey, normalizedArgsKey, retries])
     const sameSession = args !== undefined && state.client === client && state.sessionScope === sessionScope
     const sameQueryScope =
         sameSession &&

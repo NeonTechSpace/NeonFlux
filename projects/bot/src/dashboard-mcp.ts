@@ -266,7 +266,7 @@ function readChannelMessages(
             ? [targetChannel.id, parentChannel.id, parentChannel.parentId]
             : [targetChannel.id, targetChannel.parentId]
         if (!mcpChannelAllowed(job.filterMode, job.channelIds, candidateIds)) {
-            return yield* Effect.fail("This channel is blocked by the MCP token's channel filter")
+            return yield* Effect.fail("This AI access key may not read this channel")
         }
 
         const permChannel = parentChannel ?? targetChannel
@@ -277,7 +277,7 @@ function readChannelMessages(
         }
         if (!has(actorBits, READ_REQUIRED)) {
             return yield* Effect.fail(
-                "The manager who created this MCP token cannot read message history in this channel",
+                "The member who created this AI access key cannot read message history in this channel",
             )
         }
         if (
@@ -285,7 +285,7 @@ function readChannelMessages(
             (!has(botBits, Permissions.ManageThreads) || !has(actorBits, Permissions.ManageThreads))
         ) {
             return yield* Effect.fail(
-                "Reading a private thread requires Manage threads for both NeonFlux and the token creator",
+                "Reading a private thread requires Manage threads for both NeonFlux and the member who created the key",
             )
         }
 

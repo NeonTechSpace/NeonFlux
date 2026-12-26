@@ -1,7 +1,7 @@
 import { isId } from "@neonflux/contracts/common"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { useCatalogRefresh } from "./catalog"
-import { fuzzyOptions, type PickerOption } from "./fuzzy"
+import { fuzzyOptions, pickerQuery, type PickerOption } from "./fuzzy"
 import { useAnimatedMount } from "./neonflux-art"
 
 export { fuzzyOptions }
@@ -18,8 +18,11 @@ export function SearchPicker({
     loading = false,
     allowManual = false,
     catalog = false,
+    hideLabel = false,
 }: {
     label: string
+    /** The label is only read out, where the place of the field already says it */
+    hideLabel?: boolean | undefined
     options: PickerOption[]
     value: string[]
     onChange: (ids: string[]) => void
@@ -70,8 +73,9 @@ export function SearchPicker({
     const selection =
         value.length && value.length <= 5 ? ", " + value.map((item) => names.get(item) ?? item).join(", ") : ""
     const results = fuzzyOptions(options, query).filter((option) => !multiple || !selectedIds.has(option.id))
-    if (allowManual && isId(query.trim()) && !names.has(query.trim()) && !value.includes(query.trim()))
-        results.push({ id: query.trim(), name: `Use ID ${query.trim()}` })
+    const typedId = pickerQuery(query).trim()
+    if (allowManual && isId(typedId) && !names.has(typedId) && !value.includes(typedId))
+        results.push({ id: typedId, name: `Use ID ${typedId}` })
     const clampedActive = results.length ? Math.min(active, results.length - 1) : -1
     const lastResultsRef = useRef(results)
     const lastActiveRef = useRef(clampedActive)
@@ -122,7 +126,9 @@ export function SearchPicker({
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
             }}
         >
-            <label htmlFor={`${id}-input`}>{label}</label>
+            <label htmlFor={`${id}-input`} className={hideLabel ? "visually-hidden" : undefined}>
+                {label}
+            </label>
             <span className="visually-hidden" aria-live="polite" aria-atomic="true">
                 {loading ? "Loading choices" : multiple ? label + ": " + value.length + " selected" + selection : ""}
             </span>

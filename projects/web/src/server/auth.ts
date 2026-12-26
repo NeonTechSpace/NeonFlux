@@ -3,7 +3,13 @@ import { createOAuthState, createPkcePair, OAuthScopes } from "@neontechspace/fl
 import { createEdgeOAuthClient, discoverEdgeInstance } from "@neontechspace/fluxerly/edge"
 import { ConvexError } from "convex/values"
 import type { SessionBootstrap, WebSession } from "../dashboard-api.ts"
-import { dashboardHref, dashboardLocationFromPath, dashboardSearch, isSectionId } from "../dashboard-location.ts"
+import {
+    dashboardHref,
+    dashboardLocationFromPath,
+    dashboardSearch,
+    isSectionId,
+    type AuthError,
+} from "../dashboard-location.ts"
 import { inviteUrl } from "./invite.ts"
 import { clientIpKey, createSlidingWindowRateLimiter, type RateLimiter, type TrustProxyMode } from "./rate-limit.ts"
 import { apiSecurityHeaders } from "./security-headers.ts"
@@ -28,7 +34,8 @@ export interface AuthDependencies {
     admit: (accessToken: string) => Promise<DashboardSession>
     refresh: (sessionToken: string) => Promise<DashboardSession>
     rotate: (sessionToken: string, accessToken: string) => Promise<unknown>
-    logout: (sessionToken: string) => Promise<unknown>
+    /** everywhere also ends the person's sign-ins on other devices */
+    logout: (sessionToken: string, everywhere: boolean) => Promise<unknown>
     rateLimiters?: AuthRateLimiters
 }
 const sessionCookie = "neonflux_session"
@@ -246,6 +253,8 @@ interface HandshakeState {
     issuedAt: number
     returnTo: string
 }
+/** How many sign-ins one browser can have open, such as two tabs of the same verification link */
+const maxHandshakes = 4
 // Browsers keep a cookie only while its name and value together stay within 4096 bytes, so that is the only bound on a refresh
 // token: One whose encrypted state does not fit gets no cookie, and the session then ends when its access token does
 const maxCookieValue = (name: string) => 4096 - `${name}=`.length
@@ -276,17 +285,27 @@ async function openRefreshCookie(raw: string | undefined, config: AuthConfig): P
         ? (parsed as RefreshState)
         : undefined
 }
-async function openHandshakeCookie(raw: string | undefined, config: AuthConfig): Promise<HandshakeState | undefined> {
+/** The open sign-ins of this browser, newest last. All of them share one cookie */
+async function openHandshakes(raw: string | undefined, config: AuthConfig): Promise<HandshakeState[] | undefined> {
     const name = handshakeCookieName(config.origin)
-    const parsed = (await openJson(raw, config.sessionSecret, HANDSHAKE_KEY_INFO, maxCookieValue(name))) as
-        Partial<HandshakeState> | undefined
+    const parsed = await openJson(raw, config.sessionSecret, HANDSHAKE_KEY_INFO, maxCookieValue(name))
     if (!parsed || typeof parsed !== "object") return undefined
-    return typeof parsed.state === "string" &&
-        typeof parsed.verifier === "string" &&
-        typeof parsed.issuedAt === "number" &&
-        typeof parsed.returnTo === "string"
-        ? (parsed as HandshakeState)
-        : undefined
+    // A sign-in that began before an update holds one alone
+    return (Array.isArray(parsed) ? parsed : [parsed]).filter(
+        (row): row is HandshakeState =>
+            typeof row?.state === "string" &&
+            typeof row.verifier === "string" &&
+            typeof row.issuedAt === "number" &&
+            typeof row.returnTo === "string",
+    )
+}
+async function handshakeCookieHeader(config: AuthConfig, handshakes: readonly HandshakeState[]): Promise<string> {
+    const name = handshakeCookieName(config.origin)
+    if (!handshakes.length) return cookie(config, name, "", 0)
+    const sealed = await sealJson(handshakes, config.sessionSecret, HANDSHAKE_KEY_INFO)
+    return sealed.length > maxCookieValue(name) && handshakes.length > 1
+        ? handshakeCookieHeader(config, handshakes.slice(1))
+        : cookie(config, name, sealed, maxHandshakeAge / 1000)
 }
 const refreshToken = (value: unknown): value is string =>
     typeof value === "string" && value.length > 0 && !/\s/.test(value)
@@ -305,12 +324,13 @@ const sharedRefreshMs = 60 * 1000
 const workersRefreshLockMs = 60 * 1000
 
 function safeReturnTo(value: string | null): string {
-    if (!value || value === "/") return "/"
+    if (!value || value === "/" || value.length > 300) return "/"
     if (/^\/verify\?token=[a-f0-9]{32}$/.test(value)) return value
-    // A dashboard section path, so signing in again returns to the same server and section
-    if (!value.includes("?") && !value.includes("#")) {
-        const location = dashboardLocationFromPath(value)
-        if (location) return dashboardHref(location)
+    // A dashboard section path, so signing in again returns to the same server and section, and to the form a link led to
+    if (!value.includes("?")) {
+        const path = value.split("#", 1)[0]!,
+            location = dashboardLocationFromPath(path)
+        if (location) return dashboardHref({ ...location, target: value.slice(path.length + 1) })
     }
     // Legacy query-parameter dashboard links normalize to the matching path route
     if (/^\/\?(?:server=[1-9]\d{0,18}(?:&section=[a-z]{1,16})?|section=[a-z]{1,16})$/.test(value)) {
@@ -319,10 +339,13 @@ function safeReturnTo(value: string | null): string {
     }
     return "/"
 }
-function withAuthError(returnTo: string, error: string): string {
-    const target = safeReturnTo(returnTo)
-    return `${target}${target.includes("?") ? "&" : "?"}authError=${encodeURIComponent(error)}`
+function withAuthError(returnTo: string | null, error: AuthError): string {
+    const [target = "/", form] = safeReturnTo(returnTo).split("#")
+    return `${target}${target.includes("?") ? "&" : "?"}authError=${error}${form ? `#${form}` : ""}`
 }
+/** Where a sign-in goes that cannot start: Back to the page it came from, which says why */
+export const refusedSignIn = (request: Request, error: AuthError) =>
+    withAuthError(new URL(request.url).searchParams.get("returnTo"), error)
 
 /** Detects Cloudflare Workers (workerd) where awaiting another request's in-flight I/O Promise throws */
 export function isWorkersRuntime(): boolean {
@@ -669,17 +692,19 @@ export function createAuthHandlers(deps: AuthDependencies) {
     }
     return {
         async begin(request: Request): Promise<Response> {
-            const limited = await enforceRateLimit("auth", request)
-            if (limited) return limited
-            if (!sameHost(request, config.origin)) return json({ error: "Invalid website origin" }, 400)
+            if (await enforceRateLimit("auth", request)) return redirect(refusedSignIn(request, "busy"), [])
+            // Fluxer sends people back to the dashboard's own address only, so the sign-in goes on there
+            if (!sameHost(request, config.origin))
+                return redirect(config.origin + refusedSignIn(request, "address"), [])
             const state = createOAuthState()
             const pkce = createPkcePair()
             const returnTo = safeReturnTo(new URL(request.url).searchParams.get("returnTo"))
-            const sealed = await sealJson(
-                { state, verifier: pkce.verifier, returnTo, issuedAt: deps.now() } satisfies HandshakeState,
-                config.sessionSecret,
-                HANDSHAKE_KEY_INFO,
-            )
+            const now = deps.now()
+            const open = await openHandshakes(cookieValue(request, handshakeCookieName(config.origin)), config)
+            const handshakes = [
+                ...(open ?? []).filter((other) => now - other.issuedAt <= maxHandshakeAge).slice(1 - maxHandshakes),
+                { state, verifier: pkce.verifier, returnTo, issuedAt: now },
+            ]
             try {
                 const api = await discoverProvider(fetcher, deps.now)
                 const oauth = createEdgeOAuthClient({
@@ -692,7 +717,7 @@ export function createAuthHandlers(deps: AuthDependencies) {
                     state,
                     codeChallenge: pkce.challenge,
                 })
-                return redirect(location, [cookie(config, handshakeCookieName(config.origin), sealed, 600)])
+                return redirect(location, [await handshakeCookieHeader(config, handshakes)])
             } catch (error) {
                 console.error("OAuth sign-in discovery failed", {
                     errorName: error instanceof Error ? error.name : typeof error,
@@ -701,29 +726,29 @@ export function createAuthHandlers(deps: AuthDependencies) {
             }
         },
         async callback(request: Request): Promise<Response> {
-            const limited = await enforceRateLimit("auth", request)
-            if (limited) return limited
-            const handshakeName = handshakeCookieName(config.origin)
-            const clear = cookie(config, handshakeName, "", 0)
-            const rawHandshake = cookieValue(request, handshakeName)
-            const handshake = await openHandshakeCookie(rawHandshake, config)
+            if (await enforceRateLimit("auth", request)) return redirect("/?authError=busy", [])
+            const rawHandshake = cookieValue(request, handshakeCookieName(config.origin))
+            const handshakes = await openHandshakes(rawHandshake, config)
             const params = new URL(request.url).searchParams
             const returnedState = params.get("state")
+            const handshake = handshakes?.find((open) => constantTimeEqualString(returnedState ?? "", open.state))
+            // Another tab's sign-in stays open
+            const clear = await handshakeCookieHeader(config, handshakes?.filter((open) => open !== handshake) ?? [])
             const nowAtCallback = deps.now()
             const stateFailure = !sameHost(request, config.origin)
                 ? "host_mismatch"
                 : !rawHandshake
                   ? "missing_cookie"
-                  : !handshake || typeof handshake.issuedAt !== "number"
+                  : !handshakes?.length
                     ? "invalid_cookie"
-                    : handshake.issuedAt - nowAtCallback > 5000
-                      ? "clock_skew"
-                      : nowAtCallback - handshake.issuedAt > maxHandshakeAge
-                        ? "expired"
-                        : returnedState === null
-                          ? "missing_state"
-                          : !constantTimeEqualString(returnedState, handshake.state)
-                            ? "state_mismatch"
+                    : returnedState === null
+                      ? "missing_state"
+                      : !handshake
+                        ? "state_mismatch"
+                        : handshake.issuedAt - nowAtCallback > 5000
+                          ? "clock_skew"
+                          : nowAtCallback - handshake.issuedAt > maxHandshakeAge
+                            ? "expired"
                             : undefined
             if (stateFailure || !handshake) {
                 console.error("OAuth callback state check failed", { reason: stateFailure ?? "invalid_cookie" })
@@ -922,7 +947,7 @@ export function createAuthHandlers(deps: AuthDependencies) {
             if (!sameOrigin(request, config.origin)) return json({ error: "Invalid website origin" }, 403)
             if (token) {
                 try {
-                    await deps.logout(token)
+                    await deps.logout(token, new URL(request.url).searchParams.has("everywhere"))
                 } catch {
                     return json({ error: "Sign-out failed. Try again" }, 503)
                 }

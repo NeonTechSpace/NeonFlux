@@ -17,6 +17,7 @@ export const Route = createFileRoute("/verify")({
         meta: [
             { name: "referrer", content: "no-referrer" },
             { name: "robots", content: "noindex, nofollow" },
+            { title: "Get into the server · NeonFlux" },
         ],
     }),
     component: VerifyRoute,

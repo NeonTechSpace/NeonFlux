@@ -55,6 +55,8 @@ export function SessionProvider({
         </SessionBootstrapContext.Provider>
     )
 }
+/** Where signing out is asked for, in this browser alone or on every device */
+export const signOutAddress = (everywhere: boolean) => (everywhere ? "/api/session?everywhere=1" : "/api/session")
 /** How long a tab waits for another one, so a tab that hangs never keeps the others signed out */
 const TAB_TURN_MS = 10_000
 /**
@@ -81,43 +83,57 @@ async function oneTabAtATime<T>(locks: LockManager, work: () => Promise<T>, sign
         signal.removeEventListener("abort", stop)
     }
 }
+const REFRESH_MS = 3 * 60 * 1000
+/** How soon a failed check runs again by itself. Read access lasts a while longer, so nobody notices one that works by then */
+const FAILED_REFRESH_MS = 30_000
+/** The pauses between the tries of one check, for an outage of some seconds */
+const RETRY_MS = [2000, 3000, 5000]
+const MAX_RENEWALS = 6
+function pause(ms: number, signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer)
+            reject(new DOMException("Aborted", "AbortError"))
+        }
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort)
+            resolve()
+        }, ms)
+        if (signal.aborted) onAbort()
+        else signal.addEventListener("abort", onAbort, { once: true })
+    })
+}
 // Read access lasts five minutes per refresh while the tab is visible. Background tabs stop polling to avoid
 // re-running live Convex queries, and visibility/focus listeners re-verify immediately when the user returns
 export function useSession() {
     return useQuery<WebSession | null>({
         queryKey: ["session"],
         queryFn: async ({ signal }) => {
-            for (let attempt = 0; attempt < 6; attempt++) {
+            for (let attempt = 0, failures = 0; attempt < MAX_RENEWALS; attempt++) {
                 const renew = () => fetch("/api/session", { method: "POST", credentials: "same-origin", signal }),
                     locks = navigator.locks as LockManager | undefined
-                const response = await (locks ? oneTabAtATime(locks, renew, signal) : renew())
-                if (response.status === 401) return null
-                if (response.status === 503 && attempt < 5) {
-                    const retryAfter = Number(response.headers.get("retry-after"))
-                    if (Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 5) {
-                        const delayMs = Math.min(5000, Math.max(retryAfter * 1000, (attempt + 1) * 1000))
-                        await new Promise<void>((resolve, reject) => {
-                            const onAbort = () => {
-                                clearTimeout(timer)
-                                reject(new DOMException("Aborted", "AbortError"))
-                            }
-                            const timer = setTimeout(() => {
-                                signal.removeEventListener("abort", onAbort)
-                                resolve()
-                            }, delayMs)
-                            if (signal.aborted) onAbort()
-                            else signal.addEventListener("abort", onAbort, { once: true })
-                        })
-                        continue
-                    }
+                let response: Response | undefined
+                try {
+                    response = await (locks ? oneTabAtATime(locks, renew, signal) : renew())
+                } catch (error) {
+                    if (signal.aborted) throw error
                 }
-                if (!response.ok) throw new Error("Unable to refresh sign-in")
-                return response.json() as Promise<WebSession>
+                if (response?.status === 401) return null
+                if (response?.ok) return response.json() as Promise<WebSession>
+                // The website answered and will say the same again
+                if (response && response.status < 500) break
+                // Another request is renewing the sign-in right now, which takes a few seconds
+                const wait = Number(response?.headers.get("retry-after"))
+                const ms =
+                    wait > 0 && wait <= 5 ? Math.min(5, Math.max(wait, attempt + 1)) * 1000 : RETRY_MS[failures++]
+                if (ms === undefined || attempt === MAX_RENEWALS - 1) break
+                await pause(ms, signal)
             }
             throw new Error("Unable to refresh sign-in")
         },
         staleTime: 2 * 60 * 1000,
-        refetchInterval: (query) => (query.state.data === null ? false : 3 * 60 * 1000),
+        refetchInterval: (query) =>
+            query.state.data === null ? false : query.state.status === "error" ? FAILED_REFRESH_MS : REFRESH_MS,
         refetchIntervalInBackground: false,
         refetchOnWindowFocus: (query) => query.state.data !== null,
     })
@@ -132,6 +148,10 @@ function authErrorNotice(error: AuthError): string {
             return "Your sign-in link expired. Try signing in again"
         case "unavailable":
             return "Could not finish signing in with Fluxer. Try again shortly"
+        case "busy":
+            return "Too many sign-ins from this connection. Wait a minute, then try again"
+        case "address":
+            return "Sign-in works only at the dashboard's own address, which this page now has. If this comes back, the host has to correct NEONFLUX_WEBSITE_URL"
     }
 }
 export function SignIn({

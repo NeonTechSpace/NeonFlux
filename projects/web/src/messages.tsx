@@ -15,22 +15,18 @@ import { FluxerMessagePreview } from "./fluxer-preview"
 import { MessageBuilder } from "./message-builder"
 import { excerpt, validateMessage } from "./message-content"
 import { Item, Items } from "./page-parts"
-import { Mark, Named, whenText } from "./form-parts"
+import { AskFirst, Mark, Named, whenText } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import { SectionSkeleton } from "./section-skeleton"
 import { publicationChannels } from "./catalog-options"
+import { LoadProblem } from "./load-problem"
 
 export function MessagesSection(props: SectionProps) {
     const { client, sessionToken, serverId } = props,
         { data, error } = useLiveQuery(client, dashboardApi.messages, { sessionToken, serverId })
     return (
         <>
-            {error && (
-                <p className="notice error" role="alert">
-                    Recent messages are unavailable. Refresh your sign-in or check your server permission. Your draft
-                    has been kept
-                </p>
-            )}
+            {error && <LoadProblem>Recent messages could not be loaded. Unsaved changes are kept</LoadProblem>}
             <Messages
                 client={client}
                 sessionToken={sessionToken}
@@ -42,6 +38,7 @@ export function MessagesSection(props: SectionProps) {
                 catalogError={props.catalogError}
                 jobs={data?.jobs}
                 jobsUnavailable={error}
+                openSection={props.openSection}
             />
         </>
     )
@@ -70,6 +67,7 @@ export function Messages({
     catalogError,
     jobs,
     jobsUnavailable = false,
+    openSection,
 }: {
     client: ConvexReactClient
     sessionToken: string
@@ -82,11 +80,12 @@ export function Messages({
     jobs?: DashboardMessageJob[] | undefined
     /** The request list failed to load, which the section reports itself */
     jobsUnavailable?: boolean
+    openSection?: SectionProps["openSection"] | undefined
 }) {
     const named = useNamed()
     const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
     const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
-    const compose = useStoredDraft("compose", emptyCompose),
+    const compose = useStoredDraft("compose", emptyCompose, "Message"),
         { channel, content } = compose.value
     const update = (next: typeof emptyCompose) =>
         JSON.stringify(next) === JSON.stringify(emptyCompose) ? compose.clear() : compose.set(next)
@@ -120,6 +119,7 @@ export function Messages({
         setSubmitted(undefined)
         request.current = undefined
         setQueued("")
+        setError(submittedJob?.error ? `Not sent: ${named(submittedJob.error)}` : "Not sent. Try again")
     }, [failedJobKey])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
@@ -143,6 +143,20 @@ export function Messages({
     }
     const nameOf = (id: string) => catalog?.channels.find((row) => row.id === id)?.name,
         channelName = channel ? (nameOf(channel) ?? channel) : undefined
+    const problemsLink = openSection && (
+        <button type="button" className="secondary" onClick={() => openSection("recovery")}>
+            Open Problems
+        </button>
+    )
+    const writeAgain = (job: DashboardMessageJob) => {
+        submittedRef.current = undefined
+        setSubmitted(undefined)
+        request.current = undefined
+        setError("")
+        setQueued("")
+        update({ channel: job.channelId, content: JSON.stringify(job.content) })
+        composer.current?.scrollIntoView?.({ block: "start" })
+    }
     return (
         <div className="role-section">
             <section className="panel" aria-label="Send a message" ref={composer}>
@@ -241,7 +255,15 @@ export function Messages({
                     />
                     <div className="actions">
                         <button type="submit" disabled={!connected || sending || locked || !channel}>
-                            {sending ? "Sending…" : locked ? "Sent to bot" : "Send message"}
+                            {sending
+                                ? "Sending…"
+                                : !locked
+                                  ? "Send message"
+                                  : submittedJob?.state === "sent"
+                                    ? "Sent"
+                                    : submittedJob?.state === "uncertain"
+                                      ? "Maybe sent"
+                                      : "Sending…"}
                         </button>
                         {locked && (
                             <button
@@ -263,6 +285,17 @@ export function Messages({
                 {error && (
                     <p className="notice error" role="alert">
                         {error}
+                    </p>
+                )}
+                {locked && submittedJob?.state === "sent" && (
+                    <p className="success" role="status">
+                        {`Sent to #${nameOf(submittedJob.channelId) ?? submittedJob.channelId}`}
+                    </p>
+                )}
+                {locked && submittedJob?.state === "uncertain" && (
+                    <p className="notice" role="alert">
+                        <span>{trouble(submittedJob, named)}</span>
+                        {problemsLink}
                     </p>
                 )}
                 {queued && !submittedJob && (
@@ -301,31 +334,29 @@ export function Messages({
                                             names={catalog}
                                         />
                                         <div className="actions">
-                                            <button
-                                                type="button"
-                                                className="secondary"
-                                                disabled={sending}
-                                                onClick={() => {
-                                                    submittedRef.current = undefined
-                                                    setSubmitted(undefined)
-                                                    request.current = undefined
-                                                    setError("")
-                                                    setQueued("")
-                                                    update({
-                                                        channel: job.channelId,
-                                                        content: JSON.stringify(job.content),
-                                                    })
-                                                    composer.current?.scrollIntoView?.({ block: "start" })
-                                                }}
-                                            >
-                                                Write it again
-                                            </button>
+                                            {content !== emptyCompose.content &&
+                                            !locked &&
+                                            content !== JSON.stringify(job.content) ? (
+                                                <AskFirst
+                                                    disabled={sending}
+                                                    question="The text you are writing above was not sent and goes away"
+                                                    confirm="Replace it"
+                                                    onConfirm={() => writeAgain(job)}
+                                                >
+                                                    Write it again
+                                                </AskFirst>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    className="secondary"
+                                                    disabled={sending}
+                                                    onClick={() => writeAgain(job)}
+                                                >
+                                                    Write it again
+                                                </button>
+                                            )}
+                                            {job.state === "uncertain" && problemsLink}
                                         </div>
-                                        {job.state === "uncertain" && (
-                                            <p>
-                                                Listed under Problems as <code>{job.id}</code>
-                                            </p>
-                                        )}
                                     </>
                                 )}
                             </Item>

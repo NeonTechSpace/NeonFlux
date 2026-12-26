@@ -291,7 +291,7 @@ test("processDashboardMcpPass enforces dual bot/actor permissions and category d
     // Blacklisted child channel is rejected on direct message read
     const blockedAns = answers[1]!.answer
     assert.equal(blockedAns.ok, false)
-    if (!blockedAns.ok) assert.match(blockedAns.error, /channel filter/)
+    if (!blockedAns.ok) assert.match(blockedAns.error, /may not read this channel/)
 
     // Empty allowlist reads messages cleanly
     const okAns = answers[2]!.answer
@@ -304,7 +304,7 @@ test("processDashboardMcpPass enforces dual bot/actor permissions and category d
     // Channel readable by bot alone (not token creator) is rejected
     const noPermAns = answers[3]!.answer
     assert.equal(noPermAns.ok, false)
-    if (!noPermAns.ok) assert.match(noPermAns.error, /token cannot read message history/)
+    if (!noPermAns.ok) assert.match(noPermAns.error, /key cannot read message history/)
 })
 
 test("processDashboardMcpPass handles catalogOnly channel discovery with dual ViewChannel and zero threads", async () => {

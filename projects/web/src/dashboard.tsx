@@ -34,6 +34,7 @@ import { sectionLink, sectionNames, useMemberView, useSection } from "./dashboar
 import type { SectionId, SectionProps } from "./dashboard-sections"
 import {
     DraftScopeProvider,
+    MemberDraftScopeProvider,
     clearAllDrafts,
     clearServerDrafts,
     hasTemporaryDraft,
@@ -43,14 +44,22 @@ import {
 } from "./drafts"
 import { EditingPresenceProvider } from "./editing-presence"
 import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
-import { clearLiveQueryCache } from "./live-query"
+import { clearLiveQueryCache, retryFailedQueries } from "./live-query"
+import { LoadAgainContext } from "./load-problem"
 import { NeonFluxMascot, useAnimatedMount } from "./neonflux-art"
 import { SaveBar, SaveBarProvider } from "./save-bar"
 import { SectionSkeleton } from "./section-skeleton"
-import { SessionProvider, SignIn, useSession, useSessionBootstrap, type SessionBootstrap } from "./session"
+import {
+    SessionProvider,
+    SignIn,
+    signOutAddress,
+    useSession,
+    useSessionBootstrap,
+    type SessionBootstrap,
+} from "./session"
 import { NamesContext, PowerSlotContext, reveal } from "./settings-form"
 import { ServerPicker } from "./server-picker"
-import { AccountContext, AreaNav, FeatureHead, FeatureNav, placeLink, TopBar, type Account } from "./shell"
+import { AccountContext, AreaNav, FeatureHead, FeatureNav, placeLink, TabStrip, TopBar, type Account } from "./shell"
 
 const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
 const SESSION_FRESH_MS = 5 * 60 * 1000
@@ -225,6 +234,8 @@ function DashboardSession({
     navigateRef.current = navigate
     const locationServer = location?.server
     const locationSection = location?.section
+    const locationArea = location?.area
+    const locationTarget = location?.target
     const hasActiveSession = Boolean(activeSession)
 
     useEffect(() => {
@@ -234,6 +245,8 @@ function DashboardSession({
                 {
                     ...(locationServer ? { server: locationServer } : {}),
                     ...(locationSection ? { section: locationSection } : {}),
+                    ...(locationArea ? { area: locationArea } : {}),
+                    ...(locationTarget ? { target: locationTarget } : {}),
                 },
                 { replace: true },
             )
@@ -246,7 +259,7 @@ function DashboardSession({
                 window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`)
             }
         }
-    }, [hasActiveSession, resolvedAuthError, locationServer, locationSection])
+    }, [hasActiveSession, resolvedAuthError, locationServer, locationSection, locationArea, locationTarget])
 
     useEffect(() => {
         if (session.data) {
@@ -302,7 +315,7 @@ function DashboardSession({
         }
     }, [session.refetch])
 
-    const onSignOut = async () => {
+    const onSignOut = async (everywhere = false) => {
         if (signingOutRef.current || signingOut) return
         if (
             hasTemporaryDraft() &&
@@ -313,7 +326,7 @@ function DashboardSession({
         setSigningOut(true)
         setLogoutError("")
         try {
-            const response = await fetch("/api/session", { method: "DELETE" })
+            const response = await fetch(signOutAddress(everywhere), { method: "DELETE" })
             if (!response.ok) throw new Error()
             clearAllDrafts()
             clearCatalogCache()
@@ -326,45 +339,53 @@ function DashboardSession({
             setSigningOut(false)
         }
     }
-    const retrySession = (
-        <button
-            type="button"
-            className="secondary"
-            disabled={session.isFetching}
-            onClick={() => void session.refetch({ cancelRefetch: false })}
-        >
-            Try again
-        </button>
+    // What failed to load may have failed because the sign-in ran out, so it is tried once that is checked
+    const checkAgain = () => void session.refetch({ cancelRefetch: false }).then(retryFailedQueries)
+    const checkAgainRef = useRef(checkAgain)
+    checkAgainRef.current = checkAgain
+    const loadAgain = useMemo(
+        () => ({ retry: () => checkAgainRef.current(), busy: session.isFetching }),
+        [session.isFetching],
     )
+    const checkProblem = (
+        <>
+            <span>Your sign-in could not be checked. NeonFlux tries again by itself, and unsaved changes are kept</span>
+            <button type="button" className="secondary" disabled={session.isFetching} onClick={checkAgain}>
+                Try again
+            </button>
+        </>
+    )
+    // Read access outlasts one failed check, so saving goes on until it really ends
+    const accessEnded = session.isError && Date.now() >= (localExpiresAtRef.current ?? 0)
     const account: Account | undefined = activeSession && {
         name: activeSession.user.name,
         avatar: activeSession.user.avatar,
         signingOut,
         onSignOut: () => void onSignOut(),
-        notice: (logoutError || session.isError) && (
+        onSignOutEverywhere: () => void onSignOut(true),
+        notice: (logoutError || accessEnded) && (
             <div className="page-notice" role="alert">
-                <p className="notice error">
-                    <span>{logoutError || "Unable to refresh your sign-in. Check draft storage before leaving"}</span>
-                    {!logoutError && retrySession}
-                </p>
+                <p className="notice error">{logoutError ? <span>{logoutError}</span> : checkProblem}</p>
             </div>
         ),
     }
     if (activeSession)
         return (
             <AccountContext.Provider value={account}>
-                <ManagedDashboard
-                    session={activeSession}
-                    client={client}
-                    clientManaged
-                    accessAvailable={!session.isError && !revalidatingTab}
-                    refreshSession={() => void session.refetch({ cancelRefetch: false })}
-                    refreshingSession={session.isFetching}
-                    clientFactory={clientFactory}
-                    catalogClock={catalogClock}
-                    location={location}
-                    navigate={navigate}
-                />
+                <LoadAgainContext.Provider value={loadAgain}>
+                    <ManagedDashboard
+                        session={activeSession}
+                        client={client}
+                        clientManaged
+                        accessAvailable={!accessEnded && !revalidatingTab}
+                        refreshSession={checkAgain}
+                        refreshingSession={session.isFetching}
+                        clientFactory={clientFactory}
+                        catalogClock={catalogClock}
+                        location={location}
+                        navigate={navigate}
+                    />
+                </LoadAgainContext.Provider>
             </AccountContext.Provider>
         )
     const verifying = session.isPending || verifyingReturn
@@ -374,8 +395,7 @@ function DashboardSession({
             <main className="lobby">
                 {session.isError && !verifyingReturn && (
                     <p role="alert" className="notice error">
-                        <span>Unable to refresh your sign-in. Check draft storage before leaving</span>
-                        {retrySession}
+                        {checkProblem}
                     </p>
                 )}
                 {verifying && <SessionVerifyingCard />}
@@ -435,7 +455,7 @@ function MemberFeatureView({
     if (failed)
         return (
             <p className="notice error" role="alert">
-                <span>This page could not be loaded. Check your connection</span>
+                <span>This page could not be loaded. Check your connection, or reload the page</span>
                 <button type="button" className="secondary" onClick={retry}>
                     Try again
                 </button>
@@ -493,7 +513,7 @@ export function ManagedDashboard({
     )
 }
 // Sections that render no channel or role pickers skip fetching the catalog until a section needs it
-const CATALOG_UNUSED_SECTIONS = new Set<SectionId>(["overview", "general", "private", "export", "presets"])
+const CATALOG_UNUSED_SECTIONS = new Set<SectionId>(["overview", "general", "export"])
 
 // A link or a stored draft can lead to one form. It may arrive after both the section's code and its first data
 function useRevealForm(root: RefObject<HTMLElement | null>, target: string | undefined, draft: string | undefined) {
@@ -553,7 +573,7 @@ const SectionView = memo(function SectionView({
     else if (failed)
         body = (
             <p className="notice error" role="alert">
-                <span>This section could not be loaded. Check your connection</span>
+                <span>This section could not be loaded. Check your connection, or reload the page</span>
                 <button type="button" className="secondary" onClick={retry}>
                     Try again
                 </button>
@@ -694,9 +714,30 @@ export function ServerDashboard({
         )
     }, [serverId, section])
     const serverName = session.servers.find((value) => value.id === serverId)?.name ?? ""
+    // Tabs, bookmarks and the history tell pages and servers apart by this
+    const pageName = memberServer
+        ? shownMemberFeature && memberFeatureNames[shownMemberFeature]
+        : area
+          ? areas.find(({ id }) => id === area)!.name
+          : serverId && section !== "overview"
+            ? sectionNames[section]
+            : undefined
+    const pageTitle = [pageName, memberServer?.name ?? serverName, "NeonFlux"].filter(Boolean).join(" · ")
+    useEffect(() => {
+        if (pageTitle === "NeonFlux") return
+        const before = document.title
+        document.title = pageTitle
+        return () => {
+            document.title = before
+        }
+    }, [pageTitle])
     const draftScope = useMemo(
         () => ({ userId: session.user.id, serverId, serverName, section, target: here.target }),
         [session.user.id, serverId, serverName, section, here.target],
+    )
+    const memberDrafts = useMemo(
+        () => ({ userId: session.user.id, serverId: memberServerId, section: shownMemberFeature ?? "" }),
+        [session.user.id, memberServerId, shownMemberFeature],
     )
     useEffect(() => {
         if (!serverId || section === "overview") return
@@ -906,7 +947,7 @@ export function ServerDashboard({
                     <header className="feature-head">
                         <h1>{shown ? memberFeatureNames[shown] : "Member features"}</h1>
                         {(memberServer.features.length > 1 || (!shown && memberServer.features.length > 0)) && (
-                            <nav className="feature-tabs" aria-label="Member features">
+                            <TabStrip label="Member features" open={shown}>
                                 {memberServer.features.map((id) => (
                                     <a
                                         key={id}
@@ -916,7 +957,7 @@ export function ServerDashboard({
                                         {memberFeatureNames[id]}
                                     </a>
                                 ))}
-                            </nav>
+                            </TabStrip>
                         )}
                     </header>
                     {offlineNotice("Offline. Reconnecting to NeonFlux…")}
@@ -929,16 +970,18 @@ export function ServerDashboard({
                         </p>
                     )}
                     {shown && (
-                        <MemberFeatureView
-                            key={memberServerId + ":" + shown}
-                            feature={shown}
-                            client={client}
-                            sessionToken={session.sessionToken}
-                            serverId={memberServerId}
-                            connected={writable}
-                            connectionStatus={connectionStatus}
-                            userId={session.user.id}
-                        />
+                        <MemberDraftScopeProvider value={memberDrafts}>
+                            <MemberFeatureView
+                                key={memberServerId + ":" + shown}
+                                feature={shown}
+                                client={client}
+                                sessionToken={session.sessionToken}
+                                serverId={memberServerId}
+                                connected={writable}
+                                connectionStatus={connectionStatus}
+                                userId={session.user.id}
+                            />
+                        </MemberDraftScopeProvider>
                     )}
                 </main>
                 {commandPalette}

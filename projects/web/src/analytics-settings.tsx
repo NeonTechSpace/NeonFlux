@@ -15,6 +15,7 @@ import {
 import type { DashboardAnalyticsSnapshot, DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { useAnimatedMount } from "./neonflux-art"
 import { Empty } from "./page-parts"
 import { SearchPicker } from "./search-picker"
@@ -743,11 +744,7 @@ export function AnalyticsSection({
     }, [hoursStale, range, channelId])
     return (
         <>
-            {error && (
-                <p role="alert" className="notice error">
-                    The statistics could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>The statistics could not be loaded</LoadProblem>}
             {!remote && !error && <SectionSkeleton label="Loading statistics…" />}
             {remote && (
                 <>

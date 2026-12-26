@@ -459,6 +459,25 @@ test("An operation that does not fit names the field and the guide to compare it
         ),
         'Invalid operation. Missing key at expectedRevision. Compare it with neonflux_describe_family({ family: "logs" })',
     )
+    const roles = (section: "reaction" | "autorole", operation: unknown) =>
+        refused(() =>
+            backend.mutation(api.dashboardMcp.queueRoles, {
+                bearerToken,
+                section,
+                requestId: crypto.randomUUID(),
+                expectedRevision: 0,
+                operation,
+            }),
+        )
+    assert.equal(
+        await roles("autorole", { type: "settings", patch: { autoroleIds: "41" } }),
+        'Invalid operation. Expected array at patch.autoroleIds. Compare it with neonflux_describe_family({ family: "roles" })',
+    )
+    // A setting of another section names the ones this section has
+    assert.match(
+        await roles("reaction", { type: "settings", patch: { autoroleIds: ["41"] } }),
+        /reaction has no setting autoroleIds\. It has panelsEnabled$/,
+    )
 })
 
 test("MCP writes require a matching bot confirmation and an active grant at commit", async () => {
@@ -527,7 +546,7 @@ test("MCP writes require a matching bot confirmation and an active grant at comm
     assert.deepEqual(await (await answer(general.jobId, confirmation)).json(), { recorded: false })
     await backend.action(api.dashboardMcp.revoke, { sessionToken, serverId: "10", tokenId: rw.record.id })
     assert.deepEqual(await (await answer(analytics.jobId, confirmation)).json(), { recorded: false })
-    await assert.rejects(() => backend.query(api.dashboardMcp.capabilities, { bearerToken }), /revoked/)
+    await assert.rejects(() => backend.query(api.dashboardMcp.capabilities, { bearerToken }), /ended or was removed/)
     assert.equal(await backend.run((ctx) => ctx.db.query("generalSettings").first()), null)
     assert.equal(await backend.run((ctx) => ctx.db.query("analyticsSettings").first()), null)
 })
@@ -563,7 +582,7 @@ test("mints hashed per-server MCP tokens, records audit logs, and enforces activ
         cursor: null,
     })
     assert.equal(audit.entries.length, 1)
-    assert.match(audit.entries[0]!.summary, /Created read MCP token "Claude Desktop"/)
+    assert.match(audit.entries[0]!.summary, /Created the key "Claude Desktop"/)
 
     // Active cap enforcement
     for (let index = 1; index < MCP_MAX_TOKENS_PER_SERVER; index++) {
@@ -584,7 +603,7 @@ test("mints hashed per-server MCP tokens, records audit logs, and enforces activ
                 scope: "read",
                 ttlDays: 7,
             }),
-        /at most 10 active MCP tokens/,
+        /at most 10 working AI access keys/,
     )
 })
 
@@ -622,7 +641,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 expectedRevision: 0,
                 prefix: "?",
             }),
-        /read-only/,
+        /cannot change anything/,
     )
     await assert.rejects(
         () =>
@@ -633,7 +652,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 expectedConfigRevision: 0,
                 operation: { type: "settings", expectedRevision: 1, patch: { rewardMode: "replace" } },
             }),
-        /read-only/,
+        /cannot change anything/,
     )
     await assert.rejects(
         () =>
@@ -644,7 +663,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 expectedRevision: 0,
                 operation: { type: "settings", patch: { autoroleEnabled: true } },
             }),
-        /read-only/,
+        /cannot change anything/,
     )
     await assert.rejects(
         () =>
@@ -654,7 +673,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 channelId: "50",
                 content: { content: "Blocked read-only send" },
             }),
-        /read-only/,
+        /cannot change anything/,
     )
     await assert.rejects(
         () =>
@@ -664,7 +683,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 expectedConfigRevision: 0,
                 operation: { type: "module", expectedRevision: 1, enabled: true },
             }),
-        /read-only/,
+        /cannot change anything/,
     )
     await assert.rejects(
         () =>
@@ -673,7 +692,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 expectedRevision: 0,
                 enabled: true,
             }),
-        /read-only/,
+        /cannot change anything/,
     )
     await assert.rejects(
         () =>
@@ -682,7 +701,7 @@ test("enforces read-only scope across all write endpoints and allows reading all
                 base: [],
                 draft: [],
             }),
-        /read-only/,
+        /cannot change anything/,
     )
 
     // All 38 configuration families and special sections are readable over MCP
@@ -767,7 +786,7 @@ test("executes MCP queued configuration jobs through liveGrant and invalidates i
 
     // Audit log attributes the change to the creator + MCP token label
     const audit = await backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, limit: 10 })
-    assert.ok(audit.entries.some((entry) => entry.actorName === "Manager (MCP: T3 Code)"))
+    assert.ok(audit.entries.some((entry) => entry.actorName === "Manager (AI access: T3 Code)"))
 
     // Queue a second job, then revoke the token before the bot claims it
     const queued2 = await backend.mutation(api.dashboardMcp.queueConfig, {
@@ -789,7 +808,7 @@ test("executes MCP queued configuration jobs through liveGrant and invalidates i
     // Revoked token cannot read or write, and its in-flight job fails on claim
     await assert.rejects(
         () => backend.query(api.dashboardMcp.readOverview, { bearerToken: rw.token }),
-        /expired or revoked/,
+        /ended or was removed/,
     )
     const claimAfterRevokeRes = await botCall(backend, "/dashboard-configuration/claim", {
         serverId: "10",
@@ -841,7 +860,7 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
                 channelFilterMode: "denylist",
                 channelIds: ["500"],
             }),
-        /must be read-only/,
+        /reads chat cannot change settings/,
     )
 
     // Plain read and read-write tokens can read channel catalog and roles, but never messages
@@ -867,7 +886,7 @@ test("enforces read-only message tokens, whitelist/blacklist filter rules, and b
                     channelId: "100",
                     limit: 10,
                 }),
-            /does not allow reading channel messages/,
+            /cannot read chat/,
         )
     }
 
@@ -1190,7 +1209,7 @@ test("MCP readAuditLog and readAuditEntry allow all non-private features, block 
     // private-data remains strictly blocked on both readAuditLog and readAuditEntry
     await assert.rejects(
         () => backend.query(api.dashboardMcp.readAuditLog, { bearerToken: created.token, feature: "private-data" }),
-        /blocked over MCP/,
+        /blocked for AI access/,
     )
     await assert.rejects(
         () =>
@@ -1198,7 +1217,7 @@ test("MCP readAuditLog and readAuditEntry allow all non-private features, block 
                 bearerToken: created.token,
                 entryId: seeded.privateCaseViewId,
             }),
-        /blocked over MCP/,
+        /blocked for AI access/,
     )
 
     // Non-private features including antinuke and moderation are readable
@@ -1332,7 +1351,7 @@ test("MCP queueConfig, readConfig and readJob support all config families and op
     for (const internalJobId of internalJobIds) {
         await assert.rejects(
             () => backend.query(api.dashboardMcp.readJob, { bearerToken: rw.token, jobId: internalJobId }),
-            /blocked over MCP/,
+            /blocked for AI access/,
         )
     }
 })
@@ -1471,7 +1490,9 @@ test("MCP queueRoles executes panel creation with publication, attributes mcp au
         bearerToken: rw.token,
         feature: "roles",
     })
-    assert.ok(audit.entries.some((entry) => entry.source === "mcp" && entry.actorName === "Manager (MCP: Roles Agent)"))
+    assert.ok(
+        audit.entries.some((entry) => entry.source === "mcp" && entry.actorName === "Manager (AI access: Roles Agent)"),
+    )
 
     // Queue a second role job, revoke the token, and confirm bot execution fails immediately
     const queued2 = await backend.mutation(api.dashboardMcp.queueRoles, {
@@ -1606,7 +1627,7 @@ test("MCP queueMessage sends messages through publishing fence, records mcp audi
         audit.entries.some(
             (entry) =>
                 entry.source === "mcp" &&
-                entry.actorName === "Manager (MCP: Message Agent)" &&
+                entry.actorName === "Manager (AI access: Message Agent)" &&
                 entry.summary.includes("<#50>") &&
                 entry.summary.includes(queued.jobId),
         ),
@@ -1706,7 +1727,9 @@ test("MCP queueLogs executes metadata log updates, supports readConfig logs, and
     assert.deepEqual(conflict, { queued: false, conflict: true, revision: 1 })
 
     const audit = await backend.query(api.dashboardMcp.readAuditLog, { bearerToken: rw.token, feature: "logs" })
-    assert.ok(audit.entries.some((entry) => entry.source === "mcp" && entry.actorName === "Manager (MCP: Logs Agent)"))
+    assert.ok(
+        audit.entries.some((entry) => entry.source === "mcp" && entry.actorName === "Manager (AI access: Logs Agent)"),
+    )
 
     // Revoking the token fails any queued metadata job on execute
     const queued2 = await backend.mutation(api.dashboardMcp.queueLogs, {
@@ -1789,7 +1812,7 @@ test("MCP updateAnalytics, readConfig analytics and readConfig recovery work end
     })
     assert.equal(audit.entries.length, 1)
     assert.equal(audit.entries[0]!.source, "mcp")
-    assert.equal(audit.entries[0]!.actorName, "Manager (MCP: Analytics Agent)")
+    assert.equal(audit.entries[0]!.actorName, "Manager (AI access: Analytics Agent)")
     assert.equal(audit.entries[0]!.detail, true)
 
     const detail = await backend.query(api.dashboardMcp.readAuditEntry, {
@@ -1976,7 +1999,7 @@ test("MCP structure endpoints read, preview, and save channel changes with mcp a
     })
     assert.equal(audit.entries.length, 1)
     assert.equal(audit.entries[0]!.source, "mcp")
-    assert.equal(audit.entries[0]!.actorName, "Manager (MCP: Structure Agent)")
+    assert.equal(audit.entries[0]!.actorName, "Manager (AI access: Structure Agent)")
 })
 
 test("revoked MCP tokens clean up after 30 days from revokedAt, stay behind active tokens in list, and never bypass active mint cap", async () => {
@@ -2063,7 +2086,7 @@ test("revoked MCP tokens clean up after 30 days from revokedAt, stay behind acti
                 scope: "read",
                 ttlDays: 30,
             }),
-        /at most 10 active MCP tokens/,
+        /at most 10 working AI access keys/,
     )
 })
 
@@ -2100,7 +2123,7 @@ test("MCP renames require a valid label, a manager of the same server and a stil
     const target = { ...auth, tokenId: record.id }
     const rename = { ...target, name: "Desktop" }
     for (const name of ["   ", "a".repeat(MCP_NAME_MAX_LENGTH + 1), "bad\nlabel"]) {
-        await assert.rejects(backend.action(api.dashboardMcp.rename, { ...target, name }), /Token name/)
+        await assert.rejects(backend.action(api.dashboardMcp.rename, { ...target, name }), /name of a key/)
     }
     await assert.rejects(backend.action(api.dashboardMcp.rename, { ...rename, sessionToken: "invalid" }), /Sign in/)
     await assert.rejects(backend.action(api.dashboardMcp.rename, { ...rename, serverId: "11" }), /Manage community/)
@@ -2111,10 +2134,10 @@ test("MCP renames require a valid label, a manager of the same server and a stil
     })
     await assert.rejects(
         backend.action(api.dashboardMcp.rename, { ...rename, tokenId: foreign.record.id }),
-        /not found/,
+        /does not exist/,
     )
     await backend.action(api.dashboardMcp.revoke, target)
-    await assert.rejects(backend.action(api.dashboardMcp.rename, rename), /no longer active/)
+    await assert.rejects(backend.action(api.dashboardMcp.rename, rename), /no longer works/)
     const expiring = await create("Temporary")
     await backend.run(async (ctx) => {
         const id = ctx.db.normalizeId("dashboardMcpTokens", expiring.record.id)!
@@ -2122,6 +2145,6 @@ test("MCP renames require a valid label, a manager of the same server and a stil
     })
     await assert.rejects(
         backend.action(api.dashboardMcp.rename, { ...rename, tokenId: expiring.record.id }),
-        /no longer active/,
+        /no longer works/,
     )
 })

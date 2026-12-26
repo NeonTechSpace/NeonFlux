@@ -21,12 +21,15 @@ import type {
 } from "@neonflux/backend/dashboard-contracts"
 import { messageChannels, publicationChannels } from "./catalog-options"
 import { QueuedForm } from "./configuration-form"
+import { MemberField } from "./configuration-fields"
 import { idValue, idsValue } from "./configuration-values"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { FluxerMessagePreview } from "./fluxer-preview"
-import { JobStatus } from "./job-status"
+import { wordsOf } from "./form-parts"
+import { RequestNotices } from "./job-status"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { NewItem } from "./page-parts"
 import { Check, Choices, Guard, Guards, switchField } from "./protect-parts"
 import { SearchPicker } from "./search-picker"
@@ -198,6 +201,10 @@ function optionalOwnerId(raw: unknown, defaultOwnerId?: string): string | undefi
     if (trimmed) return idValue(trimmed, "member ID")
     return defaultOwnerId ? idValue(defaultOwnerId, "member ID") : undefined
 }
+const scopes = [
+    { value: "all", label: "Every channel" },
+    { value: "listed", label: "Only some channels" },
+]
 const FOLLOW = "Like its topic",
     NEVER = "Not logged",
     OWN = "Its own channel"
@@ -226,11 +233,7 @@ export function LogsSection({
     } = useLiveQuery(client, dashboardApi.metadataSnapshot, { sessionToken, serverId })
     return (
         <>
-            {error && (
-                <p role="alert" className="notice error">
-                    The log settings could not be loaded. Unsaved changes are kept. Refresh your sign-in before saving
-                </p>
-            )}
+            {error && <LoadProblem>The log settings could not be loaded. Unsaved changes are kept</LoadProblem>}
             {!remote && !error && <SectionSkeleton label="Loading logs…" />}
             {remote && (
                 <LogSettings
@@ -278,7 +281,7 @@ export function LogSettings(props: LogSettingsProps) {
             !props.catalogError &&
             !places.options.some((channel) => channel.id === id),
         )
-    const waiting = jobs.filter((job) => job.state !== "applied").slice(0, 3)
+
     const taken = new Set(settings.eventRoutes.map((route) => route.eventType))
     /** The form of one event's own place. A new one names its event, a saved one keeps it */
     const eventForm = (eventType?: MetadataLogsEventSelector) => {
@@ -379,18 +382,13 @@ export function LogSettings(props: LogSettingsProps) {
                                 />
                                 <details>
                                     <summary>More options</summary>
-                                    <label>
-                                        Responsible admin
-                                        <input
-                                            inputMode="numeric"
-                                            pattern="[1-9][0-9]{0,18}"
-                                            maxLength={19}
-                                            placeholder="The server owner"
-                                            value={String(values.ownerId)}
-                                            disabled={disabled}
-                                            onChange={(event) => edit("ownerId", event.target.value)}
-                                        />
-                                    </label>
+                                    <MemberField
+                                        label="Responsible admin"
+                                        placeholder="The server owner"
+                                        value={String(values.ownerId)}
+                                        disabled={disabled}
+                                        onChange={(value) => edit("ownerId", value)}
+                                    />
                                 </details>
                             </>
                         )}
@@ -434,13 +432,21 @@ export function LogSettings(props: LogSettingsProps) {
                                 topicOrder.map((category) => [`route:${category}`, topicTitle(category)]),
                             ),
                         }}
+                        fieldWords={Object.fromEntries(
+                            topicOrder.map((category) => [`route:${category}`, { "": NEVER }]),
+                        )}
                         operation={(values, meta) => {
-                            const single = values.way === ONE
+                            const single = values.way === ONE,
+                                named = (state: FormValues) =>
+                                    metadataGroupCategories.some((category) => state[`route:${category}`])
                             return {
                                 type: "routes-batch",
                                 expectedRevision: meta.baseRevision,
-                                // A first channel for everything also starts the logs
-                                ...(single && !meta.baseValues.enabled ? { enabled: true } : {}),
+                                // A first channel also starts the logs, for everything or for one topic
+                                ...(!meta.baseValues.enabled &&
+                                (single || (named(values) && !named(meta.baseValues) && !meta.baseValues.channelId))
+                                    ? { enabled: true }
+                                    : {}),
                                 preset: single ? "single" : "custom",
                                 routes: placeRoutes(values),
                                 syncModerationLogChannel: true,
@@ -496,6 +502,7 @@ export function LogSettings(props: LogSettingsProps) {
                             messageChannelIds: "Only from these channels",
                             excludedChannelIds: "Never from these channels",
                         }}
+                        fieldWords={{ scope: wordsOf(scopes) }}
                         operation={(values, meta) => ({
                             type: "channels",
                             expectedRevision: moduleRevisionFor(meta.baseRevision),
@@ -518,10 +525,7 @@ export function LogSettings(props: LogSettingsProps) {
                                     value={String(values.scope)}
                                     disabled={disabled}
                                     onChange={(value) => edit("scope", value)}
-                                    options={[
-                                        { value: "all", label: "Every channel" },
-                                        { value: "listed", label: "Only some channels" },
-                                    ]}
+                                    options={scopes}
                                 />
                                 {values.scope === "listed" && (
                                     <SearchPicker
@@ -584,16 +588,7 @@ export function LogSettings(props: LogSettingsProps) {
                 </Guard>
             </Guards>
 
-            {waiting.length > 0 && (
-                <section className="notice" aria-label="Changes on their way">
-                    {waiting.map((job) => (
-                        <p key={job.id}>
-                            <strong>{requestName(job.operation)}</strong>:{" "}
-                            <JobStatus state={job.state} error={job.error} />
-                        </p>
-                    ))}
-                </section>
-            )}
+            <RequestNotices jobs={jobs} title={(job) => requestName(job.operation)} />
         </div>
     )
 }

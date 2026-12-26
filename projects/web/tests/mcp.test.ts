@@ -364,6 +364,16 @@ test("rejects missing/malformed tokens, non-POST methods, bad origins, and stric
     const missingHeaderJson = (await missingHeader.json()) as { error: { code: number } }
     assert.equal(missingHeaderJson.error.code, -32020)
 
+    // An assistant that is too old reads which version it needs and that it has to be updated, however it introduces itself
+    const old = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }
+    for (const protocolVersion of [null, "2025-06-18"]) {
+        const response = await handler.handle(mcpRequest(old, { token: VALID_TOKEN, protocolVersion }))
+        const { error } = (await response.json()) as { error: { message: string; data: { supported: string[] } } }
+        assert.equal(response.status, 400)
+        assert.match(error.message, new RegExp(`needs MCP version ${MCP_PROTOCOL_VERSION}.*Update the assistant`))
+        assert.deepEqual(error.data.supported, [MCP_PROTOCOL_VERSION])
+    }
+
     // Mismatched header vs _meta protocolVersion -> -32020 HeaderMismatch
     const mismatchedVer = await handler.handle(
         mcpRequest(

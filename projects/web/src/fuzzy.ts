@@ -9,12 +9,16 @@ const searchText = (value: string) =>
         .replace(/[\uFE0E\uFE0F]/g, "")
         .toLowerCase()
 
+/** Channels and roles are written with a sign in front, which their names do not have */
+const unsigned = (value: string) => value.replace(/^[#@]+/, "")
+/** The ID in a pasted channel, role or member mention, and any other text as typed */
+export const pickerQuery = (query: string) => /^\s*<(?:#|@[&!]?)(\d+)>\s*$/.exec(query)?.[1] ?? query
 /** Ranks options by exact ID, name prefix, ID prefix, then subsequence distance */
 export function fuzzyOptions(options: PickerOption[], query: string): PickerOption[] {
-    const needle = searchText(query).trim()
+    const needle = unsigned(searchText(pickerQuery(query)).trim())
     if (!needle) return options
     const score = (option: PickerOption) => {
-        const name = searchText(option.name)
+        const name = unsigned(searchText(option.name))
         if (option.id === needle) return -2
         if (name.startsWith(needle)) return -1
         if (/^\d+$/.test(needle) && option.id.startsWith(needle)) return 0

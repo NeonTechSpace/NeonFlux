@@ -35,8 +35,12 @@ function loadSecurityRuntime() {
 }
 
 const securityHeadersMiddleware = createMiddleware({ type: "request" }).server(async ({ request, next }) => {
-    const result = await next()
-    let candidate = result.response
+    const [{ securityHeaderContext }, { applySecurityHeaders, createCspNonce }] = await loadSecurityRuntime()
+    // Made before the page, so only the scripts the page writes itself get it, see router.tsx. One that slipped into the finished page
+    // stays locked
+    const scriptNonce = createCspNonce()
+    const result = await next({ context: { scriptNonce } })
+    const candidate = result.response
     const contentType = candidate.headers.get("content-type") ?? ""
     const isHtml = contentType.toLowerCase().includes("text/html")
     if (
@@ -52,19 +56,14 @@ const securityHeadersMiddleware = createMiddleware({ type: "request" }).server(a
     ) {
         return result
     }
-    const [{ securityHeaderContext }, { applySecurityHeaders, createCspNonce, injectScriptNonce }] =
-        await loadSecurityRuntime()
     const { convexUrl, websiteUrl, trustProxy } = securityHeaderContext()
     const https = (websiteUrl ?? request.url).startsWith("https:") || isTrustedForwardedHttps(request, trustProxy)
-    let scriptNonce: string | undefined
-    if (isHtml && !candidate.headers.has("Content-Security-Policy")) {
-        scriptNonce = createCspNonce()
-        const html = injectScriptNonce(await candidate.text(), scriptNonce)
-        const headers = new Headers(candidate.headers)
-        headers.delete("content-length")
-        candidate = new Response(html, { status: candidate.status, statusText: candidate.statusText, headers })
-    }
-    const response = applySecurityHeaders(candidate, { https, convexUrl, scriptNonce, varyCookie: isHtml })
+    const response = applySecurityHeaders(candidate, {
+        https,
+        convexUrl,
+        ...(isHtml ? { scriptNonce } : {}),
+        varyCookie: isHtml,
+    })
     if (!response.headers.has("Cache-Control")) {
         try {
             response.headers.set("Cache-Control", "private, no-store")

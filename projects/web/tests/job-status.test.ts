@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import type { ConvexReactClient } from "convex/react"
 import type { DashboardMessageJob } from "@neonflux/backend/dashboard-contracts"
-import { JobStatus } from "../src/job-status.tsx"
+import { JobStatus, RequestNotices } from "../src/job-status.tsx"
 import { Messages } from "../src/messages.tsx"
 import { SettingsForm } from "../src/settings-form.tsx"
 import type { SettingsFormProps } from "../src/settings-form.tsx"
@@ -168,4 +168,31 @@ test("Many servers get a search field that filters both lists and keeps the invi
     cleanup()
     const few = render(createElement(ServerPicker, { servers: many.slice(0, 2), onSelect: () => {} }))
     assert.ok(!few.queryByRole("searchbox"), "a short list needs no search")
+})
+
+test("A failed request says what it was about, goes when a later try worked and stays closed once closed", () => {
+    const jobs = (retried?: true) => [
+        { id: "a", state: "queued" as const, subject: { type: "settings", fields: ["logChannelId"] } },
+        {
+            id: "b",
+            state: "failed" as const,
+            error: "Missing Manage roles permission",
+            subject: { type: "rule-update", item: "spam" },
+            ...(retried ? { retried } : {}),
+        },
+        { id: "c", state: "applied" as const, subject: { type: "module" } },
+    ]
+    const shown = (ui: ReturnType<typeof render>) =>
+        ui.queryAllByRole("listitem").map((item) => item.querySelector("strong")?.textContent)
+    const ui = render(createElement(RequestNotices, { jobs: jobs() }))
+    assert.deepEqual(shown(ui), ["Log channel", "Rule spam"])
+    ui.rerender(createElement(RequestNotices, { jobs: jobs(true) }))
+    assert.deepEqual(shown(ui), ["Log channel"])
+    ui.rerender(createElement(RequestNotices, { jobs: jobs() }))
+    // One that still waits cannot be closed
+    assert.equal(ui.getAllByRole("button").length, 1)
+    fireEvent.click(ui.getByRole("button", { name: "Close Rule spam" }))
+    assert.deepEqual(shown(ui), ["Log channel"])
+    cleanup()
+    assert.deepEqual(shown(render(createElement(RequestNotices, { jobs: jobs() }))), ["Log channel"])
 })

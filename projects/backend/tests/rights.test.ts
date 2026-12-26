@@ -433,6 +433,10 @@ test("A clear resets every right's active window, however many old rows the memb
     assert.equal((await status()).suspended.length, 0)
     assert.equal(((await act({ type: "kick" })) as Case).grant?.viaRight, "kick")
     assert.equal((await status()).suspended.length, 0)
+    // Every manager reads the log of changes, which names no suspended member
+    const logged = await t.run((ctx) => ctx.db.query("auditLogEntries").collect())
+    assert.ok(logged.some((entry) => entry.setting === "clear"))
+    assert.ok(!logged.some((entry) => `${entry.setting} ${entry.summary}`.includes(STAFF)))
 })
 
 test("An owner-only change on the dashboard refuses with a sentence the website shows", async () => {

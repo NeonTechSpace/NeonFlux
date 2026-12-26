@@ -1,4 +1,3 @@
-import { turnstileSetup } from "./turnstile.ts"
 import { ConvexError, v } from "convex/values"
 import { Cause, Exit, Schema } from "effect"
 import {
@@ -28,10 +27,13 @@ import {
     type McpTokenScope,
     type McpTokenSummary,
 } from "@neonflux/contracts/mcp"
-import { DashboardConfigurationOperationMap, DashboardMetadataOperation } from "@neonflux/contracts/dashboard"
+import {
+    DashboardConfigurationOperationMap,
+    DashboardMetadataOperation,
+    DashboardRoleOperation,
+} from "@neonflux/contracts/dashboard"
 import type {
     DashboardConfigurationFamily,
-    DashboardConfigurationJob,
     DashboardMessageJob,
     DashboardMetadataJob,
     DashboardRoleJob,
@@ -49,6 +51,7 @@ import type {
     DashboardConfigurationQueueResult,
     DashboardConfigurationSnapshot,
     DashboardGeneralView,
+    DashboardListedJob,
     DashboardMessagesView,
     DashboardMetadataQueueResult,
     DashboardMetadataSnapshot,
@@ -70,7 +73,7 @@ import {
 } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
-import { normalizeAuditSource, readAuditEntryForServer, recordAudit } from "./auditLog.ts"
+import { normalizeAuditSource, publicAuditSetting, readAuditEntryForServer, recordAudit } from "./auditLog.ts"
 import { redactSecretString } from "./auditRedactor.ts"
 import { generalView, readGeneral, writeGeneral } from "./generalSettings.ts"
 import { readSetupSections, SETUP_CHECK_INTERVAL_MS, SETUP_CHECK_MS } from "./setupCheck.ts"
@@ -78,9 +81,11 @@ import { configurationData } from "./configurationSnapshot.ts"
 import { configurationRevision } from "./configurationRevision.ts"
 import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
 import { configurationOperation } from "./configurationDomain.ts"
-import { publicConfigurationJob } from "./dashboardConfiguration.ts"
-import { defaultRolesSettings } from "./rolesDomain.ts"
-import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
+import {
+    listedConfigurationJob,
+    numberConfigurationRequest,
+    recentConfigurationJobs,
+} from "./dashboardConfiguration.ts"
 import { publicDashboardRoleJob, queueRoleJobForMcp, type DashboardRoleQueueResult } from "./dashboardRoles.ts"
 import { publicDashboardMessageJob, queueMessageJobForMcp } from "./dashboardMessages.ts"
 import {
@@ -88,6 +93,7 @@ import {
     queueMetadataJobForMcp,
     readMetadataSnapshotForServer,
 } from "./dashboardMetadata.ts"
+import { readRolesView } from "./dashboardViews.ts"
 import { readAnalyticsDashboardForServer, writeAnalyticsEnabled } from "./analytics.ts"
 import { readRecoveryInboxForServer } from "./recovery.ts"
 import {
@@ -106,7 +112,6 @@ const MCP_RETENTION_GRACE_MS = 30 * DAY_MS
 const MCP_CLEANUP_BATCH = 128
 const MCP_JOB_EXPIRY_MS = 120000
 const MCP_JOB_RETENTION_MS = DAY_MS
-const MCP_MAX_RETAINED_JOBS = 200
 const MCP_READ_JOB_RETENTION_MS = 5 * 60000
 const MCP_MAX_PENDING_READ_JOBS = 4
 // How long the last check of a key's creator counts while the key is used, and how soon a refused key may ask again
@@ -137,7 +142,7 @@ function generateMcpToken(): string {
 function sanitizeTokenName(value: string): string {
     const trimmed = value.trim()
     if (!trimmed.length || trimmed.length > MCP_NAME_MAX_LENGTH || /[\r\n\t\x00-\x1f\x7f]/.test(trimmed))
-        fail(400, `Token name must be 1 to ${MCP_NAME_MAX_LENGTH} normal characters`)
+        fail(400, `The name of a key must be 1 to ${MCP_NAME_MAX_LENGTH} normal characters`)
     return trimmed
 }
 
@@ -173,14 +178,15 @@ const nextCreatorCheck = (token: Doc<"dashboardMcpTokens">) =>
     (token.creatorCheckAt ?? token.createdAt) + (token.creatorManages === false ? CREATOR_RECHECK_MS : CREATOR_CHECK_MS)
 
 async function findMcpToken(ctx: QueryCtx | MutationCtx, bearerToken: string): Promise<Doc<"dashboardMcpTokens">> {
-    if (!TOKEN_PATTERN.test(bearerToken)) fail(401, "Invalid MCP token")
+    if (!TOKEN_PATTERN.test(bearerToken)) fail(401, "This AI access key is not valid")
     const hash = await sha256Hex(bearerToken)
     const row = await ctx.db
         .query("dashboardMcpTokens")
         .withIndex("by_token", (q) => q.eq("tokenHash", hash))
         .unique()
     const now = Date.now()
-    if (!row || row.revokedAt !== undefined || row.expiresAt <= now) fail(401, "MCP token expired or revoked")
+    if (!row || row.revokedAt !== undefined || row.expiresAt <= now)
+        fail(401, "This AI access key ended or was removed")
     if (!(await isServed(ctx, row.serverId))) fail(403, "NeonFlux is no longer installed on this server")
     return row
 }
@@ -199,16 +205,13 @@ async function resolveMcpToken(
             ...(nextCreatorCheck(row) <= Date.now() ? { creatorCheckDue: true } : {}),
         })
     if (requiredScope === "read-write" && row.scope !== "read-write")
-        fail(403, "This MCP token is read-only. Create a read-write token to change settings")
+        fail(403, "This AI access key cannot change anything. Create one with Change settings and send messages")
     return row
 }
 
 function requireMessageReadToken(token: Doc<"dashboardMcpTokens">) {
     if (token.readMessages !== true)
-        fail(
-            403,
-            "This MCP token does not allow reading channel messages. Choose Read settings and chat when creating a token",
-        )
+        fail(403, "This AI access key cannot read chat. Create one with See settings and read chat")
 }
 
 function requireAllowedFamily(family: string): DashboardConfigurationFamily {
@@ -216,14 +219,14 @@ function requireAllowedFamily(family: string): DashboardConfigurationFamily {
     if (isMcpBlockedFamily(family))
         fail(
             403,
-            `The ${requested} family is blocked over MCP to protect server security (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
+            `The ${requested} family is blocked for AI access to protect server security (${MCP_BLOCKED_FAMILIES.join(", ")} require the dashboard or chat)`,
         )
     if (!isMcpAllowedFamily(family)) fail(400, "Unknown configuration family")
     return family
 }
 
 function mcpActorName(token: Doc<"dashboardMcpTokens">): string {
-    return `${token.createdByUserName} (MCP: ${token.name})`
+    return `${token.createdByUserName} (AI access: ${token.name})`
 }
 
 async function touchLastUsed(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">, now: number) {
@@ -291,7 +294,7 @@ export const mint = internalMutation({
         if (readMessages && input.scope === "read-write")
             fail(
                 400,
-                "Tokens that read channel messages must be read-only so untrusted chat messages cannot change server settings",
+                "A key that reads chat cannot change settings too, since a message could then trick the assistant",
             )
         const channelFilterMode: McpChannelFilterMode = input.channelFilterMode ?? "allowlist"
         const channelIds = readMessages ? sanitizeChannelIds(input.channelIds) : []
@@ -305,7 +308,7 @@ export const mint = internalMutation({
         if (active.length >= MCP_MAX_TOKENS_PER_SERVER)
             fail(
                 409,
-                `A server can have at most ${MCP_MAX_TOKENS_PER_SERVER} active MCP tokens. Revoke an unused token first`,
+                `A server can have at most ${MCP_MAX_TOKENS_PER_SERVER} working AI access keys. Remove one that is not used first`,
             )
         const expiresAt = now + input.ttlDays * DAY_MS
         const id = await ctx.db.insert("dashboardMcpTokens", {
@@ -320,11 +323,16 @@ export const mint = internalMutation({
             createdAt: now,
             expiresAt,
         })
-        const messageNote = readMessages
-            ? channelIds.length
-                ? `, messages (${channelFilterMode}: ${channelIds.length})`
-                : ", messages (all readable)"
-            : ""
+        const allows =
+            input.scope === "read-write"
+                ? "Change settings and send messages"
+                : !readMessages
+                  ? "See settings"
+                  : `See settings and read chat, ${
+                        channelIds.length
+                            ? `${channelFilterMode === "allowlist" ? "only" : "all but"} ${channelIds.length} channel${channelIds.length === 1 ? "" : "s"}`
+                            : "every channel"
+                    }`
         await recordAudit(
             ctx,
             input.serverId,
@@ -333,7 +341,7 @@ export const mint = internalMutation({
                 kind: "setting",
                 feature: "mcp",
                 setting: "token",
-                summary: `Created ${input.scope} MCP token "${label}" (${input.tokenPrefix}…${messageNote}) for ${input.ttlDays} day${input.ttlDays === 1 ? "" : "s"}`,
+                summary: `Created the key "${label}" (${input.tokenPrefix}…) for ${input.ttlDays} day${input.ttlDays === 1 ? "" : "s"}: ${allows}`,
             },
         )
         const created = (await ctx.db.get(id))!
@@ -358,7 +366,7 @@ export const create = action({
         if (input.readMessages === true && input.scope === "read-write")
             fail(
                 400,
-                "Tokens that read channel messages must be read-only so untrusted chat messages cannot change server settings",
+                "A key that reads chat cannot change settings too, since a message could then trick the assistant",
             )
         if (input.readMessages === true) sanitizeChannelIds(input.channelIds)
         const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
@@ -378,7 +386,7 @@ export const create = action({
 async function serverToken(ctx: MutationCtx, serverId: string, tokenId: string) {
     const id = ctx.db.normalizeId("dashboardMcpTokens", tokenId)
     const row = id ? await ctx.db.get(id) : null
-    if (!row || row.serverId !== serverId) fail(404, "MCP token not found")
+    if (!row || row.serverId !== serverId) fail(404, "This AI access key does not exist")
     return row
 }
 
@@ -389,7 +397,7 @@ export const renameRow = internalMutation({
     handler: async (ctx, { sessionToken, serverId, tokenId, name, identity }) => {
         const session = await renewedDashboardSession(ctx, sessionToken, serverId, identity)
         const row = await serverToken(ctx, serverId, tokenId)
-        if (row.revokedAt !== undefined || row.expiresAt <= Date.now()) fail(409, "This MCP token is no longer active")
+        if (row.revokedAt !== undefined || row.expiresAt <= Date.now()) fail(409, "This AI access key no longer works")
         const label = sanitizeTokenName(name)
         if (row.name === label) return
         await ctx.db.patch(row._id, { name: label })
@@ -401,7 +409,7 @@ export const renameRow = internalMutation({
                 kind: "setting",
                 feature: "mcp",
                 setting: "token",
-                summary: `Renamed MCP token "${row.name}" to "${label}"`,
+                summary: `Renamed the key "${row.name}" to "${label}"`,
             },
         )
     },
@@ -438,7 +446,7 @@ export const revokeRow = internalMutation({
                 kind: "setting",
                 feature: "mcp",
                 setting: "token",
-                summary: `Revoked MCP token "${row.name}" (${row.tokenPrefix}…)`,
+                summary: `Removed the key "${row.name}" (${row.tokenPrefix}…)`,
             },
         )
         return { revoked: true }
@@ -585,30 +593,7 @@ export const readConfig = query({
             const row = await readGeneral(ctx, token.serverId)
             return { serverId: token.serverId, ...generalView(row), revision: row?.revision ?? 0 }
         }
-        if (rawFamily === "roles") {
-            const general = await readGeneral(ctx, token.serverId),
-                state = await readRolesSettings(ctx, token.serverId)
-            const panels = await ctx.db
-                .query("rolePanels")
-                .withIndex("by_server_name", (q) => q.eq("serverId", token.serverId))
-                .take(52)
-            const jobs = await ctx.db
-                .query("dashboardRoleJobs")
-                .withIndex("by_server", (q) => q.eq("serverId", token.serverId))
-                .order("desc")
-                .take(10)
-            return {
-                serverId: token.serverId,
-                general: { prefix: general?.prefix ?? "!" },
-                roles: {
-                    turnstile: turnstileSetup(),
-                    revision: state?.dashboardRevision ?? 0,
-                    settings: state?.config ?? defaultRolesSettings(),
-                    panels: panels.map(publicRolePanel),
-                    jobs: jobs.map(publicDashboardRoleJob),
-                },
-            }
-        }
+        if (rawFamily === "roles") return readRolesView(ctx, token.serverId)
         if (rawFamily === "messages") {
             return {
                 serverId: token.serverId,
@@ -636,13 +621,7 @@ export const readConfig = query({
             serverId: token.serverId,
             configRevision: await configurationRevision(ctx, token.serverId, family),
             ...data,
-            jobs: (
-                await ctx.db
-                    .query("dashboardConfigurationJobs")
-                    .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
-                    .order("desc")
-                    .take(10)
-            ).map(publicConfigurationJob),
+            jobs: await recentConfigurationJobs(ctx, token.serverId, family),
         } as DashboardConfigurationSnapshot
     },
 })
@@ -662,7 +641,7 @@ export const readAuditLog = query({
         if (feature !== undefined) {
             if (!/^[a-z-]{1,32}$/.test(feature)) fail(400, "Invalid audit feature")
             if (feature === "private-data" || isMcpBlockedFamily(feature))
-                fail(403, "That audit feature is blocked over MCP")
+                fail(403, "That audit feature is blocked for AI access")
         }
         const source =
             feature === undefined
@@ -688,7 +667,7 @@ export const readAuditLog = query({
                 actorId: row.actorId,
                 ...(row.actorName ? { actorName: row.actorName } : {}),
                 feature: row.feature as DashboardAuditFeature,
-                setting: redactSecretString(row.setting),
+                setting: publicAuditSetting(row),
                 summary: redactSecretString(row.summary),
                 ...(row.detail ? { detail: true as const } : {}),
                 createdAt: row.createdAt,
@@ -749,14 +728,14 @@ const MCP_INTERNAL_FAMILIES = new Set(["member", "member-showcase", "member-prof
 
 export const readJob = query({
     args: { bearerToken: v.string(), jobId: v.string() },
-    handler: async (ctx, { bearerToken, jobId }): Promise<DashboardConfigurationJob | null> => {
+    handler: async (ctx, { bearerToken, jobId }): Promise<DashboardListedJob | null> => {
         const token = await resolveMcpToken(ctx, bearerToken, "read")
         const id = ctx.db.normalizeId("dashboardConfigurationJobs", jobId)
         const row = id ? await ctx.db.get(id) : null
         if (!row || row.serverId !== token.serverId) return null
         if (MCP_INTERNAL_FAMILIES.has(row.family) || isMcpBlockedFamily(row.family))
-            fail(403, "That configuration family is blocked over MCP")
-        return publicConfigurationJob(row)
+            fail(403, "That configuration family is blocked for AI access")
+        return listedConfigurationJob(row)
     },
 })
 
@@ -848,12 +827,6 @@ export const queueConfig = mutation({
             return { queued: true, conflict: false, revision, jobId: existing._id }
         }
         if (revision !== expectedConfigRevision) return { queued: false, conflict: true, revision }
-        const retained = await ctx.db
-            .query("dashboardConfigurationJobs")
-            .withIndex("by_family", (q) => q.eq("serverId", token.serverId).eq("family", family))
-            .take(MCP_MAX_RETAINED_JOBS + 1)
-        if (retained.length >= MCP_MAX_RETAINED_JOBS)
-            fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         const scopeKeys = configurationScopes(family, operation)
         const jobStatus = await activeDashboardJobStatus(ctx, token.serverId, family, scopeKeys, now)
         if (jobStatus.overlapping) fail(409, "A configuration change is already pending for this setting")
@@ -872,6 +845,7 @@ export const queueConfig = mutation({
             createdAt: now,
             expiresAt,
             cleanupAt: now + MCP_JOB_RETENTION_MS,
+            requestNo: await numberConfigurationRequest(ctx, token.serverId, family),
         })
         await ctx.scheduler.runAt(expiresAt, internal.dashboardConfiguration.expire, { id })
         await ctx.scheduler.runAt(now + MCP_JOB_RETENTION_MS, internal.dashboardConfiguration.cleanup, { id })
@@ -897,17 +871,19 @@ export const queueRoles = mutation({
     ): Promise<DashboardRoleQueueResult> => {
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         await touchLastUsed(ctx, token, Date.now())
-        return queueRoleJobForMcp(ctx, {
-            serverId: token.serverId,
-            actorId: token.createdByUserId,
-            mcpTokenId: token._id,
-            tokenExpiresAt: token.expiresAt,
-            section,
-            requestId,
-            expectedRevision,
-            operation,
-            ...(publication ? { publication } : {}),
-        })
+        return explainOperation("roles", DashboardRoleOperation, operation, () =>
+            queueRoleJobForMcp(ctx, {
+                serverId: token.serverId,
+                actorId: token.createdByUserId,
+                mcpTokenId: token._id,
+                tokenExpiresAt: token.expiresAt,
+                section,
+                requestId,
+                expectedRevision,
+                operation,
+                ...(publication ? { publication } : {}),
+            }),
+        )
     },
 })
 
@@ -1066,8 +1042,7 @@ async function enqueueReadJob(ctx: MutationCtx, token: Doc<"dashboardMcpTokens">
         .withIndex("by_work", (q) => q.eq("serverId", token.serverId).eq("state", "queued"))
         .filter((q) => q.gt(q.field("expiresAt"), now))
         .take(MCP_MAX_PENDING_READ_JOBS)
-    if (pending.length >= MCP_MAX_PENDING_READ_JOBS)
-        fail(429, "Too many live MCP reads in flight. Try again in a moment")
+    if (pending.length >= MCP_MAX_PENDING_READ_JOBS) fail(429, "Too many reads at once. Try again in a moment")
     const expiresAt = Math.min(now + MCP_READ_JOB_EXPIRY_MS, token.expiresAt)
     const cleanupAt = now + MCP_READ_JOB_RETENTION_MS
     const id = await ctx.db.insert("dashboardMcpReadJobs", {
@@ -1220,7 +1195,7 @@ export const answerReadJob = serviceMutation({
         if (!row || row.serverId !== input.serverId || row.state !== "queued") return { recorded: false }
         const grant = await liveReadGrant(ctx, row, now)
         if (!grant) {
-            await ctx.db.patch(row._id, { state: "failed", error: "MCP token expired or was revoked" })
+            await ctx.db.patch(row._id, { state: "failed", error: "This AI access key ended or was removed" })
             return { recorded: false }
         }
         // An older bot answers without creatorManages, and its confirmation of a manager says the same
@@ -1234,7 +1209,7 @@ export const answerReadJob = serviceMutation({
         if (input.result.type !== work.type) fail(400, "MCP answer does not match the requested work")
         if (input.result.type === "manager" && work.type === "manager") {
             if (input.result.originServerId !== row.serverId || input.result.actorId !== row.actorId)
-                fail(403, "MCP manager confirmation does not match this server and token creator")
+                fail(403, "MCP manager confirmation does not match this server and the creator of the key")
             const actor = { userId: row.actorId, name: grant.userName, source: "mcp" as const }
             const change = work.change
             if (!change) {

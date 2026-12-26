@@ -9,11 +9,13 @@ import {
 } from "@neonflux/contracts/mcp-constants"
 import type { DashboardCatalog } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
-import { dashboardApi } from "./dashboard-api"
+import type { ConvexReactClient } from "convex/react"
+import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import type { PickerOption } from "./fuzzy"
 import type { ConnectionStatus } from "./live-client"
-import { useLiveQuery } from "./live-query"
+import { registerLiveCacheCleaner, useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { useAnimatedMount } from "./neonflux-art"
 import { NewItem } from "./page-parts"
 import { requestError } from "./request-error"
@@ -301,7 +303,12 @@ function ServerTokens({
     const [creating, setCreating] = useState(false)
     const [formError, setFormError] = useState<string | null>(null)
     const tokenInput = useRef<HTMLInputElement>(null)
-    const [revealedToken, setRevealedToken] = useState<RevealedToken | null>(null)
+    const keyScope = `${sessionIdentity(sessionToken)}:${serverId}`
+    const [revealedToken, setRevealedToken] = useState<RevealedToken | null>(() => {
+        const found = shownKeys.get(client)
+        return found?.scope === keyScope ? found.token : null
+    })
+    const [copyFailed, setCopyFailed] = useState<"endpoint" | "card-endpoint" | "token" | "snippet" | null>(null)
     const [copied, setCopied] = useState<"endpoint" | "card-endpoint" | "token" | "snippet" | null>(null)
     const modeRefs = useRef<Partial<Record<TokenMode, HTMLButtonElement | null>>>({})
     const copyTimerRef = useRef<number | null>(null)
@@ -317,6 +324,20 @@ function ServerTokens({
         }
     }, [])
 
+    useEffect(() => {
+        if (!revealedToken) {
+            shownKeys.delete(client)
+            return
+        }
+        shownKeys.set(client, { scope: keyScope, token: revealedToken })
+        // Nothing can show the key again once this tab is gone
+        const listener = (event: BeforeUnloadEvent) => {
+            event.preventDefault()
+            event.returnValue = ""
+        }
+        window.addEventListener("beforeunload", listener)
+        return () => window.removeEventListener("beforeunload", listener)
+    }, [client, keyScope, revealedToken])
     const tokenPresence = useAnimatedMount(Boolean(revealedToken), 220)
     useEffect(() => {
         if (revealedToken && tokenPresence.mounted) tokenInput.current?.focus()
@@ -340,6 +361,7 @@ function ServerTokens({
     const activeCount = active.length
 
     const copyText = async (kind: "endpoint" | "card-endpoint" | "token" | "snippet", value: string) => {
+        setCopyFailed(null)
         try {
             await navigator.clipboard.writeText(value)
             if (!mountedRef.current) return
@@ -350,7 +372,12 @@ function ServerTokens({
                 if (mountedRef.current) setCopied((current) => (current === kind ? null : current))
             }, 2000)
         } catch {
-            if (mountedRef.current) setFormError("Copy failed. Select the text and copy it manually")
+            if (!mountedRef.current) return
+            setCopyFailed(kind)
+            if (kind === "token") {
+                tokenInput.current?.focus()
+                tokenInput.current?.select()
+            }
         }
     }
 
@@ -452,22 +479,27 @@ function ServerTokens({
     )
     const full = activeCount >= MCP_MAX_TOKENS_PER_SERVER
     const copyButton = (kind: "endpoint" | "card-endpoint" | "token" | "snippet", value: string, label: string) => (
-        <button
-            type="button"
-            className={kind === "token" ? "button" : "secondary"}
-            onClick={() => void copyText(kind, value)}
-        >
-            {copied === kind ? "Copied" : label}
-        </button>
+        <>
+            <button
+                type="button"
+                className={kind === "token" ? "button" : "secondary"}
+                onClick={() => void copyText(kind, value)}
+            >
+                {copied === kind ? "Copied" : label}
+            </button>
+            {copyFailed === kind && (
+                <span className="error-text" role="alert">
+                    {kind === "token"
+                        ? "The browser did not copy it. The key is selected, so copy it by hand"
+                        : "The browser did not copy it. Select the text and copy it by hand"}
+                </span>
+            )}
+        </>
     )
 
     return (
         <>
-            {error && (
-                <p className="notice error" role="alert">
-                    The keys could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>The keys could not be loaded</LoadProblem>}
             {tokenPresence.mounted && shownToken && (
                 <div
                     className="disclosure-collapse"
@@ -613,7 +645,19 @@ function ServerTokens({
                                                 type="button"
                                                 role="radio"
                                                 aria-checked={channelFilterMode === id}
+                                                tabIndex={channelFilterMode === id ? 0 : -1}
                                                 disabled={creating || !connected}
+                                                onKeyDown={(event) => {
+                                                    if (!event.key.startsWith("Arrow")) return
+                                                    event.preventDefault()
+                                                    setChannelFilterMode(id === "allowlist" ? "denylist" : "allowlist")
+                                                    setAllReadable(false)
+                                                    const { currentTarget } = event
+                                                    const other =
+                                                        currentTarget.nextElementSibling ??
+                                                        currentTarget.previousElementSibling
+                                                    ;(other as HTMLElement | null)?.focus()
+                                                }}
                                                 className={channelFilterMode === id ? "seg-btn is-active" : "seg-btn"}
                                                 onClick={() => {
                                                     setChannelFilterMode(id)
@@ -713,4 +757,8 @@ function ServerTokens({
             </details>
         </>
     )
-}
+} // A new key can be read only once, so it stays in this tab until someone says that it is kept
+const shownKeys = new WeakMap<ConvexReactClient, { scope: string; token: RevealedToken }>()
+registerLiveCacheCleaner((client) => {
+    shownKeys.delete(client)
+})

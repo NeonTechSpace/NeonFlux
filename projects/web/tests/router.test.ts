@@ -169,3 +169,29 @@ test("Dashboard layout and verify route loaders degrade cleanly to unknown outsi
     assert.ok(verifyMatch)
     assert.deepEqual(verifyMatch.loaderData, { status: "unknown" })
 })
+
+test("Only scripts that the page wrote itself get the secret that lets them run", async () => {
+    const { startInstance } = await import("../src/start.ts")
+    const options = (await startInstance.getOptions()) as unknown as {
+        requestMiddleware: Array<{ options: { server: (input: unknown) => Promise<{ response: Response }> } }>
+    }
+    const answer = async () => {
+        let secret: string | undefined
+        const { response } = await options.requestMiddleware.at(-1)!.options.server({
+            request: new Request("http://localhost:3000/"),
+            next: async ({ context }: { context: { scriptNonce: string } }) => {
+                secret = context.scriptNonce
+                return {
+                    response: new Response(`<script nonce="${secret}">own()</script><script>slippedIn()</script>`, {
+                        headers: { "content-type": "text/html" },
+                    }),
+                }
+            },
+        })
+        assert.ok(secret)
+        assert.ok(response.headers.get("content-security-policy")!.includes(`'nonce-${secret}'`))
+        assert.match(await response.text(), /<script>slippedIn/)
+        return secret
+    }
+    assert.notEqual(await answer(), await answer())
+})

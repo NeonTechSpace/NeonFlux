@@ -170,15 +170,17 @@ export function SaveBar({
 
     const show = list.length > 0 || elsewhere.length > 0 || saved
     const presence = useAnimatedMount(show, 220)
-    const count = list.length
+    // The list names every changed field, so the headline counts them too. A form that only conflicts still counts
+    const count = list.reduce((sum, [, entry]) => sum + Math.max(1, entry.changes.length), 0),
+        pages = new Set(elsewhere.map((draft) => draft.section)).size
     const temporary = drafts.some((draft) => draft.temporary)
     const stuck = list.some(([, entry]) => entry.stuck)
     const headline = useMemo(() => {
         if (saving) return "Saving…"
         if (count) return count === 1 ? "1 unsaved change" : `${count} unsaved changes`
         if (saved) return "Saved"
-        return elsewhere.length === 1 ? "1 unsaved change elsewhere" : `${elsewhere.length} unsaved changes elsewhere`
-    }, [saving, count, saved, elsewhere.length])
+        return `Unsaved changes on ${pages} other page${pages === 1 ? "" : "s"}`
+    }, [saving, count, saved, pages])
     if (!presence.mounted) return null
     return (
         <aside

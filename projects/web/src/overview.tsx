@@ -11,6 +11,7 @@ import { sectionLink, sectionNames } from "./dashboard-sections"
 import { useDraftForms, useDraftScope } from "./drafts"
 import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { ArtEmblem, lightFollows, NeonFluxMascot, type EmblemMotion } from "./neonflux-art"
 import { areaArt } from "./shell"
 
@@ -50,6 +51,8 @@ export function problemText(problem: SetupProblem) {
             ? `${sectionNames.reports}: Everyone can read #${problem.channel.name}, so NeonFlux holds the reports back. Restrict the channel to staff, or choose another`
             : `Safety: #${problem.channel.name} receives security or invite logs and is readable by the everyone role. Restrict it to staff or route those logs to a private channel in ${sectionNames.logs}`
     const feature = problem.feature === "general" ? "Replies" : sectionNames[problem.feature]
+    if (problem.kind === "deleted-roles")
+        return `${feature}: ${problem.roles.length > 1 ? `${problem.roles.length} deleted roles are` : "A deleted role is"} still in the settings. Take ${problem.roles.length > 1 ? "them" : "it"} out`
     return problem.kind === "permissions"
         ? `${feature}: Grant ${permissions} to the NeonFlux role`
         : `${feature}: Move the NeonFlux role above ${list(problem.roles.map((role) => `@${role.name}`))}`
@@ -325,34 +328,35 @@ type PermissionCheckModel = ReturnType<typeof usePermissionCheck>
 
 type Step = Exclude<SectionId, "overview">
 /** What a feature that is on still waits for, and the form that settles it */
-const setupSteps: Partial<Record<Step, [string, Step?, string?]>> = {
-    custom: ["Create or enable a custom command", "custom", "form-create-custom-command"],
-    auto: ["Create or enable an automatic reply", "auto", "form-create-autoresponder"],
-    cleanup: ["Enable a cleanup policy for a channel", "cleanup", "form-create-cleanup-policy"],
-    logs: ["Choose a log channel for a category or event", "logs", "form-log-channels"],
+export const setupSteps: Partial<Record<Step, [string, Step?, string?]>> = {
+    custom: ["Make a custom command or turn one on", "custom", "form-create-custom-command"],
+    auto: ["Make an automatic reply or turn one on", "auto", "form-create-autoresponder"],
+    cleanup: ["Start cleaning a channel", "cleanup", "form-clean-up-a-channel"],
+    logs: ["Choose a log channel", "logs", "form-log-channels"],
     reports: ["Choose a channel that only staff can read"],
     links: ["Turn on at least one kind of link"],
-    reaction: ["Enable and publish a panel with role mappings", "reaction", "form-create-a-reaction-panel"],
-    autorole: ["Choose a starter role or reserve one for a member"],
-    verification: ["Check the access role and publish the verification panel"],
+    reaction: ["Post a message with roles and turn it on", "reaction", "form-create-a-reaction-panel"],
+    autorole: ["Choose a role for newcomers"],
+    verification: ["Choose a role and post the message people react to"],
     rolepicker: ["Add roles to a menu", "rolepicker", "form-add-menu"],
-    onboarding: ["Add a step a newcomer can complete"],
-    schedules: ["Enable a schedule with an upcoming post", "schedules", "form-create-schedule"],
-    tickets: ["Create or enable a ticket category", "tickets", "form-create-ticket-category"],
-    milestones: ["Set up and enable a birthday or anniversary route"],
+    onboarding: ["Add a step that newcomers can finish, and turn on the greeting it goes with"],
+    schedules: ["Schedule a message or turn one on", "schedules", "form-create-schedule"],
+    tickets: ["Make a ticket category or turn one on", "tickets", "form-create-ticket-category"],
+    milestones: ["Set up birthdays or anniversaries"],
+    greetings: ["Set up verification, which a greeting waits for", "verification"],
     suggestions: ["Choose a channel or forum for suggestions", "suggestions", "form-suggestion-destination"],
-    alerts: ["Route security logs to a staff channel", "logs", "form-log-channels"],
-    antinuke: ["Route moderation or security logs to a staff channel", "logs", "form-log-channels"],
-    lfg: ["Choose a group channel and a voice generator", "lfg", "form-group-settings"],
+    alerts: ["Choose a log channel for security", "logs", "form-log-channels"],
+    antinuke: ["Choose a log channel for moderation or security", "logs", "form-log-channels"],
+    lfg: ["Choose a channel for groups and one that opens rooms", "lfg", "form-groups"],
     showcase: ["Choose a showcase channel"],
-    youtube: ["Enable a followed YouTube channel"],
-    twitch: ["Enable a followed Twitch channel"],
-    freegames: ["Restore posting access for store alerts"],
-    feeds: ["Enable a followed account"],
+    youtube: ["Turn a followed YouTube channel back on"],
+    twitch: ["Turn a followed Twitch channel back on"],
+    freegames: ["Let NeonFlux post free games in their channel again"],
+    feeds: ["Turn a followed account back on"],
     jail: ["Set up the jail role and channel", "jail", "form-set-up-jail"],
-    rights: ["Grant a bot right to a staff role", "rights", "form-grant-rights-to-a-role"],
-    boards: ["Check the destination and permissions for a board"],
-    counters: ["Enable a counter channel"],
+    rights: ["Give a staff role a right", "rights", "form-grant-rights-to-a-role"],
+    boards: ["Check the channel of a board that stopped"],
+    counters: ["Turn a counter back on"],
 }
 
 /** The section that settles a problem, when one does */
@@ -361,6 +365,7 @@ function problemSection(problem: SetupProblem): SectionId | undefined {
         case "permissions":
             return problem.feature === "general" ? undefined : problem.feature
         case "hierarchy":
+        case "deleted-roles":
             return problem.feature
         case "staff-permissions":
             return "moderation"
@@ -581,11 +586,7 @@ export function OverviewSection({
 
     return (
         <div className="home" data-fresh={fresh ? "true" : undefined} onPointerMove={lightFollows}>
-            {error && (
-                <p className="notice error" role="alert">
-                    Setup progress is unavailable. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>What is set up could not be loaded</LoadProblem>}
             <header className="home-head">
                 <div>
                     <h1>{headline}</h1>
@@ -638,7 +639,7 @@ export function OverviewSection({
                                             <li key={feature.name}>
                                                 <a data-state={state} {...jump(first)}>
                                                     {feature.name}
-                                                    {state && state !== "off" && (
+                                                    {state && (
                                                         <span className="visually-hidden">, {stateNames[state]}</span>
                                                     )}
                                                 </a>

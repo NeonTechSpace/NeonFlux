@@ -1,6 +1,6 @@
 import { turnstileSetup } from "./turnstile.ts"
 import { v } from "convex/values"
-import { query } from "./_generated/server.js"
+import { query, type QueryCtx } from "./_generated/server.js"
 import type {
     DashboardGeneralView,
     DashboardMessagesView,
@@ -14,7 +14,7 @@ import { dashboardSession } from "./dashboard.ts"
 import { generalView, readGeneral } from "./generalSettings.ts"
 import { readRolesSettings, publicRolePanel } from "./rolesStore.ts"
 import { defaultRolesSettings } from "./rolesDomain.ts"
-import { publicDashboardRoleJob } from "./dashboardRoles.ts"
+import { recentRoleJobs } from "./dashboardRoles.ts"
 import { publicDashboardMessageJob } from "./dashboardMessages.ts"
 import { readScopeFieldRevisions } from "./configurationScopeRevisions.ts"
 import { readServerConfigured, readSetupSections } from "./setupCheck.ts"
@@ -35,67 +35,66 @@ export const general = query({
         return { serverId, ...generalView(row), revision: row?.revision ?? 0, ...(fieldMeta ? { fieldMeta } : {}) }
     },
 })
+/** What the role pages and AI access read of a server's roles */
+export async function readRolesView(ctx: QueryCtx, serverId: string): Promise<DashboardRolesView> {
+    const general = await readGeneral(ctx, serverId),
+        state = await readRolesSettings(ctx, serverId)
+    const panels = await ctx.db
+        .query("rolePanels")
+        .withIndex("by_server_name", (q) => q.eq("serverId", serverId))
+        .take(52)
+    const openWithdrawals = (
+        await Promise.all(
+            (["pending", "blocked"] as const).map((status) =>
+                ctx.db
+                    .query("roleWithdrawals")
+                    .withIndex("by_server_status", (q) => q.eq("serverId", serverId).eq("status", status))
+                    .take(52),
+            ),
+        )
+    )
+        .flat()
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 52)
+        .map((row) => {
+            const parts = row.consumerKey.split(":"),
+                scope = parts[0] === "panel" ? ("panel" as const) : ("autorole" as const),
+                revision = Number(parts.at(-1)) || 1
+            return {
+                withdrawalId: row._id,
+                scope,
+                ...(scope === "panel" && parts[1] ? { panelName: parts[1] } : {}),
+                revision,
+                deletePanel: row.deletePanel,
+                status: row.status,
+                step: row.step,
+            }
+        })
+    return {
+        serverId,
+        general: { prefix: general?.prefix ?? "!" },
+        roles: {
+            turnstile: turnstileSetup(),
+            revision: state?.dashboardRevision ?? 0,
+            settings: state?.config ?? defaultRolesSettings(),
+            panels: panels.map(publicRolePanel),
+            ...(openWithdrawals.length ? { withdrawals: openWithdrawals } : {}),
+            jobs: await recentRoleJobs(ctx, serverId),
+        },
+    }
+}
 export const roles = query({
     args: viewArgs,
     handler: async (ctx, { sessionToken, serverId }): Promise<DashboardRolesView> => {
         await dashboardSession(ctx, sessionToken, serverId)
-        const general = await readGeneral(ctx, serverId),
-            state = await readRolesSettings(ctx, serverId)
-        const panels = await ctx.db
-            .query("rolePanels")
-            .withIndex("by_server_name", (q) => q.eq("serverId", serverId))
-            .take(52)
-        const jobs = await ctx.db
-            .query("dashboardRoleJobs")
-            .withIndex("by_server", (q) => q.eq("serverId", serverId))
-            .order("desc")
-            .take(10)
-        const openWithdrawals = (
-            await Promise.all(
-                (["pending", "blocked"] as const).map((status) =>
-                    ctx.db
-                        .query("roleWithdrawals")
-                        .withIndex("by_server_status", (q) => q.eq("serverId", serverId).eq("status", status))
-                        .take(52),
-                ),
-            )
-        )
-            .flat()
-            .sort((a, b) => b.createdAt - a.createdAt)
-            .slice(0, 52)
-            .map((row) => {
-                const parts = row.consumerKey.split(":"),
-                    scope = parts[0] === "panel" ? ("panel" as const) : ("autorole" as const),
-                    revision = Number(parts.at(-1)) || 1
-                return {
-                    withdrawalId: row._id,
-                    scope,
-                    ...(scope === "panel" && parts[1] ? { panelName: parts[1] } : {}),
-                    revision,
-                    deletePanel: row.deletePanel,
-                    status: row.status,
-                    step: row.step,
-                }
-            })
+        const view = await readRolesView(ctx, serverId)
         const [reactionMeta, autoroleMeta, verificationMeta] = await Promise.all([
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:reaction"),
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:autorole"),
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:verification"),
         ])
-        const mergedFieldMeta = { ...reactionMeta, ...autoroleMeta, ...verificationMeta }
-        return {
-            serverId,
-            general: { prefix: general?.prefix ?? "!" },
-            roles: {
-                turnstile: turnstileSetup(),
-                revision: state?.dashboardRevision ?? 0,
-                settings: state?.config ?? defaultRolesSettings(),
-                panels: panels.map(publicRolePanel),
-                ...(openWithdrawals.length ? { withdrawals: openWithdrawals } : {}),
-                jobs: jobs.map(publicDashboardRoleJob),
-                ...(Object.keys(mergedFieldMeta).length ? { fieldMeta: mergedFieldMeta } : {}),
-            },
-        }
+        const fieldMeta = { ...reactionMeta, ...autoroleMeta, ...verificationMeta }
+        return Object.keys(fieldMeta).length ? { ...view, roles: { ...view.roles, fieldMeta } } : view
     },
 })
 export const messages = query({

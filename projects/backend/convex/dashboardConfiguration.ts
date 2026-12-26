@@ -4,7 +4,7 @@ import { action, query, internalMutation } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { internal } from "./_generated/api.js"
 import type { Doc } from "./_generated/dataModel.js"
-import type { MutationCtx } from "./_generated/server.js"
+import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import {
     DashboardConfigurationExecuteInput,
     DashboardConfigurationFailRequest,
@@ -25,6 +25,7 @@ import type {
     DashboardConfigurationQueueResult,
     DashboardConfigurationSnapshot,
     DashboardConfigurationCursors,
+    DashboardListedJob,
 } from "../dashboard-contracts.js"
 import {
     dashboardSession,
@@ -44,7 +45,15 @@ import { changeConfiguration } from "./configurationChange.ts"
 import { configurationOperation, configurationCritical } from "./configurationDomain.ts"
 import { evaluateConfigurationMerge, isDirectCommitEligible, validExpectedBase } from "./configurationMerge.ts"
 import { markRuntimeReload } from "./configurationReload.ts"
-import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobStatus,
+    configurationScopes,
+    numberRequest,
+    requestTargets,
+    retriedRequests,
+} from "./configurationScope.ts"
+import { requestSubject } from "./auditLog.ts"
 import { readScopeFieldRevisions, validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
 import { configurationData } from "./configurationSnapshot.ts"
 import { configurationNativeTarget, configurationNativeOperation } from "./configurationNative.ts"
@@ -126,6 +135,42 @@ export function publicConfigurationJob(row: Doc<"dashboardConfigurationJobs">): 
         ...(row.conflictKeys?.length ? { conflictKeys: row.conflictKeys } : {}),
     } as DashboardConfigurationJob
 }
+// A page shows a new name or order from the request until the channel list has it, and an incident follows its own request
+const FOLLOWED_FAMILIES = new Set(["voice", "sidebar", "memberlist", "antinuke"])
+/** A request as pages and AI keys read it. Its content can hold half a megabyte, or a member that only staff may see */
+export function listedConfigurationJob(
+    row: Doc<"dashboardConfigurationJobs">,
+    retried?: ReadonlySet<Doc<"dashboardConfigurationJobs">>,
+): DashboardListedJob {
+    const { operation, ...job } = publicConfigurationJob(row)
+    return {
+        ...job,
+        subject: requestSubject(operation),
+        ...(FOLLOWED_FAMILIES.has(row.family) ? { operation } : {}),
+        ...(retried?.has(row) ? { retried: true as const } : {}),
+    }
+}
+/** The newest requests of a section */
+export async function recentConfigurationJobs(
+    ctx: QueryCtx,
+    serverId: string,
+    family: DashboardConfigurationFamily,
+): Promise<DashboardListedJob[]> {
+    const rows = await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family", (q) => q.eq("serverId", serverId).eq("family", family))
+            .order("desc")
+            .take(10),
+        retried = retriedRequests(rows, (row) => requestTargets(family, row.operation))
+    return rows.map((row) => listedConfigurationJob(row, retried))
+}
+/** The number of a section's next request, see numberRequest */
+export const numberConfigurationRequest = (ctx: MutationCtx, serverId: string, family: DashboardConfigurationFamily) =>
+    numberRequest(ctx, () =>
+        ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family", (q) => q.eq("serverId", serverId).eq("family", family)),
+    )
 const args = {
     sessionToken: v.string(),
     serverId: v.string(),
@@ -159,13 +204,7 @@ export const snapshot = query({
             configRevision: await configurationRevision(ctx, input.serverId, family),
             ...data,
             ...(fieldMeta ? { fieldMeta } : {}),
-            jobs: (
-                await ctx.db
-                    .query("dashboardConfigurationJobs")
-                    .withIndex("by_family", (q) => q.eq("serverId", input.serverId).eq("family", family))
-                    .order("desc")
-                    .take(10)
-            ).map(publicConfigurationJob),
+            jobs: await recentConfigurationJobs(ctx, input.serverId, family),
         } as DashboardConfigurationSnapshot
     },
 })
@@ -230,17 +269,12 @@ export const enqueue = internalMutation({
             resolvedOperation = merge.operation
             mergedFromRevision = input.expectedConfigRevision
         }
-        const retained = await ctx.db
-                .query("dashboardConfigurationJobs")
-                .withIndex("by_family", (q) => q.eq("serverId", input.serverId).eq("family", family))
-                .take(201),
-            createdAt = Date.now(),
+        const createdAt = Date.now(),
             scopeKeys = configurationScopes(family, resolvedOperation)
-        if (retained.length >= 200)
-            fail(429, "Too many recent setting changes are stored for this section. Wait a moment and try again")
         const jobStatus = await activeDashboardJobStatus(ctx, input.serverId, family, scopeKeys, createdAt)
         if (jobStatus.overlapping) fail(409, "A configuration change is still pending")
         if (jobStatus.activeCount >= MAX_ACTIVE_DASHBOARD_JOBS) fail(429, "Too many pending configuration changes")
+        const requestNo = await numberConfigurationRequest(ctx, input.serverId, family)
         // Pure-DB operations from a live OAuth verifiedManager commit directly in Convex without bot mediation
         if (await isDirectCommitEligible(ctx, input.serverId, family, resolvedOperation)) {
             await refuseUnderDefcon(ctx, input.serverId, family, resolvedOperation)
@@ -258,6 +292,7 @@ export const enqueue = internalMutation({
                 createdAt,
                 expiresAt: createdAt,
                 cleanupAt: createdAt + 86400000,
+                requestNo,
             })
             const change = {
                 kind: "dashboard" as const,
@@ -302,6 +337,7 @@ export const enqueue = internalMutation({
             createdAt,
             expiresAt,
             cleanupAt: createdAt + 86400000,
+            requestNo,
         })
         await ctx.scheduler.runAt(expiresAt, internal.dashboardConfiguration.expire, { id })
         await ctx.scheduler.runAt(createdAt + 86400000, internal.dashboardConfiguration.cleanup, { id })

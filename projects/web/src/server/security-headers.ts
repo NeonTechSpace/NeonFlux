@@ -9,7 +9,8 @@ export interface SecurityHeaderOptions {
 }
 
 const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=()"
-const HSTS_HEADER = "max-age=31536000; includeSubDomains"
+// Only for the dashboard's own address, since other devices may live below it
+const HSTS_HEADER = "max-age=31536000"
 const API_CSP = "default-src 'none'; frame-ancestors 'none'"
 
 const STATIC_API_HEADERS_HTTP: Readonly<Record<string, string>> = {
@@ -55,11 +56,6 @@ export function createCspNonce(): string {
     let binary = ""
     for (let index = 0; index < bytes.length; index++) binary += String.fromCharCode(bytes[index]!)
     return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
-
-/** Attaches a per-request CSP nonce to server-rendered <script> elements that do not already carry one */
-export function injectScriptNonce(html: string, nonce: string): string {
-    return html.replace(/<script(?=(?:\s|>))(?![^>]*\bnonce=)/gi, `<script nonce="${nonce}"`)
 }
 
 /** Builds the Content-Security-Policy for HTML pages or strict API responses */

@@ -48,6 +48,11 @@ test("Channel search ignores capitalization and emoji presentation while preserv
     assert.deepEqual(fuzzyOptions(options, "☀ SUMMER CAFE\u0301"), [options[1]])
     assert.deepEqual(fuzzyOptions(options, "🏳\u200d🌈 COMMUNITY"), [options[2]])
     assert.deepEqual(fuzzyOptions(options, "123"), [options[0]])
+    // A channel or role as people write it, or as Fluxer copies it
+    assert.deepEqual(fuzzyOptions(options, "#announce"), [options[0]])
+    assert.deepEqual(fuzzyOptions(options, "@summer"), [options[1]])
+    assert.deepEqual(fuzzyOptions(options, " <#123> "), [options[0]])
+    assert.deepEqual(fuzzyOptions(options, "#"), options)
     const selected: string[][] = []
     const ui = render(
         createElement(SearchPicker, {
@@ -129,7 +134,7 @@ test("JSON import preserves the complete content contract and rejects unsupporte
         },
     }
     assert.deepEqual(importMessage(JSON.stringify(content)), content)
-    assert.throws(() => importMessage('{"content":"hello","embeds":[]}'), /unsupported/)
+    assert.throws(() => importMessage('{"content":"hello","embeds":[]}'), /cannot have/)
     assert.throws(() => validateMessage({ content: "a".repeat(2001) }), /2000/)
     assert.throws(
         () =>
@@ -137,7 +142,7 @@ test("JSON import preserves the complete content contract and rejects unsupporte
                 content: "",
                 embed: { fields: Array.from({ length: 26 }, () => ({ name: "a", value: "b" })) },
             }),
-        /twenty-five/,
+        /25 fields/,
     )
     assert.throws(
         () =>
@@ -145,10 +150,10 @@ test("JSON import preserves the complete content contract and rejects unsupporte
                 content: "",
                 embed: { title: "a".repeat(256), description: "b".repeat(4096), footer: { text: "c".repeat(2048) } },
             }),
-        /six thousand/,
+        /6000/,
     )
-    assert.throws(() => validateMessage({ content: "", embed: { image: { url: "javascript:alert(1)" } } }), /HTTP/)
-    assert.throws(() => validateMessage({ content: "", embed: { timestamp: "2026-02-30T10:00:00Z" } }), /calendar/)
+    assert.throws(() => validateMessage({ content: "", embed: { image: { url: "javascript:alert(1)" } } }), /http/)
+    assert.throws(() => validateMessage({ content: "", embed: { timestamp: "2026-02-30T10:00:00Z" } }), /date/)
 })
 
 test("Catalog options exclude everyone, voice channels, and categories from role and publication controls", () => {
@@ -181,9 +186,9 @@ test("Response composition preserves supported replies and rejects rich fields w
     assert.deepEqual(responseMessage('{"content":"Hello {user.name}"}'), { type: "text", text: "Hello {user.name}" })
     assert.throws(
         () => validateResponseMessage({ content: "Text", embed: { description: "Embed" } }),
-        /Choose message text or an embed/,
+        /a text or an embed/,
     )
-    assert.throws(() => responseMessage('{"content":"","embed":{"title":"Only title"}}'), /description/)
+    assert.throws(() => responseMessage('{"content":"","embed":{"title":"Only title"}}'), /embed text/)
     assert.throws(() => validateResponseMessage({ content: "", embed: { description: "x".repeat(4001) } }), /4000/)
     for (const unsupported of [
         { fields: [{ name: "A", value: "B" }] },
@@ -192,7 +197,7 @@ test("Response composition preserves supported replies and rejects rich fields w
     ])
         assert.throws(
             () => validateResponseMessage({ content: "", embed: { description: "Hello", ...unsupported } }),
-            /title, description and color only/,
+            /only a title, a text and a color/,
         )
 })
 
@@ -214,13 +219,12 @@ test("Response builder exposes basic embed fields and rejects unsupported JSON w
         target: { value: '{"content":"","embed":{"description":"New","fields":[{"name":"A","value":"B"}]}}' },
     })
     fireEvent.click(ui.getByRole("button", { name: "Import JSON" }))
-    assert.match(ui.getByRole("alert").textContent ?? "", /title, description and color only/)
+    assert.match(ui.getByRole("alert").textContent ?? "", /only a title, a text and a color/)
     assert.equal(JSON.parse(latest).embed.description, "Keep me")
     fireEvent.change(ui.getByRole("textbox", { name: "Message JSON" }), {
         target: { value: '{"content":"","embed":{"description":"New","color":99}}' },
     })
     fireEvent.click(ui.getByRole("button", { name: "Import JSON" }))
-    fireEvent.click(ui.getByRole("button", { name: "Export JSON" }))
     assert.deepEqual(JSON.parse((ui.getByRole("textbox", { name: "Message JSON" }) as HTMLTextAreaElement).value), {
         content: "",
         embed: { description: "New", color: 99 },
@@ -228,10 +232,10 @@ test("Response builder exposes basic embed fields and rejects unsupported JSON w
 })
 
 test("Responses refuse placeholders the backend does not fill in, in the preview and on save", () => {
-    assert.throws(() => responseMessage('{"content":"Hello {unknown}"}'), /placeholders: \{user\.name\}/)
+    assert.throws(() => responseMessage('{"content":"Hello {unknown}"}'), /these names: \{user\.name\}/)
     assert.throws(
         () => responseMessage('{"content":"","embed":{"title":"{server.name}","description":"Welcome"}}'),
-        /placeholders/,
+        /these names/,
     )
     assert.deepEqual(responseMessage('{"content":"Hello {user.mention} in {channel.id}"}'), {
         type: "text",
@@ -242,7 +246,7 @@ test("Responses refuse placeholders the backend does not fill in, in the preview
     )
     assert.match(
         within(ui.getByRole("region", { name: "Message preview" })).getByRole("status").textContent ?? "",
-        /placeholders/,
+        /these names/,
     )
 })
 
@@ -271,11 +275,18 @@ test("Builder imports and exports JSON, adds inline fields, removes fields, and 
     fireEvent.click(ui.getByRole("button", { name: "Field 1 side by side" }))
     assert.equal(message().embed.fields[0].inline, true)
     assert.ok(within(ui.getByRole("region", { name: "Message preview" })).getByText("Updates"))
-    fireEvent.click(ui.getByRole("button", { name: "Export JSON" }))
+    // The box followed the editor, so importing it again changes nothing
     assert.deepEqual(
         JSON.parse((ui.getByRole("textbox", { name: "Message JSON" }) as HTMLTextAreaElement).value),
         message(),
     )
+    const box = ui.getByRole("textbox", { name: "Message JSON" }) as HTMLTextAreaElement
+    assert.equal((ui.getByRole("button", { name: "Import JSON" }) as HTMLButtonElement).disabled, true)
+    // What someone writes into the box stays until it is imported
+    fireEvent.change(box, { target: { value: '{"content":"Mine"}' } })
+    fireEvent.change(ui.getByRole("textbox", { name: "Message text" }), { target: { value: "Newer" } })
+    assert.equal(box.value, '{"content":"Mine"}')
+    fireEvent.click(ui.getByRole("button", { name: "Import / export JSON" }))
     fireEvent.click(ui.getByRole("button", { name: "Remove field 1" }))
     assert.equal(message().embed.fields, undefined)
     fireEvent.click(ui.getByRole("button", { name: "Remove embed" }))
@@ -490,8 +501,11 @@ async function requestNotice(ui: ReturnType<typeof render>) {
 test("A message request that failed can be requested again unchanged, with a new request ID", async () => {
     const { requests, view, ui } = composer()
     await requestNotice(ui)
-    assert.ok(ui.getByRole("button", { name: "Sent to bot" }))
+    assert.ok(ui.getByRole("button", { name: "Sending…" }))
     ui.rerender(view([failedJob("job1")]))
+    // The reason stands at the form, not only in the list below it
+    const form = within(ui.getByRole("region", { name: "Send a message" }))
+    assert.match(form.getByRole("alert").textContent ?? "", /The bot was offline/)
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Send message" }))
     })
@@ -847,7 +861,27 @@ test("FluxerMarkdown highlights Fluxer mention pills and NeonFlux placeholders c
     assert.ok(ui.container.textContent?.includes("{unknown}"))
 })
 
-test("Fluxer embed preview formats ISO timestamps deterministically, links valid HTTPS URLs, and falls back on non-ISO strings", () => {
+/** Runs a check in one time zone, whatever the machine's own is */
+function inZone(zone: string, check: () => void) {
+    const { TZ } = process.env
+    process.env.TZ = zone
+    try {
+        check()
+    } finally {
+        if (TZ === undefined) delete process.env.TZ
+        else process.env.TZ = TZ
+    }
+}
+test("Fluxer embed preview shows dates in the viewer's own time, links valid HTTPS URLs, and falls back on non-ISO strings", () => {
+    inZone("America/New_York", () => {
+        const ui = render(
+            createElement(MessagePreview, {
+                message: { content: "", embed: { title: "Party", timestamp: "2026-10-05T16:30:00+02:00" } },
+            }),
+        )
+        assert.equal(ui.container.querySelector("time.fx-embed-timestamp")?.textContent, "Oct 5, 2026, 10:30")
+        cleanup()
+    })
     const valid = render(
         createElement(MessagePreview, {
             message: {
@@ -869,7 +903,6 @@ test("Fluxer embed preview formats ISO timestamps deterministically, links valid
         }),
     )
     const time = valid.container.querySelector("time.fx-embed-timestamp")
-    assert.equal(time?.textContent, "Oct 5, 2026, 14:30 UTC")
     assert.equal(time?.getAttribute("datetime"), "2026-10-05T14:30:00.000Z")
     assert.ok(valid.container.querySelector(".fx-footer-sep"))
 
@@ -900,6 +933,60 @@ test("Fluxer embed preview formats ISO timestamps deterministically, links valid
     const rawTime = fallback.container.querySelector("time.fx-embed-timestamp")
     assert.equal(rawTime?.textContent, "2026-02-30T10:00:00Z")
     assert.equal(rawTime?.getAttribute("datetime"), null)
+})
+
+test("A picture that cannot be shown says so in its place", () => {
+    const preview = (url: string) =>
+        render(createElement(MessagePreview, { message: { content: "Look", embed: { image: { url } } } }))
+    const broken = preview("https://example.test/typo.png")
+    fireEvent.error(broken.container.querySelector("img")!)
+    assert.ok(broken.getByText("This picture does not load"))
+    cleanup()
+    // Saving takes an http link, but the page shows no picture from one
+    assert.ok(preview("http://example.test/cat.png").getByText(/http links are not shown/))
+})
+
+test("Bold and italic go together, and each comes off without the other", () => {
+    const { ui, message } = builder('{"content":"make this shine"}')
+    const text = ui.getByRole("textbox", { name: "Message text" }) as HTMLTextAreaElement
+    const mark = (name: string, start: number, end: number) => {
+        text.focus()
+        fireEvent.focus(text)
+        text.setSelectionRange(start, end)
+        fireEvent.click(ui.getByRole("button", { name }))
+        return message().content
+    }
+    assert.equal(mark("Bold", 5, 9), "make **this** shine")
+    assert.equal(mark("Italic", 7, 11), "make ***this*** shine")
+    assert.equal(mark("Bold", 8, 12), "make *this* shine")
+    assert.equal(mark("Italic", 6, 10), "make this shine")
+})
+
+test("A field nobody wrote in is left out, and one with a text but no name is named", () => {
+    const { ui, message } = builder('{"content":"","embed":{"title":"News"}}')
+    fireEvent.click(ui.getByRole("button", { name: "Add field" }))
+    assert.deepEqual(validateMessage(message()), { content: "", embed: { title: "News" } })
+    assert.ok(!within(ui.getByRole("region", { name: "Message preview" })).queryByRole("status"))
+    fireEvent.change(ui.getByRole("textbox", { name: "Field 1 value" }), { target: { value: "Friday" } })
+    assert.throws(() => validateMessage(message()), /Field 1 needs a name/)
+})
+
+test("Writing a sent message again asks before it replaces a text that was not sent", async () => {
+    const { ui } = composer([{ ...failedJob("job1"), state: "sent", content: { content: "Old news" } }])
+    const text = () => (ui.getByRole("textbox", { name: "Message text" }) as HTMLTextAreaElement).value
+    await act(async () => {
+        const item = ui.container.querySelector<HTMLDetailsElement>("details.item")!
+        item.open = true
+        fireEvent(item, new window.Event("toggle"))
+    })
+    fireEvent.change(ui.getByRole("textbox", { name: "Message text" }), { target: { value: "Half a thought" } })
+    fireEvent.click(ui.getByRole("button", { name: "Write it again" }))
+    assert.equal(text(), "Half a thought")
+    fireEvent.click(ui.getByRole("button", { name: "No" }))
+    assert.equal(text(), "Half a thought")
+    fireEvent.click(ui.getByRole("button", { name: "Write it again" }))
+    fireEvent.click(ui.getByRole("button", { name: "Replace it" }))
+    assert.equal(text(), "Old news")
 })
 
 test("Fluxer preview blocks XSS payloads and unsafe URL schemes in markdown and embed links", () => {
@@ -1035,7 +1122,15 @@ test("FluxerMarkdown renders Fluxer timestamps, custom emoji, angle links, and f
     )
     const time = ui.container.querySelector("time.fx-timestamp")
     assert.equal(time?.getAttribute("datetime"), "2023-11-14T22:13:20.000Z")
-    assert.equal(time?.textContent, "Nov 14, 2023, 22:13 UTC")
+    inZone("Europe/Berlin", () => {
+        const soon = Math.floor(Date.now() / 1000) + 2 * 3600 + 60
+        const times = render(createElement(FluxerMarkdown, { text: `<t:1700000000:f> <t:${soon}:R>` }))
+        assert.deepEqual(
+            [...times.container.querySelectorAll("time.fx-timestamp")].map((node) => node.textContent),
+            ["Nov 14, 2023, 23:13", "in 2 hours"],
+        )
+        times.unmount()
+    })
     const emojis = [...ui.container.querySelectorAll(".fx-custom-emoji")]
     assert.deepEqual(
         emojis.map((node) => [

@@ -14,6 +14,7 @@ import { dashboardApi } from "./dashboard-api"
 import { areas, type AreaId } from "./dashboard-location"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { mentionText, type MentionNames } from "./mentions"
 import { useAnimatedMount } from "./neonflux-art"
 import { Empty } from "./page-parts"
@@ -190,12 +191,7 @@ function EntryDetail({
     names?: MentionNames | undefined
 }) {
     const { data, error } = useLiveQuery(client, dashboardApi.auditEntry, { sessionToken, serverId, entryId })
-    if (error)
-        return (
-            <p className="notice error" role="alert">
-                The details are unavailable. Refresh your sign-in or check your server permission
-            </p>
-        )
+    if (error) return <LoadProblem>The details could not be loaded</LoadProblem>
     if (data === undefined) return <SectionSkeleton inline label="Loading the details…" />
     if (data === null) return <p className="muted">This entry has no stored details</p>
     return (
@@ -421,7 +417,6 @@ function OlderMatch({
     source,
     feature,
     query,
-    before,
     next,
     visit,
 }: Pick<SectionProps, "client" | "sessionToken" | "serverId"> & {
@@ -429,7 +424,6 @@ function OlderMatch({
     source: DashboardAuditSource | ""
     feature: string
     query: string
-    before: number
     next: string
     visit: (pages: string[]) => void
 }) {
@@ -462,7 +456,7 @@ function OlderMatch({
                 })
                 if (!live.current) return
                 stack.push(cursor)
-                if (result.entries.some((entry) => entry.createdAt < before && entryMatchesSearch(entry, query))) {
+                if (result.entries.some((entry) => entryMatchesSearch(entry, query))) {
                     visit(stack)
                     return
                 }
@@ -551,13 +545,16 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
     }, [queryInput])
 
     const cursor = cursors.at(-1) ?? null
-    const requestKey = `${stream}:${source}:${feature}:${cursor ?? "top"}`
+    // The last moment of the chosen day, in this computer's time
+    const until = through ? Math.max(1, new Date(through + "T23:59:59.999").getTime() + 1) : undefined
+    const requestKey = `${stream}:${source}:${feature}:${until ?? ""}:${cursor ?? "top"}`
     const { data, error, current } = useLiveQuery(client, dashboardApi.auditTimeline, {
         sessionToken,
         serverId,
         stream,
         ...(source ? { source } : {}),
         ...(feature ? { feature } : {}),
+        ...(until ? { until } : {}),
         cursor,
     })
     const [renderedKey, setRenderedKey] = useState(requestKey)
@@ -735,18 +732,15 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
 
     const next = current ? data?.nextCursor : null
     const normalizedDebouncedQuery = debouncedQuery.toLowerCase()
-    const before = through ? new Date(through + "T23:59:59.999").getTime() + 1 : Infinity
     const visibleEntries = data
-        ? normalizedDebouncedQuery || through
-            ? data.entries.filter(
-                  (entry) =>
-                      entry.createdAt < before &&
-                      entryMatchesSearch(
-                          entry,
-                          normalizedDebouncedQuery,
-                          entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
-                          catalog,
-                      ),
+        ? normalizedDebouncedQuery
+            ? data.entries.filter((entry) =>
+                  entryMatchesSearch(
+                      entry,
+                      normalizedDebouncedQuery,
+                      entry.kind === "moderation-case" ? unmaskedCases[String(entry.caseNo)] : undefined,
+                      catalog,
+                  ),
               )
             : data.entries
         : []
@@ -946,12 +940,16 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
                 </select>
                 <label className="history-until">
                     <span>Until</span>
-                    <input type="date" value={through} onChange={(event) => setThrough(event.target.value)} />
+                    <input
+                        type="date"
+                        value={through}
+                        onChange={(event) => filter(() => setThrough(event.target.value))}
+                    />
                 </label>
             </div>
-            {next && !error && (normalizedDebouncedQuery || through) && queryInput.trim() === debouncedQuery && (
+            {next && !error && normalizedDebouncedQuery && queryInput.trim() === debouncedQuery && (
                 <OlderMatch
-                    key={JSON.stringify([sessionToken, serverId, requestKey, next, normalizedDebouncedQuery, through])}
+                    key={JSON.stringify([sessionToken, serverId, requestKey, next, normalizedDebouncedQuery])}
                     client={client}
                     serverId={serverId}
                     sessionToken={sessionToken}
@@ -959,7 +957,6 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
                     source={source}
                     feature={feature}
                     query={normalizedDebouncedQuery}
-                    before={before}
                     next={next}
                     visit={(pages) => {
                         clearUnmasked()
@@ -984,11 +981,7 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
                     {unmaskError}
                 </p>
             )}
-            {error && (
-                <p className="notice error" role="alert">
-                    The history could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>The history could not be loaded</LoadProblem>}
             {!data ? (
                 !error && <SectionSkeleton inline label="Loading the history…" />
             ) : !visibleEntries.length ? (

@@ -3,14 +3,21 @@ import type { Appeal } from "@neonflux/contracts/appeal"
 import { metadataMessageLink } from "@neonflux/contracts/metadata-logs"
 import type { ModerationCase } from "@neonflux/contracts/moderation"
 import type { PrivateDataActionJob, PrivateDataActionOperation } from "@neonflux/contracts/private-data"
-import type { DashboardPrivateResult, DashboardPrivateView } from "@neonflux/backend/dashboard-contracts"
+import type {
+    DashboardCatalog,
+    DashboardPrivateResult,
+    DashboardPrivateView,
+} from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { AntiNukeIncidents } from "./antinuke-incidents"
+import { useClosedNotices } from "./closed-notices"
 import { CopyInstruction } from "./copy-instruction"
+import { useStoredDraft } from "./drafts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { useAnimatedMount } from "./neonflux-art"
 import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
@@ -112,28 +119,39 @@ const appealStates: Record<Appeal["status"], string> = {
     withdrawn: "Withdrawn",
 }
 
+interface Texts {
+    /** Answers to appeals and corrected reasons of cases, by their numbers */
+    answers: Record<number, string>
+    reasons: Record<number, string>
+}
+const noTexts: Texts = { answers: {}, reasons: {} }
+/** A channel by its name, or by its ID in the member view, which knows no names */
+const placeOf = (catalog: DashboardCatalog | undefined, id: string) => {
+    const name = catalog?.channels.find((channel) => channel.id === id)?.name
+    return name ? `#${name}` : `channel ${id}`
+}
 /** What staff run to undo a sanction after one of its appeals was accepted, which never undoes it. The case link makes the
  *  backend check the target, so a command pasted for the wrong member fails */
-function reversal(row: ModerationCase) {
+function reversal(row: ModerationCase, prefix: string) {
     const member = row.targetId ?? "<member ID>"
     switch (row.action) {
         case "ban":
-            return `!mod unban ${member} case ${row.caseNo}`
+            return `${prefix}mod unban ${member} case ${row.caseNo}`
         case "timeout":
-            return `!mod untimeout ${member} case ${row.caseNo}`
+            return `${prefix}mod untimeout ${member} case ${row.caseNo}`
         case "quarantine":
-            return `!security release ${member} case ${row.caseNo}`
+            return `${prefix}security release ${member} case ${row.caseNo}`
         case "jail":
-            return `!mod unjail ${member} case ${row.caseNo}`
+            return `${prefix}mod unjail ${member} case ${row.caseNo}`
         case "warn":
-            return `!mod void ${row.caseNo}`
+            return `${prefix}mod void ${row.caseNo}`
         default:
             return undefined
     }
 }
-function nextStep(row: ModerationCase, appeals: Appeal[]) {
+function nextStep(row: ModerationCase, appeals: Appeal[], prefix: string) {
     if (row.voided || !appeals.some((appeal) => appeal.status === "accepted")) return null
-    const command = reversal(row)
+    const command = reversal(row, prefix)
     return command ? (
         <div className="case-next">
             <h2>It still stands. This undoes it in chat</h2>
@@ -150,7 +168,9 @@ export function PrivateCasesSection({
     serverId,
     userId,
     connected = true,
-}: Pick<SectionProps, "client" | "sessionToken" | "serverId"> & Partial<Pick<SectionProps, "connected" | "userId">>) {
+    catalog,
+}: Pick<SectionProps, "client" | "sessionToken" | "serverId"> &
+    Partial<Pick<SectionProps, "connected" | "userId" | "catalog">>) {
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const [view, setView] = useState<DashboardPrivateView>({ type: "cases" }),
         [trail, setTrail] = useState<DashboardPrivateView[]>([]),
@@ -195,8 +215,7 @@ export function PrivateCasesSection({
         setPendingJobId("")
         setActionError("")
         setEraseConfirm("")
-        setEditReason("")
-        setAppealReasons({})
+        texts.clear()
     }, [scopeKey])
     useEffect(() => {
         if (recheckNotice === 0) return
@@ -207,9 +226,24 @@ export function PrivateCasesSection({
     const [actionError, setActionError] = useState(""),
         [submittingAction, setSubmittingAction] = useState(false),
         [pendingJobId, setPendingJobId] = useState(""),
-        [editReason, setEditReason] = useState(""),
-        [eraseConfirm, setEraseConfirm] = useState(""),
-        [appealReasons, setAppealReasons] = useState<Record<number, string>>({})
+        [eraseConfirm, setEraseConfirm] = useState("")
+    // What someone writes about a case or an appeal stays when they look something up on another page
+    const texts = useStoredDraft<Texts>("texts", noTexts, "Case answers"),
+        latestTexts = useRef(texts.value)
+    latestTexts.current = texts.value
+    const write = (kind: keyof Texts, no: number, text: string) => {
+        const { [no]: _old, ...others } = latestTexts.current[kind],
+            next = { ...latestTexts.current, [kind]: text ? { ...others, [no]: text } : others }
+        latestTexts.current = next
+        if (Object.keys(next.answers).length + Object.keys(next.reasons).length) texts.set(next)
+        else texts.clear()
+    }
+    const [closed, close] = useClosedNotices(),
+        earlier = useRef<ReadonlySet<string>>(undefined)
+    if (access.data && !earlier.current)
+        earlier.current = new Set(
+            (access.data.actions ?? []).filter((row) => row.state !== "queued").map((row) => row.id),
+        )
     const check = access.data?.check,
         answered =
             check && check.state !== "queued" ? `${check.state}:${check.checkedAt ?? check.requestedAt}` : undefined
@@ -219,7 +253,6 @@ export function PrivateCasesSection({
     const pendingJob = pendingJobId ? access.data?.actions?.find((row) => row.id === pendingJobId) : undefined
     useEffect(() => {
         setEraseConfirm("")
-        setEditReason("")
         setActionError("")
     }, [viewKey])
     useEffect(() => {
@@ -234,16 +267,10 @@ export function PrivateCasesSection({
         if (pendingJob.state === "applied") {
             setPendingJobId("")
             setEraseConfirm("")
-            setEditReason("")
-            if (pendingJob.operation.type === "appeal-approve" || pendingJob.operation.type === "appeal-reject") {
-                const appealNo = pendingJob.operation.appealNo
-                setAppealReasons((prev) => {
-                    if (!(appealNo in prev)) return prev
-                    const next = { ...prev }
-                    delete next[appealNo]
-                    return next
-                })
-            }
+            const { operation } = pendingJob
+            if (operation.type === "appeal-approve" || operation.type === "appeal-reject")
+                write("answers", operation.appealNo, "")
+            else if (operation.type === "case-reason") write("reasons", operation.caseNo, "")
             setAttempt((n) => n + 1)
         } else if (pendingJob.state === "failed") {
             setPendingJobId("")
@@ -413,7 +440,7 @@ export function PrivateCasesSection({
             <Empty title="No cases" />
         )
     const decision = (row: Appeal) => {
-        const text = appealReasons[row.appealNo] ?? "",
+        const text = texts.value.answers[row.appealNo] ?? "",
             ready = text.trim().length > 0 && text.trim().length <= 500
         const decide = (type: "appeal-approve" | "appeal-reject", label: string, className: string) => (
             <button
@@ -436,9 +463,7 @@ export function PrivateCasesSection({
                         maxLength={500}
                         value={text}
                         disabled={actionsDisabled}
-                        onChange={(event) =>
-                            setAppealReasons((prev) => ({ ...prev, [row.appealNo]: event.target.value }))
-                        }
+                        onChange={(event) => write("answers", row.appealNo, event.target.value)}
                     />
                 </label>
                 <div className="actions">
@@ -503,7 +528,14 @@ export function PrivateCasesSection({
         (data?.type === "case" && data.nextCorrectionsAfter !== undefined) ||
         (data?.type === "appeals" && Boolean(data.nextBeforeAppealNo)) ||
         (data?.type === "open-appeals" && Boolean(data.nextAfterAppealNo))
-    const file = data?.type === "case" ? data.case : undefined
+    const file = data?.type === "case" ? data.case : undefined,
+        editReason = file ? (texts.value.reasons[file.caseNo] ?? "") : ""
+    // What worked on an earlier visit is no news, and what did not work then only stands there quietly
+    const old = latestAction !== undefined && Boolean(earlier.current?.has(latestAction.id)),
+        shownAction =
+            latestAction && !closed.has(latestAction.id) && !(old && latestAction.state === "applied")
+                ? latestAction
+                : undefined
     return (
         <section className="cases" aria-label="Private cases">
             <div className="cases-bar panel-heading">
@@ -533,6 +565,7 @@ export function PrivateCasesSection({
                     <input
                         aria-label="Member ID"
                         placeholder="Member ID"
+                        title="In Fluxer, open the member's menu and choose Copy user ID"
                         inputMode="numeric"
                         maxLength={19}
                         value={member}
@@ -548,11 +581,7 @@ export function PrivateCasesSection({
                     </span>
                 )}
             </div>
-            {access.error && (
-                <p className="notice error" role="alert">
-                    Private cases are not available to you in this server. Refresh your sign-in
-                </p>
-            )}
+            {access.error && <LoadProblem>Private cases are not available to you in this server</LoadProblem>}
             {failure && (
                 <p className="notice error" role="alert">
                     {failure}
@@ -563,17 +592,24 @@ export function PrivateCasesSection({
                     {actionError}
                 </p>
             )}
-            {latestAction && (
+            {shownAction && (
                 <p
-                    className={latestAction.state === "failed" ? "notice error" : "notice"}
-                    role={latestAction.state === "failed" ? "alert" : "status"}
+                    className={shownAction.state === "failed" && !old ? "notice error" : "notice"}
+                    role={shownAction.state === "failed" && !old ? "alert" : "status"}
                 >
-                    {actionSummary(latestAction)}:{" "}
-                    {latestAction.state === "queued"
-                        ? "Waiting for bot…"
-                        : latestAction.state === "applied"
-                          ? "Applied"
-                          : (latestAction.error ?? "Failed")}
+                    <span>
+                        {actionSummary(shownAction)}:{" "}
+                        {shownAction.state === "queued"
+                            ? "Waiting for bot…"
+                            : shownAction.state === "applied"
+                              ? "Applied"
+                              : (shownAction.error ?? "Failed")}
+                    </span>
+                    {shownAction.state !== "queued" && (
+                        <button type="button" className="quiet" onClick={() => close(shownAction.id)}>
+                            Close
+                        </button>
+                    )}
                 </p>
             )}
             {!access.error &&
@@ -645,6 +681,7 @@ export function PrivateCasesSection({
                             serverId={serverId}
                             connected={connected}
                             incidents={data.incidents}
+                            catalog={catalog}
                             changed={() => setAttempt((n) => n + 1)}
                         />
                     )}
@@ -671,6 +708,7 @@ export function PrivateCasesSection({
                                     ))}
                                 </h2>
                                 {file.targetId && <p>Member {memberLink(file.targetId)}</p>}
+                                {file.caught && <p>{file.caught} messages caught in a row</p>}
                                 <blockquote>{reasonOf(file)}</blockquote>
                                 {file.message && (
                                     <p>
@@ -695,7 +733,7 @@ export function PrivateCasesSection({
                                     <>
                                         Opened by {openedBy(file, userId, true)}
                                         {file.actorId && file.ruleName ? `, filter ${plainName(file.ruleName)}` : ""}
-                                        {file.channelId ? `, in channel ${file.channelId}` : ""}
+                                        {file.channelId ? `, in ${placeOf(catalog, file.channelId)}` : ""}
                                         {file.linkedCaseNo && (
                                             <>
                                                 , after{" "}
@@ -715,7 +753,8 @@ export function PrivateCasesSection({
                                         `${row.createdAt}-${index}`,
                                         row.createdAt,
                                         <>
-                                            {row.type === "void" ? "Voided" : "Reason corrected"} by {row.actorId}
+                                            {row.type === "void" ? "Voided" : "Reason corrected"} by{" "}
+                                            {row.actorId === userId ? "you" : `staff member ${row.actorId}`}
                                             {row.previousReason !== row.reason && (
                                                 <p>
                                                     <del>{row.previousReason || "No reason given"}</del>{" "}
@@ -732,7 +771,7 @@ export function PrivateCasesSection({
                                     {appealRows(data.appeals, "No appeals", true)}
                                 </>
                             )}
-                            {nextStep(file, data.appeals)}
+                            {nextStep(file, data.appeals, access.data?.prefix ?? "!")}
                             {!file.erased && (
                                 <div className="case-actions">
                                     <details>
@@ -756,7 +795,9 @@ export function PrivateCasesSection({
                                                     maxLength={500}
                                                     value={editReason}
                                                     disabled={actionsDisabled}
-                                                    onChange={(event) => setEditReason(event.target.value)}
+                                                    onChange={(event) =>
+                                                        write("reasons", file.caseNo, event.target.value)
+                                                    }
                                                 />
                                             </label>
                                             <button

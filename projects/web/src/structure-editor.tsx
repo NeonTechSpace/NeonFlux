@@ -23,11 +23,14 @@ import type { DragEvent, KeyboardEvent } from "react"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useStoredDraft } from "./drafts"
+import { AskFirst } from "./form-parts"
 import { FluxerChannelGlyph, FluxerDragGrip, FluxerLockIcon } from "./fluxer-glyphs"
 import type { ConnectionStatus } from "./live-client"
 import { registerLiveCacheCleaner, useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { mentionText } from "./mentions"
 import { canAnimateUi, useAnimatedMount, useFlipOrder } from "./neonflux-art"
+import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { changeText, diffRows } from "./structure-diff"
 import { localTime } from "./time"
@@ -36,6 +39,7 @@ const AUTO_READ_COOLDOWN_MS = 60 * 1000
 const REQUEST_SAFETY_TIMEOUT_MS = 15_000
 const THREADS_SAFETY_TIMEOUT_MS = 10_000
 const COOLDOWN_NOTE_MS = 6_000
+const noAnswer = "NeonFlux could not be asked for the channels. Check your connection and try again"
 const MAX_UNDO_STEPS = 50
 const UNDO_COALESCE_MS = 800
 
@@ -455,14 +459,12 @@ export function StructureSection({
                             }
                             return true
                         },
-                        () => {
+                        (cause: unknown) => {
                             if (!mountedRef.current || requestSeqRef.current !== seq) return false
                             requestInFlightRef.current = false
                             clearRequestTimer()
                             setRequesting(false)
-                            setProblem(
-                                "NeonFlux could not be asked for the channels. Refresh your sign-in or try again",
-                            )
+                            setProblem(requestError(cause, noAnswer))
                             return false
                         },
                     )
@@ -480,10 +482,10 @@ export function StructureSection({
                         requestInFlightRef.current = false
                         return true
                     },
-                    () => {
+                    (cause: unknown) => {
                         if (!mountedRef.current || autoRequestSeqRef.current !== seq) return false
                         requestInFlightRef.current = false
-                        setProblem("NeonFlux could not be asked for the channels. Refresh your sign-in or try again")
+                        setProblem(requestError(cause, noAnswer))
                         return false
                     },
                 )
@@ -911,11 +913,13 @@ export function StructureSection({
                         setProblem("NeonFlux has not read the channels yet. Load them again first")
                     }
                 },
-                () => {
+                (cause: unknown) => {
                     if (!mountedRef.current || ticket !== reviews.current) return
                     reviewInFlightRef.current = false
                     setPreview(undefined)
-                    setProblem("The changes could not be checked. Refresh your sign-in or try again")
+                    setProblem(
+                        requestError(cause, "The changes could not be checked. Check your connection and try again"),
+                    )
                 },
             )
     }, [base.value, named, connected, busy, saving, sent, client, serverId])
@@ -949,11 +953,13 @@ export function StructureSection({
                     setPreview(undefined)
                     setSent(result.requestedAt)
                 },
-                () => {
+                (cause: unknown) => {
                     if (!mountedRef.current || saveSeqRef.current !== seq) return
                     saveInFlightRef.current = false
                     setSaving(false)
-                    setProblem("The changes could not be saved. Refresh your sign-in or try again")
+                    setProblem(
+                        requestError(cause, "The changes could not be saved. Check your connection and try again"),
+                    )
                 },
             )
     }, [base, draft, named, connected, busy, saving, sent, client, serverId])
@@ -999,12 +1005,12 @@ export function StructureSection({
                             }, COOLDOWN_NOTE_MS)
                         }
                     },
-                    () => {
+                    (cause: unknown) => {
                         if (!mountedRef.current || threadsSeqRef.current !== seq) return
                         threadsInFlightRef.current = false
                         clearThreadsTimer()
                         setLoadingThreadsFor((currentId) => (currentId === channelId ? null : currentId))
-                        setProblem("Closed threads could not be requested. Try again")
+                        setProblem(requestError(cause, "Closed threads could not be requested. Try again"))
                     },
                 )
         },
@@ -1180,8 +1186,17 @@ export function StructureSection({
                 return
             }
 
+            const threads =
+                currentEntry && read?.threads.some((thread) => thread.parentId === currentEntry.id)
+                    ? collapsedThreads.has(currentEntry.id)
+                        ? "closed"
+                        : "open"
+                    : undefined
             if (event.key === "ArrowLeft" && currentEntry) {
-                if (currentEntry.type === "category" && !isCategoryCollapsed(currentEntry.id)) {
+                if (threads === "open") {
+                    event.preventDefault()
+                    toggleThreadCollapse(currentEntry.id)
+                } else if (currentEntry.type === "category" && !isCategoryCollapsed(currentEntry.id)) {
                     event.preventDefault()
                     toggleCategoryCollapse(currentEntry.id)
                 } else if (currentEntry.parentId) {
@@ -1193,7 +1208,10 @@ export function StructureSection({
             }
 
             if (event.key === "ArrowRight" && currentEntry) {
-                if (currentEntry.type === "category" && isCategoryCollapsed(currentEntry.id)) {
+                if (threads === "closed") {
+                    event.preventDefault()
+                    toggleThreadCollapse(currentEntry.id)
+                } else if (currentEntry.type === "category" && isCategoryCollapsed(currentEntry.id)) {
                     event.preventDefault()
                     toggleCategoryCollapse(currentEntry.id)
                 }
@@ -1226,6 +1244,9 @@ export function StructureSection({
             isCategoryCollapsed,
             toggleCategoryCollapse,
             startInlineRename,
+            read,
+            collapsedThreads,
+            toggleThreadCollapse,
         ],
     )
 
@@ -1353,7 +1374,11 @@ export function StructureSection({
                 role="treeitem"
                 tabIndex={focusableRowId === entry.id ? 0 : -1}
                 aria-selected={isSelected}
-                aria-expanded={isCategory ? !isCollapsed : undefined}
+                aria-expanded={isCategory ? !isCollapsed : activeThreads.length > 0 ? threadsOpen : undefined}
+                aria-level={entry.parentId ? 2 : 1}
+                aria-setsize={list.length}
+                aria-posinset={index + 1}
+                aria-owns={isCategory && !isCollapsed && childCount > 0 ? `fx-in-${entry.id}` : undefined}
                 data-kind={entry.type}
                 data-channel-id={entry.id}
                 data-flip-id={entry.id}
@@ -1389,6 +1414,7 @@ export function StructureSection({
                     <button
                         type="button"
                         className="fx-cat-toggle"
+                        tabIndex={-1}
                         aria-label={`${isCollapsed ? "Expand" : "Collapse"} category ${nameOf(entry.id)}`}
                         aria-expanded={!isCollapsed}
                         onClick={(event) => {
@@ -1452,6 +1478,7 @@ export function StructureSection({
                         <button
                             type="button"
                             className="fx-threads"
+                            tabIndex={-1}
                             aria-expanded={threadsOpen}
                             aria-label={`Toggle threads in ${nameOf(entry.id)}`}
                             title={`${activeThreads.length} active ${activeThreads.length === 1 ? "thread" : "threads"}`}
@@ -1470,6 +1497,7 @@ export function StructureSection({
                             <button
                                 type="button"
                                 className="fx-icon-btn"
+                                tabIndex={-1}
                                 aria-label={`Rename ${label}`}
                                 title="Rename (F2)"
                                 onClick={(event) => {
@@ -1491,6 +1519,7 @@ export function StructureSection({
                             <button
                                 type="button"
                                 className="fx-icon-btn"
+                                tabIndex={-1}
                                 aria-label={`Move ${label} up`}
                                 title="Move up (Alt + Up)"
                                 disabled={index === 0}
@@ -1513,6 +1542,7 @@ export function StructureSection({
                             <button
                                 type="button"
                                 className="fx-icon-btn"
+                                tabIndex={-1}
                                 aria-label={`Move ${label} down`}
                                 title="Move down (Alt + Down)"
                                 disabled={index === list.length - 1}
@@ -1605,11 +1635,7 @@ export function StructureSection({
                     The server has more active threads than the {STRUCTURE_THREADS.toLocaleString("en")} shown
                 </p>
             )}
-            {error && (
-                <p className="notice error" role="alert">
-                    The channels could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>The channels could not be loaded. Unsaved changes are kept</LoadProblem>}
             {problem && (
                 <p className="notice error" role="alert">
                     {problem}
@@ -1785,7 +1811,11 @@ export function StructureSection({
                                                 {renderRow(top)}
                                                 {renderNestedThreads(top)}
                                                 {top.type === "category" && !collapsed && children.length > 0 && (
-                                                    <ol className="fx-category-children" role="group">
+                                                    <ol
+                                                        className="fx-category-children"
+                                                        role="group"
+                                                        id={`fx-in-${top.id}`}
+                                                    >
                                                         {children.map((child) => (
                                                             <li key={child.id} className="fx-tree-node" role="none">
                                                                 {renderRow(child)}
@@ -2029,14 +2059,15 @@ export function StructureSection({
                                             </button>
                                         )}
                                         {draft.value && (
-                                            <button
-                                                type="button"
+                                            <AskFirst
                                                 className="quiet"
                                                 disabled={saving || sent !== undefined}
-                                                onClick={discard}
+                                                question="All changes below go away, and Undo cannot bring them back"
+                                                confirm="Discard them"
+                                                onConfirm={discard}
                                             >
                                                 Discard all
-                                            </button>
+                                            </AskFirst>
                                         )}
                                     </div>
                                 </div>

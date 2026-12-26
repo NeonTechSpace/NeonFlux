@@ -1,15 +1,11 @@
 import { isId } from "@neonflux/contracts/common"
 import { format } from "@neontechspace/fluxerly/core"
-import type { PublishingKind } from "@neonflux/contracts/publishing-base"
 import { MEMBER_ACCESS_ROLES, MEMBER_ACCESS_USERS, type MemberAccessLists } from "@neonflux/contracts/shared"
-import type {
-    DashboardConfigurationJob,
-    DashboardConfigurationOperationMap,
-} from "@neonflux/backend/dashboard-contracts"
-import { useEffect, useRef, useState } from "react"
+import type { DashboardListedJob, DashboardConfigurationOperationMap } from "@neonflux/backend/dashboard-contracts"
+import { useEffect, useId, useRef, useState } from "react"
 import { ConfigForm } from "./configuration-form"
-import type { ConfigSectionProps, TemplateOption } from "./configuration-form"
-import { idsValue } from "./configuration-values"
+import type { ConfigSectionProps } from "./configuration-form"
+import { idsValue, nameFrom } from "./configuration-values"
 import type { FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { selectableRoles } from "./catalog-options"
@@ -66,6 +62,138 @@ export function ChoiceField({
         </label>
     )
 }
+/** The name of something in chat commands. It takes any wording, and what commands use instead shows below the field */
+export function NameField({
+    label,
+    value,
+    onChange,
+    disabled,
+    placeholder,
+    command,
+    required = false,
+}: Field & {
+    placeholder?: string | undefined
+    /** What stands before the name in the command, such as !answer */
+    command?: string | undefined
+    required?: boolean | undefined
+}) {
+    const help = useId(),
+        typed = value.trim(),
+        name = nameFrom(typed),
+        differs = typed !== "" && name !== typed
+    const field = (
+        <input
+            aria-label={label}
+            aria-describedby={differs ? help : undefined}
+            required={required}
+            maxLength={64}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={placeholder}
+            value={value}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.value)}
+        />
+    )
+    return (
+        <label>
+            {label}
+            {command === undefined ? (
+                field
+            ) : (
+                <span className="prefixed">
+                    <span aria-hidden="true">{command}</span>
+                    {field}
+                </span>
+            )}
+            {differs && (
+                <span className="field-help" id={help}>
+                    {name ? `In commands it is ${name}` : "Use letters from a to z or digits"}
+                </span>
+            )}
+        </label>
+    )
+}
+const COPY_ID = "In Fluxer, open the member's menu and choose Copy user ID"
+/** How to get the ID of a member, since the dashboard shows no list of them */
+export function MemberHelp({ id }: { id: string }) {
+    return (
+        <span className="field-help" id={id}>
+            {COPY_ID}
+        </span>
+    )
+}
+/** One person by their ID, which is also taken from a pasted mention. It says where the ID comes from, since Fluxer shows none by itself */
+export function MemberField({
+    label = "Member ID",
+    value,
+    onChange,
+    disabled,
+    placeholder,
+    required = false,
+    helpId,
+}: Omit<Field, "label"> & {
+    label?: string | undefined
+    placeholder?: string | undefined
+    required?: boolean | undefined
+    /** The ID of a MemberHelp that stands elsewhere, such as below the buttons beside the field */
+    helpId?: string | undefined
+}) {
+    const own = useId(),
+        help = helpId ?? own
+    return (
+        <label>
+            {label}
+            <input
+                aria-label={label}
+                aria-describedby={help}
+                required={required}
+                inputMode="numeric"
+                maxLength={24}
+                placeholder={placeholder}
+                value={value}
+                disabled={disabled}
+                onChange={(event) => {
+                    const mention = format.tryParseMention(event.target.value.trim())
+                    onChange(mention.ok && mention.value.kind === "user" ? mention.value.id : event.target.value)
+                }}
+            />
+            {!helpId && <MemberHelp id={own} />}
+        </label>
+    )
+}
+/** Where a voice room runs. Empty leaves the choice to Fluxer. Without a list from Fluxer, a region is typed */
+export function RegionField({
+    value,
+    onChange,
+    disabled,
+    regions,
+}: Omit<Field, "label"> & { regions: readonly { id: string; name: string }[] | undefined }) {
+    const label = "Voice region, empty for automatic"
+    if (regions?.length)
+        return (
+            <SearchPicker
+                label={label}
+                options={[...regions]}
+                value={value ? [value] : []}
+                disabled={disabled}
+                onChange={(ids) => onChange(ids[0] ?? "")}
+            />
+        )
+    return (
+        <label>
+            {label}
+            <input
+                maxLength={64}
+                autoCapitalize="none"
+                value={value}
+                disabled={disabled}
+                onChange={(event) => onChange(event.target.value)}
+            />
+        </label>
+    )
+}
 /** Many short entries in one text box, one per line. IDs may also be apart or split by commas, and a mention counts as its ID */
 function TextList({
     label,
@@ -84,7 +212,8 @@ function TextList({
     placeholder?: string | undefined
     help?: string | undefined
 }) {
-    const box = useRef<HTMLTextAreaElement>(null)
+    const box = useRef<HTMLTextAreaElement>(null),
+        about = useId()
     const [text, setText] = useState(() => (JSON.parse(value || "[]") as string[]).join("\n"))
     const written = useRef(value)
     // A saved or restored value replaces the text, while typing keeps its own line breaks
@@ -117,6 +246,8 @@ function TextList({
             {label}
             <textarea
                 ref={box}
+                aria-label={label}
+                aria-describedby={problem || help ? about : undefined}
                 rows={3}
                 value={text}
                 disabled={disabled}
@@ -126,6 +257,7 @@ function TextList({
             />
             {(problem || help) && (
                 <span
+                    id={about}
                     className={problem ? "field-help error-text" : "field-help"}
                     role={problem ? "status" : undefined}
                 >
@@ -136,113 +268,16 @@ function TextList({
     )
 }
 /** A list of exact user IDs */
-export function IdList(props: Field & { max: number; help?: string | undefined }) {
-    return <TextList {...props} maxLength={19} ids />
+export function IdList({
+    help = COPY_ID,
+    ...props
+}: Field & { max: number; /** null leaves the line on copying a member's ID out */ help?: string | null | undefined }) {
+    return <TextList {...props} help={help ?? undefined} maxLength={19} ids />
 }
 export function StringList(
     props: Field & { max: number; maxLength: number; placeholder?: string | undefined; help?: string | undefined },
 ) {
     return <TextList {...props} />
-}
-
-interface TemplateBinding {
-    kind: PublishingKind
-    name: string
-    revision: number
-}
-export function TemplatePicker({
-    label,
-    value,
-    onChange,
-    disabled,
-    templates,
-    loading = false,
-    error = false,
-    kinds = ["template"],
-    loadMore,
-    hasMore = false,
-    follows = false,
-    createTemplate,
-    initialSelection,
-}: Field & {
-    templates?: TemplateOption[] | undefined
-    createTemplate?: (() => void) | undefined
-    initialSelection?: TemplateOption | undefined
-    /** The route sends the template's latest content, so the chosen version only confirms the template */
-    follows?: boolean | undefined
-    loading?: boolean | undefined
-    error?: boolean | undefined
-    kinds?: PublishingKind[]
-    loadMore?: (() => void) | undefined
-    hasMore?: boolean | undefined
-}) {
-    const selected = value ? (JSON.parse(value) as TemplateBinding) : undefined
-    const key = (row: TemplateBinding) => JSON.stringify({ kind: row.kind, name: row.name, revision: row.revision })
-    // The form hydrates its stored draft when the first fresh snapshot arrives. Wait for the edit to survive hydration.
-    const restored = useRef(false)
-    useEffect(() => {
-        if (initialSelection && !disabled && !restored.current) {
-            if (value === key(initialSelection)) restored.current = true
-            else onChange(key(initialSelection))
-        }
-    }, [initialSelection, disabled, onChange, value])
-    const options = (templates ?? [])
-        .filter((row) => kinds.includes(row.kind))
-        .map((row) => ({ id: key(row), name: kinds.length > 1 ? `${row.name} (${row.kind})` : row.name }))
-    const current = selected
-        ? templates?.find((row) => row.kind === selected.kind && row.name === selected.name)
-        : undefined
-    // A place that follows its message always sends the newest one, so that is the one shown as chosen
-    const chosen = selected && key(follows && current ? current : selected)
-    if (selected && chosen && !options.some((option) => option.id === chosen))
-        options.unshift({
-            id: chosen,
-            name: current && !follows ? `${selected.name} (as it was before)` : selected.name,
-        })
-    return (
-        <div>
-            {createTemplate && !options.length && !loading && !error && !hasMore ? (
-                <p className="field-help">No saved messages yet</p>
-            ) : (
-                <SearchPicker
-                    label={label}
-                    options={options}
-                    value={chosen ? [chosen] : []}
-                    onChange={(values) => onChange(values[0] ?? "")}
-                    disabled={disabled}
-                    loading={loading && !selected}
-                />
-            )}
-            {createTemplate && (
-                <button type="button" className="secondary" disabled={disabled} onClick={createTemplate}>
-                    Write one
-                </button>
-            )}
-            {!follows && current && selected && current.revision > selected.revision && (
-                <p className="notice" role="status">
-                    {selected.name} was changed since you chose it.{" "}
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={disabled}
-                        onClick={() => onChange(key(current))}
-                    >
-                        Use the new one
-                    </button>
-                </p>
-            )}
-            {error && (
-                <p className="notice error" role="status">
-                    Saved messages could not be loaded. Your choice is kept
-                </p>
-            )}
-            {hasMore && loadMore && (
-                <button type="button" className="secondary" disabled={disabled || loading} onClick={loadMore}>
-                    Load more
-                </button>
-            )}
-        </div>
-    )
 }
 
 const ids = (value: string | boolean | undefined) => JSON.parse(String(value)) as string[]
@@ -253,7 +288,7 @@ export function AccessForm<F extends "rolepicker" | "showcase" | "profile">(
     const roles = selectableRoles(props.catalog),
         picks = { loading: props.catalogLoading, allowManual: props.catalogError, catalog: true },
         { access } = props
-    const remote: { configRevision: number; jobs: DashboardConfigurationJob[] } = props.remote
+    const remote: { configRevision: number; jobs: DashboardListedJob[] } = props.remote
     return (
         <ConfigForm<F>
             queue={props.queue}

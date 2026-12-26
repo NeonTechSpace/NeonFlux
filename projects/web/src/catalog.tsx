@@ -61,12 +61,6 @@ function fetchCatalogFromBot(
     force: boolean,
     clock: CatalogClock,
 ): CatalogRequestHandle {
-    if (typeof client.watchQuery !== "function" || typeof client.mutation !== "function") {
-        return {
-            promise: client.action(dashboardApi.catalog, { sessionToken, serverId }),
-            cancel: () => {},
-        }
-    }
     let cancel: (reason?: unknown) => void = () => {}
     const promise = new Promise<DashboardCatalog>((resolve, reject) => {
         let settled = false
@@ -99,11 +93,11 @@ function fetchCatalogFromBot(
             if (reason !== undefined) reject(reason)
         }
 
-        const armTimeout = (ms: number, limit = CATALOG_WAIT_MS) => {
+        const armTimeout = (ms: number) => {
             clock.clearTimeout(waitTimer)
             waitTimer = clock.setTimeout(
                 () => finish({ ok: false, error: new Error("Bot did not answer catalog request in time") }),
-                Math.max(1000, Math.min(limit, ms)),
+                Math.max(1000, ms),
             )
         }
 
@@ -161,8 +155,9 @@ function fetchCatalogFromBot(
                                 return
                             }
                             targetRequestedAt = result.requestedAt
-                            // The short offline timeout covers connecting. Once queued, watch until the bot's deadline
-                            armTimeout(result.expiresAt - clock.now(), result.expiresAt - result.requestedAt)
+                            // The short offline timeout covers connecting. Once queued, watch until the bot's deadline. The backend
+                            // says how long that is, since this computer's clock may be some minutes off
+                            armTimeout(result.remainingMs ?? result.expiresAt - result.requestedAt)
                             inspect()
                         },
                         (error) => finish({ ok: false, error }),
@@ -250,7 +245,6 @@ export async function ensureFreshCatalog(
     signal?: AbortSignal,
 ): Promise<void> {
     if (!sessionToken || !serverId || signal?.aborted) return
-    if (typeof client.watchQuery !== "function" || typeof client.mutation !== "function") return
     const cached = readCachedCatalog(sessionToken, serverId, clock.now())
     if (cached?.fresh) return
     const clearGeneration = catalogCacheGeneration

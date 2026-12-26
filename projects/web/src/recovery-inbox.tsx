@@ -6,6 +6,7 @@ import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps, SectionId } from "./dashboard-sections"
 import { sectionLink, sectionNames } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { mentionText } from "./mentions"
 import { problemText } from "./overview"
 import { Empty } from "./page-parts"
@@ -34,24 +35,16 @@ function recoverySection(entry: RecoveryEntry): SectionId {
                 return "moderation"
         }
     }
+    if (entry.section) return entry.section
     if (entry.source === "defcon") return "moderation"
-    if (entry.source === "roles" || entry.source === "removals") {
-        if (entry.next.includes("!autorole ")) return "autorole"
-        if (entry.next.includes("!verify ")) return "verification"
-        if (entry.next.includes("!level ")) return "leveling"
-        if (entry.next.includes("!rolepicker ")) return "rolepicker"
-        if (entry.next.includes("!temprole ")) return "temproles"
-        if (entry.next.includes("!roles ")) return "reaction"
-        return "onboarding"
-    }
-    return entry.source
+    return entry.source === "roles" || entry.source === "removals" ? "reaction" : entry.source
 }
 
 // Only offer a complete check or reconciliation command. Keep alternatives, placeholders and manual changes in the instructions
 function checkCommand(next: string) {
     return [
         /^!(?:ticket (?:show|reconcile)|publish (?:reconcile|status)) \d+/,
-        /^!(?:verify|autorole|temprole|level|rolepicker) reconcile \d+/,
+        /^!(?:verify|autorole|temprole|level|rolepicker|onboarding) reconcile \d+/,
         /^!roles reconcile [\w-]+ \d+/,
         /^!(?:event|publish schedule|milestone) (?:reconcile [\w-]+ \d+|status [\w-]+)/,
         /^!(?:giveaway show|mod recover|antinuke incident|suggest publication|(?:welcome(?: dm)?|goodbye) status) \d+/,
@@ -104,11 +97,7 @@ function RemovalPage({
         removalsBefore: before,
     })
     if (error) {
-        return (
-            <p className="notice error" role="alert">
-                More stopped role removals could not be loaded. Refresh your sign-in or check your server permission
-            </p>
-        )
+        return <LoadProblem>More stopped role removals could not be loaded</LoadProblem>
     }
     if (!data) return <SectionSkeleton inline label="Loading…" />
     const entries = data.entries.filter((entry) => until === undefined || (entry.kind === "work" && entry.at! >= until))
@@ -191,17 +180,23 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
                   first === undefined || entry.kind !== "work" || entry.source !== "removals" || entry.at! >= first,
           )
         : []
+    // The pages that hold more problems than this list
+    const cut = [
+        ...new Set(
+            visibleEntries.flatMap((entry) =>
+                entry.kind === "work" && data?.cut?.includes(entry.source)
+                    ? [sectionNames[recoverySection(entry)]]
+                    : [],
+            ),
+        ),
+    ]
     const hasRemovals = Boolean(data?.entries.some((entry) => entry.kind === "work" && entry.source === "removals"))
     const showRemovalPages = Boolean(
         data && data.entries.length > 0 && (hasRemovals || data.truncated) && pages.length > 0,
     )
     return (
         <>
-            {error && (
-                <p className="notice error" role="alert">
-                    The problems could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>The problems could not be loaded</LoadProblem>}
             {!data ? (
                 !error && <SectionSkeleton inline label="Loading…" />
             ) : !visibleEntries.length && !showRemovalPages ? (
@@ -213,8 +208,14 @@ export function RecoverySection({ client, sessionToken, serverId, catalog, secti
                     <h2 id="problems-title">
                         {data.truncated
                             ? "More than 100 things need a look"
-                            : `${visibleEntries.length} ${visibleEntries.length === 1 ? "thing needs" : "things need"} a look`}
+                            : `${cut.length ? "At least " : ""}${visibleEntries.length} ${visibleEntries.length === 1 ? "thing needs" : "things need"} a look`}
                     </h2>
+                    {cut.length > 0 && (
+                        <p className="muted">
+                            {new Intl.ListFormat("en").format(cut)} {cut.length === 1 ? "lists" : "list"} only the
+                            newest ones. Others show up here once these are settled
+                        </p>
+                    )}
                     {visibleEntries.length > 0 && (
                         <ul className="problems">{mapWithUniqueKeys(visibleEntries, renderRow)}</ul>
                     )}

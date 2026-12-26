@@ -7,7 +7,7 @@ import type {
     DashboardConfigurationSnapshot,
 } from "@neonflux/backend/dashboard-contracts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
-import { registerLiveCacheCleaner } from "./live-query"
+import { registerLiveCacheCleaner, useRetries } from "./live-query"
 
 const CONFIG_CACHE_TTL_MS = 2 * 60 * 1000
 const MAX_CACHED_CONFIGS_PER_CLIENT = 64
@@ -135,7 +135,8 @@ export function useConfigurationState(
     // The cursor of each loaded later page, so the window can move one page on
     const chains = useRef<Partial<Record<DashboardConfigurationCollection, string[]>>>({})
     const windows = paging.client === client && paging.scopeKey === scopeKey ? paging.windows : {}
-    const key = JSON.stringify(windows)
+    const key = JSON.stringify(windows),
+        retries = useRetries(state.error)
     useEffect(() => {
         chains.current = {}
         loadingPageRef.current = false
@@ -267,7 +268,7 @@ export function useConfigurationState(
             disposed = true
             subscriptions.forEach((subscription) => subscription.unsubscribe?.())
         }
-    }, [client, sessionToken, serverId, family, scopeKey, key])
+    }, [client, sessionToken, serverId, family, scopeKey, key, retries])
     const sameScope = state.client === client && state.scopeKey === scopeKey
     const remote = sameScope ? state.remote : readCachedConfig(client, scopeKey)
     const fresh = sameScope ? state.fresh : false

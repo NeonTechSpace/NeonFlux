@@ -9,6 +9,7 @@ import { JobStatus } from "./job-status"
 import { useLiveQuery } from "./live-query"
 import { validateMessage } from "./message-content"
 import { publicationChannels } from "./catalog-options"
+import { LoadProblem } from "./load-problem"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
@@ -67,11 +68,7 @@ export function SavedMessageSend({
             : requestError(cause, "Send request failed. Retry to check the same request safely")
     return (
         <section className="saved-send" aria-label={`Send ${draft.name}`}>
-            {jobsError && (
-                <p className="notice error" role="alert">
-                    Sending is not available right now. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {jobsError && <LoadProblem>Sending is not available right now</LoadProblem>}
             <form
                 onSubmit={async (event) => {
                     event.preventDefault()

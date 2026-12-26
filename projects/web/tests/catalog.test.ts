@@ -64,13 +64,30 @@ function manualClock() {
 }
 // Every catalog call stays open until the test answers it
 function catalogClient() {
-    const calls: Array<{ serverId: string; resolve: (value: DashboardCatalog) => void }> = []
+    const calls: Array<{ serverId: string; resolve: (value: DashboardCatalog) => void }> = [],
+        views = new Map<string, unknown>(),
+        listeners = new Set<() => void>()
+    // Every answer is an old one to the backend's clock, so only the page's own copy can be fresh
+    let clock = -1e12
     const client = {
-        action: (ref: unknown, args: { serverId: string }) => {
-            assert.equal(getFunctionName(ref as never), "dashboard:catalog")
-            return new Promise<DashboardCatalog>((resolve) => {
-                calls.push({ serverId: args.serverId, resolve })
+        watchQuery: (_ref: unknown, { serverId }: { serverId: string }) => ({
+            localQueryResult: () => views.get(serverId) ?? null,
+            onUpdate: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+        }),
+        mutation: async (ref: unknown, { serverId }: { serverId: string }) => {
+            assert.equal(getFunctionName(ref as never), "dashboardCatalog:request")
+            const requestedAt = ++clock
+            calls.push({
+                serverId,
+                resolve: (catalog) => {
+                    views.set(serverId, { serverId, state: "done", requestedAt, checkedAt: requestedAt, catalog })
+                    listeners.forEach((listener) => listener())
+                },
             })
+            return { status: "queued", requestedAt, expiresAt: requestedAt + 120000, remainingMs: 120000 }
         },
     } as unknown as ConvexReactClient
     return {
@@ -573,9 +590,10 @@ test("Starting offline times out bot-supplied catalog requests cleanly after CAT
     ui.unmount()
 })
 
-test("Joining a queued catalog waits only for the remaining bot deadline and releases its watch on timeout", async () => {
+test("Joining a queued catalog waits only for the remaining bot deadline, whatever this computer's clock says, and releases its watch on timeout", async () => {
     const time = manualClock()
-    await time.advance(45000)
+    // Ten minutes ahead of the backend, whose clock says 45 seconds
+    await time.advance(645000)
     let watches = 0
     const queued = { requestedAt: 0, expiresAt: 120000 }
     const client = {
@@ -588,7 +606,7 @@ test("Joining a queued catalog waits only for the remaining bot deadline and rel
                 }
             },
         }),
-        mutation: async () => ({ ...queued, status: "queued" }),
+        mutation: async () => ({ ...queued, remainingMs: 75000, status: "queued" }),
     } as unknown as ConvexReactClient
     function Probe() {
         const state = useCatalog(client, "joining-session", "7", true, time.clock)

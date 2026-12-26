@@ -12,21 +12,18 @@ import { useConfigurationState } from "./configuration-live"
 import { dashboardApi } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { FormInputError, SettingsForm } from "./settings-form"
 
 /** The General section: The command prefix, the reply style and the bot nickname */
+const replyStyles = { embed: "In a box", text: "Plain text" }
 export function GeneralSection({ client, sessionToken, serverId, connected }: SectionProps) {
     const { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.general, { sessionToken, serverId })
     return (
         <>
-            {error && (
-                <p className="notice error" role="alert">
-                    The settings could not be loaded. Refresh your sign-in or check your server permission. Your draft
-                    has been kept
-                </p>
-            )}
+            {error && <LoadProblem>The settings could not be loaded. Unsaved changes are kept</LoadProblem>}
             {!remote ? (
                 !error && <SectionSkeleton label="Loading live settings…" />
             ) : (
@@ -39,6 +36,7 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                         ...(remote.fieldMeta ? { fieldMeta: remote.fieldMeta } : {}),
                     }}
                     fieldLabels={{ prefix: "Prefix", replyStyle: "Reply style" }}
+                    fieldWords={{ replyStyle: replyStyles }}
                     connected={connected && !error}
                     fresh={fresh}
                     save={(values, expectedRevision, meta) => {
@@ -93,8 +91,11 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                                         disabled={disabled}
                                         onChange={(event) => edit("replyStyle", event.target.value)}
                                     >
-                                        <option value="embed">In a box</option>
-                                        <option value="text">Plain text</option>
+                                        {Object.entries(replyStyles).map(([style, name]) => (
+                                            <option key={style} value={style}>
+                                                {name}
+                                            </option>
+                                        ))}
                                     </select>
                                 </label>
                             </div>
@@ -102,13 +103,7 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                                 <FluxerMessagePreview
                                     hideChrome
                                     showDisclaimer={false}
-                                    authorName="You"
-                                    authorBadge=""
-                                    message={{ content: String(values.prefix) + "help" }}
-                                />
-                                <FluxerMessagePreview
-                                    hideChrome
-                                    showDisclaimer={false}
+                                    prompt={{ name: "You", text: String(values.prefix) + "help" }}
                                     message={
                                         values.replyStyle === "text"
                                             ? {
@@ -151,11 +146,7 @@ function NicknameSection({
     const remote = state.remote?.family === "nickname" && state.remote.serverId === serverId ? state.remote : undefined
     return (
         <>
-            {state.error && (
-                <p className="notice error" role="alert">
-                    The bot's nickname could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {state.error && <LoadProblem>The bot's nickname could not be loaded</LoadProblem>}
             {!remote ? (
                 !state.error && <SectionSkeleton label="Loading bot nickname…" />
             ) : (
@@ -296,6 +287,8 @@ export function NicknameSettings({
                 snapshot={{ revision: remote.configRevision, values: { nickname: settings.nickname ?? "" } }}
                 operation={(values) => {
                     const nickname = String(values.nickname)
+                    // An empty field is the wish for the bot's own name
+                    if (!nickname.trim()) return { type: "reset" }
                     if (!validNickname(nickname))
                         throw new FormInputError(
                             "Use 1 to 32 characters, without control characters or spaces at the start or end",

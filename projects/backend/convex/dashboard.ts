@@ -6,14 +6,12 @@ import type {
     DashboardSession,
     DashboardSessionPeek,
     DashboardSaveResult,
-    DashboardCatalog,
     DashboardMemberFeature,
     DashboardWebConfig,
 } from "../dashboard-contracts.js"
 import {
     verifyProvider,
     verifyProviderUser,
-    providerCatalog,
     renewalIdentity,
     configuredClientId,
     type ProviderIdentity,
@@ -269,6 +267,12 @@ async function deleteSessionRow(ctx: MutationCtx, sessionId: Doc<"dashboardSessi
     if (secret) await ctx.db.delete(secret._id)
     await ctx.db.delete(sessionId)
 }
+// Each new sign-in ends those past SESSIONS_PER_USER, so a person never has more than a few
+const userSessions = (ctx: MutationCtx, userId: string) =>
+    ctx.db
+        .query("dashboardSessions")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .take(64)
 export async function dashboardSession(ctx: QueryCtx | MutationCtx, token: string, serverId?: string) {
     const found = await storedSession(ctx, token)
     if (found.expiresAt <= Date.now()) fail(401, "Sign in again")
@@ -316,7 +320,7 @@ export async function liveGrant(
             token.serverId === job.serverId &&
             token.createdByUserId === job.actorId &&
             (await isServed(ctx, job.serverId))
-            ? { userName: `${token.createdByUserName} (MCP: ${token.name})` }
+            ? { userName: `${token.createdByUserName} (AI access: ${token.name})` }
             : null
     }
     if (!job.sessionId) return null
@@ -478,10 +482,7 @@ export const store = internalMutation({
         memberServers: v.optional(v.array(serverValidator)),
     },
     handler: async (ctx, args) => {
-        const previous = await ctx.db
-            .query("dashboardSessions")
-            .withIndex("by_user", (q) => q.eq("userId", args.user.id))
-            .take(64)
+        const previous = await userSessions(ctx, args.user.id)
         const now = Date.now()
         // A new sign-in signs out the least recently used sessions past the limit instead of locking the user out
         const live = previous.filter((old) => usable(old, now)).sort((a, b) => a.expiresAt - b.expiresAt)
@@ -758,40 +759,13 @@ export const revoke = internalMutation({
     },
 })
 export const logout = mutation({
-    args: { sessionToken: v.string() },
-    handler: (ctx, { sessionToken }) => deleteCookieSession(ctx, sessionToken),
-})
-export const catalog = action({
-    args: { sessionToken: v.string(), serverId: v.string() },
-    handler: async (ctx, input): Promise<DashboardCatalog> => {
-        const { stored, identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
-        const { servers }: { servers: Server[] } = await ctx.runMutation(internal.dashboard.renew, {
-            sessionToken: input.sessionToken,
-            user: identity.user,
-            servers: identity.servers,
-        })
-        if (!servers.some((server) => server.id === input.serverId))
-            fail(403, "NeonFlux is no longer installed on this server")
-        const botSnapshot = await ctx.runQuery(internal.dashboardCatalog.readSnapshot, {
-            serverId: input.serverId,
-            userId: identity.user.id,
-            maxAgeMs: 2 * 60 * 1000,
-        })
-        if (botSnapshot) {
-            return {
-                serverId: botSnapshot.serverId,
-                channels: botSnapshot.channels,
-                roles: botSnapshot.roles.map(({ id, name, position, hoist, hoistPosition }) => ({
-                    id,
-                    name,
-                    position,
-                    ...(hoist !== undefined ? { hoist } : {}),
-                    ...(hoistPosition !== undefined ? { hoistPosition } : {}),
-                })),
-                ...(botSnapshot.ownerId !== undefined ? { ownerId: botSnapshot.ownerId } : {}),
-            }
-        }
-        return providerCatalog(identity.api, stored.accessToken, input.serverId)
+    args: { sessionToken: v.string(), everywhere: v.optional(v.boolean()) },
+    handler: async (ctx, { sessionToken, everywhere }) => {
+        // Only a sign-in that still works can end the others
+        const session = everywhere ? await lookupCookieSession(ctx, sessionToken) : null
+        if (!session || !usable(session, Date.now())) return deleteCookieSession(ctx, sessionToken)
+        for (const row of await userSessions(ctx, session.userId)) await deleteSessionRow(ctx, row._id)
+        return null
     },
 })
 const saveArgs = {

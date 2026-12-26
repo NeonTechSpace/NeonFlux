@@ -3,6 +3,7 @@ import type { DashboardOverviewState } from "@neonflux/backend/dashboard-contrac
 import { dashboardApi } from "./dashboard-api"
 import type { Area, DashboardLocation, Feature, SectionId } from "./dashboard-location"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { ArtEmblem } from "./neonflux-art"
 import { areaArt, FeatureArt, placeLink } from "./shell"
 
@@ -50,11 +51,7 @@ export function AreaPage({
                 <h1>{area.name}</h1>
                 <ArtEmblem src={picture.src} motion={picture.motion} size={148} />
             </header>
-            {error && (
-                <p className="notice error" role="alert">
-                    What is on could not be loaded. Refresh your sign-in or check your server permission
-                </p>
-            )}
+            {error && <LoadProblem>What is on could not be loaded</LoadProblem>}
             <ul className="feature-list">
                 {area.features.map((feature) => {
                     const first = feature.tabs[0]![0] as SectionId
@@ -79,7 +76,7 @@ export function AreaPage({
                                                     )}
                                                 >
                                                     {name}
-                                                    {state && state !== "off" && (
+                                                    {state && (
                                                         <span className="visually-hidden">, {stateNames[state]}</span>
                                                     )}
                                                 </a>

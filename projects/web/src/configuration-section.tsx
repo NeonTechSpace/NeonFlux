@@ -17,9 +17,10 @@ import { lazyComponents, memberViews, sectionNames, useMemberView } from "./dash
 import type { SectionProps } from "./dashboard-sections"
 import { identitiesOf, PAGE_WINDOW, useConfigurationState } from "./configuration-live"
 import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
-import { JobStatus } from "./job-status"
+import { RequestNotices } from "./job-status"
 import { useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
+import { LoadProblem } from "./load-problem"
 import { SectionSkeleton } from "./section-skeleton"
 
 const configurationSections = {
@@ -257,6 +258,25 @@ export function useTemplateOptions(client: ConvexReactClient, sessionToken: stri
         },
     }
 }
+/** The sections that show or copy chat commands, which start with the server's own prefix */
+const showsCommands = new Set<ConfigurationSectionId>([
+    "custom",
+    "auto",
+    "commandrules",
+    "events",
+    "giveaways",
+    "helpdesk",
+    "jail",
+    "lfg",
+    "moderation",
+    "profile",
+    "reminders",
+    "reports",
+    "rights",
+    "suggestions",
+    "temproles",
+    "tickets",
+])
 /** A configuration section of the dashboard. Template consumers also subscribe to template names and revisions, without content */
 export function ConfigurationView(props: SectionProps & { section: ConfigurationSectionId }) {
     const { client, sessionToken, serverId, section } = props,
@@ -264,9 +284,7 @@ export function ConfigurationView(props: SectionProps & { section: Configuration
     const general = useLiveQuery(
         client,
         dashboardApi.general,
-        ["custom", "auto", "commandrules", "sidebar", "reports"].includes(section)
-            ? { sessionToken, serverId }
-            : undefined,
+        showsCommands.has(section) ? { sessionToken, serverId } : undefined,
     )
     const templates = useTemplateOptions(client, sessionToken, serverId, consumer)
     return (
@@ -317,7 +335,7 @@ function LazyMemberPanel({
         return (
             <section className="panel">
                 <p className="notice error" role="alert">
-                    <span>This member view could not be loaded. Check your connection</span>
+                    <span>This part could not be loaded. Check your connection, or reload the page</span>
                     <button type="button" className="secondary" onClick={retry}>
                         Try again
                     </button>
@@ -543,7 +561,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                   props.openSection?.(destination, destination === "greetings" ? "form-" + id : undefined)
               }
             : undefined,
-        previewConnection: ["greetings", "publishing", "schedules"].includes(section)
+        previewConnection: ["greetings", "publishing", "schedules", "events", "milestones"].includes(section)
             ? { client, sessionToken }
             : undefined,
         checklist: checklist?.data,
@@ -567,22 +585,16 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                 ...(expectedFieldRevs ? { expectedFieldRevs } : {}),
             } as DashboardConfigurationRequest)
     }
-    // An applied change shows in the settings themselves. Only what waits or failed is worth a word
-    const waiting = retention?.view.jobs.filter((job) => job.state !== "applied").slice(0, 3) ?? []
+
     const remote = retention?.view,
         { component: Form, failed, retry } = forms.use(formOf(section))
     return (
         <div className="role-section">
-            {state.error && (
-                <p className="notice error" role="alert">
-                    Live configuration is unavailable. Your draft is kept. Refresh sign-in or check server permission
-                    before saving
-                </p>
-            )}
+            {state.error && <LoadProblem>The settings could not be loaded. Unsaved changes are kept</LoadProblem>}
             {remote && !Form && failed ? (
                 <section className="panel">
                     <p className="notice error" role="alert">
-                        <span>This section could not be loaded. Check your connection</span>
+                        <span>This section could not be loaded. Check your connection, or reload the page</span>
                         <button type="button" className="secondary" onClick={retry}>
                             Try again
                         </button>
@@ -681,15 +693,7 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                     connected={props.connected}
                 />
             )}
-            {waiting.length > 0 && (
-                <section className="notice" aria-label="Changes on their way">
-                    {waiting.map((job) => (
-                        <p key={job.id}>
-                            <JobStatus state={job.state} error={job.error} />
-                        </p>
-                    ))}
-                </section>
-            )}
+            {remote && <RequestNotices jobs={remote.jobs} />}
         </div>
     )
 }

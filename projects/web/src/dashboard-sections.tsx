@@ -5,6 +5,7 @@ import type { DashboardCatalog, DashboardMemberFeature } from "@neonflux/backend
 import { isSectionId, navigation, sectionNames, type AreaId, type SectionId } from "./dashboard-location"
 import type { ConnectionStatus } from "./live-client"
 import { OverviewSection } from "./overview"
+import { reloadForRelease } from "./release-reload"
 
 export { isSectionId, navigation, sectionNames, type SectionId }
 export const sectionIcons: Record<SectionId, string> = {
@@ -227,14 +228,16 @@ export function lazyComponents<K extends string, C>(loaders: Record<K, () => Pro
         useEffect(() => {
             if (component) return
             let active = true
-            load(id).then(
-                () => {
-                    if (active) setState((current) => ({ ...current, id, failed: false }))
-                },
-                () => {
-                    if (active) setState((current) => ({ ...current, id, failed: true }))
-                },
-            )
+            // Code that is still missing on the second try is gone with a release, which a reload fixes
+            void load(id)
+                .catch(() => load(id))
+                .then(
+                    () => true,
+                    async () => !active || (await reloadForRelease()),
+                )
+                .then((loading) => {
+                    if (active) setState((current) => ({ ...current, id, failed: !loading }))
+                })
             return () => {
                 active = false
             }

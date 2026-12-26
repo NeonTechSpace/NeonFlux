@@ -1,4 +1,4 @@
-import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router"
+import { createRootRoute, HeadContent, Outlet, Scripts, useRouter } from "@tanstack/react-router"
 import stylesheet from "../app.css?url"
 
 export const Route = createRootRoute({
@@ -51,11 +51,12 @@ const motionInitScript =
     '(()=>{try{var r=document.documentElement,s=localStorage.getItem("nf.motion"),still=s?s!=="on":matchMedia("(prefers-reduced-motion: reduce)").matches;r.toggleAttribute("data-still",still);r.dataset.motion=still?"off":"on";}catch{}})()'
 
 function Root() {
+    const nonce = useRouter().options.ssr?.nonce
     return (
         <html lang="en" suppressHydrationWarning>
             <head>
                 <HeadContent />
-                <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: motionInitScript }} />
+                <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: motionInitScript }} />
             </head>
             <body>
                 <Outlet />

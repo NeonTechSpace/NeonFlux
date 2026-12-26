@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useReducer, useRef, useState } from "react"
 import type { ReactNode } from "react"
+import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { createPortal } from "react-dom"
 import type {
     DashboardSaveResult,
@@ -8,7 +9,7 @@ import type {
     FieldRevisionMeta,
 } from "@neonflux/backend/dashboard-contracts"
 import { clearDraft, readDraft, rowForm, useDraftRegistration, useDraftScope, writeDraft } from "./drafts"
-import { isSectionId, sectionNames } from "./dashboard-location"
+import { dashboardHref, isSectionId, sectionNames } from "./dashboard-location"
 import { useEditingPresenceReporter } from "./editing-presence"
 import { jobWording } from "./job-status"
 import { NamesContext, useNamed } from "./mentions"
@@ -43,6 +44,8 @@ interface SettingsJob {
     conflictKeys?: readonly string[]
     /** The settings were saved even though the job failed */
     saved?: true
+    /** It can go on for a long time and holds up no other change, such as roles being taken back from many members */
+    background?: boolean
 }
 /** A form's view of the server. revision is the section's shared configuration revision. values are the server's values of
  *  the form's own fields, and context is anything else the save is based on, such as the version of the item a removal confirms */
@@ -360,6 +363,8 @@ export interface SettingsFormProps {
     fresh?: boolean | undefined
     /** Optional human-readable field labels for conflict pickers and auto-merge notices */
     fieldLabels?: Record<string, string>
+    /** What stored choices and amounts are called on the page, for the list of unsaved changes */
+    fieldWords?: FieldWords | undefined
     save: (values: Values, expectedRevision: number, meta: FormSaveMeta) => Promise<FormSaveResult>
     fields: (values: Values, edit: (key: string, value: string | boolean) => void, disabled: boolean) => ReactNode
     jobs?: SettingsJob[]
@@ -379,6 +384,10 @@ export interface SettingsFormProps {
     embedded?: boolean | undefined
     /** The form holds one yes or no value, which turns the feature on. It shows as a switch in the page header and saves at once */
     power?: boolean | undefined
+    /** A yes or no value among others that saves at once when nothing else is changed, as a form of its own would */
+    instantField?: string | undefined
+    /** Said on the page while the power switch is off, with a button that turns it on */
+    powerWaiting?: string | false | undefined
 }
 /** Opens every folded group around a form, moves focus to it and scrolls it into view */
 export function reveal(form: HTMLElement | null) {
@@ -423,8 +432,24 @@ function storedDraft(value: unknown, snapshot: Snapshot): StoredDraft | undefine
         ...(draft.queued ? { queued: draft.queued } : {}),
     }
 }
+const usualLabels: Record<string, string> = {
+    content: "Message",
+    source: "Message",
+    template: "Message",
+    channelId: "Channel",
+    channelIds: "Channels",
+    roleId: "Role",
+    roleIds: "Roles",
+    ownerId: "Responsible admin",
+}
+const usualWords: FieldWords = {
+    channelId: { "": "No channel" },
+    roleId: { "": "No role" },
+    ownerId: { "": "Nobody chosen" },
+}
 function fieldLabel(key: string, labels?: Record<string, string>): string {
-    if (labels?.[key]) return labels[key]!
+    const label = labels?.[key] ?? usualLabels[key]
+    if (label) return label
     const words = key
         .replace(/:/g, " ")
         .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -432,26 +457,78 @@ function fieldLabel(key: string, labels?: Record<string, string>): string {
         .replace(/\b(xp|id|ids|dm|url)\b/g, (word) => (word === "ids" ? "IDs" : word.toUpperCase()))
     return words.replace(/^\w/, (letter) => letter.toUpperCase())
 }
-function formatFieldValue(value: string | boolean | undefined, names?: ReadonlyMap<string, string>): string {
+/** What a form's stored choices and amounts are called on its page, by field: The words themselves, or how to make them */
+export type FieldWords = Readonly<
+    Record<
+        string,
+        Readonly<Record<string, string>> | ((value: string, name: (id: string) => string) => string | undefined)
+    >
+>
+/** All text of a message, or the name of the saved message an object stands for */
+function objectText(value: object): string | undefined {
+    const { content, embed, name, revision } = value as {
+        content?: unknown
+        embed?: PublishingContent["embed"]
+        name?: unknown
+        revision?: unknown
+    }
+    if (typeof content !== "string") return typeof name === "string" && revision !== undefined ? name : undefined
+    const parts = [
+        content,
+        embed?.author?.name,
+        embed?.title,
+        embed?.description,
+        ...(embed?.fields ?? []).flatMap((field) => [field.name, field.value]),
+        embed?.footer?.text,
+    ].filter(Boolean)
+    return parts.length ? parts.join(" ") : embed ? "A message without text" : "(empty)"
+}
+function formatFieldValue(
+    value: string | boolean | undefined,
+    names?: ReadonlyMap<string, string>,
+    words?: FieldWords[string],
+): string {
+    const said =
+        value === undefined
+            ? undefined
+            : typeof words === "function"
+              ? words(String(value), (id) => names?.get(id) ?? id)
+              : words?.[String(value)]
+    if (said !== undefined) return said
     if (typeof value === "boolean") return value ? "On" : "Off"
     if (value === undefined || value === "") return "(empty)"
     if ((value.startsWith("[") && value.endsWith("]")) || (value.startsWith("{") && value.endsWith("}"))) {
         try {
             const parsed: unknown = JSON.parse(value)
-            if (Array.isArray(parsed))
-                return parsed.length
-                    ? parsed.map((item) => names?.get(String(item)) ?? String(item)).join(", ")
-                    : "(none)"
+            if (Array.isArray(parsed)) {
+                if (!parsed.length) return "(none)"
+                if (parsed.some((item) => typeof item === "object"))
+                    return parsed.length === 1 ? "1 entry" : `${parsed.length} entries`
+                return parsed.map((item) => names?.get(String(item)) ?? String(item)).join(", ")
+            }
+            if (parsed && typeof parsed === "object") return objectText(parsed) ?? "Own settings"
         } catch {
             // Leave raw text when not JSON
         }
     }
     return value.replace(/\d{17,19}/g, (id) => names?.get(id) ?? id)
 }
+const EXCERPT = 160
+/** The two sides of a change, cut to the part that differs when they are long */
+function sides(from: string, to: string) {
+    if (from === to) return { from, to: `${to} (details changed)` }
+    if (Math.max(from.length, to.length) <= EXCERPT) return { from, to }
+    let same = 0
+    while (same < from.length && from[same] === to[same]) same++
+    const start = same > 40 ? Math.max(0, from.lastIndexOf(" ", same - 30) + 1) : 0
+    const cut = (text: string) =>
+        (start ? "…" : "") + text.slice(start, start + EXCERPT) + (text.length > start + EXCERPT ? "…" : "")
+    return { from: cut(from), to: cut(to) }
+}
 const SOURCE_LABELS: Record<FieldChangeSource, string> = {
     dashboard: "dashboard",
     chat: "chat",
-    mcp: "MCP",
+    mcp: "AI access",
     preset: "preset",
     backup: "backup",
     system: "system",
@@ -476,6 +553,7 @@ export function SettingsForm({
     connected,
     fresh,
     fieldLabels,
+    fieldWords,
     save,
     fields,
     jobs,
@@ -488,6 +566,8 @@ export function SettingsForm({
     onActivityChange,
     embedded = false,
     power = false,
+    powerWaiting,
+    instantField,
 }: SettingsFormProps) {
     const contextFresh = useContext(ConfigurationFreshContext),
         effectiveFresh = fresh ?? contextFresh
@@ -505,7 +585,8 @@ export function SettingsForm({
         destructiveAction = (confirmOnly && !/^apply\b/i.test(submitLabel)) || isDestructiveLabel,
         isCreateAction = /^(add|create|follow|grant|start|run)\b/i.test(submitLabel) && !isDestructiveLabel
     const names = useContext(NamesContext),
-        named = useNamed()
+        named = useNamed(),
+        wordsFor = (field: string) => fieldWords?.[field] ?? usualWords[field]
     const bar = useSaveStore(),
         powerSlot = useContext(PowerSlotContext),
         // Creating, confirming and sending keep a button of their own. A plain change to settings is saved from the page's bar
@@ -523,7 +604,7 @@ export function SettingsForm({
     )
     const [saving, setSaving] = useState(false),
         [focused, setFocused] = useState(false),
-        [message, setMessage] = useState(""),
+        [message, setMessage] = useState<ReactNode>(""),
         [error, setError] = useState(""),
         [feedback, setFeedback] = useState<"idle" | "saved" | "error" | "discarded">("idle"),
         [errorTick, setErrorTick] = useState(0)
@@ -613,9 +694,9 @@ export function SettingsForm({
                                   ? [
                                         fieldLabel(field, fieldLabels) +
                                             " · " +
-                                            formatFieldValue(draft.base.values[field]) +
+                                            formatFieldValue(draft.base.values[field], names, wordsFor(field)) +
                                             " → " +
-                                            formatFieldValue(draft.values[field]),
+                                            formatFieldValue(draft.values[field], names, wordsFor(field)),
                                     ]
                                   : [],
                           ),
@@ -688,16 +769,24 @@ export function SettingsForm({
             setQueued(undefined)
         }
     }, [job, jobs, queued, snapshotKey, resetAfterApplied])
+    // A listed request always ends by itself, however long the bot works on it. This is for one that never shows up
+    const listed = Boolean(job)
     useEffect(() => {
-        if (!queued) return
+        if (!queued || listed) return
         const timer = setTimeout(() => {
             if (!mountedRef.current) return
             seenQueuedJobRef.current = undefined
             setQueued(undefined)
-            setMessage("Waiting for the bot timed out. Check Recent changes or current settings before saving again")
+            setMessage(
+                <>
+                    It is not known whether this was applied. Look under{" "}
+                    <a href={dashboardHref({ server: scope?.serverId, section: "audit" })}>{sectionNames.audit}</a>{" "}
+                    before saving again
+                </>,
+            )
         }, QUEUED_JOB_SAFETY_TIMEOUT_MS)
         return () => clearTimeout(timer)
-    }, [queued?.id])
+    }, [queued?.id, listed])
     useEffect(() => {
         const listener = (event: BeforeUnloadEvent) => {
             if (effectiveFresh && dirty) {
@@ -710,13 +799,18 @@ export function SettingsForm({
     }, [effectiveFresh, dirty])
     const changed = effectiveFresh && (conflictList.length > 0 || draft.contextConflict) && !queued
     const awaitingBot =
-        Boolean(queued) || Boolean(jobs?.some((value) => value.state === "queued" || value.state === "configured"))
+        Boolean(queued) ||
+        Boolean(jobs?.some((value) => !value.background && (value.state === "queued" || value.state === "configured")))
     const edit = (fieldKey: string, value: string | boolean) => {
         if (!effectiveFresh) return
         dispatch({ type: "edit", key: fieldKey, value })
         setError("")
         setMessage("")
-        if (instant) setFlipped(true)
+        if (
+            instant ||
+            (inBar && fieldKey === instantField && [...draft.dirtyKeys].every((dirty) => dirty === fieldKey))
+        )
+            setFlipped(true)
     }
     const ready = submittable && !changed && !saving && !awaitingBot && connected && effectiveFresh
     // A flipped switch saves by itself. The bar sends it, so several flipped at once go one after the other
@@ -724,13 +818,15 @@ export function SettingsForm({
         if (flipped && (!dirty || error)) setFlipped(false)
     }, [flipped, dirty, error])
     const busy = saving || Boolean(queued),
-        auto = instant && flipped && connected && !changed,
+        auto = flipped && connected && !changed,
         inBarNow = inBar && dirty
     const changes = inBarNow
         ? persistableDirtyKeys.map((field) => ({
               label: fieldLabel(field, fieldLabels),
-              from: formatFieldValue(draft.current.values[field], names),
-              to: formatFieldValue(draft.values[field], names),
+              ...sides(
+                  formatFieldValue(draft.current.values[field], names, wordsFor(field)),
+                  formatFieldValue(draft.values[field], names, wordsFor(field)),
+              ),
           }))
         : []
     const barEntryKey = JSON.stringify([
@@ -819,11 +915,7 @@ export function SettingsForm({
             aria-label={title}
             data-draft-key={key}
             tabIndex={-1}
-            id={
-                !row && !embedded && /^[a-zA-Z0-9 -]+$/.test(title)
-                    ? "form-" + title.toLowerCase().replace(/ +/g, "-")
-                    : undefined
-            }
+            id={!row && /^[a-zA-Z0-9 -]+$/.test(title) ? "form-" + title.toLowerCase().replace(/ +/g, "-") : undefined}
             data-dirty={dirty ? "true" : undefined}
             data-feedback={feedback !== "idle" ? feedback : undefined}
             onFocusCapture={() => setFocused(true)}
@@ -844,6 +936,19 @@ export function SettingsForm({
                 </div>
             )}
             <div className="panel-body">
+                {powerKey && powerWaiting && !on && (
+                    <p className="notice">
+                        <span>{powerWaiting}</span>
+                        <button
+                            type="button"
+                            className="secondary"
+                            disabled={saving || Boolean(queued) || !effectiveFresh || !connected}
+                            onClick={() => edit(powerKey, true)}
+                        >
+                            Turn on
+                        </button>
+                    </p>
+                )}
                 {draftNotePresence.mounted && (
                     <div
                         className="notice-collapse"
@@ -938,11 +1043,23 @@ export function SettingsForm({
                                                         <div className="field-conflict-values">
                                                             <div>
                                                                 <span className="muted">Your draft: </span>
-                                                                <code>{formatFieldValue(conflict.local, names)}</code>
+                                                                <code>
+                                                                    {formatFieldValue(
+                                                                        conflict.local,
+                                                                        names,
+                                                                        wordsFor(conflict.key),
+                                                                    )}
+                                                                </code>
                                                             </div>
                                                             <div>
                                                                 <span className="muted">Current: </span>
-                                                                <code>{formatFieldValue(conflict.remote, names)}</code>
+                                                                <code>
+                                                                    {formatFieldValue(
+                                                                        conflict.remote,
+                                                                        names,
+                                                                        wordsFor(conflict.key),
+                                                                    )}
+                                                                </code>
                                                             </div>
                                                         </div>
                                                         <div className="field-conflict-actions">

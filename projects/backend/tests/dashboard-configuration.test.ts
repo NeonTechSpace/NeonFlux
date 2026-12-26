@@ -1847,3 +1847,82 @@ test("Claimed and expired jobs do not crowd out ready changes, and dispatch wake
     const replacement = (await (await claim(first.jobId!)).json()).claimToken
     assert.ok(replacement && replacement !== token)
 })
+
+const ticketCategory = (name: string) => ({
+    type: "category-create" as const,
+    name,
+    visibility: "private" as const,
+    description: "",
+    parentId: null,
+    supportRoleIds: [],
+})
+test("A failed change is made up for by a later one for the same setting, and the list a page reads holds no content", async () => {
+    const f = await fixture()
+    const fail = async (jobId: string) => {
+        const response = await botCall(f.t, "/dashboard-configuration/fail", { serverId: "10", jobId })
+        assert.equal(response.status, 200)
+    }
+    for (const name of ["billing", "reports"]) await fail((await f.queue("tickets", ticketCategory(name))).jobId!)
+    const listed = async () =>
+        (await f.snapshot("tickets")).jobs.map(({ state, subject, retried }) => ({ state, subject, retried }))
+    const failed = (name: string, retried?: true) => ({
+        state: "failed",
+        subject: { type: "category-create", item: name },
+        retried,
+    })
+    assert.deepEqual(await listed(), [failed("reports"), failed("billing")])
+    time += 1000
+    await f.apply("tickets", ticketCategory("billing"), {
+        roles: [],
+        context: {
+            observedAt: time,
+            actor: { ...manager, ...member("20"), privateChannelVerified: false, canSend: true },
+            botId: "999",
+            botAuthorized: true,
+        },
+    })
+    // The other category still has not been created
+    assert.deepEqual((await listed()).slice(1), [failed("reports"), failed("billing", true)])
+    assert.ok((await f.snapshot("tickets")).jobs.every((job) => !("operation" in job)))
+})
+
+test("Many changes in a day never stop the next one, and only finished requests make room", async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+        for (let index = 1; index <= 220; index++)
+            await ctx.db.insert("dashboardConfigurationJobs", {
+                serverId: "10",
+                family: "tickets",
+                actorId: "20",
+                requestId: `00000000-0000-4000-8000-2${String(index).padStart(11, "0")}`,
+                expectedConfigRevision: 0,
+                operation: ticketCategory(`old-${index}`),
+                scopeKeys: [`category:old-${index}`],
+                state: index === 1 ? "queued" : "applied",
+                createdAt: now - 1000000 + index,
+                expiresAt: now + 60000,
+                cleanupAt: now + 86400000,
+                requestNo: index,
+            })
+    })
+    const first = await f.queue("tickets", ticketCategory("next"))
+    assert.equal(first.queued, true)
+    const kept = await f.t.run((ctx) => ctx.db.query("dashboardConfigurationJobs").withIndex("by_family").collect())
+    assert.equal(kept[0]!.state, "queued")
+    assert.equal(kept[1]!.requestNo, 3)
+    assert.equal(kept.at(-1)!.requestNo, 221)
+})
+
+test("Pages that follow a change by its operation get one for every request of their section", async () => {
+    const f = await fixture()
+    await f.queue("antinuke", { type: "trust-set", userIds: [] })
+    assert.deepEqual((await f.snapshot("antinuke")).jobs[0]!.operation, { type: "trust-set", userIds: [] })
+})
+
+test("Who gets staff rights back is not in what every manager reads", async () => {
+    const f = await fixture()
+    await f.queue("rights", { type: "clear", userId: "7654321" })
+    const { jobs } = await f.snapshot("rights")
+    assert.deepEqual(jobs[0]!.subject, { type: "clear" })
+    assert.ok(!JSON.stringify(jobs).includes("7654321"))
+})

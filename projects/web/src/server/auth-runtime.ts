@@ -1,6 +1,7 @@
 import { ConvexHttpClient } from "convex/browser"
+import { ConvexError } from "convex/values"
 import type { DashboardWebConfig } from "@neonflux/backend/dashboard-contracts"
-import { dashboardApi, type SessionBootstrap } from "../dashboard-api.ts"
+import { dashboardApi } from "../dashboard-api.ts"
 import {
     createAuthHandlers,
     createDefaultAuthRateLimiters,
@@ -8,6 +9,7 @@ import {
     hasSessionCookie,
     isWorkersRuntime,
     peekSessionBootstrapWithCookies,
+    refusedSignIn,
     type AuthConfig,
     type SessionPeekResult,
 } from "./auth.ts"
@@ -121,6 +123,8 @@ const authRateLimiters = createDefaultAuthRateLimiters()
 // Stable wrapper around globalThis.fetch so Workers never throw Illegal invocation while keeping WeakMap cache hits
 const runtimeFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 
+/** A setting of the website or its deployment is missing or wrong, so only the host can help. Everything else passes by itself */
+export class NotConfigured extends Error {}
 interface WebRuntime {
     settings: WebSettings
     client: ConvexHttpClient
@@ -130,19 +134,20 @@ interface WebRuntime {
 /** The web server's current settings, an isolated per-request Convex HTTP client, and the deployment's public website settings */
 export async function webRuntime(options: { fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<WebRuntime> {
     const settings = currentSettings()
-    if (!settings) throw new Error("Website not configured")
+    if (!settings) throw new NotConfigured("Website not configured")
     const client = new ConvexHttpClient(settings.convexUrl, options.fetch ? { fetch: options.fetch } : undefined)
     if (cachedDeployment && cachedDeployment.convexUrl === settings.convexUrl) {
         return { settings, client, deployment: cachedDeployment.deployment }
     }
     try {
-        const deployment = await client.query(dashboardApi.webConfig, {}).catch(() => {
-            throw new Error(
-                "The Convex deployment's website settings could not be read. Check CONVEX_URL, and FLUXER_CLIENT_ID and NEONFLUX_WEBSITE_URL in the deployment's logs",
-            )
+        const deployment = await client.query(dashboardApi.webConfig, {}).catch((error: unknown) => {
+            const problem =
+                "The Convex deployment's website settings could not be read. Check CONVEX_URL, and FLUXER_CLIENT_ID and NEONFLUX_WEBSITE_URL in the deployment's logs"
+            // The deployment answers with a ConvexError when a setting is missing. Anything else is an outage
+            throw error instanceof ConvexError ? new NotConfigured(problem) : new Error(problem)
         })
         if (!deployment.websiteUrl)
-            throw new Error("Set NEONFLUX_WEBSITE_URL in the Convex deployment to the website origin")
+            throw new NotConfigured("Set NEONFLUX_WEBSITE_URL in the Convex deployment to the website origin")
         const resolved: ResolvedDeployment = { ...deployment, websiteUrl: deployment.websiteUrl }
         cachedDeployment = { convexUrl: settings.convexUrl, deployment: resolved }
         return { settings, client, deployment: resolved }
@@ -190,11 +195,18 @@ export async function authRoute(
     let current: WebRuntime
     try {
         current = await webRuntime()
-    } catch {
-        const origin = securityHeaderContext().websiteUrl ?? request.url
+    } catch (error) {
+        const headers = apiSecurityHeaders(securityHeaderContext().websiteUrl ?? request.url),
+            missing = error instanceof NotConfigured
+        // A person opened these two as pages, so they get back to one that explains it
+        if (handler === "begin" || handler === "callback")
+            return new Response(null, {
+                status: 303,
+                headers: { ...headers, Location: refusedSignIn(request, missing ? "configuration" : "unavailable") },
+            })
         return Response.json(
-            { error: "Website authentication is not configured" },
-            { status: 503, headers: apiSecurityHeaders(origin) },
+            { error: missing ? "Website authentication is not configured" : "Website unavailable. Try again shortly" },
+            { status: 503, headers },
         )
     }
     const { client } = current
@@ -205,7 +217,8 @@ export async function authRoute(
         admit: (accessToken) => client.action(dashboardApi.admit, { accessToken }),
         refresh: (sessionToken) => client.action(dashboardApi.refresh, { sessionToken }),
         rotate: (sessionToken, accessToken) => client.action(dashboardApi.rotate, { sessionToken, accessToken }),
-        logout: (sessionToken) => client.mutation(dashboardApi.logout, { sessionToken }),
+        logout: (sessionToken, everywhere) =>
+            client.mutation(dashboardApi.logout, { sessionToken, ...(everywhere ? { everywhere } : {}) }),
         rateLimiters: authRateLimiters,
     })[handler](request)
 }
@@ -274,8 +287,4 @@ export async function peekServerSessionWithCookies(
         controller.signal.removeEventListener("abort", onControllerAbort)
         if (!controller.signal.aborted) controller.abort()
     }
-}
-
-export async function peekServerSession(request: Request): Promise<SessionBootstrap> {
-    return (await peekServerSessionWithCookies(request)).bootstrap
 }

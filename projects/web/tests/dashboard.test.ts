@@ -12,14 +12,7 @@ import type {
     DashboardSetupCheck,
 } from "@neonflux/backend/dashboard-contracts"
 import type { WebSession } from "../src/dashboard-api.ts"
-import {
-    areas,
-    dashboardLocationFromPath,
-    placeOf,
-    searchSections,
-    sectionDescriptions,
-    sectionNames,
-} from "../src/dashboard-location.ts"
+import { areas, dashboardLocationFromPath, placeOf, searchSections, sectionNames } from "../src/dashboard-location.ts"
 import { Dashboard, ManagedDashboard, ServerDashboard, dashboardHref, dashboardSearch } from "../src/dashboard.tsx"
 import { MotionToggle, useMotionEnabled, useMotionPreference } from "../src/motion-preference.tsx"
 import type { DashboardLocation, NavigateOptions } from "../src/dashboard.tsx"
@@ -341,8 +334,8 @@ test("Only the open section keeps live subscriptions, whichever sections were op
         }
     assert.equal(most.size, navigation.flatMap(([, items]) => items).length)
     assert.ok(
-        Math.max(...most.values()) <= 3,
-        `at most three live queries per section (section queries plus scoped presence), found ${JSON.stringify(Object.fromEntries(most))}`,
+        Math.max(...most.values()) <= 4,
+        `at most four live queries per section (its own, saved messages, the prefix and who else edits), found ${JSON.stringify(Object.fromEntries(most))}`,
     )
     await visit(ui, "reaction")
     assert.deepEqual(live(), ["dashboardPresence:list:2", "dashboardViews:roles:2"])
@@ -502,7 +495,7 @@ test("An unsaved draft survives leaving its section and switching servers, is ma
     await visit(ui, "custom")
     assert.ok(ui.getByRole("link", { name: "Run, unsaved changes" }))
     // The bar names what waits on other pages, and leads back to it
-    assert.ok(saveBar(ui).getByText("1 unsaved change elsewhere"))
+    assert.ok(saveBar(ui).getByText("Unsaved changes on 1 other page"))
     await click(switchServer(ui))
     await click(ui.getByRole("link", { name: "Configure Synthetic beta" }))
     assert.ok(isOpen(ui, "custom"))
@@ -666,7 +659,7 @@ test("Command palette opens with Cmd/Ctrl+K, searches sections and servers, and 
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
     })
     const dialog = ui.getByRole("dialog", { name: "Command palette" })
-    const input = within(dialog).getByRole("searchbox", { name: "Jump to a section or server" })
+    const input = within(dialog).getByRole("combobox", { name: "Jump to a section or server" })
     fireEvent.change(input, { target: { value: "audit" } })
     await act(async () => {
         fireEvent.keyDown(dialog, { key: "Enter" })
@@ -679,10 +672,10 @@ test("Command palette opens with Cmd/Ctrl+K, searches sections and servers, and 
     })
     const serverDialog = ui.getByRole("dialog", { name: "Command palette" })
     // Pressing Enter on the Esc close button must not navigate to the highlighted option
-    const closeBtn = within(serverDialog).getByRole("button", { name: "Esc" })
+    const closeBtn = within(serverDialog).getByRole("button", { name: "Close" })
     fireEvent.keyDown(closeBtn, { key: "Enter" })
     assert.ok(isOpen(ui, "audit"))
-    fireEvent.change(within(serverDialog).getByRole("searchbox", { name: "Jump to a section or server" }), {
+    fireEvent.change(within(serverDialog).getByRole("combobox", { name: "Jump to a section or server" }), {
         target: { value: "Synthetic beta" },
     })
     await act(async () => {
@@ -1244,7 +1237,7 @@ test("CommandPalette and SearchPicker preserve native Home/End caret movement wh
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
     })
     const dialog = ui.getByRole("dialog", { name: "Command palette" })
-    const paletteInput = within(dialog).getByRole("searchbox", { name: "Jump to a section" })
+    const paletteInput = within(dialog).getByRole("combobox", { name: "Jump to a section" })
     fireEvent.change(paletteInput, { target: { value: "g" } })
     const paletteOptions = within(dialog).getAllByRole("option")
     assert.ok(paletteOptions.length >= 3)
@@ -1316,7 +1309,7 @@ test("Home tells what needs a person, what runs in each area, and where to finis
     )
     assert.ok(map.getByRole("link", { name: "Moderation, On" }))
     assert.ok(map.getByRole("link", { name: "Commands, Needs setup" }))
-    assert.equal(map.getByRole("link", { name: "Cleanup" }).getAttribute("href"), "/cleanup")
+    assert.equal(map.getByRole("link", { name: "Cleanup, Off" }).getAttribute("href"), "/cleanup")
     assert.equal(ui.queryByRole("region", { name: "Ready-made sets" }), null)
 })
 test("Home of a quiet server says that all is good", () => {
@@ -1343,17 +1336,6 @@ test("A new server starts with ready-made sets, until something was configured",
     const configured = harness("single", servers.slice(0, 1)).ui
     assert.equal(configured.queryByRole("region", { name: "Ready-made sets" }), null)
     assert.ok(configured.getByText("0 features run"))
-})
-
-test("Every navigation section has a plain-English description without em dashes, semicolons, or trailing periods", () => {
-    const allIds = navigation.flatMap(([, items]) => items.map(([id]) => id))
-    for (const id of allIds) {
-        const text = sectionDescriptions[id]
-        assert.ok(text && text.length >= 20, `${id} has a clear description`)
-        assert.equal(text.includes("\u2014"), false, `${id} contains no em dash`)
-        assert.equal(text.includes(";"), false, `${id} contains no semicolon`)
-        assert.equal(text.endsWith("."), false, `${id} has no trailing period`)
-    }
 })
 
 test("ServerPicker links preserve modified clicks and use role-picker aria-label only when rolepicker is the sole feature", async () => {
@@ -1461,7 +1443,7 @@ test("CommandPalette tailors labels and empty copy for single-mode sections and 
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
     })
     const singleDialog = single.ui.getByRole("dialog", { name: "Command palette" })
-    const singleInput = within(singleDialog).getByRole("searchbox", { name: "Jump to a section" })
+    const singleInput = within(singleDialog).getByRole("combobox", { name: "Jump to a section" })
     assert.equal(singleInput.getAttribute("placeholder"), "Jump to a section…")
     assert.ok(within(singleDialog).getByRole("listbox", { name: "Matching sections" }))
     fireEvent.change(singleInput, { target: { value: "zzzzzz" } })
@@ -1477,7 +1459,7 @@ test("CommandPalette tailors labels and empty copy for single-mode sections and 
         fireEvent.click(member.ui.getByRole("button", { name: "Search" }))
     })
     const memberDialog = member.ui.getByRole("dialog", { name: "Command palette" })
-    const memberInput = within(memberDialog).getByRole("searchbox", { name: "Jump to a server" })
+    const memberInput = within(memberDialog).getByRole("combobox", { name: "Jump to a server" })
     assert.equal(memberInput.getAttribute("placeholder"), "Jump to a server…")
     assert.ok(within(memberDialog).getByRole("listbox", { name: "Matching servers" }))
     fireEvent.change(memberInput, { target: { value: "zzzzzz" } })
@@ -1524,7 +1506,7 @@ test("Search groups sections by area, shows servers with their icons, and Escape
     assert.equal(currentServerBtn.querySelector(".palette-item-meta")?.textContent, "Managed")
 
     // Searching preserves data-group on matching section rows
-    const input = within(dialog).getByRole("searchbox", { name: "Jump to a section or server" })
+    const input = within(dialog).getByRole("combobox", { name: "Jump to a section or server" })
     fireEvent.change(input, { target: { value: "audit" } })
     const auditOption = within(dialog).getByRole("option", { name: /Changes/ })
     assert.equal(auditOption.getAttribute("data-group"), "run")
@@ -1567,7 +1549,7 @@ test("Offline dashboard skips auto permission check, shows the member view's off
         createElement(ServerDashboard, { session: managerSession, client: offlineClient, accessAvailable: true }),
     )
     assert.deepEqual(mutations, [])
-    assert.ok(ui.getByText(/Setup progress is unavailable/))
+    assert.ok(ui.getByText(/What is set up could not be loaded/))
     assert.equal((ui.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled, true)
     cleanup()
 
@@ -1978,7 +1960,7 @@ test("Search finds a section by what people call it, without unrelated matches",
         assert.equal(searchSections(query)[0], id)
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })
         const palette = within(ui.getByRole("dialog"))
-        fireEvent.change(palette.getByRole("searchbox"), { target: { value: query } })
+        fireEvent.change(palette.getByRole("combobox"), { target: { value: query } })
         assert.ok(palette.getAllByRole("option")[0]?.textContent?.includes(name))
         fireEvent.keyDown(window, { key: "Escape" })
     }
@@ -2046,7 +2028,7 @@ test("A storage failure leaves edits reviewable and temporary until they fit aga
     fireEvent.change(prefix(ui), { target: { value: "$" } })
     assert.equal(hasTemporaryDraft(), false)
     await visit(ui, "overview")
-    assert.ok(saveBar(ui).getByText("1 unsaved change elsewhere"))
+    assert.ok(saveBar(ui).getByText("Unsaved changes on 1 other page"))
     await visit(ui, "general")
     assert.equal(prefix(ui).value, "$")
 })

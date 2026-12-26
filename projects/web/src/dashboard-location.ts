@@ -270,7 +270,8 @@ export const sectionGroups: Record<Exclude<SectionId, "overview">, NavigationGro
     navigation.flatMap(([group, items]) => items.map(([id]) => [id, group] as const)),
 ) as Record<Exclude<SectionId, "overview">, NavigationGroup>
 
-export const sectionDescriptions: Record<Exclude<SectionId, "overview">, string> = {
+/** Words the search finds a section by, besides its name and tasks. No page shows them */
+const searchWords: Record<Exclude<SectionId, "overview">, string> = {
     general: "Command prefix, reply style, and bot nickname for this server",
     presets: "Turn on a starter bundle of community or safety features at once",
     sidebar: "Pin a direct link to this dashboard inside the server channel list",
@@ -331,7 +332,7 @@ export const sectionDescriptions: Record<Exclude<SectionId, "overview">, string>
 export const isServerId = (value: unknown): value is string =>
     typeof value === "string" && /^[1-9]\d{0,18}$/.test(value)
 
-export const AUTH_ERRORS = ["state", "denied", "configuration", "unavailable"] as const
+export const AUTH_ERRORS = ["state", "denied", "configuration", "unavailable", "busy", "address"] as const
 export type AuthError = (typeof AUTH_ERRORS)[number]
 const authErrorSet = new Set<string>(AUTH_ERRORS)
 export const parseAuthError = (value: unknown): AuthError | undefined =>
@@ -439,7 +440,7 @@ const tasks: Partial<Record<SectionId, readonly string[]>> = {
     export: ["server export"],
 }
 
-const taskTargets: Partial<Record<SectionId, Record<string, string>>> = {
+export const taskTargets: Partial<Record<SectionId, Record<string, string>>> = {
     greetings: { "welcome dm": "welcome-by-direct-message", goodbye: "goodbye", farewell: "goodbye" },
     general: { nickname: "bot-nickname" },
     moderation: {
@@ -486,7 +487,7 @@ export function searchSections(query: string): SectionId[] {
         )
             return 3
         if (id === "overview" || needle.length < 3) return Infinity
-        const text = normalize([name, sectionGroups[id], ...aliases, sectionDescriptions[id]].join(" "))
+        const text = normalize([name, sectionGroups[id], ...aliases, searchWords[id]].join(" "))
         if (needle.split(" ").every((word) => text.split(" ").some((part) => part.startsWith(word)))) return 4
         return Infinity
     }

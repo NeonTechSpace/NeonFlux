@@ -36,6 +36,8 @@ export type DashboardMemberFeature = "rolepicker" | "showcase" | "profile" | "vo
 export interface DashboardPrivateAccess {
     serverId: string
     roleConfigured: boolean
+    /** What chat commands start with in this server */
+    prefix?: string
     check: {
         state: "queued" | "passed" | "refused" | "failed"
         requestedAt: number
@@ -137,7 +139,7 @@ export interface DashboardRolesView {
         settings: RolesSettings
         panels: RolesPanel[]
         withdrawals?: DashboardRoleWithdrawalSummary[]
-        jobs: DashboardRoleJob[]
+        jobs: DashboardListedRoleJob[]
         fieldMeta?: Record<string, FieldRevisionMeta>
     }
 }
@@ -145,6 +147,23 @@ export interface DashboardMessagesView {
     serverId: string
     jobs: DashboardMessageJob[]
 }
+/** What a request was about: The kind of change, the item it names and the settings it changes. A member it names is left out */
+export interface DashboardRequestSubject {
+    type: string
+    item?: string | number
+    fields?: string[]
+}
+/** A recent request as pages list it, without its content */
+interface ListedRequest {
+    subject?: DashboardRequestSubject
+    /** It failed, and a later request for the same setting was applied */
+    retried?: true
+}
+/** Its operation is only there where a page follows the change with it, such as a renamed voice room */
+export type DashboardListedJob = Omit<DashboardConfigurationJob, "operation"> &
+    ListedRequest & { operation?: DashboardConfigurationJob["operation"] }
+export type DashboardListedRoleJob = Omit<DashboardRoleJob, "operation" | "publication"> & ListedRequest
+export type DashboardListedMetadataJob = DashboardMetadataJob & ListedRequest
 /** One page of saved drafts and templates by kind and name. cursor reads the next page, or is null on the last */
 export interface DashboardTemplatesView {
     serverId: string
@@ -337,6 +356,8 @@ export interface DashboardCatalog {
     channels: Array<{ id: string; name: string; type: number; parentId?: string }>
     /** hoist shows the role's members as their own member-list group, ordered by hoistPosition, or by position while it is null */
     roles: Array<{ id: string; name: string; position: number; hoist?: boolean; hoistPosition?: number | null }>
+    /** The voice regions Fluxer offers. Absent while it named none */
+    voiceRegions?: Array<{ id: string; name: string }>
 }
 export interface DashboardCatalogView {
     serverId: string
@@ -349,12 +370,13 @@ export interface DashboardCatalogView {
 }
 export type DashboardCatalogRequestResult =
     | { status: "fresh"; requestedAt: number; checkedAt: number }
-    | { status: "queued"; requestedAt: number; expiresAt: number }
+    /** remainingMs is how long the bot may still take, so a computer with a wrong clock waits as long as others */
+    | { status: "queued"; requestedAt: number; expiresAt: number; remainingMs?: number }
     | { status: "cooldown"; requestedAt: number; retryAfterMs: number }
 export interface DashboardMetadataSnapshot {
     serverId: string
     settings: MetadataLogsSettings
-    jobs: DashboardMetadataJob[]
+    jobs: DashboardListedMetadataJob[]
     fieldMeta?: Record<string, FieldRevisionMeta>
 }
 export interface DashboardMetadataQueueResult {
@@ -451,7 +473,12 @@ import type {
     RolePickerSettings,
 } from "@neonflux/contracts/role-picker"
 import type { RolesPanel, RolesSettings } from "@neonflux/contracts/roles"
-import type { SchedulesDefinition, SchedulesDeliveryState, SchedulesSettings } from "@neonflux/contracts/schedules"
+import type {
+    SchedulesDefinition,
+    SchedulesDeliveryReason,
+    SchedulesDeliveryState,
+    SchedulesSettings,
+} from "@neonflux/contracts/schedules"
 import type { ServerExportPage } from "@neonflux/contracts/server-export"
 import type { MemberAccessLists } from "@neonflux/contracts/shared"
 import type { Showcase, ShowcaseJob, ShowcaseSettings } from "@neonflux/contracts/showcases"
@@ -514,7 +541,13 @@ export interface DashboardConfigurationDataMap {
         settings: SchedulesSettings
         schedules: Array<
             SchedulesDefinition & {
-                deliveries?: Array<{ occurrenceNo: number; localMinute: string; state: SchedulesDeliveryState }>
+                deliveries?: Array<{
+                    occurrenceNo: number
+                    localMinute: string
+                    dueAt?: number
+                    state: SchedulesDeliveryState
+                    reason?: SchedulesDeliveryReason
+                }>
             }
         >
     }
@@ -528,7 +561,8 @@ export interface DashboardConfigurationDataMap {
     /** The 100 active grants that end first. more reports that the server has others */
     temproles: { settings: TemporaryRoleSettings; grants: TemporaryRoleGrant[]; more: boolean }
     /** invites is null until a manager first refreshes the list */
-    alerts: { settings: AlertSettings; invites: AlertInviteList | null }
+    /** channelIds are the log channels the alerts reach, none when no channel takes them */
+    alerts: { settings: AlertSettings; invites: AlertInviteList | null; channelIds?: string[] }
     helpdesk: { settings: HelpDeskSettings; answers: HelpDeskAnswer[] }
     /** completions counts members who finished the checklist in the last seven UTC days, including today, while analytics counts */
     onboarding: { settings: OnboardingSettings; completions: number }
@@ -590,7 +624,7 @@ export type DashboardConfigurationSnapshot = {
         serverId: string
         configRevision: number
         data: DashboardConfigurationDataMap[K]
-        jobs: DashboardConfigurationJob[]
+        jobs: DashboardListedJob[]
         nextCursors?: DashboardConfigurationCursors
         fieldMeta?: Record<string, FieldRevisionMeta>
     }

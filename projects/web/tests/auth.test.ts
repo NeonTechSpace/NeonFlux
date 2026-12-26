@@ -11,16 +11,15 @@ import {
     hasSessionCookie,
     peekSessionBootstrapWithCookies,
 } from "../src/server/auth.ts"
-import { createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
+import { addressKey, createSlidingWindowRateLimiter } from "../src/server/rate-limit.ts"
 import {
     applySecurityHeaders,
     buildContentSecurityPolicy,
     createCspNonce,
-    injectScriptNonce,
     mergeVaryHeader,
 } from "../src/server/security-headers.ts"
 import {
-    peekServerSession,
+    authRoute,
     peekServerSessionWithCookies,
     readWebSettings,
     resetWebRuntimeCache,
@@ -171,6 +170,8 @@ test("Signing in again returns to a dashboard path link, normalizes legacy query
         ["/?server=12&section=rolepicker", "/servers/12/rolepicker"],
         ["/?server=12", "/servers/12"],
         ["/?section=logs", "/logs"],
+        ["/servers/12/moderation#form-new-filter", "/servers/12/moderation#form-new-filter"],
+        ["/servers/12/moderation#https://outside.invalid", "/servers/12/moderation"],
         ["/servers/12/unknown", "/"],
         ["/auth/fluxer", "/"],
         ["/servers/12/logs?next=https://outside.invalid", "/"],
@@ -474,7 +475,7 @@ test("Sign-in keeps the session for 90 days and the refresh token only in an enc
         started = await secure.handlers.begin(new Request("https://dashboard.invalid/auth/fluxer"))
     const oauthCookie = cookieNamed(started, "__Host-neonflux_oauth")!
     assert.match(oauthCookie, /^__Host-neonflux_oauth=[\w-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600; Secure$/)
-    assert.equal(started.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+    assert.equal(started.headers.get("strict-transport-security"), "max-age=31536000")
     const signedIn = await secure.handlers.callback(
         new Request(
             `https://dashboard.invalid/auth/fluxer/callback?code=x&state=${new URL(started.headers.get("location")!).searchParams.get("state")}`,
@@ -503,7 +504,7 @@ test("Sign-in keeps the session for 90 days and the refresh token only in an enc
         }),
     )
     assert.equal(httpsSession.status, 200)
-    assert.equal(httpsSession.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+    assert.equal(httpsSession.headers.get("strict-transport-security"), "max-age=31536000")
 })
 test("A session call with under an hour of access left renews the token once, stores it and keeps the new refresh token", async () => {
     const f = refreshFixture(),
@@ -803,8 +804,11 @@ test("Behind a TLS proxy the request URL reads http, and sign-in still works on 
         new URL(started.headers.get("location")!).searchParams.get("redirect_uri"),
         `${httpsOrigin}/auth/fluxer/callback`,
     )
-    // Another host is refused, and so is a browser request whose Origin header is not the website's HTTPS origin
-    assert.equal((await handlers.begin(new Request("http://other.example.test/auth/fluxer"))).status, 400)
+    // Another host continues on the dashboard's own address, and a browser request whose Origin header is not the website's HTTPS origin
+    // is refused
+    const elsewhere = await handlers.begin(new Request("http://other.example.test/auth/fluxer?returnTo=/logs"))
+    assert.equal(elsewhere.status, 303)
+    assert.equal(elsewhere.headers.get("location"), `${httpsOrigin}/logs?authError=address`)
     const session = (headers: Record<string, string>) =>
         handlers.session(new Request("http://dashboard.example.test/api/session", { headers }))
     assert.equal((await session({ origin: "http://dashboard.example.test" })).status, 403)
@@ -874,24 +878,25 @@ test("Sliding-window rate limiter enforces trusted proxy IP limits, ignores spoo
         now: () => now,
         rateLimiters: { auth: authLimiter, api: apiLimiter },
     })
-    const authReq = () => new Request(`${origin}/auth/fluxer`, { headers: { "cf-connecting-ip": "198.51.100.10" } })
-    assert.equal((await f.handlers.begin(authReq())).status, 303)
+    const authReq = () =>
+        new Request(`${origin}/auth/fluxer?returnTo=/logs`, { headers: { "cf-connecting-ip": "198.51.100.10" } })
+    const refused = async (response: Promise<Response>, page = "/?authError=busy") =>
+        (await response).headers.get("location") === page
+    assert.equal(await refused(f.handlers.begin(authReq()), "/logs?authError=busy"), false)
     now += 1000
-    assert.equal((await f.handlers.begin(authReq())).status, 303)
+    assert.equal(await refused(f.handlers.begin(authReq()), "/logs?authError=busy"), false)
     now += 1000
-    const blocked = await f.handlers.begin(authReq())
-    assert.equal(blocked.status, 429)
-    assert.equal(blocked.headers.get("retry-after"), "8")
+    // Someone who clicked Sign in gets a page that says why it does not go on
+    assert.ok(await refused(f.handlers.begin(authReq()), "/logs?authError=busy"))
+    assert.ok(await refused(f.handlers.callback(authReq())))
     // Different IP is unaffected, and exceeding maxEntries evicts cleanly without throwing
     for (const ip of ["198.51.100.11", "198.51.100.12", "198.51.100.13"]) {
-        const res = await f.handlers.begin(
-            new Request(`${origin}/auth/fluxer`, { headers: { "cf-connecting-ip": ip } }),
-        )
-        assert.equal(res.status, 303)
+        const res = f.handlers.begin(new Request(`${origin}/auth/fluxer`, { headers: { "cf-connecting-ip": ip } }))
+        assert.equal(await refused(res), false)
     }
     // Original window expires and requests succeed again
     now += 11_000
-    assert.equal((await f.handlers.begin(authReq())).status, 303)
+    assert.equal(await refused(f.handlers.begin(authReq()), "/logs?authError=busy"), false)
     // API session rate limiter returns 429 + Retry-After per session/IP
     const apiReq = (ip = "198.51.100.20") =>
         new Request(`${origin}/api/session`, {
@@ -916,10 +921,10 @@ test("Sliding-window rate limiter enforces trusted proxy IP limits, ignores spoo
         },
     })
     for (let attempt = 0; attempt < 4; attempt++) {
-        const res = await untrusted.handlers.begin(
+        const res = untrusted.handlers.begin(
             new Request(`${origin}/auth/fluxer`, { headers: { "cf-connecting-ip": "198.51.100.55" } }),
         )
-        assert.equal(res.status, 303)
+        assert.equal(await refused(res), false)
     }
     // Authenticated session rate limit still enforces even when proxy headers are spoofed
     const untrustedSession = (ip: string) =>
@@ -952,9 +957,94 @@ test("Sliding-window rate limiter enforces trusted proxy IP limits, ignores spoo
     })
     const fwdReq = (realIp: string, xff: string) =>
         new Request(`${origin}/auth/fluxer`, { headers: { "x-real-ip": realIp, "x-forwarded-for": xff } })
-    assert.equal((await forwarded.handlers.begin(fwdReq("203.0.113.1", "10.0.0.1, 198.51.100.77"))).status, 303)
-    assert.equal((await forwarded.handlers.begin(fwdReq("203.0.113.2", "10.0.0.2, 198.51.100.77"))).status, 303)
-    assert.equal((await forwarded.handlers.begin(fwdReq("203.0.113.3", "10.0.0.3, 198.51.100.77"))).status, 429)
+    assert.equal(await refused(forwarded.handlers.begin(fwdReq("203.0.113.1", "10.0.0.1, 198.51.100.77"))), false)
+    assert.equal(await refused(forwarded.handlers.begin(fwdReq("203.0.113.2", "10.0.0.2, 198.51.100.77"))), false)
+    assert.ok(await refused(forwarded.handlers.begin(fwdReq("203.0.113.3", "10.0.0.3, 198.51.100.77"))))
+})
+
+test("A limit counts the whole network of an IPv6 connection as one address, and an IPv4 address written as IPv6 as itself", () => {
+    const home = addressKey("2001:db8:12:34::1")
+    for (const other of ["2001:db8:12:34:ffff:1:2:3", "2001:0DB8:0012:0034::", "[2001:db8:12:34::9]:4431"])
+        assert.equal(addressKey(other), home)
+    assert.notEqual(addressKey("2001:db8:12:35::1"), home)
+    assert.notEqual(addressKey("::1"), home)
+    for (const written of ["198.51.100.7", "::ffff:198.51.100.7", "0:0:0:0:0:ffff:c633:6407"])
+        assert.equal(addressKey(written), "198.51.100.7")
+    // What is no address stays a key of its own
+    for (const other of ["not-an-address", "1::2::3", "2001:db8:12:34", ":".repeat(300)])
+        assert.equal(addressKey(other), other.slice(0, 128))
+})
+
+test("Two tabs that sign in at the same time both finish and get back to where they started", async (t) => {
+    t.mock.method(console, "error", () => {})
+    const f = fixture(),
+        jar = new Map<string, string>(),
+        keep = (response: Response) => {
+            for (const value of response.headers.getSetCookie()) {
+                const [name = "", content = ""] = value.split(";")[0]!.split(/=(.*)/s)
+                if (content) jar.set(name, content)
+                else jar.delete(name)
+            }
+            return response
+        },
+        request = (path: string) =>
+            new Request(origin + path, {
+                headers: { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; ") },
+            }),
+        start = async (returnTo: string) => {
+            const response = keep(
+                await f.handlers.begin(request(`/auth/fluxer?returnTo=${encodeURIComponent(returnTo)}`)),
+            )
+            return new URL(response.headers.get("location")!).searchParams.get("state")
+        },
+        finish = async (state: string | null) =>
+            keep(await f.handlers.callback(request(`/auth/fluxer/callback?code=x&state=${state}`))).headers.get(
+                "location",
+            )
+    const verify = `/verify?token=${"c".repeat(32)}`,
+        first = await start(verify),
+        second = await start("/servers/12/logs")
+    // A link of another browser ends nothing here
+    assert.equal(await finish("unknown"), "/?authError=state")
+    assert.equal(await finish(first), verify)
+    assert.equal(await finish(second), "/servers/12/logs")
+    assert.equal(jar.has("neonflux_oauth"), false)
+    // Each one works once, and the cookie holds only the last few
+    assert.equal(await finish(second), "/?authError=state")
+    const states: (string | null)[] = []
+    for (let index = 0; index < 6; index++) states.push(await start("/logs"))
+    assert.equal(await finish(states[0]!), "/?authError=state")
+    assert.equal(await finish(states[5]!), "/logs")
+})
+
+test("A sign-in that cannot start leads back to the page with the reason, and tells an outage from a missing setting", async (t) => {
+    t.mock.method(console, "error", () => {})
+    const settings = {
+            CONVEX_URL: "https://synthetic.convex.cloud",
+            FLUXER_CLIENT_SECRET: "synthetic-client-secret",
+            WEB_SESSION_SECRET: "synthetic-session-secret-longer-than-thirty-two",
+        },
+        before = Object.keys(settings).map((name) => [name, process.env[name]] as const)
+    t.after(() => {
+        for (const [name, value] of before)
+            if (value === undefined) delete process.env[name]
+            else process.env[name] = value
+        resetWebRuntimeCache()
+    })
+    const answers = async () => {
+        resetWebRuntimeCache()
+        const begin = await authRoute("begin", new Request(`${origin}/auth/fluxer?returnTo=/servers/12/logs`)),
+            check = await authRoute("session", new Request(`${origin}/api/session`, { method: "POST" }))
+        assert.equal(check.status, 503)
+        return begin.headers.get("location")
+    }
+    for (const name of Object.keys(settings)) delete process.env[name]
+    assert.equal(await answers(), "/servers/12/logs?authError=configuration")
+    Object.assign(process.env, settings)
+    t.mock.method(globalThis, "fetch", async () => {
+        throw new TypeError("fetch failed")
+    })
+    assert.equal(await answers(), "/servers/12/logs?authError=unavailable")
 })
 
 test("Provider discovery caches for 15 minutes, deduplicates in-flight requests, and does not cache errors", async () => {
@@ -1179,14 +1269,6 @@ test("Security headers attach strict nonce CSP without unsafe-inline, Turnstile 
     assert.ok(csp.includes("wss://demo.convex.cloud"))
     assert.ok(csp.includes("frame-ancestors 'none'"))
     assert.ok(csp.includes("upgrade-insecure-requests"))
-    const injected = injectScriptNonce(
-        '<script>a()</script><script type="module" src="/app.js"></script><script nonce="kept">b()</script>',
-        nonce,
-    )
-    assert.equal(
-        injected,
-        `<script nonce="${nonce}">a()</script><script nonce="${nonce}" type="module" src="/app.js"></script><script nonce="kept">b()</script>`,
-    )
     const httpsRes = applySecurityHeaders(new Response("<html></html>"), {
         https: true,
         convexUrl: "https://demo.convex.cloud",
@@ -1196,7 +1278,7 @@ test("Security headers attach strict nonce CSP without unsafe-inline, Turnstile 
     assert.equal(httpsRes.headers.get("referrer-policy"), "no-referrer")
     assert.equal(httpsRes.headers.get("x-content-type-options"), "nosniff")
     assert.equal(httpsRes.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()")
-    assert.equal(httpsRes.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+    assert.equal(httpsRes.headers.get("strict-transport-security"), "max-age=31536000")
     const httpRes = applySecurityHeaders(new Response("<html></html>"), { https: false })
     assert.equal(httpRes.headers.get("strict-transport-security"), null)
     assert.equal(httpRes.headers.get("content-security-policy")?.includes("upgrade-insecure-requests"), false)
@@ -1282,6 +1364,7 @@ test("OAuth errors preserve verified returnTo on callback and redirect with auth
         [verifyPath, `${verifyPath}&authError=unavailable`],
         ["/servers/12/general", "/servers/12/general?authError=unavailable"],
         ["/logs", "/logs?authError=unavailable"],
+        ["/logs#form-log-channels", "/logs?authError=unavailable#form-log-channels"],
         ["https://outside.invalid/phish", "/?authError=unavailable"],
     ] as const) {
         const res = await failingDiscovery.handlers.begin(
@@ -1443,7 +1526,8 @@ test("OAuth fetch avoids bound this and redirect:error so Cloudflare Workers tok
     assert.equal(rf.admitted.length, 0)
 })
 
-test("hasSessionCookie and peekServerSession short-circuit unauthenticated SSR requests before reading config or contacting Convex", async (t) => {
+const bootstrap = async (request: Request) => (await peekServerSessionWithCookies(request)).bootstrap
+test("hasSessionCookie and the session peek short-circuit unauthenticated SSR requests before reading config or contacting Convex", async (t) => {
     resetWebRuntimeCache()
     t.mock.method(console, "error", () => {})
     let fetchCalls = 0
@@ -1481,12 +1565,12 @@ test("hasSessionCookie and peekServerSession short-circuit unauthenticated SSR r
     for (const key of envKeys) delete process.env[key]
     delete holder.__env__
     try {
-        const loggedOut = await peekServerSession(new Request(`${origin}/`))
+        const loggedOut = await bootstrap(new Request(`${origin}/`))
         assert.deepEqual(loggedOut, { status: "unauthenticated" })
         assert.equal(fetchCalls, 0)
 
         // Present cookie with missing web config degrades safely to unknown without throwing
-        const unconfigured = await peekServerSession(
+        const unconfigured = await bootstrap(
             new Request(`${origin}/`, { headers: { cookie: "neonflux_session=synthetic-cookie" } }),
         )
         assert.deepEqual(unconfigured, { status: "unknown" })

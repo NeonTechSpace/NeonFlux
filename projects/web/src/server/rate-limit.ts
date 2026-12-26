@@ -75,11 +75,40 @@ export function parseTrustProxyMode(value: string | undefined): TrustProxyMode {
     return false
 }
 
+/** The eight parts of an IPv6 address, or nothing for any other text */
+function ipv6Parts(address: string): number[] | undefined {
+    const halves = address
+        .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) =>
+            [a, c].map((high, at) => (Number(high) * 256 + Number(at ? d : b)).toString(16)).join(":"),
+        )
+        .split("::")
+        .map((half) => half.split(":").filter(Boolean))
+    const [head = [], tail] = halves,
+        missing = 8 - head.length - (tail?.length ?? 0)
+    if (halves.length > 2 || (tail ? missing < 1 : missing !== 0)) return undefined
+    const parts = [...head, ...Array<string>(missing).fill("0"), ...(tail ?? [])]
+    return parts.every((part) => /^[\da-f]{1,4}$/i.test(part)) ? parts.map((part) => parseInt(part, 16)) : undefined
+}
+/**
+ * An address as the key of a limit. Every home connection has a whole network of IPv6 addresses, 64 bits long, so only the network
+ * counts. An IPv4 address written as IPv6 counts as itself
+ */
+export function addressKey(address: string): string {
+    const parts = ipv6Parts(address.replace(/^\[(.*)\](?::\d+)?$/, "$1").replace(/%.*$/, ""))
+    if (!parts) return address.slice(0, 128)
+    if (parts.slice(0, 5).every((part) => part === 0) && parts[5] === 0xffff)
+        return [parts[6]! >> 8, parts[6]! & 255, parts[7]! >> 8, parts[7]! & 255].join(".")
+    return `${parts
+        .slice(0, 4)
+        .map((part) => part.toString(16))
+        .join(":")}::/64`
+}
+
 /** Extracts a bounded client IP address only from headers explicitly trusted by the deployment proxy mode */
 export function clientIpKey(request: Request, trustProxy: TrustProxyMode = false): string | undefined {
     if (trustProxy === "cloudflare") {
         const cfIp = request.headers.get("cf-connecting-ip")?.trim()
-        return cfIp ? cfIp.slice(0, 128) : undefined
+        return cfIp ? addressKey(cfIp) : undefined
     }
     if (trustProxy === "forwarded") {
         // Use the rightmost entry appended by the trusted edge proxy rather than spoofable X-Real-IP or leftmost X-Forwarded-For
@@ -88,7 +117,7 @@ export function clientIpKey(request: Request, trustProxy: TrustProxyMode = false
             .map((part) => part.trim())
             .filter(Boolean)
         const proxyClient = entries.at(-1)
-        return proxyClient ? proxyClient.slice(0, 128) : undefined
+        return proxyClient ? addressKey(proxyClient) : undefined
     }
     return undefined
 }

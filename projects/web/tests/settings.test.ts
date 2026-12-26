@@ -278,7 +278,7 @@ test("Destructive confirmation forms style their submit button as danger-button 
     const apply = render(createElement(SettingsForm, confirmForm("Apply preset")))
     assert.equal(apply.getByRole("button", { name: "Apply preset" }).classList.contains("danger-button"), false)
 })
-test("Bug 1: disjoint remote edits auto-merge, same-field collisions offer per-field resolution, and Keep my draft after review preserves untouched remote fields", async () => {
+test("Changes to different fields come together, the same field asks whose value stays, and keeping the own draft leaves the other fields alone", async () => {
     const saves: Array<{ values: unknown; revision: number; dirtyKeys: string[]; baseValues: unknown }> = []
     const multi = (snapshot: SettingsFormProps["snapshot"]): SettingsFormProps => ({
         title: "General",
@@ -373,7 +373,7 @@ test("Bug 1: disjoint remote edits auto-merge, same-field collisions offer per-f
     assert.equal(ui3.queryByText("Changed elsewhere"), null)
     assert.equal((ui3.getByLabelText("Prefix") as HTMLInputElement).value, "?")
 })
-test("Bug 7: fresh=false renders cached values read-only without corrupting drafts and hydrates cleanly on first fresh=true", () => {
+test("Settings from the last visit show at once but cannot be edited, until the current ones arrive", () => {
     const initial = props({ fresh: false, snapshot: { revision: 1, values: { prefix: "!" } } })
     const ui = render(createElement(SettingsForm, initial))
     assert.ok(ui.getByText("Syncing latest settings…"))
@@ -387,7 +387,7 @@ test("Bug 7: fresh=false renders cached values read-only without corrupting draf
     assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).disabled, false)
     assert.equal((ui.getByLabelText("Prefix") as HTMLInputElement).value, "?")
 })
-test("Phase 3: catches ABA toggle via fieldMeta.rev and displays human-readable actor and source attribution in conflict picker", async () => {
+test("A value that was changed and set back elsewhere is still pointed out, with who did it and where", async () => {
     const initial = props({
         fieldLabels: { prefix: "Command prefix" },
         snapshot: {
@@ -431,9 +431,9 @@ test("Phase 3: catches ABA toggle via fieldMeta.rev and displays human-readable 
         }),
     )
     assert.ok(ui.getByText("Changed elsewhere"))
-    assert.ok(ui.getByText("Changed by @Bob via MCP"))
+    assert.ok(ui.getByText("Changed by @Bob via AI access"))
 })
-test("Phase 3: convergent identical edits with fieldMeta clear dirty cleanly without raising a B vs B conflict", () => {
+test("The same change made elsewhere leaves nothing to save and asks nothing", () => {
     const initial = props({
         fieldLabels: { prefix: "Command prefix" },
         snapshot: {
