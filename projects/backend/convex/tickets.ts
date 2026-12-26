@@ -8,6 +8,8 @@ import {
     TICKET_CATEGORY_PAGE,
     TICKET_CLOSE_PERMISSIONS,
     TICKET_SUPPORT_ROLES,
+    TICKET_VIEW,
+    sameTicketChannelIdentity,
     ticketCannedBytes,
     TicketConfigurationOperation,
     TicketIntakeRequest,
@@ -29,6 +31,7 @@ import { isServed, serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { internal } from "./_generated/api.js"
 import { releaseUnknownCreateSlot } from "./ticketLifecycle.ts"
 import { administrator, ownedPostingBits } from "./moderationDomain.ts"
+import { serverPrefix } from "./generalSettings.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import { currentTemplate } from "./publishing.ts"
 import { roleSnapshots } from "./rolesDomain.ts"
@@ -61,6 +64,7 @@ import {
     checkTicketGeneration,
     ownedChannelMatches,
     rejectExtraSend,
+    refuseFourthTicket,
     refuseJailedPublicTicket,
     rejectTicketAudience,
     reserveTicket,
@@ -76,6 +80,15 @@ function enabled(state: Doc<"ticketSettings">) {
     if (!state.config.enabled)
         fail(403, "Tickets are off. The server owner or an Administrator can turn them on", "REFUSED")
 }
+// A category as an earlier bot reads it, which refuses a field it does not know
+function earlierCategory(category: TicketCategory): TicketCategory {
+    const { mentionSupport: _unknown, ...known } = category
+    return known
+}
+const managed = (result: TicketManageResult, readsMentions: boolean): TicketManageResult =>
+    readsMentions || result.duplicate || result.type !== "category"
+        ? result
+        : { ...result, category: earlierCategory(result.category) }
 type Operation<T extends TicketManageOperation["type"]> = Extract<TicketManageOperation, { type: T }>
 function categoryPatch(current: TicketCategory, patch: Operation<"category-update">["patch"]): TicketCategory {
     return {
@@ -111,6 +124,13 @@ async function escalate(
     if (!category.enabled) fail(409, "That ticket category is off. Staff can turn it on", "REFUSED")
     const { requesterId, requesterJoinedAt, postId } = op
     if (!context.botAuthorized || requesterId === context.botId) fail(403, "Ticket channel authority required")
+    await refuseJailedPublicTicket(
+        ctx,
+        identity.serverId,
+        requesterId,
+        category.visibility,
+        "The author of this post is jailed, and a jailed member gets only private tickets. Choose a private category",
+    )
     if (!(await ticketReceipt(ctx, identity.serverId, identity.messageId, context, true))) return { duplicate: true }
     const own = await ctx.db
         .query("tickets")
@@ -125,7 +145,7 @@ async function escalate(
             `This post already continues in ticket #${open.ticketNo}${open.channelId ? `, <#${open.channelId}>` : ""}`,
             "REFUSED",
         )
-    if (own.length >= 3) fail(429, "Requester active ticket limit")
+    await refuseFourthTicket(ctx, identity.serverId, requesterId, "The author of this post has")
     await protectTicketRoles(ctx, identity.serverId, category.supportRoleIds, "nativeOwnershipRefs", 1)
     await protectTicketRoles(ctx, identity.serverId, category.supportRoleIds, "privateBodyRefs", 1)
     const id = await ctx.db.insert("tickets", {
@@ -175,7 +195,7 @@ export const manage = serviceMutation({
             await ticketAdmin(ctx, identity.serverId, context, op.type === "settings" && op.enabled === false)
             if (!(await ticketReceipt(ctx, identity.serverId, identity.messageId, context, true)))
                 return { duplicate: true }
-            return changeConfiguration(
+            const result = await changeConfiguration(
                 ctx,
                 identity.serverId,
                 "tickets",
@@ -187,6 +207,7 @@ export const manage = serviceMutation({
                 },
                 () => applyTicketConfiguration(ctx, identity.serverId, op),
             )
+            return managed(result, input.readsMentions === true)
         }
         if (op.type === "panel-save" || op.type === "panel-remove") {
             await ticketAdmin(ctx, identity.serverId, context)
@@ -278,14 +299,22 @@ export const manage = serviceMutation({
                 ticket.claimedBy !== context.actor.userId &&
                 !administrator(context.actor)
             )
-                fail(409, "Ticket already claimed")
+                fail(
+                    409,
+                    `Somebody already took ticket #${ticket.ticketNo}. Only they or an Administrator can release it`,
+                    "REFUSED",
+                )
             if (
                 op.type === "unclaim" &&
                 ticket.claimedBy &&
                 ticket.claimedBy !== context.actor.userId &&
                 !administrator(context.actor)
             )
-                fail(403, "Ticket claimant required")
+                fail(
+                    403,
+                    `Only the person who took ticket #${ticket.ticketNo} or an Administrator can release it`,
+                    "REFUSED",
+                )
             await ctx.db.patch(ticket._id, {
                 claimedBy: op.type === "claim" ? context.actor.userId : undefined,
             })
@@ -307,8 +336,9 @@ export const manage = serviceMutation({
         }
         if (op.type === "note" || op.type === "reply" || op.type === "canned-reply") {
             aliveBodies(ticket)
-            if (op.type !== "note" && (ticket.state !== "open" || !context.actor.canSend))
-                fail(409, "Ticket reply unavailable")
+            if (op.type !== "note" && ticket.state !== "open")
+                fail(409, `Ticket #${ticket.ticketNo} is not open, so it takes no replies`, "REFUSED")
+            if (op.type !== "note" && !context.actor.canSend) fail(409, "Ticket reply unavailable")
             if (op.type !== "note") {
                 const current = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
                 if (ticketAttemptBlocks(current))
@@ -357,6 +387,7 @@ export const manage = serviceMutation({
                           context.channel,
                           content,
                       )
+            // A reply is in the ticket's channel and its transcript, so its entry holds only who sent it and when
             const id = await ctx.db.insert("ticketEntries", {
                 serverId: ticket.serverId,
                 ticketNo: ticket.ticketNo,
@@ -364,7 +395,7 @@ export const manage = serviceMutation({
                 authorId: context.actor.userId,
                 kind: op.type === "note" ? "note" : "reply",
                 createdAt: Date.now(),
-                content,
+                ...(op.type === "note" ? { content } : {}),
                 erased: false,
                 ...(grant ? { attemptNo: grant.attemptNo } : {}),
             })
@@ -392,10 +423,11 @@ export const manage = serviceMutation({
             context.botId !== ticket.botId
         )
             fail(409, "Known ticket channel required")
-        if (!ownedChannelMatches(ticket, context.channel)) fail(409, "Ticket channel changed")
+        if (!sameTicketChannelIdentity(context.channel, ticket.channel)) fail(409, "Ticket channel changed")
         // A new close owns SendMessages and the thread bits the bot holds. Another grant of any of them would defeat it
         const closeBits = ownedPostingBits(TICKET_CLOSE_PERMISSIONS, context.botPostingPermissions)
-        rejectExtraSend(ticket, context.channel, op.type === "close" && !ticket.transition ? closeBits : undefined)
+        if (op.type !== "delete")
+            rejectExtraSend(ticket, context.channel, op.type === "close" && !ticket.transition ? closeBits : undefined)
         rejectTicketAudience(ticket, context.channel)
         const previous = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
         if (ticketAttemptBlocks(previous))
@@ -405,7 +437,8 @@ export const manage = serviceMutation({
                 "REFUSED",
             )
         if (op.type === "delete") {
-            if (ticket.state !== "closed") fail(409, "Closed ticket deletion confirmation required")
+            if (ticket.state !== "closed")
+                fail(409, `Ticket #${ticket.ticketNo} is not closed. Close it before you delete its channel`, "REFUSED")
             // Deleting the channel would lose the messages its transcript is still saving
             if (ticket.transcriptDueAt !== undefined && !bodiesGone(ticket))
                 fail(
@@ -413,6 +446,16 @@ export const manage = serviceMutation({
                     `The closing transcript of ticket #${ticket.ticketNo} is still being saved. Try again once the ticket no longer shows its transcript as Saving`,
                     "REFUSED",
                 )
+            // Nothing but the channel holds the conversation then, so the first try says so
+            if (ticket.transcriptFailed && !bodiesGone(ticket) && !op.withoutTranscript) {
+                const prefix = await serverPrefix(ctx, ticket.serverId)
+                fail(
+                    409,
+                    `The transcript of ticket #${ticket.ticketNo} could not be saved, so the conversation would be lost. ` +
+                        `Try to save it again with \`${prefix}ticket transcript ${ticket.ticketNo} capture\`, or delete the channel without it with \`${prefix}ticket delete ${ticket.ticketNo} confirm anyway\``,
+                    "REFUSED",
+                )
+            }
             await ctx.db.patch(ticket._id, { state: "deleting" })
             ticket = (await ctx.db.get(ticket._id))!
             const grant = await reserveTicket(
@@ -439,19 +482,25 @@ export const manage = serviceMutation({
                 (await jailHolds(ctx, identity.serverId, ticket.requesterId))
             )
                 fail(409, "A public ticket stays closed while its requester is jailed", "REFUSED")
+            // Reopening gives back only the right to write, which is of no use to a member who cannot see the channel
+            const own = context.channel.overwrites.find((r) => r.type === "member" && r.id === ticket.requesterId)
+            if (ticket.category.visibility === "private" && !(BigInt(own?.allow ?? "0") & TICKET_VIEW))
+                fail(
+                    409,
+                    `<@${ticket.requesterId}> can no longer see the channel of ticket #${ticket.ticketNo}. Give them View channel in its channel permissions, then try again`,
+                    "REFUSED",
+                )
         }
         if (ticket.transition && ticket.transition !== op.type) fail(409, "Ticket transition incomplete")
         if (!ticket.transition) {
             if ((op.type === "close" && ticket.state !== "open") || (op.type === "reopen" && ticket.state !== "closed"))
-                fail(409, "Ticket transition unavailable")
+                fail(
+                    409,
+                    `Ticket #${ticket.ticketNo} is not ${op.type === "close" ? "open, so there is nothing to close" : "closed, so there is nothing to reopen"}`,
+                    "REFUSED",
+                )
             if (op.type === "reopen") {
-                const ownActive = await ctx.db
-                    .query("tickets")
-                    .withIndex("by_user", (q) =>
-                        q.eq("serverId", ticket.serverId).eq("requesterId", ticket.requesterId).eq("active", true),
-                    )
-                    .take(3)
-                if (ownActive.length >= 3) fail(429, "Requester active ticket limit")
+                await refuseFourthTicket(ctx, ticket.serverId, ticket.requesterId, "The member of this ticket has")
                 await ctx.db.patch(ticket._id, { active: true })
                 await countActiveTickets(ctx, ticket.serverId, ticket.active ? 0 : 1)
             }
@@ -466,6 +515,9 @@ export const manage = serviceMutation({
                 channel: context.channel,
             })
         }
+        // Someone changed who may write after the first step, so both steps run again from what the channel allows now
+        else if (!ownedChannelMatches(ticket, context.channel))
+            await ctx.db.patch(ticket._id, { completedSteps: 0, channel: context.channel })
         ticket = (await ctx.db.get(ticket._id))!
         const action =
                 op.type === "close"
@@ -485,6 +537,9 @@ export const manage = serviceMutation({
     },
 })
 
+// What a request holds of its category. A canned reply or a mention setting changed meanwhile changes nothing for it
+const asked = (value: TicketCategory | TicketIntakeCategory) =>
+    canonicalBackupJson({ ...intakeCategory({ cannedReplies: [], ...value }), revision: 0 })
 export const intake = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request: value }): Promise<TicketIntakeResult> => {
@@ -514,8 +569,22 @@ export const intake = serviceMutation({
                         .eq("state", "draft")
                         .gt("expiresAt", Date.now()),
                 )
-                .take(3)
-            if (own.length >= 3) fail(429, "Requester intake limit")
+                .take(10)
+            // A second request for a category goes on with the first one. One that can no longer be sent, since the category changed or the
+            // member left in between, makes room for a new one
+            const same = own.filter((draft) => draft.category.name === category.name),
+                current = same.find(
+                    (draft) => draft.joinedAt === context.actor.joinedAt && asked(draft.category) === asked(category),
+                )
+            if (current) return { duplicate: false, type: "intake", intake: publicIntake(current) }
+            for (const draft of same)
+                await ctx.db.patch(draft._id, { state: "cancelled", answers: [], generation: draft.generation + 1 })
+            if (own.length - same.length >= 3)
+                fail(
+                    429,
+                    "You already have three unfinished ticket requests. Send cancel in your DM with NeonFlux to stop the last one, then try again",
+                    "REFUSED",
+                )
             const id = await ctx.db.insert("ticketIntakes", {
                 serverId: identity.serverId,
                 intakeNo: await ticketNumber(ctx, identity.serverId, "nextIntakeNo"),
@@ -567,11 +636,9 @@ export const intake = serviceMutation({
             }
         }
         const category = (await findCategory(ctx, identity.serverId, draft.category.name)).config
-        // Only what the request holds counts, so a canned reply added to the category meanwhile changes nothing for it
-        const asked = (value: TicketIntakeCategory) => canonicalBackupJson({ ...value, revision: 0 })
         if (
             !category.enabled ||
-            asked(intakeCategory(category)) !== asked(draft.category) ||
+            asked(category) !== asked(draft.category) ||
             op.expectedCategoryRevision !== draft.category.revision
         )
             fail(
@@ -583,7 +650,7 @@ export const intake = serviceMutation({
         if (op.visibility !== draft.category.visibility)
             fail(
                 409,
-                `This request opens a ${draft.category.visibility} conversation. Send !ticket submit ${draft.intakeNo} ${draft.category.visibility}`,
+                `This request opens a ${draft.category.visibility} conversation, so send it as ${draft.category.visibility}`,
                 "REFUSED",
             )
         if (draft.answers.some((a) => !hasText(a)))
@@ -594,13 +661,7 @@ export const intake = serviceMutation({
             (category.parentId && context.parentVerified !== true)
         )
             fail(403, "Ticket channel authority required")
-        const own = await ctx.db
-            .query("tickets")
-            .withIndex("by_user", (q) =>
-                q.eq("serverId", identity.serverId).eq("requesterId", context.actor.userId).eq("active", true),
-            )
-            .take(3)
-        if (own.length >= 3) fail(429, "Requester active ticket limit")
+        await refuseFourthTicket(ctx, identity.serverId, context.actor.userId, "You have")
         await protectTicketRoles(ctx, identity.serverId, category.supportRoleIds, "nativeOwnershipRefs", 1)
         await protectTicketRoles(ctx, identity.serverId, category.supportRoleIds, "privateBodyRefs", 1)
         const ticketNo = await ticketNumber(ctx, identity.serverId, "nextTicketNo"),
@@ -717,10 +778,8 @@ export const query = serviceQuery({
                     type: "settings",
                     settings: (await readTicketSettings(ctx, serverId))?.config ?? defaultTickets(),
                 }
-            return {
-                type: "category-config",
-                category: (await findCategory(ctx, serverId, name(op.name))).config,
-            }
+            const category = (await findCategory(ctx, serverId, name(op.name))).config
+            return { type: "category-config", category: input.readsMentions ? category : earlierCategory(category) }
         }
         if (op.type === "categories" || op.type === "category") {
             await ticketPolicy(ctx, serverId, context, administrator(context.actor))
@@ -771,9 +830,21 @@ export const query = serviceQuery({
             // Outside a DM a list shows only the tickets whose readers include everyone who can read the channel
             const dm = privateTicketChannel(context)
             if (!dm && !context.destination) fail(403, "Private ticket access required")
-            const rows = await ctx.db
-                    .query("tickets")
-                    .withIndex("by_number", (q) => q.eq("serverId", serverId).lt("ticketNo", before(op.beforeTicketNo)))
+            const { state } = op,
+                rows = await (
+                    state === undefined
+                        ? ctx.db
+                              .query("tickets")
+                              .withIndex("by_number", (q) =>
+                                  q.eq("serverId", serverId).lt("ticketNo", before(op.beforeTicketNo)),
+                              )
+                        : ctx.db.query("tickets").withIndex("by_active", (q) =>
+                              q
+                                  .eq("serverId", serverId)
+                                  .eq("active", state === "open")
+                                  .lt("ticketNo", before(op.beforeTicketNo)),
+                          )
+                )
                     .order("desc")
                     .take(TICKET_SCAN + 1),
                 scanned = rows.slice(0, TICKET_SCAN)
@@ -1004,6 +1075,7 @@ export async function applyTicketConfiguration(
             description: op.description ?? "",
             parentId: op.parentId ?? null,
             supportRoleIds,
+            mentionSupport: op.mentionSupport ?? true,
             questions: [],
             cannedReplies: [],
         }

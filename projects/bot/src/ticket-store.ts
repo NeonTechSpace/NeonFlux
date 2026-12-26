@@ -1,4 +1,5 @@
 import {
+    TicketChannelDeletedResult,
     TicketDispatchResult,
     TicketIntakeResult,
     TicketManageResult,
@@ -10,6 +11,7 @@ import {
     TicketTranscriptDoneResult,
     TicketWorkResult,
     type TicketActionGrant,
+    type TicketChannelDeletedRequest,
     type TicketDispatchRequest,
     type TicketIntakeRequest,
     type TicketManageRequest,
@@ -55,6 +57,7 @@ export interface TicketStore {
     ): Effect.Effect<TicketTranscriptAppendResult, TicketStoreError>
     transcriptDone(input: TicketTranscriptDoneRequest): Effect.Effect<TicketTranscriptDoneResult, TicketStoreError>
     work(input: TicketWorkRequest): Effect.Effect<TicketWorkResult, TicketStoreError>
+    channelDeleted(input: TicketChannelDeletedRequest): Effect.Effect<TicketChannelDeletedResult, TicketStoreError>
     /** Binds no server, so only a store on the root backend configuration can send it */
     openIntakes(input: TicketOpenIntakesRequest): Effect.Effect<TicketOpenIntakesResult, TicketStoreError>
 }
@@ -82,7 +85,7 @@ export function createTicketStore(config: BackendConfig): TicketStore {
         manage: (input) =>
             call(
                 "manage",
-                input,
+                { ...input, readsMentions: true },
                 TicketManageResult,
                 (v) => v.duplicate || v.type !== "ticket" || !v.grant || boundGrant(input, v.grant, v.ticket),
             ),
@@ -93,7 +96,8 @@ export function createTicketStore(config: BackendConfig): TicketStore {
                 TicketIntakeResult,
                 (v) => v.duplicate || v.type !== "ticket" || boundGrant(input, v.grant, v.ticket),
             ),
-        query: (input) => call("query", input, TicketQueryResult, (v) => v.type === input.operation.type),
+        query: (input) =>
+            call("query", { ...input, readsMentions: true }, TicketQueryResult, (v) => v.type === input.operation.type),
         dispatch: (input) => call("dispatch", input, TicketDispatchResult),
         outcome: (input) =>
             call(
@@ -112,6 +116,7 @@ export function createTicketStore(config: BackendConfig): TicketStore {
         transcriptAppend: (input) => call("transcript-append", input, TicketTranscriptAppendResult),
         transcriptDone: (input) => call("transcript-done", input, TicketTranscriptDoneResult),
         work: (input) => call("work", input, TicketWorkResult, (v) => v.type === input.operation.type),
+        channelDeleted: (input) => call("channel-deleted", input, TicketChannelDeletedResult),
         openIntakes: (input) =>
             call("open-intakes", input, TicketOpenIntakesResult, undefined, "/service/ticket-intakes"),
     }

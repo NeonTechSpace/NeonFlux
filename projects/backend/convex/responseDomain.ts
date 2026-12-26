@@ -1,3 +1,4 @@
+import { cutText } from "@neonflux/contracts/common"
 import { Schema } from "effect"
 import {
     ResponseDefinition,
@@ -81,17 +82,18 @@ export function compareDefinitions(a: ResponseRule, b: ResponseRule): number {
 }
 
 export function render(definition: ResponseDefinition, event: ResponseEvaluateRequest, prefix = "!"): ResponseReply {
+    const typed = definition.kind === "custom" ? (command(event.content, prefix)?.args ?? "") : ""
     const values: Record<string, string> = {
         "user.name": event.userName,
         "user.id": event.userId,
         "user.mention": `<@${event.userId}>`,
         "channel.id": event.channelId,
         "server.id": event.serverId,
-        args: definition.kind === "custom" ? (command(event.content, prefix)?.args ?? "") : "",
     }
-    const substitute = (value: string) => value.replace(/\{([^{}]*)\}/g, (_, key: string) => values[key] ?? "")
-    const rendered: ResponseReply =
-        definition.reply.type === "text"
+    const filled = (args: string): ResponseReply => {
+        const substitute = (value: string) =>
+            value.replace(/\{([^{}]*)\}/g, (_, key: string) => (key === "args" ? args : (values[key] ?? "")))
+        return definition.reply.type === "text"
             ? { type: "text", text: substitute(definition.reply.text) }
             : {
                   type: "embed",
@@ -101,9 +103,22 @@ export function render(definition: ResponseDefinition, event: ResponseEvaluateRe
                       description: substitute(definition.reply.embed.description),
                   },
               }
+    }
     // A filled-in reply must still fit the reply contract the bot decodes, such as 2000 characters of text
-    if (!Schema.is(ResponseReply)(rendered)) fail(400, "Rendered response exceeds limits")
-    return rendered
+    const fits = Schema.is(ResponseReply),
+        rendered = filled(typed)
+    if (fits(rendered)) return rendered
+    // What the member typed is cut to the longest start that still fits
+    let shown = 0,
+        over = typed.length
+    while (over - shown > 1) {
+        const middle = (shown + over) >> 1
+        if (fits(filled(cutText(typed, middle)))) shown = middle
+        else over = middle
+    }
+    const cut = filled(cutText(typed, shown))
+    if (!fits(cut)) fail(400, "Rendered response exceeds limits")
+    return cut
 }
 
 type Operation = ResponseCustomOperation | ResponseAutoOperation | ResponseConfigurationOperation["operation"]

@@ -5,9 +5,9 @@ import {
     type ServerExportFile,
     type ServerExportPage,
 } from "@neonflux/contracts/server-export"
-import type { BotEventContext } from "@neontechspace/fluxerly/effect"
+import type { BotEventContext, Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
-import { readBackupContext } from "./backup-permissions.ts"
+import { BackupPermissionError, readBackupContext } from "./backup-permissions.ts"
 import type { BotConfig } from "./config.ts"
 import { notSetUp } from "./reply-style.ts"
 import { serverOption, serverCommands, serverLabel, serverText } from "./server-scope.ts"
@@ -50,6 +50,8 @@ export function serverExportParts(serverId: string, exportedAt: number, partByte
     }
 }
 
+// The servers whose export runs, so asking twice does not send every file twice
+const runningExports = new WeakMap<Client, Set<string>>()
 /** !export in a verified one-to-one DM with the current server owner. Pages are read one at a time and each file part is sent once full */
 export function handleServerExportCommand(
     store: ServerExportStore | undefined,
@@ -67,11 +69,20 @@ export function handleServerExportCommand(
             return
         }
         if (message.author.isBot || message.author.isSystem || message.webhookId) return
-        // A member who is not the current owner gets no answer, like !backup
+        // A member who is not the current owner gets no answer, like !backup. When Fluxer did not say who the owner is, everyone gets the same line
         const owner = yield* readBackupContext(client, config.serverId, message.author.id, message.channelId).pipe(
-            Effect.catch(() => Effect.succeed(undefined)),
+            Effect.catch((error) => Effect.succeed(error)),
         )
-        if (!owner) return
+        if (owner instanceof BackupPermissionError) {
+            if (owner.reason === "transport")
+                yield* context
+                    .reply({
+                        content:
+                            "Fluxer did not confirm who owns the server, so nothing was exported. Try again shortly",
+                    })
+                    .pipe(Effect.ignore)
+            return
+        }
         let evidence = owner
         const label = config.scope?.mode === "multi" ? yield* serverLabel(client, config.serverId) : undefined
         const send = (content: string, file?: { name: string; data: string }) =>
@@ -91,7 +102,8 @@ export function handleServerExportCommand(
                           }
                         : {}),
                 },
-                { timeoutMs: 5000 },
+                // A file has up to 4 MB, like a part of a ticket transcript
+                { timeoutMs: file ? 30000 : 5000 },
             )
         if (args.length === 1 && args[0]!.toLowerCase() === "help") {
             yield* send(serverCommands(help, config))
@@ -105,6 +117,14 @@ export function handleServerExportCommand(
             yield* send(notSetUp("Server export"))
             return
         }
+        let running = runningExports.get(client)
+        if (!running) runningExports.set(client, (running = new Set()))
+        if (running.has(config.serverId)) {
+            yield* send("An export of this server is still running. Its files follow here")
+            return
+        }
+        const exports = running
+        exports.add(config.serverId)
         const fresh = Effect.gen(function* () {
             if ((yield* Clock.currentTimeMillis) - evidence.observedAt >= EVIDENCE_MS)
                 evidence = yield* readBackupContext(client, config.serverId, message.author.id, message.channelId)
@@ -112,6 +132,7 @@ export function handleServerExportCommand(
         })
         const run = Effect.gen(function* () {
             yield* store.start({ serverId: config.serverId, context: evidence })
+            yield* send("The export has started. Its files follow here")
             const parts = serverExportParts(config.serverId, yield* Clock.currentTimeMillis)
             const deliver = (file: ServerExportFile) =>
                 Effect.gen(function* () {
@@ -145,6 +166,7 @@ export function handleServerExportCommand(
             Effect.catch(() =>
                 send("The export could not be completed. Check that you still own the server and try again shortly"),
             ),
+            Effect.ensuring(Effect.sync(() => exports.delete(config.serverId))),
         )
     })
 }

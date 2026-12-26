@@ -47,9 +47,10 @@ export function handleHelpDeskInvocation(
     config: BotConfig,
     args: readonly string[],
     context: BotEventContext<"messageCreate">,
+    source?: string,
 ) {
     return name === "helpdesk"
-        ? handleHelpDeskCommand(stores.helpDesk, runtime, config, args, context)
+        ? handleHelpDeskCommand(stores.helpDesk, runtime, config, args, context, source)
         : name === "answer"
           ? handleAnswerCommand(stores.helpDesk, config, args, context)
           : name === "solved"
@@ -120,15 +121,19 @@ const botBits = (client: Client, authority: SafetyAuthority) =>
         roles: authority.roles,
         ...channelPermissionInput(authority),
     })
-/** The help post a command was sent in, when it is a thread of a help desk forum */
-function helpPost(runtime: HelpDeskRuntime, authority: SafetyAuthority) {
-    const thread = authority.channel,
-        forum = authority.parentChannel,
-        settings = runtime.settings()
-    return thread && isThreadChannel(thread) && forum && settings?.forumIds.includes(forum.id)
-        ? { thread, forum, settings }
-        : undefined
-}
+const settingsUnavailable = "Help desk settings are unavailable right now. Try again shortly"
+/** The help post a command was sent in, when it is a thread of a help desk forum, or unknown while the settings cannot be read */
+const helpPost = (runtime: HelpDeskRuntime, authority: SafetyAuthority) =>
+    runtime.current.pipe(
+        Effect.map((settings) => {
+            const thread = authority.channel,
+                forum = authority.parentChannel
+            if (!settings) return "unknown" as const
+            return thread && isThreadChannel(thread) && forum && settings.forumIds.includes(forum.id)
+                ? { thread, forum, settings }
+                : undefined
+        }),
+    )
 
 function handleHelpDeskCommand(
     store: HelpDeskStore | undefined,
@@ -136,6 +141,7 @@ function handleHelpDeskCommand(
     config: BotConfig,
     args: readonly string[],
     context: BotEventContext<"messageCreate">,
+    source?: string,
 ) {
     return Effect.gen(function* () {
         const { message, client } = context,
@@ -145,7 +151,7 @@ function handleHelpDeskCommand(
             yield* reply(context, config, notSetUp("Help desk"))
             return
         }
-        const command = parseHelpDeskCommand(args)
+        const command = parseHelpDeskCommand(args, source)
         if ("error" in command) {
             yield* reply(context, config, command.error)
             return
@@ -170,9 +176,9 @@ function handleHelpDeskCommand(
             return
         }
         if (command.type === "status") {
-            const settings = runtime.settings()
+            const settings = yield* runtime.current
             if (!settings) {
-                yield* reply(context, config, "Help desk settings are unavailable right now. Try again shortly")
+                yield* reply(context, config, settingsUnavailable)
                 return
             }
             const active = yield* client.threads.fetchActive(serverId, { timeoutMs: 10000 }).pipe(
@@ -259,10 +265,12 @@ function handleHelpDeskCommand(
             authorized: "manager",
             operation,
         })
-        if (result.type === "settings") yield* runtime.saved(result.settings)
+        if (result.type !== "settings")
+            return yield* Effect.fail(new HelpDeskStoreError({ operation: "manage", status: null }))
+        yield* runtime.saved(result.settings)
         const prefix = replyPrefix(serverId, message.guildId)
         let summary: string
-        if (command.type === "forum" && command.add && result.type === "settings") {
+        if (command.type === "forum" && command.add) {
             const ensured = yield* ensureHelpDeskTag(
                 client,
                 authority.channel as HelpDeskForum,
@@ -275,7 +283,7 @@ function handleHelpDeskCommand(
                     : ensured.status === "created"
                       ? `${format.channelMention(command.channelId)} now uses the help desk, and NeonFlux added the ${result.settings.solvedTag} tag there`
                       : `${format.channelMention(command.channelId)} now uses the help desk. ${ensured.note}`
-        } else if (command.type === "tag" && result.type === "settings") {
+        } else if (command.type === "tag") {
             const ensured = yield* ensureHelpDeskForumsTag(
                 client,
                 result.settings.forumIds,
@@ -292,22 +300,20 @@ function handleHelpDeskCommand(
         } else {
             summary =
                 command.type === "forum"
-                    ? `${format.channelMention(command.channelId)} ${command.add ? "now uses" : "no longer uses"} the help desk`
+                    ? `${format.channelMention(command.channelId)} no longer uses the help desk`
                     : command.type === "greeting"
                       ? command.text === null
                           ? "The help desk greeting is off"
                           : `New help posts now get this greeting: ${command.text}`
-                      : command.type === "tag"
-                        ? `Solved posts now get the ${command.name} tag`
-                        : command.type === "nudge"
-                          ? command.hours === null
-                              ? "Reply reminders are off"
-                              : `Authors now get one reminder after ${duration(command.hours * 3600)} without a reply`
-                          : command.type === "guard"
-                            ? command.channelId === null
-                                ? "Thread warnings are off"
-                                : `Thread warnings now post in ${format.channelMention(command.channelId)}`
-                            : `Help threads ${command.enabled ? "now get" : "no longer get"} their channel's default auto-archive time`
+                      : command.type === "nudge"
+                        ? command.hours === null
+                            ? "Reply reminders are off"
+                            : `Authors now get one reminder after ${duration(command.hours * 3600)} without a reply`
+                        : command.type === "guard"
+                          ? command.channelId === null
+                              ? "Thread warnings are off"
+                              : `Thread warnings now post in ${format.channelMention(command.channelId)}`
+                          : `Help threads ${command.enabled ? "now get" : "no longer get"} their channel's default auto-archive time`
         }
         // One line names the change. It can quote the greeting or tag, so it is sent as it is
         yield* replyText(context, summary)
@@ -463,9 +469,9 @@ function handleSolvedCommand(
         const authority = yield* readSafetyAuthority(client, serverId, message.author.id, {
             channelId: message.channelId,
         })
-        const post = helpPost(runtime, authority)
-        if (!post) {
-            yield* reply(context, config, "Use !solved in a post of a help desk forum")
+        const post = yield* helpPost(runtime, authority)
+        if (!post || post === "unknown") {
+            yield* reply(context, config, post ? settingsUnavailable : "Use !solved in a post of a help desk forum")
             return
         }
         const { thread, forum, settings } = post
@@ -536,7 +542,11 @@ function handleEscalateCommand(
         const authority = yield* readSafetyAuthority(client, serverId, message.author.id, {
             channelId: message.channelId,
         })
-        const post = helpPost(runtime, authority)
+        const post = yield* helpPost(runtime, authority)
+        if (post === "unknown") {
+            yield* reply(context, config, settingsUnavailable)
+            return
+        }
         if (!post) {
             yield* reply(context, config, "Use !escalate in a post of a help desk forum")
             return

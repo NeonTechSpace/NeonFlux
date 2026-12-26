@@ -212,7 +212,7 @@ test("help lists the groups a member can use, and a group, feature or command na
                         "Send `?help <group>` to see its commands, such as `?help basics`",
                         "Basics: Ping, help, away status, reminders, link previews, prefix and reply style",
                         "Moderation: Cases, automatic rules, raid protection, logs and alerts",
-                        "Roles: Role panels, verification, newcomer roles, the member list and counters",
+                        "Roles: Role panels, verification, newcomer roles, jail, the member list and counters",
                         "Support: Tickets, reports to staff, the help desk, suggestions and boards",
                         "Community: Levels, events, birthdays, showcases, profiles and feeds",
                         "Voice: Temporary voice rooms and finding a group",

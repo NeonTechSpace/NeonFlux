@@ -1,10 +1,12 @@
 import { v } from "convex/values"
 import {
+    TicketChannelDeletedRequest,
     TicketDispatchRequest,
     TicketOutcomeRequest,
     TicketReconcileRequest,
     ticketChannelsEqual,
     ticketOverwritesEqual,
+    type TicketChannelDeletedResult,
     type TicketDispatchResult,
     type TicketOutcomeResult,
     type TicketReconcileResult,
@@ -17,6 +19,7 @@ import { internalMutation } from "./_generated/server.js"
 import { serviceMutation } from "./serviceGuard.ts"
 import { internal } from "./_generated/api.js"
 import { administrator } from "./moderationDomain.ts"
+import { serverPrefix } from "./generalSettings.ts"
 import { decode, fail, integer, source } from "./validation.ts"
 import { ticketContext, ticketChannel, TICKET_BATCH, TICKET_DAY } from "./ticketDomain.ts"
 import {
@@ -88,7 +91,7 @@ export const dispatch = serviceMutation({
             rejectTicketAudience(ticket, context.channel)
             if (grant.expectedChannel && !ticketChannelsEqual(context.channel, grant.expectedChannel))
                 fail(409, "Ticket dispatch snapshot changed")
-            if (recovery) {
+            if (recovery && grant.action !== "delete") {
                 rejectExtraSend(ticket, context.channel)
                 if (!ownedChannelMatches(ticket, context.channel)) fail(409, "Ticket ownership changed")
             }
@@ -121,6 +124,25 @@ export const dispatch = serviceMutation({
     },
 })
 
+/** Support roles that the first message of a ticket mentions at most, so it stays one readable message */
+const MENTIONED_ROLES = 20
+// The first message in a ticket. A bot that sends it lets it notify exactly the support roles it mentions
+async function introduction(ctx: MutationCtx, ticket: Doc<"tickets">) {
+    const { category } = ticket,
+        roles = category.mentionSupport ? category.supportRoleIds.slice(0, MENTIONED_ROLES) : []
+    return [
+        `Ticket #${ticket.ticketNo} (${category.visibility}) from <@${ticket.requesterId}>, category ${category.name}${ticket.escalatedFrom ? `, opened from help post <#${ticket.escalatedFrom}>` : ""}`,
+        roles.length
+            ? roles.map((id) => `<@&${id}>`).join(" ")
+            : "Owners, administrators and the category's support roles can help",
+        ...(category.questions.length && !ticket.escalatedFrom
+            ? [
+                  `Staff read the answers with \`${await serverPrefix(ctx, ticket.serverId)}ticket intake ${ticket.ticketNo}\` in a channel only they can see, or in a DM with NeonFlux. The answers never appear here`,
+              ]
+            : []),
+        "NeonFlux saves a transcript of this channel when the ticket closes",
+    ].join("\n")
+}
 async function completed(
     ctx: MutationCtx,
     ticket: Doc<"tickets">,
@@ -128,6 +150,8 @@ async function completed(
     channel?: TicketChannelSnapshot,
 ): Promise<TicketActionGrant | undefined> {
     if (ticket.currentAttemptId !== attempt._id || ticket.generation !== attempt.generation) return
+    // Fluxer reported the channel as deleted while this ran, so nothing is left to change
+    if (ticket.state === "retired") return
     const action = attempt.grant!.action
     if (action === "create") {
         if (!channel) fail(409, "Ticket creation readback required")
@@ -144,11 +168,7 @@ async function completed(
                 attempt.sourceId,
                 attempt.actorId,
                 channel,
-                {
-                    content: ticket.escalatedFrom
-                        ? `Ticket #${ticket.ticketNo} (${ticket.category.visibility}) opened from help post <#${ticket.escalatedFrom}>. Owners, administrators and the category's support roles can help`
-                        : `Ticket #${ticket.ticketNo} (${ticket.category.visibility}) opened. Intake answers stay private. Owners, administrators and the category's support roles can help. NeonFlux saves a transcript of this channel when the ticket closes`,
-                },
+                { content: await introduction(ctx, ticket) },
             )
     } else if (action.startsWith("close-") || action.startsWith("reopen-")) {
         if (!channel) fail(409, "Ticket transition readback required")
@@ -236,7 +256,7 @@ function createReadback(ticket: Doc<"tickets">, attempt: Doc<"ticketAttempts">, 
     rejectTicketAudience(ticket, channel)
 }
 async function failedBefore(ctx: MutationCtx, ticket: Doc<"tickets">, attempt: Doc<"ticketAttempts">) {
-    if (ticket.currentAttemptId !== attempt._id) return
+    if (ticket.currentAttemptId !== attempt._id || ticket.state === "retired") return
     if (attempt.grant!.action === "create") {
         await ctx.db.patch(ticket._id, {
             state: "failed",
@@ -372,21 +392,28 @@ export const outcome = serviceMutation({
                 ticket: await publicTicket(ctx, (await ctx.db.get(ticket._id))!),
             }
         }
-        const outcome = input.outcome
+        const outcome = input.outcome,
+            gone = outcome === "uncertain" && ticket.state === "retired"
         await ctx.db.patch(attempt._id, {
             outcome,
             finishedAt: now,
+            ...(gone ? { resolved: "absent" as const } : {}),
             ...(input.noDispatch ? { noDispatch: true as const } : {}),
             ...(messageId ? { messageId } : {}),
             ...(observationAt !== undefined ? { observationAt } : {}),
-            ...(outcome !== "uncertain" || !ticketOwnsNativeResource(grant.action)
+            ...(gone || outcome !== "uncertain" || !ticketOwnsNativeResource(grant.action)
                 ? { expiresAt: now + 30 * TICKET_DAY }
                 : {}),
         })
         let next: TicketActionGrant | undefined
         if (outcome === "succeeded") next = await completed(ctx, (await ctx.db.get(ticket._id))!, attempt, channel)
         else if (outcome === "failed") await failedBefore(ctx, ticket, attempt)
-        else if (ticket.currentAttemptId === attempt._id && grant.action !== "reply" && grant.action !== "introduction")
+        else if (
+            !gone &&
+            ticket.currentAttemptId === attempt._id &&
+            grant.action !== "reply" &&
+            grant.action !== "introduction"
+        )
             await ctx.db.patch(ticket._id, { state: "uncertain" })
         return {
             recorded: true,
@@ -512,6 +539,28 @@ export const reconcile = serviceMutation({
             recorded: true,
             ticket: await publicTicket(ctx, (await ctx.db.get(ticket._id))!),
         }
+    },
+})
+
+/** Fluxer reported a channel as deleted, which proves a ticket's channel gone whatever its last action was. The member's place is free again */
+export const channelDeleted = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<TicketChannelDeletedResult> => {
+        const { serverId, channelId } = decode(TicketChannelDeletedRequest, request),
+            ticket = await ctx.db
+                .query("tickets")
+                .withIndex("by_channel", (q) => q.eq("serverId", serverId).eq("channelId", channelId))
+                .first()
+        if (!ticket || ticket.state === "retired" || ticket.state === "failed") return { retired: false }
+        const attempt = ticket.currentAttemptId ? await ctx.db.get(ticket.currentAttemptId) : null
+        if (attempt?.outcome === "uncertain" && !attempt.resolved)
+            await ctx.db.patch(attempt._id, {
+                resolved: "absent",
+                observationAt: Date.now(),
+                expiresAt: Date.now() + 30 * TICKET_DAY,
+            })
+        await retireTicket(ctx, ticket)
+        return { retired: true }
     },
 })
 
@@ -650,17 +699,20 @@ export async function cleanupTickets(ctx: MutationCtx, now: number) {
         .take(TICKET_BATCH)
     for (const row of pending) {
         const ticket = await findTicket(ctx, row.serverId, row.ticketNo),
-            unclaimed = row.claimedAt === undefined
+            unclaimed = row.claimedAt === undefined,
+            gone = !unclaimed && ticket.state === "retired"
         await ctx.db.patch(row._id, {
             outcome: unclaimed ? "failed" : "uncertain",
             finishedAt: now,
             ...(unclaimed ? { noDispatch: true as const } : {}),
-            ...(unclaimed || (row.grant && !ticketOwnsNativeResource(row.grant.action))
+            ...(gone ? { resolved: "absent" as const } : {}),
+            ...(unclaimed || gone || (row.grant && !ticketOwnsNativeResource(row.grant.action))
                 ? { expiresAt: now + 30 * TICKET_DAY }
                 : {}),
         })
         if (unclaimed) await failedBefore(ctx, ticket, row)
         else if (
+            !gone &&
             ticket.currentAttemptId === row._id &&
             row.grant?.action !== "reply" &&
             row.grant?.action !== "introduction"

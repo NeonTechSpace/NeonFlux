@@ -1,8 +1,14 @@
 import { AFK_MENTION_LIMIT, AFK_REASON_LIMIT } from "@neonflux/contracts/afk"
 import { format, MessageType, type BotEventContext } from "@neontechspace/fluxerly/effect"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import type { AfkStore } from "./afk-store.ts"
+import { remember } from "./optional-work.ts"
 import { ago, replyText } from "./reply-style.ts"
+
+/** How long a channel gets no second answer about the same away member, so talk about someone does not fill with one line */
+export const AFK_REPEAT_MS = 300000
+// Per server, when each channel last heard about each away member and which status that was. Going away again is news
+const announced = new WeakMap<AfkStore, Map<string, { at: number; since: number }>>()
 
 export function handleAfk(
     store: AfkStore,
@@ -47,8 +53,16 @@ export function handleAfk(
         const result = yield* store.observe(message.author.id, mentionedUserIds)
         const lines: string[] = []
         if (result.cleared) lines.push("Welcome back! Your AFK status has been cleared")
-        for (const status of result.statuses)
+        let told = announced.get(store)
+        if (!told) announced.set(store, (told = new Map()))
+        const now = yield* Clock.currentTimeMillis
+        for (const status of publicRepliesAllowed ? result.statuses : []) {
+            const key = `${message.channelId}:${status.userId}`,
+                last = told.get(key)
+            if (last && last.since === status.since && now - last.at < AFK_REPEAT_MS) continue
+            remember(told, key, { at: now, since: status.since })
             lines.push(`${format.userMention(status.userId)} went AFK ${ago(status.since)}: ${status.reason}`)
+        }
         if (lines.length && publicRepliesAllowed) yield* respond(lines.join("\n"))
     })
 }

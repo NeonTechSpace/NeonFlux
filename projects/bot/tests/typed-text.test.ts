@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { commands } from "@neontechspace/fluxerly/effect"
 import { createFixtures } from "@neontechspace/fluxerly/effect/testing"
-import { typedText } from "../src/command-arguments.ts"
+import { straightQuotes, typedText } from "../src/command-arguments.ts"
 import { parseLfgCommand } from "../src/lfg-command.ts"
 import { parseRoleCommand } from "../src/role-command.ts"
 import { parseTicketCommand } from "../src/ticket-command.ts"
@@ -92,14 +92,16 @@ test("one role panel command reads its emojis and roles from the end, with or wi
         refused(parse(rest), reason, rest)
 })
 
-test("one rules command takes the channel and role in either order, and only a final confirm replaces a panel", () => {
+test("one rules command takes the channel and role in either order, and a confirm outside the text replaces a panel", () => {
     const parse = (rest: string) => parseRoleCommand("verify", words(`verify set ${rest}`), `verify set ${rest}`)
     const expected = { type: "set", channelId: channel, roleId: blue, emoji: "✅" }
     for (const [rest, text, confirmed] of [
         [`<#${channel}> <@&${blue}> ✅ "Read the rules and react"`, "Read the rules and react", false],
         [`<@&${blue}> <#${channel}> ✅ Be kind,\nthen react`, "Be kind,\nthen react", false],
         [`<#${channel}> <@&${blue}> ✅ "Read the rules" confirm`, "Read the rules", true],
-        [`<#${channel}> <@&${blue}> ✅ Be kind,\nthen react confirm`, "Be kind,\nthen react", true],
+        [`confirm <#${channel}> <@&${blue}> ✅ Be kind,\nthen react`, "Be kind,\nthen react", true],
+        // Without quotes nothing says that a last confirm is no longer the text
+        [`<#${channel}> <@&${blue}> ✅ Be kind,\nthen confirm`, "Be kind,\nthen confirm", false],
         [`<#${channel}> <@&${blue}> ✅ confirm`, "confirm", false],
     ] as const)
         assert.deepEqual(parse(rest), { ...expected, text, confirmed }, rest)
@@ -126,7 +128,8 @@ test("ticket text and group activities need no quotes, except where a number cou
         ],
     ] as const)
         assert.deepEqual(ticket(rest), expected, rest)
-    refused(ticket("reply 5 minutes please"), /quotes after a ticket number/, "a number before text")
+    // Both readings are offered, since the wrong one would post the text into another member's ticket
+    refused(ticket("reply 5 minutes please"), /reply "5 .*this ticket.*reply 5 "/, "a number before text")
 
     const group = (rest: string) => parseLfgCommand(words(`lfg ${rest}`))
     for (const rest of ["Deep Rock 4 in 30m bring mics", '"Deep Rock" 4 in 30m bring mics'])
@@ -140,4 +143,26 @@ test("ticket text and group activities need no quotes, except where a number cou
     assert.deepEqual(group('"Portal 2" 2'), { type: "create", activity: "Portal 2", size: 2 })
     assert.deepEqual(group("join 3"), { type: "join", groupNo: 3 })
     refused(group("Deep Rock"), /Give the group size/, "no size")
+})
+
+test("curly quotes around an argument split a command like straight ones, and other quotes stay as typed", () => {
+    for (const [typed, expected] of [
+        ["custom create rules text “Read the rules”", 'custom create rules text "Read the rules"'],
+        ["answer set rules “Title” „Text“", 'answer set rules "Title" "Text"'],
+        ['custom create rules text “Say "hi" first”', 'custom create rules text "Say \\"hi\\" first"'],
+        // Inside straight or single quotes, and with nothing that closes them, they are text
+        ['custom create rules text "He said “hi” to us"', 'custom create rules text "He said “hi” to us"'],
+        ["custom create rules text 'He said “hi”'", "custom create rules text 'He said “hi”'"],
+        ["ticket reply “not closed", "ticket reply “not closed"],
+        ["ticket reply a “b” c", 'ticket reply a "b" c'],
+        ["ticket reply no quotes", "ticket reply no quotes"],
+    ] as const)
+        assert.equal(straightQuotes(typed), expected, typed)
+    // Text that needs no quotes keeps the ones it was typed with, and loses one pair around all of it
+    const reply = (rest: string) => {
+        const source = `ticket reply ${rest}`
+        return parseTicketCommand(words(straightQuotes(source)), source)
+    }
+    assert.deepEqual(reply("“All good now”"), { type: "reply", text: "All good now" })
+    assert.deepEqual(reply("She said “yes” to that"), { type: "reply", text: "She said “yes” to that" })
 })

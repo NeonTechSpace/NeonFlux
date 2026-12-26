@@ -239,11 +239,20 @@ export function performTicketGrant(
                 channel = observed
                 observedAt = yield* Clock.currentTimeMillis
             } else if (message) {
+                const { content, embed } = grant.content!
+                // The first message notifies the support roles that the backend wrote into it, and a reply notifies nobody
+                const notified =
+                    grant.action === "introduction"
+                        ? grant.supportRoleIds.filter((id) => content?.includes(`<@&${id}>`))
+                        : []
                 const returned = yield* client.messages.send(
                     grant.channelId!,
                     {
-                        content: grant.content!.content,
-                        embeds: grant.content!.embed ? [grant.content!.embed] : [],
+                        content,
+                        embeds: embed ? [embed] : [],
+                        ...(notified.length
+                            ? { allowedMentions: { users: [], roles: notified, everyone: false, repliedUser: false } }
+                            : {}),
                     },
                     { timeoutMs: 5000 },
                 )

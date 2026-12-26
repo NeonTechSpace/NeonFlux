@@ -65,9 +65,9 @@ function pathSegments(path: string): string[] {
         .filter(Boolean)
 }
 
-/** Whether any segment of a dotted/indexed path names a credential or secret */
+/** Whether any field of a dotted path names a credential or secret. Square brackets hold the name of a list entry, such as a saved answer called password */
 export function isSecretPath(path: string): boolean {
-    return pathSegments(path).some((segment) => SECRET_SEGMENTS.has(segment))
+    return pathSegments(path.replace(/\[[^\]]*\]/g, "")).some((segment) => SECRET_SEGMENTS.has(segment))
 }
 
 /** Sweeps a string for MCP tokens, webhook URLs, URL basic auth credentials and secret query parameters */

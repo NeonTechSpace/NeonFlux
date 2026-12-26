@@ -14,7 +14,7 @@ import {
     type ThreadCreateEvent,
 } from "@neontechspace/fluxerly/effect"
 import { Clock, Context, Effect, Scope } from "effect"
-import { contained, forkContained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, forkContained, warnFailure } from "./contained.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import type { HelpDeskStore } from "./helpdesk-store.ts"
 import { nativeFix } from "./permission-fix.ts"
@@ -111,6 +111,7 @@ export function createHelpDeskRuntime(store: HelpDeskStore, serverId: string, al
         lastLoadAt = yield* Clock.currentTimeMillis
         settings = (yield* store.get({ serverId })).settings
     })
+    const lastingRead = createLastingRead()
     const runtime = {
         serverId,
         start: (native: Client) =>
@@ -131,13 +132,17 @@ export function createHelpDeskRuntime(store: HelpDeskStore, serverId: string, al
             }),
         /** The settings in memory, or undefined while they could not be loaded */
         settings: () => settings,
+        /** The settings for a command, read again when an earlier read failed, so a command never waits for the next new post */
+        current: Effect.suspend(() =>
+            settings ? Effect.void : contained(load, "Help desk settings could not be loaded"),
+        ).pipe(Effect.map(() => settings)),
         saved: (next: HelpDeskSettings) =>
             Effect.sync(() => {
                 settings = next
             }),
         /** After a dashboard change applied by the bot, refresh settings and ensure the solved tag on newly added or updated forums */
         reload: () =>
-            contained(
+            lastingRead(
                 Effect.gen(function* () {
                     const previous = settings
                     yield* load
@@ -155,7 +160,8 @@ export function createHelpDeskRuntime(store: HelpDeskStore, serverId: string, al
                     )
                     for (const note of ensured.notes) yield* Effect.logWarning(note)
                 }),
-                "Help desk settings could not be refreshed",
+                "Help desk settings could not be refreshed. They are read again",
+                scope,
             ),
         /** A thread event. Only a post just created in a help desk forum gets the greeting and a reminder record */
         threadCreated: (thread: ThreadCreateEvent) =>

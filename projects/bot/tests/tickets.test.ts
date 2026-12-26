@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { ModerationGateRequest } from "@neonflux/contracts/moderation"
 import type {
+    TicketCategory,
     TicketIntakeRequest,
     TicketOpenIntake,
     TicketOutcomeRequest,
@@ -18,9 +19,11 @@ import type {
 import type { DashboardConfigurationReadyJob } from "@neonflux/contracts/dashboard"
 import { ChannelType, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot, type TestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Cause, Clock, Deferred, Effect, Fiber, Redacted, type Types } from "effect"
+import { Cause, Clock, Deferred, Effect, Fiber, Redacted, type Scope, type Types } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
+import type { BotConfig } from "../src/config.ts"
+import { createTicketPanelIndex, followMissedTicketReactions, PANEL_READ_MS } from "../src/ticket-panels.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
 import { claimed, fakeClient, mockBackend, prefixStore, quietSignal } from "./backend-fake.ts"
@@ -172,6 +175,44 @@ test("ticket grammar requires audience, confirmation and bounded private input",
         ["transcript", "1", "capture", "501"],
     ])
         assert("error" in parseTicketCommand(args))
+})
+
+test("ticket commands read fixed words in any case and numbers with a #, and a mistake names the form it belongs to", () => {
+    const roleId = createFixtures().nextId()
+    for (const [input, expected] of [
+        [["Priority", "#3", "High"], { type: "priority", ticketNo: 3, priority: "high" }],
+        [["module", "On"], { type: "module", enabled: true }],
+        [
+            ["category", "Create", "Billing", "Private", "None", `<@&${roleId}>`],
+            { type: "category-create", name: "billing", visibility: "private", supportRoleIds: [roleId] },
+        ],
+        [
+            ["category", "set", "billing", "mention", "Off"],
+            { type: "category-set", name: "billing", field: "mention", value: false },
+        ],
+        [["note", "#3", "Show", "#4"], { type: "note-show", ticketNo: 3, noteNo: 4 }],
+        [["delete", "3", "Confirm"], { type: "delete", ticketNo: 3, confirmed: true }],
+        [
+            ["delete", "3", "confirm", "anyway"],
+            { type: "delete", ticketNo: 3, confirmed: true, withoutTranscript: true },
+        ],
+        [["list", "Closed"], { type: "list", closed: true }],
+        [["list", "closed", "next"], { type: "list", closed: true, next: true }],
+        // A reply may start with a capital word that is also a command word
+        [["reply", "Canned", "food"], { type: "reply", text: "Canned food" }],
+    ] as const satisfies readonly (readonly [readonly string[], TicketCommand])[])
+        assert.deepEqual(parseTicketCommand(input), expected)
+    const mistake = (...input: string[]) => {
+        const parsed = parseTicketCommand(input)
+        assert("error" in parsed, input.join(" "))
+        return parsed.error
+    }
+    assert.match(mistake("delete", "3"), /!ticket delete <number> confirm/)
+    assert.match(mistake("category", "create", "billing", "private", "none"), /category create <name>.*@roles\|none/)
+    assert.match(mistake("priority", "3", "soon"), /low\|normal\|high\|urgent/)
+    assert.match(mistake("submit", "1"), /!ticket submit <number> private\|public/)
+    assert.match(mistake("question", "help", "add", "x".repeat(201)), /200 characters.*201/)
+    assert.match(mistake("nonsense"), /!ticket help/)
 })
 
 test("ticket grammar binds exact operation numbers, private configuration and explicit confirmations", () => {
@@ -494,7 +535,13 @@ test("private configuration and support queue use verified DM context without pu
                                 q.context.actor.privateChannelVerified && q.context.actor.privateChannelId === p.dmId,
                         ),
                 )
-                assert.deepEqual(queries.at(-1)!.operation, { type: "tickets" })
+                assert.deepEqual(
+                    queries.map((q) => q.operation).filter((op) => op.type === "tickets"),
+                    [
+                        { type: "tickets", state: "open" },
+                        { type: "tickets", state: "closed" },
+                    ],
+                )
                 assert(
                     p.send
                         .requests()
@@ -597,7 +644,7 @@ test("a definite backend refusal gets its own reply, and only an unknown result 
                 assert.deepEqual(replies, [
                     "NeonFlux could not find that ticket, category or saved reply. Check the number or name",
                     "The ticket changed or does not allow that right now. Check it with `!ticket show <number>` before you try again",
-                    "A ticket limit was reached. Close tickets you no longer need, or wait a minute and try again",
+                    "A ticket limit was reached. Wait a minute and try again",
                     "The ticket action could not be confirmed. Check the ticket's status before you try again. NeonFlux never repeats an action whose result is unknown",
                     "A ticket category with that name already exists. Choose another name",
                 ])
@@ -1579,11 +1626,13 @@ test("private ticket, note and transcript lists continue with next from the reme
         query(input).pipe(
             Effect.map((result): TicketQueryResult => {
                 const op = input.operation as {
+                    state?: string
                     beforeTicketNo?: number
                     beforeEntryNo?: number
                     beforeTranscriptNo?: number
                 }
-                if (result.type === "tickets" && !op.beforeTicketNo) return { ...result, nextBeforeTicketNo: 2 }
+                if (result.type === "tickets" && op.state === "open" && !op.beforeTicketNo)
+                    return { ...result, nextBeforeTicketNo: 2 }
                 if (result.type === "entries" && !op.beforeEntryNo) return { ...result, nextBeforeEntryNo: 3 }
                 if (result.type === "transcripts" && !op.beforeTranscriptNo)
                     return { ...result, nextBeforeTranscriptNo: 4 }
@@ -1647,8 +1696,10 @@ test("private ticket, note and transcript lists continue with next from the reme
                     .map((c) => (c.input as TicketQueryRequest).operation)
                     .filter((op) => op.type === "tickets" || op.type === "entries" || op.type === "transcripts")
                 assert.deepEqual(lists, [
-                    { type: "tickets" },
-                    { type: "tickets", beforeTicketNo: 2 },
+                    { type: "tickets", state: "open" },
+                    { type: "tickets", state: "open", beforeTicketNo: 2 },
+                    // The open ones end on this page, so the closed ones follow on it
+                    { type: "tickets", state: "closed" },
                     { type: "entries", ticketNo: 1, kind: "note" },
                     { type: "entries", ticketNo: 1, kind: "note", beforeEntryNo: 3 },
                     { type: "transcripts", ticketNo: 1 },
@@ -2435,7 +2486,7 @@ test("the panel index reads every page of panels, so a panel past the first page
     )
 })
 
-test("a category deleted on the dashboard takes its panel message and panel with it", async (t) => {
+test("a description saved on the dashboard goes into the posted message, and a deleted category takes that message with it", async (t) => {
     const f = createFixtures(),
         remote = ticketBoundary()
     let jobs: DashboardConfigurationReadyJob[] = [],
@@ -2445,7 +2496,10 @@ test("a category deleted on the dashboard takes its panel message and panel with
         if (call.path === "/dashboard-configuration/claim") return claimed(jobs[0]!, undefined, "queued")
         assert.equal(call.path, "/dashboard-configuration/execute")
         const { native: _native, ...stored } = jobs[0]!
-        return { job: { ...stored, state: "applied" }, ticketPanel: panel }
+        return {
+            job: { ...stored, state: "applied" },
+            ...((jobs[0]!.operation as { type?: string }).type === "category-delete" ? { ticketPanel: panel } : {}),
+        }
     })
     await Effect.runPromise(
         Effect.scoped(
@@ -2488,30 +2542,45 @@ test("a category deleted on the dashboard takes its panel message and panel with
                 // The first reaction loads the panels, so the index holds this one
                 yield* reaction()
                 const intakes = remote.intakes.size
-                jobs = [
-                    {
-                        native: {},
-                        id: "synthetic_ticket_job",
-                        actorId: f.ids.user,
-                        expectedConfigRevision: 0,
-                        state: "queued",
-                        createdAt: 0,
-                        expiresAt: 120000,
-                        family: "tickets",
-                        operation: { type: "category-delete", name: "support", expectedRevision: 1 },
-                    },
-                ]
-                yield* processDashboardConfigurationPass(
-                    {
-                        token,
-                        serverId: f.ids.guild,
-                        backend: {
-                            url: "https://synthetic.invalid",
-                            secret: Redacted.make("synthetic-backend-secret"),
+                const save = (operation: object) => {
+                    jobs = [
+                        {
+                            native: {},
+                            id: "synthetic_ticket_job",
+                            actorId: f.ids.user,
+                            expectedConfigRevision: 0,
+                            state: "queued",
+                            createdAt: 0,
+                            expiresAt: 120000,
+                            family: "tickets",
+                            operation,
+                        } as DashboardConfigurationReadyJob,
+                    ]
+                    return processDashboardConfigurationPass(
+                        {
+                            token,
+                            serverId: f.ids.guild,
+                            backend: {
+                                url: "https://synthetic.invalid",
+                                secret: Redacted.make("synthetic-backend-secret"),
+                            },
                         },
-                    },
-                    bot.client as unknown as Parameters<typeof processDashboardConfigurationPass>[1],
+                        bot.client as unknown as Parameters<typeof processDashboardConfigurationPass>[1],
+                    )
+                }
+                const edits = bot.rest.respond("PATCH /channels/:channel/messages/:message", {
+                    body: f.message({ id: panel.messageId, channel_id: panel.channelId, author: f.botUser() }),
+                })
+                const update = { type: "category-update", name: "support", expectedRevision: 1 }
+                yield* save({ ...update, patch: { questions: ["Synthetic question"] } })
+                assert.equal(edits.requests().length, 0)
+                yield* save({ ...update, patch: { description: "Synthetic new text" } })
+                assert.deepEqual(
+                    edits.requests().map((request) => request.path),
+                    [`/channels/${panel.channelId}/messages/${panel.messageId}`],
                 )
+                assert.match((edits.requests()[0]!.body as Body).content!, /Synthetic new text/)
+                yield* save({ type: "category-delete", name: "support", expectedRevision: 1 })
                 assert.deepEqual(
                     removed.requests().map((request) => request.path),
                     [`/channels/${panel.channelId}/messages/${panel.messageId}`],
@@ -2540,9 +2609,11 @@ test("plain DM replies answer the one open intake, step back and send it without
                         .requests()
                         .filter((r) => r.path.includes(p.dmId))
                         .map((r) => (r.body as { content: string }).content)
-                // Without an open intake a plain DM stays unanswered
-                yield* emit(bot, "Synthetic plain message", p.dmId)
-                assert.deepEqual(dm(), [])
+                // Without an open intake the first plain DM says where commands work, and the ones after it cost and answer nothing
+                for (let index = 0; index < 5; index++) yield* emit(bot, "Synthetic plain message", p.dmId)
+                assert.equal(dm().length, 1)
+                assert.match(dm()[0]!, /`!help`.*`!ticket open`/)
+                assert.equal(remote.calls.filter((call) => call.method === "openIntakes").length, 1)
                 yield* emit(bot, "!ticket category create support private none none", p.dmId)
                 yield* emit(bot, '!ticket question support add "First synthetic question"', p.dmId)
                 yield* emit(bot, '!ticket question support add "Second synthetic question"', p.dmId)
@@ -2682,7 +2753,7 @@ test("plain DM replies reject attachments and long answers, cancel, and ask whic
                 assert.equal(
                     dm().at(-1),
                     "You have 2 open ticket requests: #1, #2. A plain reply cannot tell which one it answers, so answer with " +
-                        '`!ticket answer <number> <question> "answer"`, or cancel the ones you do not need with `!ticket cancel <number>`',
+                        '`!ticket answer <number> <question> "answer"`, or reply cancel to stop the last one',
                 )
                 assert(
                     remote.calls
@@ -2745,7 +2816,10 @@ test("in multi mode a plain DM reaches the server of its one open intake and ask
                 yield* bot.ready()
                 const replies = () => send.requests().map((r) => (r.body as { content: string }).content)
                 yield* emit(bot, "Synthetic plain message", dmId)
-                assert.deepEqual(replies(), [])
+                assert.equal(replies().length, 1)
+                assert.match(replies()[0]!, /`!help`.*`!ticket open`/)
+                // A member known to have no open request is looked up again after a few minutes
+                yield* TestClock.adjust("5 minutes")
                 open = [
                     { serverId: first, intakeNo: 4 },
                     { serverId: second, intakeNo: 7 },
@@ -2754,7 +2828,7 @@ test("in multi mode a plain DM reaches the server of its one open intake and ask
                 assert.equal(
                     replies().at(-1),
                     `You have 2 open ticket requests: #4 on Server ${first} (\`--server ${first}\`), #7 on Server ${second} (\`--server ${second}\`). ` +
-                        'A plain reply cannot tell which one it answers, so answer with `!ticket --server <server> answer <number> <question> "answer"`, or cancel the ones you do not need with `!ticket --server <server> cancel <number>`',
+                        'A plain reply cannot tell which one it answers, so answer with `!ticket --server <server> answer <number> <question> "answer"`, or reply cancel to stop the last one',
                 )
                 // A draft on a server this bot does not serve is left out
                 open = [
@@ -2765,6 +2839,81 @@ test("in multi mode a plain DM reaches the server of its one open intake and ask
                 assert.match(replies().at(-1)!, new RegExp(`^\\*\\*Server ${second}\\*\\*: `))
             }),
         ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("a member's first plain DM of each day is answered, and none while the backend cannot say whether a question is open", async () => {
+    const f = createFixtures(),
+        remote = ticketBoundary()
+    let down = false
+    const { openIntakes } = remote.store
+    remote.store.openIntakes = (input) =>
+        Effect.suspend(() =>
+            down ? Effect.fail(new TicketStoreError({ operation: "open-intakes", status: null })) : openIntakes(input),
+        )
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(1700000000000)
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { tickets: remote.store }),
+                    ),
+                    p = native(bot)
+                yield* bot.ready()
+                const answers = () => p.send.requests().filter((request) => request.path.includes(p.dmId)).length
+                down = true
+                yield* emit(bot, "Synthetic question", p.dmId)
+                assert.equal(answers(), 0)
+                down = false
+                for (const [hours, expected] of [
+                    [0, 1],
+                    [23, 1],
+                    [1, 2],
+                ] as const) {
+                    yield* TestClock.adjust(`${hours} hours`)
+                    yield* emit(bot, "Synthetic question", p.dmId)
+                    assert.equal(answers(), expected)
+                }
+                assert.deepEqual(bot.failures(), [])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("a ticket panel gets its emoji back after someone cleared it, and a clear on another message costs nothing", async () => {
+    const f = createFixtures(),
+        remote = ticketBoundary()
+    remote.panels.set("support", { categoryName: "support", channelId: f.ids.channel, messageId: "7101", createdAt: 1 })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { tickets: remote.store }),
+                )
+                native(bot)
+                const added = bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
+                yield* bot.ready()
+                const clear = (messageId: string, emoji?: string) =>
+                    bot
+                        .emit(emoji ? "MESSAGE_REACTION_REMOVE_EMOJI" : "MESSAGE_REACTION_REMOVE_ALL", {
+                            channel_id: f.ids.channel,
+                            guild_id: f.ids.guild,
+                            message_id: messageId,
+                            ...(emoji ? { emoji: { name: emoji } } : {}),
+                        } as never)
+                        .pipe(Effect.andThen(bot.idle()))
+                yield* clear("7101")
+                assert.equal(added.requests().length, 1)
+                yield* clear("7101", "🎫")
+                assert.equal(added.requests().length, 2)
+                yield* clear("7101", "👍")
+                const calls = remote.calls.length
+                yield* clear("7102")
+                assert.equal(added.requests().length, 2)
+                assert.equal(remote.calls.length, calls)
+                assert.deepEqual(bot.failures(), [])
+            }),
+        ),
     )
 })
 
@@ -2907,5 +3056,347 @@ test("a category asks up to 25 questions, refuses a 26th with the reason, and th
                 assert.deepEqual(bot.failures(), [])
             }),
         ),
+    )
+})
+
+const supportCategory = (extra: Partial<TicketCategory> = {}): TicketCategory => ({
+    name: "support",
+    revision: 1,
+    enabled: true,
+    visibility: "private",
+    parentId: null,
+    description: "Synthetic support",
+    supportRoleIds: [],
+    questions: ["Synthetic question"],
+    cannedReplies: [],
+    ...extra,
+})
+const ticketBot = (
+    remote: ReturnType<typeof ticketBoundary>,
+    body: (kit: {
+        bot: Bot
+        p: ReturnType<typeof native>
+        f: Bot["fixtures"]
+        dm: () => (string | undefined)[]
+        last: () => Body
+    }) => Effect.Effect<void, unknown, Scope.Scope>,
+    options: Parameters<typeof platform>[1] = {},
+) => {
+    const fixtures = createFixtures()
+    return Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(1700000000000)
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: fixtures.ids.guild }, { tickets: remote.store }),
+                    ),
+                    p = native(bot, options)
+                yield* bot.ready()
+                const bodies = () => p.send.requests().map((r) => r.body as Body)
+                yield* body({
+                    bot,
+                    p,
+                    f: bot.fixtures,
+                    dm: () =>
+                        p.send
+                            .requests()
+                            .filter((r) => r.path.includes(p.dmId))
+                            .map((r) => (r.body as Body).content),
+                    last: () => bodies().at(-1)!,
+                })
+                assert.deepEqual(bot.failures(), [])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+}
+
+test("a member who was asked a question learns once per outage that the answer was not saved", async () => {
+    const remote = ticketBoundary()
+    remote.categories.set("support", structuredClone(supportCategory()))
+    let down = false
+    const { openIntakes } = remote.store
+    remote.store.openIntakes = (input) =>
+        Effect.suspend(() =>
+            down ? Effect.fail(new TicketStoreError({ operation: "open-intakes", status: null })) : openIntakes(input),
+        )
+    await ticketBot(remote, ({ bot, p, dm }) =>
+        Effect.gen(function* () {
+            yield* emit(bot, "!ticket open support")
+            assert.match(dm().at(-1)!, /Question 1 of 1/)
+            const asked = dm().length
+            down = true
+            for (const text of ["Synthetic answer", "Synthetic answer again"]) yield* emit(bot, text, p.dmId)
+            assert.equal(dm().length, asked + 1)
+            assert.match(dm().at(-1)!, /could not save/)
+            down = false
+            yield* emit(bot, "Synthetic answer", p.dmId)
+            assert.deepEqual(remote.intakes.get(1)!.answers, ["Synthetic answer"])
+            // Once the request is sent there is nothing left to save
+            yield* emit(bot, "cancel", p.dmId)
+            down = true
+            const settled = dm().length
+            yield* emit(bot, "Thanks", p.dmId)
+            assert.equal(dm().length, settled)
+        }),
+    )
+})
+
+test("cancel with several open requests stops the one the member was asked about last", async () => {
+    const remote = ticketBoundary()
+    for (const name of ["support", "billing"]) remote.categories.set(name, structuredClone(supportCategory({ name })))
+    await ticketBot(remote, ({ bot, p, dm }) =>
+        Effect.gen(function* () {
+            yield* emit(bot, "!ticket open support")
+            yield* emit(bot, "!ticket open billing")
+            // The member went back to the first one, so that is what cancel means now
+            yield* emit(bot, '!ticket answer 1 1 "Synthetic answer"', p.dmId)
+            yield* emit(bot, "cancel", p.dmId)
+            assert.deepEqual(
+                [...remote.intakes.values()].map((intake) => intake.state),
+                ["cancelled", "draft"],
+            )
+            // With one left, plain messages answer it again
+            yield* emit(bot, "Synthetic billing answer", p.dmId)
+            assert.deepEqual(remote.intakes.get(2)!.answers, ["Synthetic billing answer"])
+            assert.match(dm().at(-1)!, /1 of 1 answered/)
+        }),
+    )
+})
+
+test("submitting with the wrong word names the whole command, with the server a DM needs", async () => {
+    const remote = ticketBoundary()
+    remote.categories.set("support", structuredClone(supportCategory({ questions: [] })))
+    await ticketBot(remote, ({ bot, p, dm }) =>
+        Effect.gen(function* () {
+            yield* emit(bot, "!ticket open support")
+            yield* emit(bot, "!ticket submit 1 public", p.dmId)
+            assert.match(dm().at(-1)!, /`!ticket submit 1 private`/)
+            assert.equal(remote.tickets.size, 0)
+        }),
+    )
+})
+
+test("the ticket list shows open tickets before closed ones, also across pages, and closed ones on request", async () => {
+    const remote = ticketBoundary()
+    await ticketBot(remote, ({ bot, p, last }) =>
+        Effect.gen(function* () {
+            const { ticket } = yield* seed(remote, bot)
+            const add = (ticketNo: number, state: TicketRecord["state"]) =>
+                remote.tickets.set(ticketNo, {
+                    ...structuredClone(ticket),
+                    ticketNo,
+                    state,
+                    channelId: String(7000 + ticketNo),
+                })
+            for (const ticketNo of [12, 3]) add(ticketNo, "open")
+            for (let ticketNo = 30; ticketNo > 20; ticketNo--) add(ticketNo, "closed")
+            add(20, "retired")
+            remote.tickets.delete(1)
+            const shown = () =>
+                [...(last().embeds?.[0]?.description ?? "").matchAll(/#(\d+)\*\*/g)].map((match) => Number(match[1]))
+            yield* emit(bot, "!ticket list", p.dmId)
+            assert.deepEqual(shown(), [12, 3, 30, 29, 28, 27, 26, 25, 24, 23])
+            yield* emit(bot, "!ticket list next", p.dmId)
+            assert.deepEqual(shown(), [22, 21, 20])
+            // A deleted channel is not linked
+            assert.doesNotMatch(last().embeds![0]!.description!, /<#7020>/)
+            yield* emit(bot, "!ticket list closed", p.dmId)
+            assert.equal(shown()[0], 30)
+        }),
+    )
+})
+
+test("a ticket whose channel is gone names the command that settles it, whatever was asked of it", async () => {
+    const remote = ticketBoundary()
+    await ticketBot(remote, ({ bot, p, last }) =>
+        Effect.gen(function* () {
+            const { ticket } = yield* seed(remote, bot)
+            Object.assign(ticket, { state: "open", channelId: bot.fixtures.ids.channel })
+            p.state.deleted = true
+            for (const command of ["close 1", "claim 1", "delete 1 confirm", 'reply 1 "Synthetic reply"']) {
+                yield* emit(bot, `!ticket ${command}`, p.dmId)
+                assert.match(last().content!, /`!ticket reconcile 1`/, command)
+            }
+            yield* emit(bot, "!ticket show 1", p.dmId)
+            assert.match(JSON.stringify(last()), /!ticket reconcile 1/)
+            assert(!remote.calls.some((call) => call.method === "manage"))
+        }),
+    )
+})
+
+test("a click on a ticket message that cannot be read is taken back with a DM, and someone who left gets none", async () => {
+    const remote = ticketBoundary()
+    remote.categories.set("support", structuredClone(supportCategory()))
+    const messageId = "7101"
+    await ticketBot(remote, ({ bot, f, dm }) =>
+        Effect.gen(function* () {
+            remote.panels.set("support", {
+                categoryName: "support",
+                channelId: f.ids.channel,
+                messageId,
+                createdAt: 1,
+            })
+            const removed = bot.rest.respond(
+                (request) => request.method === "DELETE" && request.path.includes("/reactions/"),
+                () => ({ status: 204 }),
+            )
+            const click = bot
+                .emit("MESSAGE_REACTION_ADD", {
+                    user_id: f.ids.user,
+                    channel_id: f.ids.channel,
+                    message_id: messageId,
+                    guild_id: f.ids.guild,
+                    emoji: { name: "🎫" },
+                })
+                .pipe(Effect.andThen(bot.idle()))
+            const member = `GET /guilds/${f.ids.guild}/members/${f.ids.user}`
+            // A refusal, since the SDK would wait before it asks again after an outage
+            const outage = bot.rest.respond(member, {
+                status: 403,
+                body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" },
+            })
+            yield* click
+            assert.equal(removed.requests().length, 1)
+            assert.match(dm().at(-1)!, /React with 🎫 again/)
+            assert.equal(remote.intakes.size, 0)
+            outage.remove()
+            const sent = dm().length
+            const left = bot.rest.respond(member, {
+                status: 404,
+                body: { code: "UNKNOWN_MEMBER", message: "Synthetic absent member" },
+            })
+            yield* click
+            assert.equal(dm().length, sent)
+            left.remove()
+            // A read that never answers ends too, so one click cannot hold up every later reaction
+            const silent = bot.rest.respond(member, () => new Promise<never>(() => {})),
+                waiting = yield* Effect.forkChild(click)
+            yield* silent.next({ timeoutMs: 5000 })
+            yield* TestClock.adjust(PANEL_READ_MS)
+            yield* Fiber.join(waiting)
+            assert.match(dm().at(-1)!, /React with 🎫 again/)
+            assert.equal(remote.intakes.size, 0)
+            silent.remove()
+            // The next click works at once
+            yield* click
+            assert.equal(remote.intakes.size, 1)
+            assert.match(dm().at(-1)!, /Question 1 of 1/)
+        }),
+    )
+})
+
+test("clicks made while the bot was away open their requests once, and need the right that takes them back", async () => {
+    for (const allowed of [true, false]) {
+        const remote = ticketBoundary()
+        remote.categories.set("support", structuredClone(supportCategory()))
+        await ticketBot(
+            remote,
+            ({ bot, f, dm }) =>
+                Effect.gen(function* () {
+                    const message = { id: "7101", channelId: f.ids.channel }
+                    remote.panels.set("support", {
+                        categoryName: "support",
+                        channelId: message.channelId,
+                        messageId: message.id,
+                        createdAt: 1,
+                    })
+                    const waiting = new Set([f.ids.user])
+                    bot.rest.respond(`GET /channels/${message.channelId}/messages/${message.id}`, () => ({
+                        body: {
+                            ...f.message({ id: message.id, channel_id: message.channelId, author: f.botUser() }),
+                            reactions: [{ emoji: { name: "🎫" }, count: waiting.size + 1, me: true }],
+                        },
+                    }))
+                    bot.rest.respond(
+                        (request) => request.method === "GET" && request.path.includes("/reactions/"),
+                        () => ({
+                            body: {
+                                // Fluxer lists reactors in ID order
+                                items: [f.botUser(), ...[...waiting].map((id) => f.user({ id }))].sort((one, two) =>
+                                    BigInt(one.id) < BigInt(two.id) ? -1 : 1,
+                                ),
+                                has_more: false,
+                                next_after: null,
+                            },
+                        }),
+                    )
+                    const removed = bot.rest.respond(
+                        (request) => request.method === "DELETE" && request.path.includes("/reactions/"),
+                        (request) => {
+                            waiting.delete(request.path.split("/").at(-1)!)
+                            return { status: 204 }
+                        },
+                    )
+                    const config = { token, serverId: f.ids.guild } as BotConfig,
+                        index = createTicketPanelIndex(remote.store, f.ids.guild),
+                        follow = followMissedTicketReactions(remote.store, index, config, bot.client)
+                    yield* follow
+                    yield* follow
+                    assert.equal(remote.intakes.size, allowed ? 1 : 0)
+                    assert.equal(removed.requests().length, allowed ? 1 : 0)
+                    assert.equal(dm().filter((text) => text?.includes("Question 1 of 1")).length, allowed ? 1 : 0)
+                }),
+            allowed ? {} : { botPermissions: Permissions.ViewChannel | Permissions.SendMessages },
+        )
+    }
+})
+
+test("a new description goes into the posted ticket message, and a message that could not be saved is taken back", async () => {
+    const remote = ticketBoundary()
+    remote.categories.set("support", structuredClone(supportCategory()))
+    await ticketBot(remote, ({ bot, p, f, last }) =>
+        Effect.gen(function* () {
+            bot.rest.respond(
+                (request) => request.method === "PUT" && request.path.includes("/reactions/"),
+                () => ({ status: 204 }),
+            )
+            const edits = bot.rest.respond("PATCH /channels/:id/messages/:id", (request) => ({
+                body: f.message({ channel_id: request.path.split("/")[2], author: f.botUser() }),
+            }))
+            const deleted = bot.rest.respond("DELETE /channels/:id/messages/:id", { status: 204 })
+            yield* emit(bot, `!ticket panel support <#${f.ids.channel}>`)
+            const panel = [...remote.panels.values()][0]!
+            yield* emit(bot, "!ticket category set support description Synthetic new text")
+            assert.equal(edits.requests().length, 1)
+            assert(edits.requests()[0]!.path.endsWith(`/messages/${panel.messageId}`))
+            assert.match((edits.requests()[0]!.body as Body).content!, /Synthetic new text/)
+            // Another setting leaves the message alone
+            yield* emit(bot, "!ticket category set support mention on")
+            assert.equal(edits.requests().length, 1)
+
+            const { manage } = remote.store
+            remote.store.manage = (input) =>
+                input.operation.type === "panel-save"
+                    ? Effect.fail(new TicketStoreError({ operation: "manage", status: 409 }))
+                    : manage(input)
+            const before = p.send.requests().length
+            yield* emit(bot, `!ticket panel support <#${f.ids.channel}>`)
+            assert.equal(deleted.requests().length, 1)
+            assert(!deleted.requests()[0]!.path.endsWith(`/messages/${panel.messageId}`))
+            assert(p.send.requests().length > before && last().content)
+            assert.equal([...remote.panels.values()][0]!.messageId, panel.messageId)
+        }),
+    )
+})
+
+test("a new ticket category says that tickets are off, and a deleted channel is reported to the backend", async () => {
+    const remote = ticketBoundary()
+    remote.settings.enabled = false
+    await ticketBot(remote, ({ bot, f, last }) =>
+        Effect.gen(function* () {
+            yield* emit(bot, "!ticket category create support private none none")
+            assert.match(JSON.stringify(last()), /`!ticket module on`/)
+            for (const type of [0, 2])
+                yield* bot.emit("CHANNEL_DELETE", {
+                    ...f.channel({ id: String(8000 + type), type }),
+                    guild_id: f.ids.guild,
+                })
+            yield* bot.idle()
+            // Voice rooms come and go all day and are never tickets
+            assert.deepEqual(
+                remote.calls.filter((call) => call.method === "channelDeleted").map((call) => call.input),
+                [{ serverId: f.ids.guild, channelId: "8000" }],
+            )
+        }),
     )
 })

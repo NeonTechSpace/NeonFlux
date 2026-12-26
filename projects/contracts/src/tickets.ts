@@ -132,6 +132,22 @@ export function ticketAudienceWithin(
         )
     )
 }
+/** The roles and members outside an audience that a channel lets view it. everyone names the everyone role when nothing denies it ViewChannel */
+export function ticketAudienceExtra(
+    overwrites: readonly TicketOverwrite[],
+    audience: { serverId: string; roleIds: readonly string[]; memberIds: readonly string[] },
+) {
+    const everyone = overwrites.find((row) => row.type === "role" && row.id === audience.serverId)
+    return {
+        everyone: everyone === undefined || (BigInt(everyone.deny) & TICKET_VIEW) === 0n,
+        others: overwrites.filter(
+            (row) =>
+                (BigInt(row.allow) & TICKET_VIEW) !== 0n &&
+                row !== everyone &&
+                !(row.type === "role" ? audience.roleIds : audience.memberIds).includes(row.id),
+        ),
+    }
+}
 /** Who may read a ticket's private text where it answers: staff are its support roles and the bot, readers add the requester */
 export type TicketAudience = "staff" | "readers"
 export const ticketAudience = (
@@ -199,6 +215,8 @@ const intakeFields = {
 export const TicketCategory = Schema.Struct({
     ...summaryFields,
     ...intakeFields,
+    /** Whether the first message of a new ticket mentions the support roles. A category from before this setting has none, which is off */
+    mentionSupport: optional(Schema.Boolean),
     cannedReplies: Schema.mutable(Schema.Array(TicketCannedReply)).check(
         Schema.makeFilter((rows) => ticketCannedBytes(rows) <= TICKET_CANNED_BYTES),
     ),
@@ -376,6 +394,8 @@ const configurationOperations = [
         description: optional(description),
         parentId: optional(Schema.NullOr(Id)),
         supportRoleIds: Ids(TICKET_SUPPORT_ROLES),
+        /** On when left out */
+        mentionSupport: optional(Schema.Boolean),
         roles: optional(roles),
     }),
     Schema.Struct({
@@ -388,6 +408,7 @@ const configurationOperations = [
             description: optional(description),
             parentId: optional(Schema.NullOr(Id)),
             supportRoleIds: optional(Ids(TICKET_SUPPORT_ROLES)),
+            mentionSupport: optional(Schema.Boolean),
             questions: optional(TicketQuestions),
         }).check(Schema.makeFilter((v) => Object.keys(v).length > 0)),
         roles: optional(roles),
@@ -424,7 +445,14 @@ export const TicketManageOperation = Schema.Union([
     Schema.Struct({ type: Schema.Literal("canned-reply"), ...ticketOp, cannedName: nameInput }),
     Schema.Struct({ type: Schema.Literal("note"), ...ticketOp, content: Text(2000) }),
     Schema.Struct({ type: Schema.Literals(["close", "reopen"]), ...ticketOp }),
-    Schema.Struct({ type: Schema.Literals(["delete", "erase"]), ...ticketOp, confirm: Schema.Literal(true) }),
+    /** withoutTranscript deletes a channel whose transcript could not be saved, which a delete refuses otherwise */
+    Schema.Struct({
+        type: Schema.Literal("delete"),
+        ...ticketOp,
+        confirm: Schema.Literal(true),
+        withoutTranscript: optional(Schema.Literal(true)),
+    }),
+    Schema.Struct({ type: Schema.Literal("erase"), ...ticketOp, confirm: Schema.Literal(true) }),
     Schema.Struct({ type: Schema.Literal("abandon"), ...ticketOp }),
     /** Brings the ticket's automatic transcript up to date in the background */
     Schema.Struct({ type: Schema.Literal("transcript-capture"), ...ticketOp }),
@@ -441,7 +469,13 @@ export const TicketManageOperation = Schema.Union([
     }),
 ])
 export type TicketManageOperation = typeof TicketManageOperation.Type
-export const TicketManageRequest = Schema.Struct({ ...TicketSource.fields, operation: TicketManageOperation })
+/** Set by a bot that knows mentionSupport. Without it, answers leave the setting out of a category, since an earlier bot refuses unknown fields */
+const readsMentions = optional(Schema.Literal(true))
+export const TicketManageRequest = Schema.Struct({
+    ...TicketSource.fields,
+    operation: TicketManageOperation,
+    readsMentions,
+})
 export type TicketManageRequest = typeof TicketManageRequest.Type
 export const TicketPanel = Schema.Struct({
     categoryName: PublishingName,
@@ -517,6 +551,7 @@ export type TicketOpenIntakesResult = typeof TicketOpenIntakesResult.Type
 export const TicketQueryRequest = Schema.Struct({
     serverId: Id,
     context: TicketContext,
+    readsMentions,
     operation: Schema.Union([
         Schema.Struct({ type: Schema.Literal("settings") }),
         /** One page of categories in name order after a name, or only the categories that are on */
@@ -531,7 +566,12 @@ export const TicketQueryRequest = Schema.Struct({
         Schema.Struct({ type: Schema.Literals(["ticket", "private-intake"]), ticketNo }),
         /** The ticket whose channel this is */
         Schema.Struct({ type: Schema.Literal("ticket"), channelId: Id }),
-        Schema.Struct({ type: Schema.Literal("tickets"), beforeTicketNo: optional(Int(1)) }),
+        /** Newest first, only those that are open or closed when a state is named */
+        Schema.Struct({
+            type: Schema.Literal("tickets"),
+            beforeTicketNo: optional(Int(1)),
+            state: optional(Schema.Literals(["open", "closed"])),
+        }),
         Schema.Struct({
             type: Schema.Literal("entries"),
             ticketNo,
@@ -675,6 +715,11 @@ export const TicketTranscriptDoneRequest = Schema.Struct({
 export type TicketTranscriptDoneRequest = typeof TicketTranscriptDoneRequest.Type
 export const TicketTranscriptDoneResult = Schema.Struct({ recorded: Schema.Boolean })
 export type TicketTranscriptDoneResult = typeof TicketTranscriptDoneResult.Type
+/** Fluxer reported a text channel of the server as deleted. retired is whether it was a ticket's */
+export const TicketChannelDeletedRequest = Schema.Struct({ serverId: Id, channelId: Id })
+export type TicketChannelDeletedRequest = typeof TicketChannelDeletedRequest.Type
+export const TicketChannelDeletedResult = Schema.Struct({ retired: Schema.Boolean })
+export type TicketChannelDeletedResult = typeof TicketChannelDeletedResult.Type
 export const TicketWorkRequest = Schema.Struct({
     serverId: Id,
     operation: Schema.Union([

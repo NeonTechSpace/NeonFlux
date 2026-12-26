@@ -1,6 +1,6 @@
 import { HELPDESK_ANSWER_LIMIT, HELPDESK_FORUM_LIMIT, isHelpDeskAnswerName } from "@neonflux/contracts/helpdesk"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { argument, typedText } from "./command-arguments.ts"
 
 type HelpDeskCommand =
     | { type: "help" }
@@ -35,11 +35,14 @@ export const answerHelp = [
     "!answer remove <name>: Delete a saved answer",
 ].join("\n")
 
-const answerName = (value: string | undefined) =>
-    value !== undefined && isHelpDeskAnswerName(value) ? value : undefined
+const answerName = (value: string | undefined) => {
+    const name = value?.toLowerCase()
+    return name !== undefined && isHelpDeskAnswerName(name) ? name : undefined
+}
 const bounded = (value: string, max: number) => !!value.trim() && value.length <= max
 
-export function parseHelpDeskCommand(args: readonly string[]): HelpDeskCommand | { error: string } {
+/** source is the command after the prefix, so a greeting needs no quotes and keeps its line breaks */
+export function parseHelpDeskCommand(args: readonly string[], source?: string): HelpDeskCommand | { error: string } {
     const verb = args[0]?.toLowerCase(),
         value = args.slice(1).join(" "),
         channelId = commands.parseArgument(args[1], argument.channel)
@@ -51,12 +54,14 @@ export function parseHelpDeskCommand(args: readonly string[]): HelpDeskCommand |
             ? { type: "forum", add: args[1] === "add", channelId: forumId }
             : { error: "Name a forum channel" }
     }
-    if (verb === "greeting" && args.length >= 2)
+    if (verb === "greeting" && args.length >= 2) {
+        const greeting = typedText(args, 1, source)
         return value.toLowerCase() === "off"
             ? { type: "greeting", text: null }
-            : bounded(value, 500)
-              ? { type: "greeting", text: value }
+            : bounded(greeting, 500)
+              ? { type: "greeting", text: greeting }
               : { error: "The greeting needs 1 to 500 characters" }
+    }
     if (verb === "tag" && args.length >= 2)
         return bounded(value, 50)
             ? { type: "tag", name: value.trim() }
@@ -84,13 +89,17 @@ export function parseAnswerCommand(args: readonly string[]): AnswerCommand | { e
         return { type: "list", next: args.length === 2 }
     if (verb === "set") {
         const name = answerName(args[1])
-        if (!name || args.length !== 4) return { error: 'Use !answer set <name> "title" "text", with a lowercase name' }
+        if (!name || args.length !== 4)
+            return {
+                error: 'Use !answer set <name> "title" "text". A name has letters, numbers, dashes and underscores, and list, set, remove and help are taken',
+            }
         if (!bounded(args[2]!, 100)) return { error: "Answer titles have 1 to 100 characters" }
         return bounded(args[3]!, 2000)
             ? { type: "set", name, title: args[2]!.trim(), content: args[3]! }
             : { error: "Answers have 1 to 2000 characters" }
     }
-    if (verb === "remove" && args.length === 2 && answerName(args[1])) return { type: "remove", name: args[1]! }
+    if (verb === "remove" && args.length === 2 && answerName(args[1]))
+        return { type: "remove", name: answerName(args[1])! }
     const name = answerName(verb)
     return name && args.length === 1
         ? { type: "post", name }

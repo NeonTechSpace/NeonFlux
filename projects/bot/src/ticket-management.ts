@@ -1,6 +1,7 @@
 import {
     TICKET_QUESTIONS,
     ticketAudience,
+    ticketAudienceExtra,
     ticketAudienceWithin,
     type TicketAction,
     type TicketAttempt,
@@ -24,11 +25,12 @@ import {
     AllowedMentions,
     errors,
     format,
+    notFoundToUndefined,
     Permissions,
     type BotEventContext,
     type Client,
 } from "@neontechspace/fluxerly/effect"
-import { Effect, type Types } from "effect"
+import { Clock, Effect, type Types } from "effect"
 import type { BotConfig } from "./config.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { ago, code, onOff, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
@@ -50,9 +52,12 @@ import { transcriptFileParts } from "./ticket-transcripts.ts"
 import { readTicketPanels, type TicketPanelIndex } from "./ticket-panels.ts"
 import { performTicketChain, TicketHandlingError } from "./tickets.ts"
 import { warnFailure } from "./contained.ts"
+import { remember } from "./optional-work.ts"
 
 /** Entries per page of a ticket list in chat */
 const TICKET_PAGE = 10
+/** Where !ticket list goes on: Among the open tickets or the closed ones, before a ticket number or at the newest one */
+type ListPlace = { readonly state: "open" | "closed"; readonly before?: number }
 // The question a plain DM reply answers, or -1 once every question is answered
 const unanswered = (intake: TicketIntake) => intake.category.questions.findIndex((_, index) => !intake.answers[index])
 const answered = (intake: TicketIntake) => intake.category.questions.filter((_, index) => intake.answers[index]).length
@@ -125,21 +130,60 @@ const checks: Record<NonNullable<TicketAttempt["resolved"]>, string> = {
     absent: "channel gone",
 }
 const capital = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`
+const channelGone = (ticket: TicketRecord, invoke: string) =>
+    `The channel of ticket #${ticket.ticketNo} is gone. ${code(`${invoke} reconcile ${ticket.ticketNo}`)} closes the ticket and frees the member's place`
+/** How a close or reopen that stopped after its first step goes on, or undefined while it runs or when nothing stopped */
+const unfinished = (ticket: TicketRecord, invoke: string) =>
+    ticket.transition && ticket.state !== "uncertain" && ticket.currentAttempt?.outcome !== "pending"
+        ? `Send ${code(`${invoke} ${ticket.transition} ${ticket.ticketNo}`)} again to finish ${ticket.transition === "close" ? "closing" : "reopening"} it`
+        : undefined
 /** The step that settles a ticket whose last action is not confirmed */
 const settleStep = (ticket: TicketRecord, invoke: string) =>
     ticket.channelId && ticket.currentAttempt
         ? `Check it with ${code(`${invoke} reconcile ${ticket.ticketNo}`)}`
         : `Check for a leftover channel, then run ${code(`${invoke} abandon ${ticket.ticketNo}`)}`
-/** A ticket's short card for !ticket show. The last action's details stay behind !ticket attempt */
-function ticketCard(ticket: TicketRecord, invoke: string): Card {
+/** Who besides the people of a private ticket its channel lets in, which stops every action in it */
+function outsiders(ticket: TicketRecord, channel: TicketChannelSnapshot | undefined) {
+    if (!channel || ticket.visibility !== "private") return undefined
+    const { everyone, others } = ticketAudienceExtra(
+        channel.overwrites,
+        ticketAudience(ticket, "readers", channel.serverId),
+    )
+    const named = others
+        .slice(0, 5)
+        .map((row) => (row.type === "role" ? format.roleMention(row.id) : format.userMention(row.id)))
+    return everyone
+        ? "everyone"
+        : named.length
+          ? `${named.join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}`
+          : undefined
+}
+/**
+ * A ticket's short card for !ticket show. The last action's details stay behind !ticket attempt. live is its channel as it is now, null
+ * when it is gone and undefined when it was not read
+ */
+function ticketCard(ticket: TicketRecord, invoke: string, live?: TicketChannelSnapshot | null): Card {
     const status =
         ticket.state === "uncertain"
             ? ticketStates.uncertain
             : ticket.transition
               ? `${ticket.transition === "close" ? "Closing" : "Reopening"}, ${ticket.completedSteps ?? 0} of 2 steps done`
               : ticketStates[ticket.state]
+    const finish = unfinished(ticket, invoke),
+        others = outsiders(ticket, live ?? undefined)
     const note = [
-        ...(ticket.state === "uncertain" ? [settleStep(ticket, invoke)] : []),
+        ...(live === null
+            ? [channelGone(ticket, invoke)]
+            : ticket.state === "uncertain"
+              ? [settleStep(ticket, invoke)]
+              : finish
+                ? [finish]
+                : []),
+        ...(others
+            ? [
+                  `The channel also lets ${others} see this private ticket. Until that is removed in its channel permissions, NeonFlux cannot reply, close it or save its transcript`,
+              ]
+            : []),
         ...(ticket.erased ? ["Its stored answers and notes are erased"] : []),
     ].join(". ")
     return {
@@ -150,7 +194,14 @@ function ticketCard(ticket: TicketRecord, invoke: string): Card {
             ["Claimed by", ticket.claimedBy ? format.userMention(ticket.claimedBy) : "Nobody"],
             ["Category", `${ticket.categoryName}, ${ticket.visibility} conversation`],
             ["Priority", capital(ticket.priority)],
-            ["Channel", ticket.channelId ? format.channelMention(ticket.channelId) : "Not known"],
+            [
+                "Channel",
+                ticket.state === "retired" || live === null
+                    ? "Deleted"
+                    : ticket.channelId
+                      ? format.channelMention(ticket.channelId)
+                      : "Not known",
+            ],
             [
                 "Opened",
                 `${ago(ticket.createdAt)}${ticket.closedAt !== undefined ? `, closed ${ago(ticket.closedAt)}` : ""}`,
@@ -166,11 +217,13 @@ function transcriptStatus(ticket: TicketRecord, invoke: string) {
         ? "Saving"
         : transcript.state === "saved"
           ? `Saved, ${transcript.messageCount} messages`
-          : `Not saved after 6 tries. Check NeonFlux's View channel and Read message history there, and that nobody outside the ticket's readers was given access to the channel, then run ${code(`${invoke} transcript ${ticket.ticketNo} capture`)}`
+          : ticket.state === "retired"
+            ? "Not saved before the channel was deleted"
+            : `Not saved after 6 tries. Check NeonFlux's View channel and Read message history there, and that nobody outside the ticket's readers was given access to the channel, then run ${code(`${invoke} transcript ${ticket.ticketNo} capture`)}`
 }
 const ticketLine = (ticket: TicketRecord) =>
     `**#${ticket.ticketNo}** ${ticketStates[ticket.state]}${ticket.priority === "normal" ? "" : `, ${ticket.priority} priority`}, ${format.userMention(ticket.requesterId)}` +
-    `${ticket.claimedBy ? `, claimed by ${format.userMention(ticket.claimedBy)}` : ""}${ticket.channelId ? ` in ${format.channelMention(ticket.channelId)}` : ""}, opened ${ago(ticket.createdAt)}`
+    `${ticket.claimedBy ? `, claimed by ${format.userMention(ticket.claimedBy)}` : ""}${ticket.channelId && ticket.state !== "retired" ? ` in ${format.channelMention(ticket.channelId)}` : ""}, opened ${ago(ticket.createdAt)}`
 /** What a ticket action did, in one line, such as Ticket #12 claimed by you */
 function ticketDone(command: TicketCommand, ticket: TicketRecord) {
     const name = `Ticket #${ticket.ticketNo}`
@@ -211,7 +264,7 @@ const attemptCard = (attempt: TicketAttempt): Card => ({
     ],
     footer: "Shows what happened, never the message text",
 })
-const categoryCard = (category: TicketCategory): Card => ({
+const categoryCard = (category: TicketCategory, note?: string): Card => ({
     title: `Ticket category ${category.name}`,
     description: category.description,
     fields: [
@@ -222,10 +275,12 @@ const categoryCard = (category: TicketCategory): Card => ({
             category.supportRoleIds.map((id) => format.roleMention(id)).join(", ") ||
                 "None, so only the owner and administrators",
         ],
+        ["New tickets mention them", onOff(category.mentionSupport === true)],
         ["Conversation", capital(category.visibility)],
         ["Questions", category.questions.map((question, index) => `${index + 1}. ${question}`).join("\n") || "None"],
         ["Canned replies", category.cannedReplies.map((canned) => canned.name).join(", ") || "None"],
     ],
+    ...(note ? { note } : {}),
 })
 /** Support roles as mentions, the first five and then how many more */
 const supportRoles = (ids: readonly string[]) =>
@@ -241,6 +296,10 @@ function categoryChange(command: TicketCommand, category: TicketCategory) {
         switch (command.field) {
             case "enabled":
                 return `${name} is ${onOff(category.enabled).toLowerCase()}`
+            case "mention":
+                return category.mentionSupport
+                    ? `New tickets of ${category.name} mention its support roles`
+                    : `New tickets of ${category.name} mention nobody`
             case "visibility":
                 return `${name} now opens ${category.visibility} conversations`
             case "parent":
@@ -274,13 +333,74 @@ function audience(category: TicketIntakeCategory) {
             ? "Public conversation that every member can see"
             : "Private conversation that only the requester, the support roles, the owner and administrators can see"
     const roles = supportRoles(category.supportRoleIds) || "None, so only the owner and administrators"
-    return `${scope}. Support roles: ${roles}. Opening answers stay private and never appear in the conversation channel. NeonFlux saves a transcript of this channel when the ticket closes`
+    return `${scope}. Support roles: ${roles}. Opening answers stay private and never appear in the ticket's channel. NeonFlux saves a transcript of the ticket's channel when the ticket closes`
 }
 
 /** The emoji members react with on a ticket panel */
 export const TICKET_PANEL_EMOJI = "🎫"
 export const ticketPanelContent = (name: string, description: string) =>
     `**${capital(name)} tickets**\n${description ? `${description}\n` : ""}React with ${TICKET_PANEL_EMOJI} to open a ticket. NeonFlux sends the questions in a DM, so allow direct messages from this server`
+/**
+ * Posts a ticket panel with its 🎫. takeBack deletes the message again, for a panel that could not be saved, since a click on it would do
+ * nothing
+ */
+export const postTicketPanel = (client: Client, channelId: string, name: string, description: string) =>
+    client.messages
+        .send(
+            channelId,
+            { content: ticketPanelContent(name, description), allowedMentions: AllowedMentions.none },
+            { timeoutMs: 5000 },
+        )
+        .pipe(
+            Effect.tap((posted) =>
+                client.messages.addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 }).pipe(Effect.ignore),
+            ),
+            Effect.map((posted) => ({
+                messageId: posted.id,
+                takeBack: client.messages.delete({ id: posted.id, channelId }, { timeoutMs: 5000 }).pipe(Effect.ignore),
+            })),
+        )
+/** Writes a category's new description into its posted panel. Answers false when there is a panel that could not be changed */
+export const describeTicketPanel = (
+    client: Client,
+    panels: TicketPanelIndex | undefined,
+    name: string,
+    description: string,
+) =>
+    Effect.gen(function* () {
+        const panel = panels && (yield* panels.ofCategory(name))
+        if (!panel) return true
+        return yield* client.messages
+            .edit(
+                { id: panel.messageId, channelId: panel.channelId },
+                { content: ticketPanelContent(name, description), allowedMentions: AllowedMentions.none },
+                { timeoutMs: 5000 },
+            )
+            .pipe(
+                Effect.as(true),
+                Effect.catch((error) =>
+                    warnFailure("A ticket panel's new description could not be posted", error).pipe(Effect.as(false)),
+                ),
+            )
+    })
+
+// The members with an unfinished request and which one they were asked about last, so a plain DM still gets an answer while the backend
+// cannot say whether it belongs to one. A request ends after a day
+const ASKED_MS = 86400000
+type Asked = { at: number; serverId: string; intakeNo: number; told: boolean }
+const askedMembers = new WeakMap<Client, Map<string, Asked>>()
+const askedOf = (client: Client) => {
+    let asked = askedMembers.get(client)
+    if (!asked) askedMembers.set(client, (asked = new Map()))
+    return asked
+}
+const rememberAsked = (client: Client, userId: string, serverId: string, intake: TicketIntake) =>
+    Clock.currentTimeMillis.pipe(
+        Effect.map((at) => {
+            if (intake.state !== "draft") askedOf(client).delete(userId)
+            else remember(askedOf(client), userId, { at, serverId, intakeNo: intake.intakeNo, told: false })
+        }),
+    )
 /** The member's DM, checked to be theirs alone with NeonFlux, or undefined when Fluxer refused it */
 export const memberDm = (client: Client, actorId: string) =>
     client.directMessages.open(actorId, { timeoutMs: 5000 }).pipe(
@@ -310,17 +430,22 @@ export function openDmIntake(
             }
         const category = yield* store.query({ serverId, context, operation: { type: "category", name: categoryName } })
         if (category.type !== "category") return yield* Effect.fail(new TicketHandlingError({ stage: "identity" }))
-        const opened = yield* store.intake({
-            serverId,
-            context,
-            messageId,
-            createdAt,
-            operation: { type: "open", categoryName, expectedCategoryRevision: category.category.revision },
-        })
+        const opened = yield* openingIntake(
+            client,
+            context.actor.userId,
+            store.intake({
+                serverId,
+                context,
+                messageId,
+                createdAt,
+                operation: { type: "open", categoryName, expectedCategoryRevision: category.category.revision },
+            }),
+        )
         if (opened.duplicate || opened.type !== "intake")
             return yield* Effect.fail(new TicketHandlingError({ stage: "identity" }))
         const intake = opened.intake,
             label = yield* serverLabel(client, serverId)
+        yield* rememberAsked(client, context.actor.userId, serverId, intake)
         return {
             intake,
             text: `Ticket request #${intake.intakeNo} for ${intake.category.name} on **${label}**\n${intake.category.questions.length ? `${audience(intake.category)}\n` : ""}${intakeStep(intake, `!ticket${serverOption(config)}`)}`,
@@ -412,7 +537,7 @@ export function handleTicketCommand(
         // Private text answers in a server channel only where its audience allows, read fresh from the channel itself
         const needs = ticketDestinationCommand(command)
         const destination =
-            !privateInvocation && (needs || command.type === "list")
+            !privateInvocation && (needs || command.type === "list" || command.type === "show")
                 ? yield* client.channels.fetch(message.channelId, { timeoutMs: 5000 }).pipe(
                       Effect.flatMap(snapshotTicketChannel),
                       Effect.map((value): TicketChannelSnapshot | undefined => value),
@@ -519,7 +644,7 @@ export function handleTicketCommand(
                                         ? ticketDone(command, final.ticket)
                                         : `${ticketDone(command, final.ticket)}, but NeonFlux could not save the result. Check ${show} before you try again`
                                     : final.outcome === "failed"
-                                      ? `Fluxer did not finish the change to ticket #${ticketNo}. Check ${show}`
+                                      ? `Fluxer did not finish the change to ticket #${ticketNo}. ${unfinished(final.ticket, invoke) ?? `Check ${show}`}`
                                       : `The change to ticket #${ticketNo} is not confirmed yet, and NeonFlux never repeats it. ${final.ticket.state === "uncertain" ? settleStep(final.ticket, invoke) : `Check ${show}`}`,
                             )
                         else
@@ -543,11 +668,33 @@ export function handleTicketCommand(
                           : card(intakeCard(intake, invoke))
                 }
                 // A new category shows its whole card, and a change to one names what changed
-                else if (result.type === "category")
-                    yield* command.type === "category-create"
-                        ? card(categoryCard(result.category))
-                        : reply(categoryChange(command, result.category))
-                else if (result.type === "deleted") {
+                else if (result.type === "category") {
+                    if (command.type === "category-create") {
+                        // A category says On while tickets as a whole are off, so the card names what is left to do
+                        const state = yield* query({ type: "settings" }).pipe(Effect.option)
+                        const off =
+                            state._tag === "Some" && state.value.type === "settings" && !state.value.settings.enabled
+                        yield* card(
+                            categoryCard(
+                                result.category,
+                                off
+                                    ? `Tickets are off, so nobody can open one yet. Turn them on with ${code(`${invoke} module on`)}`
+                                    : undefined,
+                            ),
+                        )
+                        return
+                    }
+                    const change = categoryChange(command, result.category),
+                        described = command.type === "category-set" && command.field === "description"
+                    const shown =
+                        !described ||
+                        (yield* describeTicketPanel(client, panels, result.category.name, result.category.description))
+                    yield* reply(
+                        shown
+                            ? change
+                            : `${change}. Its posted ticket message still has the old text. Post it again with ${code(`${invoke} panel ${result.category.name} #channel`)}`,
+                    )
+                } else if (result.type === "deleted") {
                     if (result.panel) {
                         yield* deleteOnce(result.panel.channelId, result.panel.messageId)
                         if (panels) yield* panels.removed(result.panel)
@@ -644,6 +791,7 @@ export function handleTicketCommand(
                     patch.patch.parentId = command.value
                     facts = yield* refresh(command.value ? { parentId: command.value } : {})
                 } else if (command.field === "enabled") patch.patch.enabled = command.value
+                else if (command.field === "mention") patch.patch.mentionSupport = command.value
                 else if (command.field === "visibility") patch.patch.visibility = command.value
                 else patch.patch.description = command.value
                 operation = patch
@@ -758,19 +906,25 @@ export function handleTicketCommand(
             }
             const category = yield* query({ type: "category", name: categoryName })
             if (category.type !== "category") return yield* Effect.fail(new TicketHandlingError({ stage: "identity" }))
-            const opened = yield* store.intake({
-                ...source(),
-                operation: {
-                    type: "open",
-                    categoryName,
-                    expectedCategoryRevision: category.category.revision,
-                },
-            })
+            const opened = yield* openingIntake(
+                client,
+                message.author.id,
+                store.intake({
+                    ...source(),
+                    operation: {
+                        type: "open",
+                        categoryName,
+                        expectedCategoryRevision: category.category.revision,
+                    },
+                }),
+            )
             if (opened.duplicate || opened.type !== "intake") yield* display(opened)
-            else
+            else {
+                yield* rememberAsked(client, actorId, serverId, opened.intake)
                 yield* reply(
                     `Ticket request #${opened.intake.intakeNo} opened in category ${opened.intake.category.name}\n${opened.intake.category.questions.length ? `${audience(opened.intake.category)}\n` : ""}${intakeStep(opened.intake, invoke)}`,
                 )
+            }
             return
         }
         if (command.type === "panel" || command.type === "panel-remove" || command.type === "panels") {
@@ -816,21 +970,12 @@ export function handleTicketCommand(
                     Permissions.ReadMessageHistory,
             })
             const { name, description } = category.category
-            const posted = yield* client.messages
-                .send(
-                    command.channelId,
-                    {
-                        content: ticketPanelContent(name, description),
-                        allowedMentions: AllowedMentions.none,
-                    },
-                    { timeoutMs: 5000 },
-                )
-                .pipe(
-                    // A definite refusal posted nothing, while any other failure may have posted the panel
-                    Effect.catch((error) =>
-                        Effect.succeed(errors.status(error) === 403 ? ("refused" as const) : undefined),
-                    ),
-                )
+            const posted = yield* postTicketPanel(client, command.channelId, name, description).pipe(
+                // A definite refusal posted nothing, while any other failure may have posted the panel
+                Effect.catch((error) =>
+                    Effect.succeed(errors.status(error) === 403 ? ("refused" as const) : undefined),
+                ),
+            )
             if (!posted || posted === "refused") {
                 yield* reply(
                     posted === "refused"
@@ -839,14 +984,21 @@ export function handleTicketCommand(
                 )
                 return
             }
-            yield* client.messages.addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 }).pipe(Effect.ignore)
             const result = yield* manage({
                 type: "panel-save",
                 categoryName: name,
                 channelId: command.channelId,
-                messageId: posted.id,
-            })
-            if (result.duplicate || result.type !== "panel") return
+                messageId: posted.messageId,
+            }).pipe(
+                // A refusal saved nothing, while an unknown result may have saved the panel
+                Effect.tapError((error) =>
+                    error.status !== null && error.status >= 400 && error.status < 500 ? posted.takeBack : Effect.void,
+                ),
+            )
+            if (result.duplicate || result.type !== "panel") {
+                yield* posted.takeBack
+                return
+            }
             if (result.replaced) yield* deleteOnce(result.replaced.channelId, result.replaced.messageId)
             if (panels) yield* panels.saved(result.panel, result.replaced)
             yield* reply(
@@ -869,6 +1021,13 @@ export function handleTicketCommand(
             }
             const intake = result.intake,
                 base = { intakeNo: intake.intakeNo, expectedGeneration: intake.generation }
+            if (command.type === "submit" && command.visibility !== intake.category.visibility) {
+                const { visibility } = intake.category
+                yield* reply(
+                    `This request opens a ${visibility} conversation. Send ${code(`${invoke} submit ${intake.intakeNo} ${visibility}`)}`,
+                )
+                return
+            }
             let operation: TicketIntakeRequest["operation"]
             if (command.type === "intake-reply") {
                 const current = unanswered(intake),
@@ -927,6 +1086,10 @@ export function handleTicketCommand(
                     : {},
             )
             const changed = yield* store.intake({ ...source(), operation })
+            if (!changed.duplicate) {
+                if (changed.type === "intake") yield* rememberAsked(client, actorId, serverId, changed.intake)
+                else askedOf(client).delete(actorId)
+            }
             if (command.type !== "intake-reply" || changed.duplicate || changed.type !== "intake") {
                 yield* display(changed)
                 return
@@ -939,28 +1102,62 @@ export function handleTicketCommand(
             return
         }
         if (command.type === "list") {
-            const start = `${invoke} list`,
-                key = pageKey(serverId, message, "ticket", "list"),
-                before = command.next ? nextPosition<number>(key) : undefined
-            if (command.next && before === undefined) {
+            // Open tickets come first and the closed ones follow them, also on the page where the open ones end
+            const start = `${invoke} list${command.closed ? " closed" : ""}`,
+                key = pageKey(serverId, message, "ticket", command.closed ? "list-closed" : "list")
+            let place = (
+                command.next ? nextPosition<ListPlace>(key) : { state: command.closed ? "closed" : "open" }
+            ) as ListPlace | undefined
+            if (!place) {
                 yield* reply(noNextPage(start))
                 return
             }
-            const result = yield* query({ type: "tickets", ...(before ? { beforeTicketNo: before } : {}) })
-            if (result.type !== "tickets") return
-            rememberPosition(key, result.nextBeforeTicketNo)
+            const shown: TicketRecord[] = []
+            let hidden = false
+            while (place && shown.length < TICKET_PAGE) {
+                const from: ListPlace = place
+                const result: TicketQueryResult = yield* query({
+                    type: "tickets",
+                    state: from.state,
+                    ...(from.before === undefined ? {} : { beforeTicketNo: from.before }),
+                })
+                if (result.type !== "tickets") return
+                const fitting: readonly TicketRecord[] = result.tickets.slice(0, TICKET_PAGE - shown.length),
+                    // Tickets that did not fit start the next page, and otherwise the backend names where it goes on
+                    rest: number | undefined =
+                        fitting.length < result.tickets.length ? fitting.at(-1)!.ticketNo : result.nextBeforeTicketNo
+                shown.push(...fitting)
+                hidden ||= result.hidden === true
+                // One page looks through the open tickets once and the closed ones once at most
+                if (rest !== undefined) {
+                    place = { state: from.state, before: rest }
+                    break
+                }
+                place = from.state === "open" ? { state: "closed" } : undefined
+            }
+            // Whether closed tickets follow a page that the open ones filled is known only by asking
+            if (place?.state === "closed" && place.before === undefined) {
+                const closed = yield* query({ type: "tickets", state: "closed" })
+                if (closed.type === "tickets" && !closed.tickets.length && closed.nextBeforeTicketNo === undefined)
+                    place = undefined
+            }
+            rememberPosition(key, place)
             const note = [
-                ...(result.tickets.length ? [`Details: ${code(`${invoke} show <number>`)}`] : []),
-                ...(result.hidden
+                ...(shown.length ? [`Details: ${code(`${invoke} show <number>`)}`] : []),
+                ...(hidden
                     ? ["Tickets whose readers differ from this channel's are left out. Use a DM for the full list"]
                     : []),
             ].join(". ")
             yield* card({
-                title: "Tickets",
+                title: command.closed ? "Closed tickets" : "Tickets",
                 description:
-                    result.tickets.map(ticketLine).join("\n") ||
-                    (result.nextBeforeTicketNo ? "None of the newest tickets are yours to see" : "No tickets yet"),
-                fields: result.nextBeforeTicketNo ? [["Next", code(`${start} next`)]] : [],
+                    shown.map(ticketLine).join("\n") ||
+                    (place
+                        ? "None of the newest tickets are yours to see"
+                        : command.closed
+                          ? "No closed tickets yet"
+                          : "No tickets yet"),
+                fields: place ? [["Next", code(`${start} next`)]] : [],
                 ...(note ? { note } : {}),
             })
             return
@@ -994,7 +1191,32 @@ export function handleTicketCommand(
             return
         }
         if (command.type === "show") {
-            yield* card(ticketCard(locator, invoke))
+            // The card names the member, the category and who took the ticket, so it follows the list's rule about where it may answer
+            const here = locator.channelId === message.channelId
+            if (
+                !privateInvocation &&
+                !here &&
+                !(
+                    destination &&
+                    ticketAudienceWithin(destination.overwrites, ticketAudience(locator, "readers", serverId))
+                )
+            ) {
+                yield* reply(
+                    `Ticket #${locator.ticketNo} shows only in a DM with NeonFlux, in its own channel or in a channel that only the people of that ticket can see`,
+                )
+                return
+            }
+            const live =
+                here && destination
+                    ? destination
+                    : locator.channelId && locator.state !== "retired"
+                      ? yield* client.channels.fetch(locator.channelId, { timeoutMs: 5000 }).pipe(
+                            notFoundToUndefined("channel"),
+                            Effect.flatMap((native) => (native ? snapshotTicketChannel(native) : Effect.succeed(null))),
+                            Effect.catch(() => Effect.succeed(undefined)),
+                        )
+                      : undefined
+            yield* card(ticketCard(locator, invoke, live))
             return
         }
         if (command.type === "erase") {
@@ -1021,6 +1243,10 @@ export function handleTicketCommand(
         if (detailed.type !== "ticket") return yield* Effect.fail(new TicketHandlingError({ stage: "identity" }))
         const ticket = detailed.ticket,
             expectedGeneration = ticket.generation
+        if (facts.channelAbsent && ticket.state !== "retired" && command.type !== "reconcile") {
+            yield* reply(channelGone(ticket, invoke))
+            return
+        }
         if (command.type === "attempt") {
             // Attempt numbers count across the server, so without one the ticket's last action is shown
             const attemptNo = command.attemptNo ?? ticket.currentAttempt?.attemptNo
@@ -1262,7 +1488,13 @@ export function handleTicketCommand(
             operation = { ...base, type: "canned-reply", cannedName: command.name }
         else if (command.type === "note") operation = { ...base, type: "note", content: command.text }
         else if (command.type === "priority") operation = { ...base, type: "priority", priority: command.priority }
-        else if (command.type === "delete") operation = { ...base, type: command.type, confirm: true }
+        else if (command.type === "delete")
+            operation = {
+                ...base,
+                type: "delete",
+                confirm: true,
+                ...(command.withoutTranscript ? { withoutTranscript: true as const } : {}),
+            }
         else if (["claim", "unclaim", "close", "reopen"].includes(command.type))
             operation = { ...base, type: command.type as "claim" | "unclaim" | "close" | "reopen" }
         else return yield* Effect.fail(new TicketHandlingError({ stage: "grant" }))
@@ -1293,10 +1525,54 @@ const ticketRefusals = (invoke: string): Record<number, string> => ({
     403: "You can't do that with this ticket. Check your roles, who can see this ticket and the server's DEFCON level",
     404: "NeonFlux could not find that ticket, category or saved reply. Check the number or name",
     409: `The ticket changed or does not allow that right now. Check it with ${code(`${invoke} show <number>`)} before you try again`,
-    429: "A ticket limit was reached. Close tickets you no longer need, or wait a minute and try again",
+    429: "A ticket limit was reached. Wait a minute and try again",
 })
 
-/** The one open intake a plain DM answers. With several, the member gets one hint that names them instead of a guess */
+/** How long a member whose DM met no open intake is known to have none, so one who keeps writing costs no read per message */
+const NO_INTAKE_MS = 300000
+// Per client, until when each member has none, and how many intakes were opened, since a read that began before one may still answer none
+const intakeMemories = new WeakMap<Client, { readonly without: Map<string, number>; opened: number }>()
+const intakeMemory = (client: Client) => {
+    let memory = intakeMemories.get(client)
+    if (!memory) intakeMemories.set(client, (memory = { without: new Map(), opened: 0 }))
+    return memory
+}
+/** Opens an intake, after which the member's next plain DM looks for it, also when the result is unknown */
+const openingIntake = <A, E, R>(client: Client, userId: string, open: Effect.Effect<A, E, R>) =>
+    open.pipe(
+        Effect.ensuring(
+            Effect.sync(() => {
+                const memory = intakeMemory(client)
+                memory.opened++
+                memory.without.delete(userId)
+            }),
+        ),
+    )
+
+/** How long a member who got the answer to a plain DM gets no other */
+const PLAIN_DM_ANSWER_MS = 86400000
+/** Answers a member's first plain DM of a day with where commands work, so nobody takes the bot for broken. Later ones stay unanswered */
+export function createPlainDmAnswer(scope: DeploymentScope) {
+    const answered = new Map<string, number>()
+    return (event: BotEventContext<"messageCreate">) =>
+        Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis,
+                userId = event.message.author.id
+            if (now - (answered.get(userId) ?? Number.NEGATIVE_INFINITY) < PLAIN_DM_ANSWER_MS) return
+            remember(answered, userId, now)
+            const serverId = scope.mode === "single" ? scope.serverIds[0] : undefined,
+                prefix = serverId ? replyPrefix(serverId, serverId) : "!"
+            yield* event.reply({
+                content: `Commands work in the channels of a server with NeonFlux, where ${code(`${prefix}help`)} lists them. ${code(`${prefix}ticket open`)} there opens a ticket if the server uses tickets`,
+            })
+        })
+}
+
+/**
+ * The one open intake a plain DM answers, or none when the member has no open one. With several, cancel stops the one the member was asked
+ * about last, and any other text gets one hint that names them instead of a guess. While the backend cannot say, a member with an
+ * unfinished request learns once that the answer was not saved
+ */
 export function findTicketIntake(
     store: TicketStore,
     event: BotEventContext<"messageCreate">,
@@ -1304,15 +1580,41 @@ export function findTicketIntake(
     scope: DeploymentScope,
 ) {
     return Effect.gen(function* () {
-        const { client, message } = event
-        const open = (yield* store
+        const { client, message } = event,
+            now = yield* Clock.currentTimeMillis,
+            memory = intakeMemory(client),
+            { opened } = memory
+        if (now < (memory.without.get(message.author.id) ?? 0)) return "none" as const
+        const found = yield* store
             .openIntakes({ userId: message.author.id })
             .pipe(
                 Effect.catch((error) =>
-                    warnFailure("Open ticket intakes could not be read", error).pipe(Effect.as([])),
+                    warnFailure("Open ticket intakes could not be read", error).pipe(Effect.as(undefined)),
                 ),
-            )).filter((intake) => served(intake.serverId))
+            )
+        const asked = askedOf(client).get(message.author.id)
+        if (!found) {
+            if (asked && !asked.told && now - asked.at < ASKED_MS) {
+                asked.told = true
+                yield* replyText(
+                    event,
+                    "NeonFlux could not save this message for your ticket request. Send it again in a few minutes",
+                )
+            }
+            return undefined
+        }
+        if (asked) asked.told = false
+        const open = found.filter((intake) => served(intake.serverId))
+        if (!open.length) {
+            if (opened === memory.opened) remember(memory.without, message.author.id, now + NO_INTAKE_MS)
+            return "none" as const
+        }
         if (open.length < 2) return open[0]
+        if (message.content.trim().toLowerCase() === "cancel")
+            return (
+                open.find((intake) => intake.serverId === asked?.serverId && intake.intakeNo === asked.intakeNo) ??
+                open.at(-1)
+            )
         // The list names servers, so it goes only to a one-to-one DM with this member
         if (
             !(yield* verifyTicketPrivateAuthor(client, message.channelId, message.author.id).pipe(
@@ -1334,7 +1636,7 @@ export function findTicketIntake(
         yield* replyText(
             event,
             `You have ${open.length} open ticket requests: ${names.join(", ")}. A plain reply cannot tell which one it answers, so answer with ` +
-                `${code(`!ticket${option} answer <number> <question> "answer"`)}, or cancel the ones you do not need with ${code(`!ticket${option} cancel <number>`)}`,
+                `${code(`!ticket${option} answer <number> <question> "answer"`)}, or reply cancel to stop the last one`,
         )
         return undefined
     })

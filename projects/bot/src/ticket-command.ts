@@ -6,7 +6,7 @@ import {
     type TicketVisibility,
 } from "@neonflux/contracts/tickets"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument, typedText } from "./command-arguments.ts"
+import { argument, switchedOn, typedText } from "./command-arguments.ts"
 
 export type TicketCommand =
     | { type: "help" | "settings" }
@@ -25,6 +25,7 @@ export type TicketCommand =
     | { type: "category-set"; name: string; field: "parent"; value: string | null }
     | { type: "category-set"; name: string; field: "staff"; value: string[] }
     | { type: "category-set"; name: string; field: "enabled"; value: boolean }
+    | { type: "category-set"; name: string; field: "mention"; value: boolean }
     | { type: "category-set"; name: string; field: "description"; value: string }
     | { type: "question"; name: string; operation: "add"; text: string }
     | { type: "question"; name: string; operation: "set"; index: number; text: string }
@@ -39,12 +40,13 @@ export type TicketCommand =
     | { type: "submit"; intakeNo: number; visibility: TicketVisibility }
     // A plain DM routed to the member's one open intake, never parsed from a command
     | { type: "intake-reply"; intakeNo: number; text: string }
-    | { type: "list"; next?: true }
+    | { type: "list"; closed?: true; next?: true }
     // In a ticket's own channel these may leave the number out
     | { type: "show" | "claim" | "unclaim" | "close" | "reopen"; ticketNo?: number }
     | { type: "intake" | "reconcile" | "abandon"; ticketNo: number }
     | { type: "attempt"; ticketNo: number; attemptNo?: number }
-    | { type: "delete" | "erase"; ticketNo: number; confirmed: true }
+    | { type: "erase"; ticketNo: number; confirmed: true }
+    | { type: "delete"; ticketNo: number; confirmed: true; withoutTranscript?: true }
     | { type: "priority"; ticketNo?: number; priority: "low" | "normal" | "high" | "urgent" }
     | { type: "reply"; ticketNo?: number; text: string }
     | { type: "reply-canned"; ticketNo?: number; name: string }
@@ -61,7 +63,7 @@ export type TicketCommand =
 
 export const ticketHelp = [
     "!ticket open [category]: Open a ticket. NeonFlux asks its questions privately",
-    "!ticket list [next]: The tickets you can see. A server channel lists only those whose readers include everyone who reads it",
+    "!ticket list [closed] [next]: The tickets you can see, open ones first, or only the closed ones. A server channel lists only those whose readers include everyone who reads it",
     "!ticket show [number]: A ticket's state, people and channel. In the ticket's own channel the number may be left out",
     "!ticket claim [number]: Take a ticket",
     '!ticket reply <text> | <number> "text": Reply in this ticket\'s channel, or in the one you name',
@@ -80,7 +82,7 @@ export const ticketHelpAll = [
     "!ticket category set <name> visibility private|public: Whether its new tickets are private or public",
     "!ticket category set <name> parent #category|none: Where its channels go",
     "!ticket category set <name> staff @roles|none: Its support roles",
-    "!ticket category set <name> enabled on|off: Turn a category on or off",
+    "!ticket category set <name> mention|enabled on|off: Mention its support roles in a new ticket, or turn the category on or off",
     "!ticket question <category> add <question>: Add an opening question, up to 25",
     "!ticket question <category> set <1-25> <question>: Change a question",
     "!ticket question <category> remove <1-25> | clear: Remove one question or all",
@@ -100,23 +102,51 @@ export const ticketHelpAll = [
     "!ticket attempt <number> [try]: What the last ticket action did, or one numbered try",
     "!ticket reconcile <number>: Check a close, reopen or opening that was not confirmed",
     "!ticket abandon <number>: Free the member's ticket slot when an opening was not confirmed",
-    "!ticket delete <number> confirm: Delete a closed ticket's channel",
+    "!ticket delete <number> confirm [anyway]: Delete a closed ticket's channel, also when its transcript could not be saved",
     "!ticket erase <number> confirm: Erase its stored answers, notes and transcripts",
 ]
 
 /** A question's place in its category */
 const questionIndex = { type: "integer", min: 1, max: TICKET_QUESTIONS } as const
 const name = (value: string | undefined) => (value && isName(value.toLowerCase()) ? value.toLowerCase() : undefined)
+/** A ticket, request, note or transcript number, which people also write as #12 */
+const number = (value: string | undefined) => commands.parseArgument(value?.replace(/^#/, ""), argument.positive)
 const text = (value: string | undefined, max = 2000) =>
     value !== undefined && value.length <= max && hasText(value) ? value : undefined
 const visibility = (value: string | undefined): TicketVisibility | undefined =>
     value === "private" || value === "public" ? value : undefined
+const priorities = ["low", "normal", "high", "urgent"] as const
+const priority = (value: string | undefined) => priorities.find((known) => known === value)
 const roleIds = (input: readonly string[]) => {
-    if (input.length === 1 && input[0] === "none") return []
+    if (input.length === 1 && input[0]!.toLowerCase() === "none") return []
     const ids = input.map((value) => commands.parseArgument(value, argument.role))
     return ids.length > 0 && ids.length <= TICKET_SUPPORT_ROLES && ids.every((id) => id !== undefined)
         ? [...new Set(ids as string[])]
         : undefined
+}
+
+// The forms of the help texts, such as "category create <name> private|public #parent|none @roles|none"
+const forms = [...ticketHelp.split("\n"), ...ticketHelpAll]
+    .filter((line) => line.startsWith("!ticket "))
+    .flatMap((line) => line.slice(0, line.indexOf(": ")).split(" | !ticket "))
+    .map((form) => form.replace(/^!ticket /, ""))
+/** Names the form of the command someone started, or up to three when it could be several */
+function formError(words: readonly string[]) {
+    const scored = forms.flatMap((form) => {
+        const [verb, ...rest] = form.split(" ")
+        return verb!.split("|").includes(words[0] ?? "")
+            ? [{ form, score: rest.filter((word, index) => word.split("|").includes(words[index + 1] ?? "")).length }]
+            : []
+    })
+    const best = Math.max(...scored.map(({ score }) => score)),
+        close = scored.filter(({ score }) => score === best).map(({ form }) => `\`!ticket ${form}\``)
+    return {
+        error: !close.length
+            ? "NeonFlux has no such ticket command. Use !ticket help for examples"
+            : close.length > 3
+              ? "Check the command. Use !ticket help all to see every form"
+              : `Write it as ${close.join(" or ")}`,
+    }
 }
 
 /** source is the command after the prefix, so text at the end of a command needs no quotes and keeps its line breaks */
@@ -125,58 +155,69 @@ export function parseTicketCommand(input: readonly string[], source?: string): T
     const ending = (from: number) => typedText(input, from + 1, source)
     const args = [...input],
         verb = args.shift()?.toLowerCase() ?? "help"
-    const error = { error: "Check quoting and syntax. Use !ticket help for examples" }
-    if (["help", "settings"].includes(verb) && args.length === 0) return { type: verb as "help" | "settings" }
-    if (verb === "categories" && (!args.length || (args.length === 1 && args[0] === "next")))
+    // Fixed words such as on or next count in any case, while names, numbers and text are read as typed
+    const words = args.map((value) => value.toLowerCase()),
+        only = (count: number, word: string) => args.length === count + 1 && words[count] === word
+    // Text at the end of a command that is too long says so, since the form of the command was right
+    const long = (from: number, max: number, what: string) =>
+        args.length > from && ending(from).length > max
+            ? { error: `${what} allows at most ${max} characters, and this one has ${ending(from).length}` }
+            : undefined
+    const error = formError([verb, ...words])
+    if ((verb === "help" || verb === "settings") && args.length === 0) return { type: verb }
+    if (verb === "categories" && (!args.length || only(0, "next")))
         return { type: "categories", ...(args[0] ? { next: true } : {}) }
-    if (verb === "module" && args.length === 1 && ["on", "off"].includes(args[0]!))
-        return { type: "module", enabled: args[0] === "on" }
+    const module = verb === "module" && args.length === 1 ? switchedOn(args[0]) : undefined
+    if (module !== undefined) return { type: "module", enabled: module }
     const days =
         verb === "retention" && args.length === 1
             ? commands.parseArgument(args[0], { type: "integer", min: 1, max: 365 })
             : undefined
     if (days) return { type: "retention", days }
     if (verb === "category") {
-        const operation = args[0],
+        const operation = words[0],
             category = name(args[1])
         if (!category) return error
-        if (["show", "delete"].includes(operation ?? "") && args.length === 2)
+        if ((operation === "show" || operation === "delete") && args.length === 2)
             return { type: operation === "show" ? "category-show" : "category-delete", name: category }
-        if (operation === "create" && args.length >= 5 && visibility(args[2])) {
-            const parentId = args[3] === "none" ? null : commands.parseArgument(args[3], argument.channel),
+        if (operation === "create" && args.length >= 5 && visibility(words[2])) {
+            const parentId = words[3] === "none" ? null : commands.parseArgument(args[3], argument.channel),
                 supportRoleIds = roleIds(args.slice(4))
             if (parentId !== undefined && supportRoleIds)
                 return {
                     type: "category-create",
                     name: category,
-                    visibility: visibility(args[2])!,
+                    visibility: visibility(words[2])!,
                     supportRoleIds,
                     ...(parentId ? { parentId } : {}),
                 }
         }
         if (operation === "set") {
-            const field = args[2]
-            if (field === "visibility" && args.length === 4 && visibility(args[3]))
-                return { type: "category-set", name: category, field, value: visibility(args[3])! }
+            const field = words[2]
+            if (field === "visibility" && args.length === 4 && visibility(words[3]))
+                return { type: "category-set", name: category, field, value: visibility(words[3])! }
             const parentId =
                 field === "parent" && args.length === 4
-                    ? args[3] === "none"
+                    ? words[3] === "none"
                         ? null
                         : commands.parseArgument(args[3], argument.channel)
                     : undefined
             if (parentId !== undefined)
                 return { type: "category-set", name: category, field: "parent", value: parentId }
-            if (field === "enabled" && args.length === 4 && ["on", "off"].includes(args[3]!))
-                return { type: "category-set", name: category, field, value: args[3] === "on" }
-            if (field === "description" && args.length >= 4 && ending(3).length <= 1000)
-                return { type: "category-set", name: category, field, value: ending(3) }
+            const on = args.length === 4 ? switchedOn(args[3]) : undefined
+            if ((field === "enabled" || field === "mention") && on !== undefined)
+                return { type: "category-set", name: category, field, value: on }
+            if (field === "description" && args.length >= 4)
+                return (
+                    long(3, 1000, "A description") ?? { type: "category-set", name: category, field, value: ending(3) }
+                )
             const staff = field === "staff" ? roleIds(args.slice(3)) : undefined
             if (staff) return { type: "category-set", name: category, field: "staff", value: staff }
         }
     }
     if (verb === "question" && name(args[0])) {
         const category = name(args[0])!,
-            operation = args[1]
+            operation = words[1]
         if (operation === "clear" && args.length === 2) return { type: "question", name: category, operation }
         if (operation === "add" && text(ending(2), 200))
             return { type: "question", name: category, operation, text: ending(2) }
@@ -185,11 +226,18 @@ export function parseTicketCommand(input: readonly string[], source?: string): T
             return { type: "question", name: category, operation, index, text: ending(3) }
         if (operation === "remove" && args.length === 3 && index)
             return { type: "question", name: category, operation, index }
+        const tooLong =
+            operation === "add"
+                ? long(2, 200, "A question")
+                : operation === "set" && index
+                  ? long(3, 200, "A question")
+                  : undefined
+        if (tooLong) return tooLong
     }
     if (verb === "canned" && name(args[0])) {
         const category = name(args[0])!,
-            operation = args[1]
-        if (operation === "list" && (args.length === 2 || (args.length === 3 && args[2] === "next")))
+            operation = words[1]
+        if (operation === "list" && (args.length === 2 || only(2, "next")))
             return { type: "canned", category, operation, ...(args[2] ? { next: true } : {}) }
         if (operation === "remove" && args.length === 3 && name(args[2]))
             return { type: "canned", category, operation, name: name(args[2])! }
@@ -198,69 +246,86 @@ export function parseTicketCommand(input: readonly string[], source?: string): T
     }
     if (verb === "open" && args.length === 0) return { type: "open" }
     if (verb === "open" && args.length === 1 && name(args[0])) return { type: "open", category: name(args[0])! }
-    if (verb === "panels" && (!args.length || (args.length === 1 && args[0] === "next")))
+    if (verb === "panels" && (!args.length || only(0, "next")))
         return { type: "panels", ...(args[0] ? { next: true } : {}) }
     if (verb === "panel" && args.length === 2 && name(args[0])) {
-        if (args[1] === "remove") return { type: "panel-remove", category: name(args[0])! }
+        if (words[1] === "remove") return { type: "panel-remove", category: name(args[0])! }
         const channelId = commands.parseArgument(args[1], argument.channel)
         if (channelId) return { type: "panel", category: name(args[0])!, channelId }
     }
     // In a ticket's own channel the number may be left out
     if (["show", "claim", "unclaim", "close", "reopen"].includes(verb) && args.length === 0)
         return { type: verb as "show" }
-    if (verb === "priority" && args.length === 1 && ["low", "normal", "high", "urgent"].includes(args[0]!))
-        return { type: "priority", priority: args[0] as "low" }
+    if (verb === "priority" && args.length === 1 && priority(words[0]))
+        return { type: "priority", priority: priority(words[0])! }
+    // canned keeps its small letters here, since a reply may start with the word
     if (verb === "reply" && args.length === 2 && args[0] === "canned" && name(args[1]))
         return { type: "reply-canned", name: name(args[1])! }
     if (verb === "reply" && args.length === 1 && text(args[0])) return { type: "reply", text: args[0]! }
-    if (verb === "reply" && args.length > 1 && args[0] !== "canned" && !/^#?\d/.test(args[0]!) && text(ending(0)))
-        return { type: "reply", text: ending(0) }
-    const no = commands.parseArgument(args[0], argument.positive)
+    if (verb === "reply" && args.length > 1 && args[0] !== "canned" && !/^#?\d/.test(args[0]!))
+        return text(ending(0)) ? { type: "reply", text: ending(0) } : (long(0, 2000, "A reply") ?? error)
+    const no = number(args[0])
     const answerIndex = verb === "answer" ? commands.parseArgument(args[1], questionIndex) : undefined
-    if (verb === "answer" && no && answerIndex && text(ending(2)))
-        return { type: "answer", intakeNo: no, index: answerIndex, text: ending(2) }
+    if (verb === "answer" && no && answerIndex)
+        return text(ending(2))
+            ? { type: "answer", intakeNo: no, index: answerIndex, text: ending(2) }
+            : (long(2, 2000, "An answer") ?? error)
     if ((verb === "review" || verb === "cancel") && args.length === 1 && no) return { type: verb, intakeNo: no }
-    if (verb === "submit" && args.length === 2 && no && visibility(args[1]))
-        return { type: "submit", intakeNo: no, visibility: visibility(args[1])! }
-    if (verb === "list" && (!args.length || (args.length === 1 && args[0] === "next")))
-        return { type: "list", ...(args[0] ? { next: true } : {}) }
+    if (verb === "submit" && args.length === 2 && no && visibility(words[1]))
+        return { type: "submit", intakeNo: no, visibility: visibility(words[1])! }
+    if (
+        verb === "list" &&
+        (!args.length || only(0, "next") || only(0, "closed") || (words[0] === "closed" && only(1, "next")))
+    )
+        return {
+            type: "list",
+            ...(words[0] === "closed" ? { closed: true } : {}),
+            ...(words.at(-1) === "next" ? { next: true } : {}),
+        }
     if (
         ["show", "intake", "claim", "unclaim", "close", "reopen", "reconcile", "abandon"].includes(verb) &&
         args.length === 1 &&
         no
     )
         return { type: verb as "show", ticketNo: no }
-    const attemptNo = verb === "attempt" ? commands.parseArgument(args[1], argument.positive) : undefined
+    const attemptNo = verb === "attempt" ? number(args[1]) : undefined
     if (verb === "attempt" && args.length === 1 && no) return { type: "attempt", ticketNo: no }
     if (verb === "attempt" && args.length === 2 && no && attemptNo) return { type: "attempt", ticketNo: no, attemptNo }
-    if ((verb === "delete" || verb === "erase") && args.length === 2 && no && args[1] === "confirm")
+    if ((verb === "delete" || verb === "erase") && no && only(1, "confirm"))
         return { type: verb, ticketNo: no, confirmed: true }
-    if (verb === "priority" && args.length === 2 && no && ["low", "normal", "high", "urgent"].includes(args[1]!))
-        return { type: "priority", ticketNo: no, priority: args[1] as "low" }
+    if (verb === "delete" && no && words[1] === "confirm" && only(2, "anyway"))
+        return { type: verb, ticketNo: no, confirmed: true, withoutTranscript: true }
+    if (verb === "priority" && args.length === 2 && no && priority(words[1]))
+        return { type: "priority", ticketNo: no, priority: priority(words[1])! }
     if (verb === "reply" && no) {
         if (args.length === 3 && args[1] === "canned" && name(args[2]))
             return { type: "reply-canned", ticketNo: no, name: name(args[2])! }
         if (args.length === 2 && text(args[1])) return { type: "reply", ticketNo: no, text: args[1]! }
         // Without quotes the number could belong to the text, and the reply would go to another ticket
         if (args.length > 2 && args[1] !== "canned")
-            return { error: `Put the text in quotes after a ticket number, such as !ticket reply ${no} "text"` }
+            return {
+                error: `The number could be part of the text, so use quotes. \`!ticket reply "${args[0]} ..."\` answers in this ticket, and \`!ticket reply ${no} "..."\` in ticket #${no}`,
+            }
     }
     if (verb === "note" && no) {
-        if (args[1] === "add" && text(ending(2))) return { type: "note", ticketNo: no, text: ending(2) }
-        if (args[1] === "list" && (args.length === 2 || (args.length === 3 && args[2] === "next")))
+        if (words[1] === "add" && args.length > 2)
+            return text(ending(2))
+                ? { type: "note", ticketNo: no, text: ending(2) }
+                : (long(2, 2000, "A note") ?? error)
+        if (words[1] === "list" && (args.length === 2 || only(2, "next")))
             return { type: "notes", ticketNo: no, ...(args[2] ? { next: true } : {}) }
-        const noteNo = commands.parseArgument(args[2], argument.positive)
-        if (args[1] === "show" && args.length === 3 && noteNo) return { type: "note-show", ticketNo: no, noteNo }
+        const noteNo = number(args[2])
+        if (words[1] === "show" && args.length === 3 && noteNo) return { type: "note-show", ticketNo: no, noteNo }
     }
     if (verb === "transcript" && no) {
-        const transcriptNo = commands.parseArgument(args[2], argument.positive)
-        if (args[1] === "capture" && args.length === 2) return { type: "transcript-capture", ticketNo: no }
-        if (args[1] === "file" && args.length === 2) return { type: "transcript-file", ticketNo: no }
-        if (args[1] === "file" && args.length === 3 && transcriptNo)
+        const transcriptNo = number(args[2])
+        if (words[1] === "capture" && args.length === 2) return { type: "transcript-capture", ticketNo: no }
+        if (words[1] === "file" && args.length === 2) return { type: "transcript-file", ticketNo: no }
+        if (words[1] === "file" && args.length === 3 && transcriptNo)
             return { type: "transcript-file", ticketNo: no, transcriptNo }
-        if (args[1] === "list" && (args.length === 2 || (args.length === 3 && args[2] === "next")))
+        if (words[1] === "list" && (args.length === 2 || only(2, "next")))
             return { type: "transcript-list", ticketNo: no, ...(args[2] ? { next: true } : {}) }
-        if (args[1] === "show" && transcriptNo && (args.length === 3 || (args.length === 4 && args[3] === "next")))
+        if (words[1] === "show" && transcriptNo && (args.length === 3 || only(3, "next")))
             return {
                 type: "transcript-show",
                 ticketNo: no,

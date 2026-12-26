@@ -36,9 +36,9 @@ export type Audience = "everyone" | "staff" | "manager" | "admin"
 /** The groups !help lists, in this order, with the purpose it shows for each */
 const groups = {
     basics: "Ping, help, away status, reminders, link previews, prefix and reply style",
-    setup: "Check NeonFlux, apply presets, see activity and back up the server",
+    setup: "Check NeonFlux, apply presets, stop accounts that destroy the server, see activity and back up",
     moderation: "Cases, automatic rules, raid protection, logs and alerts",
-    roles: "Role panels, verification, newcomer roles, the member list and counters",
+    roles: "Role panels, verification, newcomer roles, jail, the member list and counters",
     messages: "Announcements, greetings, custom replies and message cleanup",
     support: "Tickets, reports to staff, the help desk, suggestions and boards",
     community: "Levels, events, birthdays, showcases, profiles and feeds",

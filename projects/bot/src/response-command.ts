@@ -159,7 +159,7 @@ const trigger = (value: NonNullable<ResponseDefinition["trigger"]>, max: number)
 const SHOWN_SCOPE = 20
 const scopeList = (ids: readonly string[], mention: (id: string) => string) =>
     `${ids.slice(0, SHOWN_SCOPE).map(mention).join(", ")}${ids.length > SHOWN_SCOPE ? ` and ${ids.length - SHOWN_SCOPE} more` : ""}`
-function definitionCard(definition: ResponseDefinition): Card {
+function definitionCard(definition: ResponseDefinition, note?: string): Card {
     const body =
         definition.reply.type === "text"
             ? clip(definition.reply.text, 600)
@@ -182,6 +182,7 @@ function definitionCard(definition: ResponseDefinition): Card {
             ["Cooldown", definition.cooldownSeconds ? `${duration(definition.cooldownSeconds)} per member` : "None"],
             ["Response", body],
         ],
+        ...(note ? { note } : {}),
     }
 }
 
@@ -245,7 +246,13 @@ export function managementResultMessage(
                 ? `${singular(result.definition.kind)} ${result.definition.name} is ${onOff(result.definition.enabled).toLowerCase()}`
                 : operation.type === "update"
                   ? updated(result.definition, operation.field)
-                  : definitionCard(result.definition)
+                  : definitionCard(
+                        result.definition,
+                        // The card says On for the command itself, so it also says when nothing answers yet
+                        result.moduleOff
+                            ? `${plural(result.definition.kind)} are off, so this one does not answer yet. Turn them on with ${code(`${prefix}${result.definition.kind} module on`)}`
+                            : undefined,
+                    )
         case "test":
             // The test command shows its own card
             return undefined

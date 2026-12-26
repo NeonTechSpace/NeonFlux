@@ -39,3 +39,19 @@ export function readCommandChannel(client: Client, channelId: string) {
         ),
     )
 }
+
+/**
+ * Whether every ID names a channel of this server that messages go to, with one read for a channel the bot does not hold. A rule or a
+ * custom command limited to a category would match no message
+ */
+export function channelsExist(client: Client, serverId: string, channelIds: readonly string[]) {
+    return Effect.forEach(
+        channelIds,
+        (id) =>
+            readKnownChannel(client, id).pipe(
+                Effect.map((channel) => channel.guildId === serverId && channel.type !== ChannelType.Category),
+                Effect.catch(() => Effect.succeed(false)),
+            ),
+        { concurrency: 4 },
+    ).pipe(Effect.map((found) => found.every(Boolean)))
+}

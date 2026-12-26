@@ -5,9 +5,9 @@ import {
     type CommandRule,
     type CommandRuleOperation,
 } from "@neonflux/contracts/command-rules"
-import { ChannelType, format, type BotEventContext, type Client, type Message } from "@neontechspace/fluxerly/effect"
+import { format, type BotEventContext, type Client, type Message } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
-import { readChannelParent, readKnownChannel } from "./channel-parents.ts"
+import { channelsExist, readChannelParent } from "./channel-parents.ts"
 import { commandRulesHelp, type CommandRulesCommand } from "./command-rules-command.ts"
 import { CommandRulesStoreError, type CommandRulesStore } from "./command-rules-store.ts"
 import type { BotConfig } from "./config.ts"
@@ -52,22 +52,6 @@ function describe(error: unknown, prefix: string) {
             )
     }
     return "Command rules are unavailable right now. Try again shortly"
-}
-
-/**
- * Whether every ID names a channel of this server that messages go to, with one read for a channel the bot does not hold. A rule on a
- * category would match no message and so refuse the command everywhere
- */
-function channelsExist(client: Client, serverId: string, channelIds: readonly string[]) {
-    return Effect.forEach(
-        channelIds,
-        (id) =>
-            readKnownChannel(client, id).pipe(
-                Effect.map((channel) => channel.guildId === serverId && channel.type !== ChannelType.Category),
-                Effect.catch(() => Effect.succeed(false)),
-            ),
-        { concurrency: 4 },
-    ).pipe(Effect.map((found) => found.every(Boolean)))
 }
 
 export function handleCommandRulesCommand(

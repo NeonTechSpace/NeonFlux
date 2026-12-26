@@ -1580,10 +1580,7 @@ test("Submitting with the other audience word is refused for the word, not blame
     })
     const answer = (await wrong.json()) as { code?: string; error?: string }
     assert.deepEqual([wrong.status, answer.code], [409, "REFUSED"])
-    assert.match(
-        answer.error!,
-        new RegExp(`opens a (private|public) conversation. Send !ticket submit ${d.intakeNo} (private|public)$`),
-    )
+    assert.match(answer.error!, new RegExp(`opens a ${d.category.visibility} conversation`))
 })
 
 test("A creation that reconcile found present retires once its channel is deleted by hand", async (test) => {
@@ -3123,4 +3120,345 @@ test("A private ticket of a jailed requester still reopens", async (test) => {
         closed.channel,
     )
     assert.equal(reopened.status, 200)
+})
+
+const refusal = async (response: Response, expected: number) => {
+    const answer = (await response.json()) as { code?: string; error: string }
+    assert.deepEqual([response.status, answer.code], [expected, "REFUSED"], answer.error)
+    return answer.error
+}
+const act = (type: string, ticket: any, extra = {}) => ({
+    type,
+    ticketNo: ticket.ticketNo,
+    expectedGeneration: ticket.generation,
+    ...extra,
+})
+const seen = (id: string, type: "role" | "member" = "member") => ({ id, type, allow: "1024", deny: "0" })
+
+test("Asking for a category again goes on with the unfinished request, and a changed category starts a new one", async (test) => {
+    const f = fixture(test)
+    let c = await f.configure("private", ["Synthetic question", "Synthetic second question"])
+    const open = async () =>
+        (await read(await f.intake({ type: "open", categoryName: c.name, expectedCategoryRevision: c.revision })))
+            .intake
+    const first = await open()
+    const answered = (
+        await read(
+            await f.intake({
+                type: "answer",
+                intakeNo: first.intakeNo,
+                expectedGeneration: first.generation,
+                question: 1,
+                answer: "Synthetic private answer",
+            }),
+        )
+    ).intake
+    // The second click carries on where the member stopped, so a plain DM still answers the one open request
+    assert.deepEqual(await open(), answered)
+    assert.equal((await read(await f.http("/service/ticket-intakes", { userId: "20" }))).length, 1)
+    c = (
+        await read(
+            await f.manage({
+                type: "category-update",
+                name: c.name,
+                expectedRevision: c.revision,
+                patch: { questions: ["Synthetic other question"] },
+            }),
+        )
+    ).category
+    // The earlier request can no longer be sent, so it makes room for one with the new questions
+    const next = await open()
+    assert.notEqual(next.intakeNo, first.intakeNo)
+    assert.deepEqual(next.category.questions, ["Synthetic other question"])
+    assert.deepEqual(await read(await f.http("/service/ticket-intakes", { userId: "20" })), [
+        { serverId: "1", intakeNo: next.intakeNo },
+    ])
+})
+
+test("A fourth unfinished request and a fourth open ticket each name their own way out", async (test) => {
+    const f = fixture(test)
+    await f.configure("private", [])
+    const names = ["one", "two", "three", "four"],
+        made: any[] = []
+    for (const name of names)
+        made.push(
+            (await read(await f.manage({ type: "category-create", name, visibility: "private", supportRoleIds: [] })))
+                .category,
+        )
+    const open = (c: any) => f.intake({ type: "open", categoryName: c.name, expectedCategoryRevision: c.revision })
+    const drafts: any[] = []
+    for (const c of made.slice(0, 3)) drafts.push((await read(await open(c))).intake)
+    assert.match(await refusal(await open(made[3]), 429), /unfinished ticket requests/)
+    const tickets: any[] = []
+    for (const draft of drafts) tickets.push((await read(await f.submit(draft))).ticket)
+    const last = (await read(await open(made[3]))).intake
+    const full = await refusal(await f.submit(last), 429)
+    for (const ticket of tickets) assert(full.includes(`#${ticket.ticketNo}`), full)
+})
+
+test("Fluxer's report of a deleted ticket channel frees the member's place, also while a close or delete runs", async (test) => {
+    const f = fixture(test)
+    const gone = (channelId: string) => f.http("/tickets/channel-deleted", { serverId: "1", channelId })
+    const open = await f.opened()
+    assert.deepEqual(await read(await gone("9999")), { retired: false })
+    assert.deepEqual(await read(await gone(open.channel.channelId)), { retired: true })
+    const row = async (ticketNo: number) => (await f.table("tickets")).find((r: any) => r.ticketNo === ticketNo)!
+    const retired = await row(open.ticket.ticketNo)
+    assert.deepEqual([retired.state, retired.active], ["retired", false])
+    assert(retired.bodyExpiresAt !== undefined)
+    assert.deepEqual(await read(await gone(open.channel.channelId)), { retired: false })
+
+    // A close whose result never came back does not bring the ticket back to an unknown state
+    const second = await f.opened(open.category),
+        closing = await read(await f.manage(act("close", second.ticket), requester, second.channel))
+    await read(await f.dispatch(closing.grant, requester, second.channel))
+    await read(await gone(second.channel.channelId))
+    await read(await f.outcome(closing.grant, "uncertain", {}))
+    assert.equal((await row(second.ticket.ticketNo)).state, "retired")
+
+    // NeonFlux's own deletion is reported by Fluxer too, before its result is stored
+    const third = await f.opened(open.category),
+        closed = await f.transition("close", third.ticket, third.channel)
+    await read(await f.transcriptDone(closed.ticket.ticketNo))
+    const deleting = await read(await f.manage(act("delete", closed.ticket, { confirm: true }), owner, closed.channel))
+    await read(await f.dispatch(deleting.grant, owner, closed.channel))
+    await read(await gone(third.channel.channelId))
+    const settled = await read(
+        await f.outcome(deleting.grant, "succeeded", {
+            channelId: third.channel.channelId,
+            channelAbsent: true,
+            nativeDeleteConfirmed: true,
+            observedAt: f.now(),
+        }),
+    )
+    assert.equal(settled.ticket.state, "retired")
+    assert.equal((await f.table("ticketSettings"))[0]!.activeTickets, 0)
+    // Nothing unsettled is left that would keep the records past their retention
+    f.advance(200000)
+    await f.cleanup()
+    for (const attempt of await f.table("ticketAttempts"))
+        assert(attempt.outcome !== "uncertain" || attempt.resolved, attempt.grant?.action)
+})
+
+test("A person or role added to a ticket channel is named when it blocks an action", async (test) => {
+    const f = fixture(test),
+        open = await f.opened(),
+        added = { ...open.channel, overwrites: [...open.channel.overwrites, seen("77"), seen("41", "role")] }
+    for (const operation of [
+        act("close", open.ticket),
+        act("reply", open.ticket, { content: { content: "Synthetic reply" } }),
+    ]) {
+        const error = await refusal(await f.manage(operation, support, added), 409)
+        assert(error.includes("<@77>") && error.includes("<@&41>"), error)
+    }
+    const everyone = {
+        ...open.channel,
+        overwrites: open.channel.overwrites.map((r) => (r.id === "1" ? { ...r, deny: "0" } : r)),
+    }
+    assert.match(await refusal(await f.manage(act("close", open.ticket), support, everyone), 409), /everyone/)
+    const writer = {
+        ...open.channel,
+        overwrites: [...open.channel.overwrites, { id: "78", type: "member" as const, allow: "2048", deny: "0" }],
+    }
+    assert((await refusal(await f.manage(act("close", open.ticket), support, writer), 409)).includes("<@78>"))
+})
+
+test("Deleting a ticket whose transcript was lost asks once more, and the recovery index finds it", async (test) => {
+    const f = fixture(test),
+        open = await f.opened(),
+        closed = await f.transition("close", open.ticket, open.channel)
+    for (let i = 0; i < 6; i++) {
+        await read(await f.transcriptDone(closed.ticket.ticketNo, "failed"))
+        f.advance(600000)
+    }
+    const deletion = act("delete", closed.ticket, { confirm: true })
+    const error = await refusal(await f.manage(deletion, owner, closed.channel), 409)
+    assert(error.includes(`!ticket transcript ${closed.ticket.ticketNo} capture`), error)
+    assert(error.includes(`!ticket delete ${closed.ticket.ticketNo} confirm anyway`), error)
+    assert.equal((await f.table("tickets"))[0]!.state, "closed")
+    const sure = await read(await f.manage({ ...deletion, withoutTranscript: true }, owner, closed.channel))
+    assert.equal(sure.grant.action, "delete")
+})
+
+test("The first message names the member, the category and the answers, and mentions the support roles while that is on", async (test) => {
+    const f = fixture(test),
+        // A new category mentions them unless it says otherwise
+        c = await f.configure()
+    const first = (await f.opened(c)).intro.content!.content
+    for (const part of ["<@20>", c.name, "<@&40>", "!ticket intake 1"]) assert(first.includes(part), first)
+    const off = (
+        await read(
+            await f.manage({
+                type: "category-update",
+                name: c.name,
+                expectedRevision: c.revision,
+                patch: { mentionSupport: false },
+            }),
+        )
+    ).category
+    const second = (await f.opened(off)).intro.content!.content
+    assert(!second.includes("<@&40>") && second.includes("<@20>"), second)
+    // A category from before the setting stays quiet
+    await f.t.run(async (ctx) => {
+        const row = (await ctx.db.query("ticketCategories").first())!,
+            { mentionSupport: _none, ...config } = row.config
+        await ctx.db.patch(row._id, { config })
+    })
+    assert(!(await f.opened(off)).intro.content!.content.includes("<@&40>"))
+})
+
+test("A bot from before the mention setting reads a category without it", async (test) => {
+    const f = fixture(test),
+        c = await f.configure()
+    assert(!("mentionSupport" in c))
+    const operation = { type: "category-config", name: c.name }
+    assert(!("mentionSupport" in (await read(await f.query(operation, owner))).category))
+    const now = await read(
+        await f.http("/tickets/query", {
+            serverId: "1",
+            context: f.context(owner),
+            operation,
+            readsMentions: true,
+        }),
+    )
+    assert.equal(now.category.mentionSupport, true)
+})
+
+test("The ticket list answers the open tickets or the closed ones, however many of the others are newer", async (test) => {
+    const f = fixture(test),
+        c = await f.configure("private", []),
+        kept = await f.opened(c)
+    // Newer closed tickets than one page looks through
+    await f.t.run(async (ctx) => {
+        const { _id, _creationTime, ...row } = (await ctx.db.query("tickets").first())!
+        for (let i = 0; i < 30; i++)
+            await ctx.db.insert("tickets", {
+                ...row,
+                ticketNo: 100 + i,
+                channelId: String(5000 + i),
+                state: "closed",
+                active: false,
+            })
+    })
+    const list = async (extra: object) => read(await f.query({ type: "tickets", ...extra }, support))
+    const open = await list({ state: "open" })
+    assert.deepEqual(
+        open.tickets.map((t: any) => t.ticketNo),
+        [kept.ticket.ticketNo],
+    )
+    assert.equal(open.nextBeforeTicketNo, undefined)
+    const closed = await list({ state: "closed" })
+    assert.deepEqual([closed.tickets[0].ticketNo, closed.tickets.length, closed.nextBeforeTicketNo], [129, 10, 120])
+    // The list of a bot that names no state stays as it was
+    assert.equal((await list({})).tickets[0].ticketNo, 129)
+})
+
+test("A ticket closes and reopens after staff changed who may write in it by hand", async (test) => {
+    const f = fixture(test),
+        open = await f.opened()
+    const muted = {
+        ...open.channel,
+        overwrites: open.channel.overwrites.map((r) =>
+            r.id === "20" ? { ...r, allow: String(BigInt(r.allow) & ~2048n), deny: "2048" } : r,
+        ),
+    }
+    const closed = await f.transition("close", open.ticket, muted, support)
+    assert.equal(closed.ticket.state, "closed")
+    // Reopening puts back what staff had set
+    const reopened = await f.transition("reopen", closed.ticket, closed.channel, support)
+    assert.equal(reopened.ticket.state, "open")
+    assert.equal(BigInt(reopened.channel.overwrites.find((r) => r.id === "20")!.deny) & 2048n, 2048n)
+
+    // The member's entry is gone, so a close adds one that denies writing
+    const without = { ...open.channel, overwrites: reopened.channel.overwrites.filter((r) => r.id !== "20") }
+    const again = await f.transition("close", reopened.ticket, without, support)
+    assert.equal(BigInt(again.channel.overwrites.find((r) => r.id === "20")!.deny) & 2048n, 2048n)
+    // Without the right to see the channel, reopening would help nobody
+    assert((await refusal(await f.manage(act("reopen", again.ticket), support, again.channel), 409)).includes("<@20>"))
+    // An Administrator can still delete a closed ticket whose permissions were changed
+    await read(await f.transcriptDone(again.ticket.ticketNo))
+    const edited = {
+        ...again.channel,
+        overwrites: again.channel.overwrites.map((r) => (r.id === "20" ? { ...r, allow: "3072", deny: "0" } : r)),
+    }
+    const deletion = await read(await f.manage(act("delete", again.ticket, { confirm: true }), owner, edited))
+    assert.equal((await read(await f.dispatch(deletion.grant, owner, edited))).claimed, true)
+})
+
+test("A close that stopped halfway starts over when staff changed the permissions in between", async (test) => {
+    const f = fixture(test),
+        open = await f.opened()
+    const started = await read(await f.manage(act("close", open.ticket), requester, open.channel))
+    await read(await f.dispatch(started.grant, requester, open.channel))
+    const half = await read(
+        await f.outcome(started.grant, "succeeded", {
+            channel: started.grant.desiredChannel,
+            observedAt: f.now(),
+        }),
+    )
+    await read(await f.outcome(half.grant, "failed", { noDispatch: true, claimToken: undefined }))
+    // The first step was undone by hand, so finishing only the second one would leave the channel open to everyone
+    const resumed = await read(await f.manage(act("close", half.ticket), requester, open.channel))
+    assert.deepEqual([resumed.grant.action, resumed.ticket.completedSteps], ["close-everyone", 0])
+})
+
+test("Escalating the post of a jailed author needs a private category", async (test) => {
+    const f = fixture(test),
+        c = await f.configure("public")
+    await jailRequester(f)
+    const escalate = () =>
+        f.manage(
+            {
+                type: "escalate",
+                categoryName: c.name,
+                requesterId: "20",
+                requesterJoinedAt: epoch,
+                postId: "700",
+            },
+            support,
+        )
+    assert.match(await refusal(await escalate(), 403), /private/)
+    const now = (await f.table("ticketCategories"))[0]!.config.revision
+    await read(
+        await f.manage({
+            type: "category-update",
+            name: c.name,
+            expectedRevision: now,
+            patch: { visibility: "private" },
+        }),
+    )
+    assert.equal((await read(await escalate())).grant.action, "create")
+})
+
+test("A posted reply keeps who sent it and when, not its text", async (test) => {
+    const f = fixture(test),
+        open = await f.opened()
+    await read(
+        await f.manage(
+            act("reply", open.ticket, { content: { content: "Synthetic reply text" } }),
+            support,
+            open.channel,
+        ),
+    )
+    const [entry] = await f.table("ticketEntries")
+    assert.deepEqual([entry!.kind, entry!.authorId, entry!.content], ["reply", "21", undefined])
+})
+
+test("A claimed ticket and a missing right are refused with their own reason", async (test) => {
+    const f = fixture(test),
+        open = await f.opened()
+    await read(await f.manage(act("claim", open.ticket), support, open.channel))
+    const other = { ...support, userId: "22" }
+    assert.match(await refusal(await f.manage(act("claim", open.ticket), other, open.channel), 409), /already/)
+    assert.match(await refusal(await f.manage(act("unclaim", open.ticket), other, open.channel), 403), /Administrator/)
+    assert.match(
+        await refusal(
+            await f.manage(
+                { type: "category-create", name: "other", visibility: "private", supportRoleIds: [] },
+                support,
+            ),
+            403,
+        ),
+        /Administrator/,
+    )
 })

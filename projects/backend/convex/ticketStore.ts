@@ -1,6 +1,7 @@
 import {
     sameTicketChannelIdentity,
     ticketAudience,
+    ticketAudienceExtra,
     ticketAudienceWithin,
     type TicketAudience,
     type TicketAction,
@@ -49,9 +50,28 @@ export async function ticketProtection(ctx: TicketRead, serverId: string, contex
     if (recoveries.cases.some((action) => action?.action === "quarantine")) fail(403, "Ticket member restricted")
 }
 /** A public ticket shows its text to the whole server, which would carry a jailed member's text out of the jail channel */
-export async function refuseJailedPublicTicket(ctx: TicketRead, serverId: string, userId: string, visibility: string) {
-    if (visibility !== "private" && (await jailHolds(ctx, serverId, userId)))
-        fail(403, "While you are jailed you can open only a private ticket", "REFUSED")
+export async function refuseJailedPublicTicket(
+    ctx: TicketRead,
+    serverId: string,
+    userId: string,
+    visibility: string,
+    reason = "While you are jailed you can open only a private ticket",
+) {
+    if (visibility !== "private" && (await jailHolds(ctx, serverId, userId))) fail(403, reason, "REFUSED")
+}
+/** Refuses a fourth open ticket of a member with the ones they have, so the member or staff can close one of them */
+export async function refuseFourthTicket(ctx: TicketRead, serverId: string, requesterId: string, who: string) {
+    const own = await ctx.db
+        .query("tickets")
+        .withIndex("by_user", (q) => q.eq("serverId", serverId).eq("requesterId", requesterId).eq("active", true))
+        .take(3)
+    if (own.length >= 3)
+        fail(
+            429,
+            `${who} already three open tickets: ${own.map((ticket) => `#${ticket.ticketNo}`).join(", ")}. Close one of them first`,
+            "REFUSED",
+        )
+    return own
 }
 export const readTicketSettings = (ctx: TicketRead, serverId: string) =>
     ctx.db
@@ -152,7 +172,7 @@ export async function ticketPolicy(
         fail(403, "DEFCON restriction")
 }
 export async function ticketAdmin(ctx: TicketRead, serverId: string, context: TicketContext, critical = false) {
-    if (!administrator(context.actor)) fail(403, "Administrator permission required")
+    if (!administrator(context.actor)) fail(403, "Only the server owner or an Administrator can do that", "REFUSED")
     await ticketPolicy(ctx, serverId, context, true, critical)
 }
 export const privateTicketChannel = (context: TicketContext) =>
@@ -243,7 +263,8 @@ export async function ticketReceipt(
                 q.eq("serverId", serverId).eq("actorId", context.actor.userId).eq("kind", "user").gt("expiresAt", now),
             )
             .take(100)
-        if (own.length >= 100) fail(429, "Requester ticket rate reached")
+        if (own.length >= 100)
+            fail(429, "NeonFlux takes at most 100 ticket commands a day from one member. Try again tomorrow", "REFUSED")
     }
     await ctx.db.insert("ticketReceipts", {
         serverId,
@@ -427,36 +448,44 @@ export function ownedChannelMatches(
     }
     return true
 }
+const named = (row: { id: string; type: "role" | "member" }) => (row.type === "role" ? `<@&${row.id}>` : `<@${row.id}>`)
+// A refusal names up to five of them, so it fits one message
+const someNamed = (rows: readonly { id: string; type: "role" | "member" }[]) =>
+    `${rows.slice(0, 5).map(named).join(", ")}${rows.length > 5 ? ` and ${rows.length - 5} more` : ""}`
 /** Another grant of an owned bit would defeat closing. A new close passes the bits it is about to own */
 export function rejectExtraSend(
     ticket: Doc<"tickets">,
     channel: NonNullable<TicketContext["channel"]>,
     mask = ticketMask(ticket),
 ) {
-    for (const row of channel.overwrites)
-        if (
+    const others = channel.overwrites.filter(
+        (row) =>
             (BigInt(row.allow) & mask) !== 0n &&
             !(
                 (row.type === "role" &&
                     (row.id === ticket.serverId || ticket.category.supportRoleIds.includes(row.id))) ||
                 (row.type === "member" && (row.id === ticket.botId || row.id === ticket.requesterId))
-            )
+            ),
+    )
+    if (others.length)
+        fail(
+            409,
+            `The channel of ticket #${ticket.ticketNo} also lets ${someNamed(others)} write in it. Remove that in its channel permissions, then try again`,
+            "REFUSED",
         )
-            fail(
-                409,
-                "Another role or member is allowed to send in this ticket. Remove that permission before closing",
-                "REFUSED",
-            )
 }
 export function rejectTicketAudience(ticket: Doc<"tickets">, channel: NonNullable<TicketContext["channel"]>) {
-    if (
-        ticket.category.visibility === "private" &&
-        !ticketAudienceWithin(
-            channel.overwrites,
-            ticketAudience({ ...ticket, supportRoleIds: ticket.category.supportRoleIds }, "readers", ticket.serverId),
-        )
+    if (ticket.category.visibility !== "private") return
+    const { everyone, others } = ticketAudienceExtra(
+        channel.overwrites,
+        ticketAudience({ ...ticket, supportRoleIds: ticket.category.supportRoleIds }, "readers", ticket.serverId),
     )
-        fail(409, "Ticket audience changed")
+    if (everyone || others.length)
+        fail(
+            409,
+            `Ticket #${ticket.ticketNo} is private, and its channel also lets ${everyone ? "everyone" : someNamed(others)} see it. Remove that in its channel permissions, then try again`,
+            "REFUSED",
+        )
 }
 export async function reserveTicket(
     ctx: MutationCtx,
@@ -494,16 +523,17 @@ export async function reserveTicket(
                 id: action.endsWith("everyone") ? ticket.serverId : ticket.requesterId,
                 type: action.endsWith("everyone") ? ("role" as const) : ("member" as const),
             },
-            old = channel.overwrites.find((r) => r.id === target.id && r.type === target.type)
-        if (!old) fail(409, "Ticket target overwrite missing")
-        const original = ticket.baselineOverwrites?.find((r) => r.id === target.id && r.type === target.type)
-        if (action.startsWith("reopen-") && !original) fail(409, "Ticket close baseline missing")
+            none = { ...target, allow: "0", deny: "0" },
+            present = channel.overwrites.find((r) => r.id === target.id && r.type === target.type),
+            old = present ?? none
+        if (action.startsWith("reopen-") && !ticket.baselineOverwrites) fail(409, "Ticket close baseline missing")
+        const original = ticket.baselineOverwrites?.find((r) => r.id === target.id && r.type === target.type) ?? none
         const allow = action.startsWith("close-")
                 ? BigInt(old.allow) & ~owned
-                : (BigInt(old.allow) & ~owned) | (BigInt(original!.allow) & owned),
+                : (BigInt(old.allow) & ~owned) | (BigInt(original.allow) & owned),
             deny = action.startsWith("close-")
                 ? BigInt(old.deny) | owned
-                : (BigInt(old.deny) & ~owned) | (BigInt(original!.deny) & owned)
+                : (BigInt(old.deny) & ~owned) | (BigInt(original.deny) & owned)
         if (allow > 9223372036854775807n || deny > 9223372036854775807n) fail(409, "Ticket overwrite cannot be written")
         targetOverwrite = {
             ...target,
@@ -512,9 +542,7 @@ export async function reserveTicket(
         }
         desiredChannel = {
             ...channel,
-            overwrites: ticketOverwrites(
-                channel.overwrites.map((r) => (r.id === target.id && r.type === target.type ? targetOverwrite! : r)),
-            ),
+            overwrites: ticketOverwrites([...channel.overwrites.filter((r) => r !== present), targetOverwrite]),
         }
     }
     const grant: TicketActionGrant = {

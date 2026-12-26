@@ -245,6 +245,8 @@ export const ResponseManageResult = Schema.Union([
         duplicate: Schema.Literal(false),
         type: Schema.Literal("definition"),
         definition: ResponseDefinition,
+        /** Set on a new one while its feature is off, so it answers nobody yet */
+        moduleOff: Schema.optionalKey(Schema.Literal(true)),
     }),
     Schema.Struct({
         duplicate: Schema.Literal(false),
@@ -343,7 +345,7 @@ export const triggerMatches = (trigger: ResponseTrigger, content: string) => {
 // The role request comes first, because the plain refusal would otherwise accept it and drop the extra key
 export const ResponseEvaluateResult = Schema.Union([
     Schema.Struct({ send: Schema.Literal(false), memberRequired: Schema.Literal(true) }),
-    /** A custom command of that name exists but did not reply, for example during its cooldown */
+    /** A custom command of that name exists but did not reply, for example during its cooldown or while custom commands are off */
     Schema.Struct({ send: Schema.Literal(false), defined: Schema.Literal(true) }),
     /** No custom command has that name. These are the ones the member could use here, for a typo hint */
     Schema.Struct({ send: Schema.Literal(false), customNames: Schema.Array(name) }),

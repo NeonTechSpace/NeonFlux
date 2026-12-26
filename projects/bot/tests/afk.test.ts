@@ -5,6 +5,7 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Deferred, Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import type { AfkStatus } from "@neonflux/contracts/afk"
+import { AFK_REPEAT_MS } from "../src/afk.ts"
 import { AfkStoreError, type AfkStore } from "../src/afk-store.ts"
 import { createBotOptions } from "../src/bot.ts"
 
@@ -284,6 +285,58 @@ test("an AFK member is welcomed back after sixty messages from others, and known
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "still here" }))
                 yield* bot.idle()
                 assert.equal(memory.calls.length, observed)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("a channel hears about an away member once every five minutes, and a member who leaves is forgotten", async () => {
+    const fixture = createFixtures()
+    const memory = memoryStore()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(1700000000000)
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: fixture.ids.guild }, { afk: memory.store }),
+                )
+                const replies = bot.rest.respond("POST /channels/:id/messages", (request) => ({
+                    body: bot.fixtures.message({ channel_id: request.path.split("/")[2] }),
+                }))
+                yield* bot.ready()
+                const f = bot.fixtures,
+                    away = f.ids.user,
+                    other = f.user({ id: f.nextId() }),
+                    elsewhere = f.nextId()
+                memory.statuses.set(away, { userId: away, reason: "Lunch", since: 1000 })
+                const mention = (channelId = f.ids.channel) =>
+                    Effect.gen(function* () {
+                        const before = replies.requests().length
+                        yield* bot.emit(
+                            "MESSAGE_CREATE",
+                            f.message({
+                                content: `<@${away}>`,
+                                author: other,
+                                mentions: [f.user()],
+                                channel_id: channelId,
+                            }),
+                        )
+                        yield* bot.idle()
+                        return replies.requests().length - before
+                    })
+                assert.equal(yield* mention(), 1)
+                assert.equal(yield* mention(), 0)
+                assert.equal(yield* mention(elsewhere), 1)
+                yield* TestClock.adjust(AFK_REPEAT_MS)
+                assert.equal(yield* mention(), 1)
+                // Going away again is news, so its new reason is not held back
+                memory.statuses.set(away, { userId: away, reason: "Vacation", since: 2000 })
+                assert.equal(yield* mention(), 1)
+
+                yield* bot.emit("GUILD_MEMBER_REMOVE", { guild_id: f.ids.guild, user: f.user() })
+                yield* bot.idle()
+                assert.ok(!memory.statuses.has(away))
                 assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),

@@ -33,6 +33,7 @@ export const ticketCategory = v.object({
     description: v.string(),
     parentId: v.union(v.string(), v.null()),
     supportRoleIds: v.array(v.string()),
+    mentionSupport: v.optional(v.boolean()),
     questions: v.array(v.string()),
     cannedReplies: v.array(ticketCanned),
 })

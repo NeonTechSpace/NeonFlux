@@ -452,7 +452,22 @@ test("Both module switches preserve definitions and management remains available
     await f.create("customrule")
     await f.create("automatic", "auto")
     for (const kind of ["custom", "auto"] as const) await f.manage({ type: "module", enabled: false }, kind)
-    assert.deepEqual(await f.evaluate("!customrule"), { send: false })
+    // A command that exists is known while custom commands are off, so the bot does not take it for a typo
+    assert.deepEqual(await f.evaluate("!customrule"), { send: false, defined: true })
+    assert.deepEqual(await f.evaluate("!customrul"), { send: false })
+    for (const kind of ["custom", "auto"] as const) {
+        const added = await f.manage(
+            {
+                type: "create",
+                name: "addedwhileoff",
+                reply: { type: "text", text: "Reply" },
+                ...(kind === "auto" ? { trigger: { mode: "exact", text: "Hello" } } : {}),
+            },
+            kind,
+        )
+        assert.ok(!added.duplicate && added.type === "definition" && added.moduleOff === true)
+        await f.manage({ type: "delete", name: "addedwhileoff" }, kind)
+    }
     assert.deepEqual(await f.evaluate("Hello"), { send: false, autoIdle: true })
     const result = await f.manage({ type: "list" })
     assert.ok(!result.duplicate && result.type === "list")
@@ -473,12 +488,12 @@ test("Both module switches preserve definitions and management remains available
 test("Rendered bounds are checked after substitutions for text and embed fields", async (ctx) => {
     const f = fixture(ctx)
     await f.enable()
-    await f.create("args", "custom", { reply: { type: "text", text: "{args}" } })
-    await error(
-        await f.post("/responses/evaluate", f.event(`!args ${"x".repeat(2001)}`)),
-        400,
-        "Rendered response exceeds limits",
-    )
+    await f.create("args", "custom", { reply: { type: "text", text: "You wrote {args}, twice {args}" } })
+    // What the member typed is cut so that the answer fits, and never in the middle of an emoji
+    const long = await f.evaluate(`!args ${"😀".repeat(1500)}`)
+    assert.ok(long.send && long.reply.type === "text")
+    assert.ok(long.reply.text.length > 1990 && long.reply.text.length <= 2000)
+    assert.ok(long.reply.text.startsWith("You wrote 😀") && long.reply.text.isWellFormed())
     await f.create("embed", "auto", {
         reply: {
             type: "embed",
@@ -706,7 +721,7 @@ test("Only a reply reserves its message, so silent evaluations write nothing", a
     assert.equal(await receipts(noMatch.messageId), 1)
     await f.manage({ type: "module", enabled: false })
     const disabled = f.event("!future")
-    assert.deepEqual(await read(await f.post("/responses/evaluate", disabled)), { send: false })
+    assert.deepEqual(await read(await f.post("/responses/evaluate", disabled)), { send: false, defined: true })
     assert.equal(await receipts(disabled.messageId), 0)
     await f.manage({ type: "module", enabled: true })
     assert.equal((await read<ResponseEvaluateResult>(await f.post("/responses/evaluate", disabled))).send, true)

@@ -205,8 +205,18 @@ export const evaluate = serviceMutation({
         const prefix = (await readGeneral(ctx, input.serverId))?.prefix ?? "!"
         // A command can only match the custom definition of its name, and other text only automatic responses
         const parsed = command(input.content, prefix)
-        if (parsed ? !parsed.name || !state?.customEnabled : !state?.autoEnabled)
-            return parsed ? { send: false } : { send: false, autoIdle: true }
+        if (!parsed && !state?.autoEnabled) return { send: false, autoIdle: true }
+        if (parsed && (!parsed.name || !state)) return { send: false }
+        if (parsed && !state!.customEnabled) {
+            // A command that exists needs no typo hint while custom commands are off
+            const known = await ctx.db
+                .query("responseDefinitions")
+                .withIndex("by_server_kind_name", (q) =>
+                    q.eq("serverId", input.serverId).eq("kind", "custom").eq("name", parsed.name),
+                )
+                .first()
+            return known ? { send: false, defined: true } : { send: false }
+        }
         const rows = parsed
             ? await ctx.db
                   .query("responseDefinitions")
@@ -401,7 +411,14 @@ export async function applyResponseManagement(
             createdAt: now,
             updatedAt: now,
         })
-        return { duplicate: false, type: "definition", definition: await savedDefinition(ctx, id) }
+        return {
+            duplicate: false,
+            type: "definition",
+            definition: await savedDefinition(ctx, id),
+            ...((input.kind === "custom" ? state.customEnabled : state.autoEnabled)
+                ? {}
+                : { moduleOff: true as const }),
+        }
     }
     if (!existing) fail(404, "Definition not found")
     if (op.type === "show") return { duplicate: false, type: "definition", definition: definition(existing) }

@@ -13,7 +13,7 @@ import {
     type ManagementCommand,
 } from "./response-command.ts"
 import { managementErrorMessage, type ResponseStore } from "./responses-store.ts"
-import { readChannelParent } from "./channel-parents.ts"
+import { channelsExist, readChannelParent } from "./channel-parents.ts"
 import { readNativeMember, shownName } from "./member-evidence.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { replyPrefix } from "./general-settings.ts"
@@ -164,14 +164,9 @@ function validateScopes(
                 : undefined
         }
         if (operation.field !== "channels") return undefined
-        for (const id of operation.channelIds) {
-            const valid = yield* context.client.channels
-                .fetch(id, { timeoutMs: 5000 })
-                .pipe(Effect.match({ onFailure: () => false, onSuccess: (channel) => channel.guildId === serverId }))
-            if (!valid)
-                return "Every selected channel must exist in this server and be visible to the bot. No configuration was changed"
-        }
-        return undefined
+        return (yield* channelsExist(context.client, serverId, operation.channelIds))
+            ? undefined
+            : "Every selected channel must exist in this server and be visible to the bot. A category does not count, so name the channels in it. No configuration was changed"
     })
 }
 

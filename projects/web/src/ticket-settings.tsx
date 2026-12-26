@@ -8,8 +8,16 @@ import {
 } from "@neonflux/contracts/tickets"
 import { ConfigForm, ConfigurationPages, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
-import { StringList } from "./configuration-fields"
-import { idValue, idsValue, nameValue, numberValue, stringsValue, templateValue } from "./configuration-values"
+import { NameField, StringList } from "./configuration-fields"
+import {
+    idValue,
+    idsValue,
+    nameFrom,
+    nameValue,
+    numberValue,
+    stringsValue,
+    templateValue,
+} from "./configuration-values"
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { Item, Items } from "./page-parts"
 import {
@@ -25,7 +33,9 @@ import {
     DraftFold,
     Gone,
     Named,
+    OwnerNote,
     SavedPicker,
+    wordsOf,
 } from "./form-parts"
 import { SearchPicker } from "./search-picker"
 import { publicationChannels, selectableRoles } from "./catalog-options"
@@ -35,13 +45,15 @@ import type { FormSaveMeta, FormValues } from "./settings-form"
 type Props = ConfigSectionProps<"tickets">
 type Edit = (key: string, value: string | boolean) => void
 type Common = Pick<Props, "queue" | "connected"> & { jobs: Props["remote"]["jobs"] }
-const categoryKeys = ["description", "visibility", "supportRoleIds", "questions", "parentId"] as const
+const categoryKeys = ["description", "visibility", "supportRoleIds", "mentionSupport", "questions", "parentId"] as const
 
 function categoryValues(category?: TicketCategory, panel?: TicketPanel): FormValues {
     return {
         description: category?.description ?? "",
         visibility: category?.visibility ?? "private",
         supportRoleIds: JSON.stringify(category?.supportRoleIds ?? []),
+        // On for a new category, and off for one from before this setting
+        mentionSupport: category ? category.mentionSupport === true : true,
         questions: JSON.stringify(category?.questions ?? []),
         parentId: category?.parentId ?? "",
         panelChannelId: panel?.channelId ?? "",
@@ -52,14 +64,21 @@ const labels = {
     description: "What it is for",
     visibility: "Who can read a ticket",
     supportRoleIds: "Team roles",
+    mentionSupport: "Mention the team in a new ticket",
     questions: "Questions",
     parentId: "Where new tickets open",
     panelChannelId: "Channel with the ticket message",
 }
+const readers = [
+        { value: "private", label: "The member and the team" },
+        { value: "public", label: "Everyone" },
+    ],
+    words = { visibility: wordsOf(readers) }
 const categoryPatch = (values: FormValues) => ({
     description: String(values.description),
     visibility: values.visibility as TicketVisibility,
     supportRoleIds: idsValue(values.supportRoleIds, TICKET_SUPPORT_ROLES, "team roles"),
+    mentionSupport: Boolean(values.mentionSupport),
     questions: stringsValue(values.questions, TICKET_QUESTIONS, 200, "questions"),
     parentId: values.parentId ? idValue(values.parentId, "channel category") : null,
 })
@@ -78,6 +97,7 @@ export function TicketSettings(props: Props) {
                 on={settings.enabled}
                 operation={(enabled) => ({ type: "settings", enabled, retentionDays: settings.retentionDays })}
                 expectedBase={(enabled) => ({ enabled, retentionDays: settings.retentionDays })}
+                waiting={saved.length > 0 && "Tickets are off, so nobody can open one"}
             />
             {categories.length > 0 && (
                 <Items label="Ticket categories">
@@ -107,6 +127,8 @@ export function TicketSettings(props: Props) {
                         embedded
                         title="Closed tickets"
                         description=""
+                        fieldLabels={{ retentionDays: "Keep for" }}
+                        fieldWords={{ retentionDays: (value) => `${value} days` }}
                         snapshot={{
                             ...snapshotOf(props.remote),
                             values: { retentionDays: String(settings.retentionDays) },
@@ -207,6 +229,7 @@ function CategoryFields({
                 disabled={disabled}
                 onChange={(ids) => edit("panelChannelId", ids[0] ?? "")}
             />
+            <OwnerNote section={props}>Only the server owner and Administrators can change the team roles</OwnerNote>
             <SearchPicker
                 {...picks}
                 label="Team roles"
@@ -216,6 +239,15 @@ function CategoryFields({
                 disabled={disabled}
                 onChange={(ids) => edit("supportRoleIds", JSON.stringify(ids))}
             />
+            <label>
+                <input
+                    type="checkbox"
+                    checked={Boolean(values.mentionSupport)}
+                    disabled={disabled}
+                    onChange={(event) => edit("mentionSupport", event.target.checked)}
+                />
+                Mention the team in a new ticket
+            </label>
             <StringList
                 label="Questions to ask first"
                 placeholder="One question per line"
@@ -230,10 +262,7 @@ function CategoryFields({
                 value={String(values.visibility)}
                 onChange={(value) => edit("visibility", value)}
                 disabled={disabled}
-                options={[
-                    { value: "private", label: "The member and the team" },
-                    { value: "public", label: "Everyone" },
-                ]}
+                options={readers}
             />
             <SearchPicker
                 {...picks}
@@ -249,7 +278,7 @@ function CategoryFields({
 
 /** Creates a category, adds its questions and posts its message. The first category also turns tickets on */
 function NewCategory({ props }: { props: Props }) {
-    const { settings, categories } = props.remote.data,
+    const { categories } = props.remote.data,
         run = useSteps<"tickets">(props),
         made = useRef<string>(undefined),
         first = !categories.length
@@ -298,20 +327,16 @@ function NewCategory({ props }: { props: Props }) {
                 return result
             }}
             fields={(values, edit, disabled) => (
-                <Split preview={<TicketPreview props={props} name={String(values.name).trim()} values={values} />}>
-                    <label>
-                        Name
-                        <input
-                            required
-                            maxLength={32}
-                            placeholder="support"
-                            value={String(values.name)}
-                            disabled={disabled}
-                            onChange={(event) => edit("name", event.target.value)}
-                        />
-                    </label>
+                <Split preview={<TicketPreview props={props} name={nameFrom(values.name)} values={values} />}>
+                    <NameField
+                        label="Name"
+                        required
+                        placeholder="support"
+                        value={String(values.name)}
+                        disabled={disabled}
+                        onChange={(value) => edit("name", value)}
+                    />
                     <CategoryFields props={props} values={values} edit={edit} disabled={disabled} />
-                    {!first && !settings.enabled && <p className="notice">Tickets are off, so nobody can open one</p>}
                 </Split>
             )}
         />
@@ -350,9 +375,8 @@ function Category({
                     )
                 return { type: "category-update", name, expectedRevision: row.revision, patch }
             })
-        // The posted message holds the description, so a new description posts it again in place of the old one
-        if (channelId && (moved || changed.includes("description")))
-            steps.push(() => ({ type: "panel-post", categoryName: name, channelId }))
+        // NeonFlux writes a new description into the posted message by itself
+        if (channelId && moved) steps.push(() => ({ type: "panel-post", categoryName: name, channelId }))
         else if (moved && !channelId) steps.push(() => ({ type: "panel-remove", categoryName: name }))
         return run(steps, expectedRevision)
     }
@@ -360,8 +384,12 @@ function Category({
         <Item
             row={name}
             name={<Named fact={panel && `in #${channelName(props.catalog, panel.channelId)}`}>{name}</Named>}
-            mark={category.enabled && !panel ? <Mark tone="setup">Not posted yet</Mark> : undefined}
-            state={category.enabled ? "on" : "off"}
+            mark={
+                props.remote.data.settings.enabled && category.enabled && !panel ? (
+                    <Mark tone="setup">Not posted yet</Mark>
+                ) : undefined
+            }
+            state={props.remote.data.settings.enabled && category.enabled ? "on" : "off"}
         >
             {() => (
                 <>
@@ -396,6 +424,7 @@ function Category({
                         title={`Ticket category: ${name}`}
                         description=""
                         fieldLabels={labels}
+                        fieldWords={words}
                         snapshot={{ ...snapshot, values: categoryValues(category, panel) }}
                         save={async (values, expectedRevision, meta) => save(values, expectedRevision, meta)}
                         fields={(values, edit, disabled) => (
@@ -581,23 +610,16 @@ function ReadyAnswers({
                             onChange={(value) => edit("source", value)}
                             disabled={disabled}
                         />
-                        <label>
-                            Command
-                            <span className="prefixed">
-                                <span aria-hidden="true">!ticket reply canned</span>
-                                <input
-                                    maxLength={32}
-                                    placeholder={
-                                        values.source
-                                            ? (JSON.parse(String(values.source)) as { name: string }).name
-                                            : "refund"
-                                    }
-                                    value={String(values.name)}
-                                    disabled={disabled}
-                                    onChange={(event) => edit("name", event.target.value)}
-                                />
-                            </span>
-                        </label>
+                        <NameField
+                            label="Command"
+                            command={`${props.prefix ?? "!"}ticket reply canned`}
+                            placeholder={
+                                values.source ? (JSON.parse(String(values.source)) as { name: string }).name : "refund"
+                            }
+                            value={String(values.name)}
+                            disabled={disabled}
+                            onChange={(value) => edit("name", value)}
+                        />
                     </>
                 )}
             />

@@ -65,12 +65,11 @@ export function intakeCategory(value: TicketCategory): TicketIntakeCategory {
 }
 export function ownBitsEqual(a: TicketOverwrite | undefined, b: TicketOverwrite | undefined, mask = TICKET_SEND) {
     const own = (row: TicketOverwrite | undefined) => [
-        Boolean(row),
         BigInt(row?.allow ?? "0") & mask,
         BigInt(row?.deny ?? "0") & mask,
     ]
     const [x, y] = [own(a), own(b)]
-    return x[0] === y[0] && x[1] === y[1] && x[2] === y[2]
+    return x[0] === y[0] && x[1] === y[1]
 }
 export function envelope(
     serverId: string,

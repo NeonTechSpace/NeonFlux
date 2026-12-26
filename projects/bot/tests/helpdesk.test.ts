@@ -17,7 +17,12 @@ import { parseAnswerCommand, parseHelpDeskCommand } from "../src/helpdesk-comman
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
 import { prefixStore } from "./backend-fake.ts"
 import { HelpDeskStoreError, type HelpDeskStore } from "../src/helpdesk-store.ts"
-import { helpDeskArchiveEditsPerPass, helpDeskRuntimes, processHelpDeskPass } from "../src/helpdesk-worker.ts"
+import {
+    createHelpDeskRuntime,
+    helpDeskArchiveEditsPerPass,
+    helpDeskRuntimes,
+    processHelpDeskPass,
+} from "../src/helpdesk-worker.ts"
 import { ticketBoundary } from "./ticket-fixture.ts"
 
 const token = Redacted.make("synthetic-helpdesk-test-token")
@@ -272,6 +277,21 @@ test("help desk grammar bounds names, tags and waits", () => {
     assert.ok("error" in parseHelpDeskCommand(["nudge", "169"]))
     assert.deepEqual(parseHelpDeskCommand(["guard", "off"]), { type: "guard", channelId: null })
     assert.deepEqual(parseAnswerCommand(["logs"]), { type: "post", name: "logs" })
+    // A name typed with a capital, as phones do, is saved, posted and removed under the same small letters
+    for (const [args, type] of [
+        [["Rules"], "post"],
+        [["set", "Rules", "Title", "Text"], "set"],
+        [["remove", "Rules"], "remove"],
+    ] as const) {
+        const parsed = parseAnswerCommand(args)
+        assert.ok("name" in parsed && parsed.type === type && parsed.name === "rules", args.join(" "))
+    }
+    // A greeting keeps its lines and needs no quotes
+    const greeting = "Thanks for posting!\n\nTell us your version, and what doesn't work"
+    assert.deepEqual(parseHelpDeskCommand(["greeting", ...greeting.split(/\s+/)], `helpdesk greeting ${greeting}`), {
+        type: "greeting",
+        text: greeting,
+    })
     assert.deepEqual(parseAnswerCommand(["set", "logs", "Title", "Text"]), {
         type: "set",
         name: "logs",
@@ -931,5 +951,33 @@ test("!helpdesk tag and dashboard reload ensure the configured solved tag across
                 { path: `/channels/${otherForumId}/tags`, name: "Closed" },
             ])
         }),
+    )
+})
+
+test("a help desk command reads settings that could not be read at the start", async () => {
+    const memory = memoryStore(settings())
+    let down = true
+    const get = memory.store.get
+    const store: HelpDeskStore = {
+        ...memory.store,
+        get: (input) =>
+            Effect.suspend(() =>
+                down ? Effect.fail(new HelpDeskStoreError({ operation: "get", status: null })) : get(input),
+            ),
+    }
+    const runtime = createHelpDeskRuntime(store, "1", Effect.succeed(true))
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* runtime.start({} as never)
+                assert.equal(runtime.settings(), undefined)
+                // Still down, so the command says so instead of blaming the channel
+                assert.equal(yield* runtime.current, undefined)
+                down = false
+                assert.deepEqual(yield* runtime.current, settings())
+                yield* runtime.current
+                assert.equal(memory.calls.filter((call) => call.method === "get").length, 1)
+            }),
+        ),
     )
 })

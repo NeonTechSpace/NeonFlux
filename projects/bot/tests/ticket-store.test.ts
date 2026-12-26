@@ -165,7 +165,8 @@ test("ticket transport authenticates one production backend request and preserve
     assert.equal((await Effect.runPromise(store().manage(input))).duplicate, false)
     assert.equal(calls.length, 1)
     assert.equal(calls[0]?.path, "/tickets/manage")
-    assert.deepEqual(calls[0]!.body, input)
+    // The bot says it knows the mention setting, which the backend leaves out of a category for an earlier bot
+    assert.deepEqual(calls[0]!.body, { ...input, readsMentions: true })
     assert.equal(calls[0]!.key, Redacted.value(deriveServiceKey(config.secret)))
     assert(!JSON.stringify(calls[0]).includes("synthetic-ticket-secret"))
 })

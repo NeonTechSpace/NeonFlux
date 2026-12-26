@@ -521,6 +521,21 @@ test("permission lookup failures, missing roles and cross-server scopes fail clo
                     (platform.replies.requests().at(-1)!.body as { content: string }).content,
                     /channel must exist in this server/,
                 )
+                // No message is ever in a category, so a command limited to one would never answer
+                const category = bot.fixtures.nextId()
+                bot.rest.respond(`GET /channels/${category}`, {
+                    body: bot.fixtures.channel({ id: category, type: 4 }),
+                })
+                yield* bot.emit(
+                    "MESSAGE_CREATE",
+                    bot.fixtures.message({ content: `!custom update rules channels <#${category}>` }),
+                )
+                yield* bot.idle()
+                assert.equal(boundary.calls.length, 0)
+                assert.match(
+                    (platform.replies.requests().at(-1)!.body as { content: string }).content,
+                    /category does not count/,
+                )
                 assert.equal(bot.failures().length, 0)
             }),
         ),

@@ -3,7 +3,7 @@ import test from "node:test"
 import type { BackupContext } from "@neonflux/contracts/backup"
 import type { ServerExportFile, ServerExportLevel, ServerExportPage } from "@neonflux/contracts/server-export"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect } from "effect"
+import { Deferred, Effect } from "effect"
 import { createBotOptions } from "../src/bot.ts"
 import { serverExportParts } from "../src/server-export.ts"
 import type { ServerExportStore } from "../src/server-export-store.ts"
@@ -146,10 +146,11 @@ test("!export sends the owner the server's data as one JSON file in a DM, gives 
                 const message = { ...bot.fixtures.message({ channel_id: p.dmId, content: "!export" }) }
                 delete message.guild_id
                 yield* bot.emit("MESSAGE_CREATE", message)
-                // Exports run beside the serial message handler, so wait for the reply itself
-                yield* p.replies.next()
+                // Exports run beside the serial message handler, so wait for the replies themselves
+                while (p.replies.requests().length < 3) yield* p.replies.next()
                 yield* bot.idle()
-                const sent = p.replies.requests()[1]!
+                assert.match((p.replies.requests()[1]!.body as { content: string }).content, /has started/)
+                const sent = p.replies.requests()[2]!
                 assert.deepEqual(
                     sent.files.map((file) => [file.filename, file.contentType]),
                     [[`neonflux-server-export-${f.ids.guild}.json`, "application/json"]],
@@ -170,9 +171,9 @@ test("!export sends the owner the server's data as one JSON file in a DM, gives 
                 )
 
                 yield* bot.emit("MESSAGE_CREATE", { ...message, id: bot.fixtures.nextId(), content: "!export help" })
-                yield* p.replies.next()
+                while (p.replies.requests().length < 4) yield* p.replies.next()
                 yield* bot.idle()
-                assert.match((p.replies.requests()[2]!.body as { content: string }).content, /separate from !backup/)
+                assert.match((p.replies.requests()[3]!.body as { content: string }).content, /separate from !backup/)
 
                 p.guildRoute.remove()
                 bot.rest.respond(`GET /guilds/${f.ids.guild}`, {
@@ -180,9 +181,57 @@ test("!export sends the owner the server's data as one JSON file in a DM, gives 
                 })
                 yield* bot.emit("MESSAGE_CREATE", { ...message, id: bot.fixtures.nextId() })
                 yield* bot.idle()
-                assert.equal(p.replies.requests().length, 3)
+                assert.equal(p.replies.requests().length, 4)
+                assert.equal(calls.length, 9)
+
+                // Fluxer not answering is no proof that someone is a stranger, so they learn to try again
+                bot.rest.respond(`GET /guilds/${f.ids.guild}`, {
+                    status: 503,
+                    body: { code: "UNAVAILABLE", message: "Synthetic outage" },
+                })
+                yield* bot.emit("MESSAGE_CREATE", { ...message, id: bot.fixtures.nextId() })
+                while (p.replies.requests().length < 5) yield* p.replies.next()
+                yield* bot.idle()
+                assert.match((p.replies.requests()[4]!.body as { content: string }).content, /Try again shortly/)
                 assert.equal(calls.length, 9)
                 assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("a second !export while one runs is answered instead of sending every file twice", async () => {
+    const { store, calls } = exportStore(),
+        release = Deferred.makeUnsafe<void>()
+    const slow = {
+        ...store,
+        start: (input: Parameters<typeof store.start>[0]) =>
+            store.start(input).pipe(Effect.tap(() => Deferred.await(release))),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { serverExport: slow }),
+                    ),
+                    p = platform(bot),
+                    ask = () => {
+                        const message = { ...bot.fixtures.message({ channel_id: p.dmId, content: "!export" }) }
+                        delete message.guild_id
+                        return bot.emit("MESSAGE_CREATE", message)
+                    },
+                    texts = () => p.replies.requests().map((sent) => (sent.body as { content: string }).content)
+                yield* bot.ready()
+                yield* ask()
+                while (!calls.length) yield* Effect.sleep(5)
+                yield* ask()
+                while (!texts().length) yield* p.replies.next()
+                assert.match(texts()[0]!, /still running/)
+                yield* Deferred.succeed(release, undefined)
+                while (texts().length < 3) yield* p.replies.next()
+                yield* bot.idle()
+                assert.equal(calls.filter((call) => call.operation === "start").length, 1)
+                assert.equal(p.replies.requests().filter((sent) => sent.files.length).length, 1)
             }),
         ),
     )

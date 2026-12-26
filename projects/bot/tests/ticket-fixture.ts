@@ -179,8 +179,23 @@ export function ticketBoundary(overrides: Partial<TicketStore> = {}, closeBits: 
                 const intake = intakes.get(op.intakeNo)
                 return intake ? Effect.succeed({ type: "intake", intake: cloned(intake) }) : fail("query")
             }
-            if (op.type === "tickets")
-                return Effect.succeed({ type: "tickets", tickets: [...tickets.values()].map(cloned) })
+            // Like the backend, tickets page newest first, 10 at a time, all of them or only the open or closed ones
+            if (op.type === "tickets") {
+                const rows = [...tickets.values()]
+                        .filter(
+                            (t) =>
+                                t.ticketNo < (op.beforeTicketNo ?? Infinity) &&
+                                (op.state === undefined ||
+                                    (op.state === "closed") === ["closed", "retired", "failed"].includes(t.state)),
+                        )
+                        .sort((a, b) => b.ticketNo - a.ticketNo),
+                    page = rows.slice(0, 10)
+                return Effect.succeed({
+                    type: "tickets",
+                    tickets: page.map(cloned),
+                    ...(rows.length > 10 ? { nextBeforeTicketNo: page.at(-1)!.ticketNo } : {}),
+                })
+            }
             const ticket =
                 "channelId" in op
                     ? [...tickets.values()].find((t) => t.channelId === op.channelId)
@@ -558,6 +573,12 @@ export function ticketBoundary(overrides: Partial<TicketStore> = {}, closeBits: 
                     botId: tickets.get(ticketNo)!.botId,
                 })),
             })
+        },
+        channelDeleted(input) {
+            calls.push({ method: "channelDeleted", input })
+            const ticket = [...tickets.values()].find((t) => t.channelId === input.channelId && t.state !== "retired")
+            if (ticket) ticket.state = "retired"
+            return Effect.succeed({ retired: ticket !== undefined })
         },
         openIntakes(input) {
             calls.push({ method: "openIntakes", input })

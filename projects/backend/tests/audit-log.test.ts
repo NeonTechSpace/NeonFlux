@@ -951,8 +951,15 @@ test("Central redactor hard-redacts Tier A secrets and condenses Tier B Fluxer B
             { path: "rules[spam].patterns[0]", after: "synthetic-slur-word" },
             { path: "rules[spam].patterns[1]", after: "another-blocked-word" },
             { path: "rules[spam].patterns[2]", before: "old-word" },
+            { path: "answers[password].content", before: "Ask staff", after: "Use the reset page" },
+            { path: "answers[password].token", after: "synthetic-value" },
         ],
     })
+    // A name in square brackets is an entry's own, while a field of that name is still hidden
+    assert.deepEqual(
+        secretEntry.changes?.filter((c) => c.path.startsWith("answers")).map((c) => c.after),
+        ["Use the reset page", "[Redacted]"],
+    )
     assert.ok(!JSON.stringify(secretEntry).includes("nf_mcp_"))
     assert.ok(!JSON.stringify(secretEntry).includes("token_secret_99"))
     assert.ok(!JSON.stringify(secretEntry).includes("hunter2"))
@@ -1115,6 +1122,42 @@ test("Single emission hook mirrors setting changes once, skips private kinds, an
     const allLogs = await t.run((ctx) => ctx.db.query("metadataLogRecords").collect())
     assert.equal(allLogs.length, 2)
     assert.ok(!JSON.stringify(allLogs).includes("Synthetic private reason"))
+})
+
+test("The changes page goes on past more than a page of entries saved at one moment, with and without a filter", async () => {
+    const { t, args } = await fixture()
+    const at = start + 10_000
+    await t.run(async (ctx) => {
+        for (let i = 0; i < 140; i++)
+            await ctx.db.insert("auditLogEntries", {
+                serverId: "10",
+                kind: "setting",
+                source: "backup",
+                actorId: "20",
+                feature: "publishing",
+                setting: `template draft ${i}`,
+                summary: `Entry ${i}`,
+                // 100 entries of one copy, and 40 older ones
+                createdAt: i < 40 ? at - 40_000 + i * 1000 : at,
+                expiresAt: at + AUDIT_RETENTION_MS,
+            })
+    })
+    for (const filter of [{}, { feature: "publishing" }]) {
+        const seen: string[] = []
+        let cursor: string | null = null
+        do {
+            const page: { entries: { summary: string }[]; nextCursor: string | null } = await t.query(
+                api.auditLog.timeline,
+                { ...args, ...filter, cursor },
+            )
+            seen.push(...page.entries.map((entry) => entry.summary))
+            cursor = page.nextCursor
+        } while (cursor && seen.length < 400)
+        assert.deepEqual(
+            seen,
+            Array.from({ length: 140 }, (_, i) => `Entry ${139 - i}`),
+        )
+    }
 })
 
 test("Unified timeline K-way merges audit entries and masked moderation cases newest-first with composite cursor, filters, and zero private text on wire", async () => {
@@ -1304,6 +1347,34 @@ test("Legacy unredacted auditLogChanges and legacy private-data-viewed member ID
             ["Case 7", "Viewed case details"],
         ],
     )
+})
+
+test("The timeline starts at a chosen time and goes on from there with its own cursor", async () => {
+    const { t, args } = await fixture()
+    await t.run(async (ctx) => {
+        for (let index = 1; index <= 60; index++) {
+            const createdAt = start + index * 1000
+            await ctx.db.insert("auditLogEntries", {
+                serverId: args.serverId,
+                kind: "setting",
+                source: "chat",
+                actorId: "20",
+                feature: "prefix",
+                setting: `entry-${index}`,
+                summary: "Saved",
+                createdAt,
+                expiresAt: createdAt + AUDIT_RETENTION_MS,
+            })
+        }
+    })
+    const until = start + 41 * 1000,
+        first = await t.query(api.auditLog.timeline, { ...args, until, cursor: null }),
+        second = await t.query(api.auditLog.timeline, { ...args, until, cursor: first.nextCursor })
+    assert.deepEqual(
+        [...first.entries, ...second.entries].map((entry) => "setting" in entry && entry.setting),
+        Array.from({ length: 40 }, (_, index) => `entry-${40 - index}`),
+    )
+    assert.equal(second.nextCursor, null)
 })
 
 test("Filtered timeline pagination scans multiple chunks and advances nextCursor past 64+ and 256+ non-matching rows", async () => {
