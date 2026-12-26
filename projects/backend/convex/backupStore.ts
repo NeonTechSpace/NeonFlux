@@ -1,6 +1,7 @@
 import { Permissions, permissionBits } from "@neontechspace/fluxerly/core"
-import { backupGain } from "@neonflux/contracts/backup"
-import { cutText } from "@neonflux/contracts/common"
+import { BACKUP_RUN_IDLE_MS, backupGain } from "@neonflux/contracts/backup"
+import { cutText, STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
+import { snowflakeCreatedAt } from "@neonflux/contracts/security-guards"
 import { permissionNames } from "@neonflux/contracts/permission-names"
 import type {
     BackupBinding,
@@ -24,11 +25,19 @@ import { memberRecoveries } from "./moderationStore.ts"
 import { fail, object } from "./validation.ts"
 
 export type BackupRead = MutationCtx | QueryCtx
-// Whether a plan keeps an item whose outcome is still open: reserved, claimed, a channel creation that is uncertain without a resolution, or that failed
-// without a resolution after it may have been sent. An update or delete that is uncertain or failed keeps nothing, since a new check compares the
-// server itself. by_plan_unresolved reads at most one item of each kind
+/** How far Fluxer's clock and this one may differ when a channel's age is compared with the time of its creation request */
+const BACKUP_CREATE_MARGIN_MS = 600000
+/**
+ * How long a channel creation without an answer keeps its plan and blocks its channel. After that the plan can go, and the next check looks
+ * for the channel by its name and type, see backupSettleOrigin
+ */
+export const BACKUP_OPEN_MS = 86400000
+// Whether a plan keeps an item whose outcome is still open: reserved, claimed, or a channel creation of the last day that is uncertain without a
+// resolution, or that failed without a resolution after it may have been sent. An update or delete that is uncertain or failed keeps nothing,
+// since a new check compares the server itself. by_plan_unresolved reads at most one item of each kind
 export async function backupPlanUnresolved(ctx: BackupRead, planId: Id<"backupPlans">) {
-    const items = () => ctx.db.query("backupItems")
+    const items = () => ctx.db.query("backupItems"),
+        openSince = Date.now() - BACKUP_OPEN_MS
     return Boolean(
         (await items()
             .withIndex("by_plan_unresolved", (q) => q.eq("planId", planId).eq("state", "reserved"))
@@ -40,13 +49,13 @@ export async function backupPlanUnresolved(ctx: BackupRead, planId: Id<"backupPl
             .withIndex("by_plan_unresolved", (q) =>
                 q.eq("planId", planId).eq("state", "uncertain").eq("resolution", undefined),
             )
-            .filter((q) => q.eq(q.field("disposition"), "create"))
+            .filter((q) => q.and(q.eq(q.field("disposition"), "create"), q.gt(q.field("finishedAt"), openSince)))
             .first()) ??
         (await items()
             .withIndex("by_plan_unresolved", (q) =>
                 q.eq("planId", planId).eq("state", "failed").eq("resolution", undefined).eq("noDispatch", undefined),
             )
-            .filter((q) => q.eq(q.field("disposition"), "create"))
+            .filter((q) => q.and(q.eq(q.field("disposition"), "create"), q.gt(q.field("finishedAt"), openSince)))
             .first()),
     )
 }
@@ -114,8 +123,9 @@ export async function backupSetItem(
 }
 export async function backupSetRetention(ctx: MutationCtx, plan: Doc<"backupPlans">) {
     const unresolved = await backupPlanUnresolved(ctx, plan._id)
+    // An open creation keeps the plan a day longer, and retention asks again before it removes anything
     await ctx.db.patch(plan._id, {
-        cleanupAt: unresolved ? undefined : Math.max(plan.expiresAt, Date.now()) + BACKUP_RETENTION,
+        cleanupAt: Math.max(plan.expiresAt, Date.now()) + BACKUP_RETENTION + (unresolved ? BACKUP_OPEN_MS : 0),
     })
 }
 export async function backupPlanRow(ctx: BackupRead, serverId: string, binding: BackupBinding) {
@@ -170,7 +180,8 @@ export function publicBackupPlan(row: Doc<"backupPlans">): BackupPlan {
         planHash,
         revision,
         createdAt,
-        expiresAt,
+        // A check that is still being built ends 10 minutes after its last part, unless another part comes in
+        expiresAt: row.state === "building" ? (row.progressAt ?? createdAt) + BACKUP_RUN_IDLE_MS : expiresAt,
         itemCount,
         counts,
         gain,
@@ -297,7 +308,73 @@ export const backupOriginRow = (ctx: BackupRead, serverId: string, provider: str
         .unique()
 const backupReusableOrigin = (origin: Doc<"backupOrigins"> | null) =>
     origin?.state === "failed" && origin.noDispatch === true && origin.mappedId === null
-const CREATE_CHANNEL_PERMISSIONS = permissionBits.from(["ManageChannels", "ManageRoles"])
+/** The channels that restores made on this server, by their IDs there */
+export const backupMadeChannels = async (ctx: BackupRead, serverId: string, provider: string) =>
+    new Set(
+        (
+            await ctx.db
+                .query("backupOrigins")
+                .withIndex("by_origin", (q) => q.eq("serverId", serverId).eq("provider", provider))
+                .take(STRUCTURE_CHANNELS * 2)
+        ).map((x) => x.mappedId),
+    )
+/** Whether NeonFlux does not know the channel a restore made for an archive channel: no answer came, or a check did not find what it made */
+const backupOpenOrigin = (origin: Doc<"backupOrigins">) =>
+    !backupReusableOrigin(origin) &&
+    origin.state !== "reserved" &&
+    origin.state !== "claimed" &&
+    (origin.state !== "created" || origin.resolved === "absent" || origin.resolved === "conflict")
+/**
+ * Settles a channel creation that stayed open for a day, from a list of the server's channels: the channel with the ID Fluxer gave, or else
+ * the first one with that name and type made since. It is then the channel of the restore, and the check compares it like any other. Without
+ * one the creation counts as never made, so a restore may create the channel. Only an Administrator sees every channel, so without it a
+ * channel that is not in the list settles nothing
+ */
+export async function backupSettleOrigin(
+    ctx: MutationCtx,
+    plan: { serverId: string; provider: string },
+    channel: { sourceId: string; name: string; type: BackupStructureObject["type"] },
+    proof: BackupNativeProof,
+    /** The channels that restores already made for other archive channels */
+    taken: ReadonlySet<string | null>,
+    now: number,
+) {
+    const origin = await backupOriginRow(ctx, plan.serverId, plan.provider, channel.sourceId)
+    if (!origin || !backupOpenOrigin(origin)) return origin
+    const openedAt = origin.openedAt ?? origin._creationTime
+    if (now - openedAt < BACKUP_OPEN_MS) return origin
+    let found = proof.channels.find((c) => c.id === origin.mappedId)
+    if (!origin.mappedId)
+        found = proof.channels
+            .filter(
+                (c) =>
+                    c.name === channel.name &&
+                    c.type === channel.type &&
+                    c.id !== channel.sourceId &&
+                    !taken.has(c.id) &&
+                    (snowflakeCreatedAt(c.id) ?? 0) >= openedAt - BACKUP_CREATE_MARGIN_MS,
+            )
+            .sort((a, b) => a.id.length - b.id.length || a.id.localeCompare(b.id))[0]
+    if (!found && !permissionBits.has(BigInt(proof.botPermissions), "Administrator")) return origin
+    await ctx.db.patch(
+        origin._id,
+        found
+            ? { state: "created", mappedId: found.id, noDispatch: undefined, resolved: undefined, openedAt: undefined }
+            : { state: "failed", mappedId: null, noDispatch: true, resolved: undefined, openedAt: undefined },
+    )
+    // The item of the earlier plan says what became of it while that plan is still stored
+    const item = await ctx.db
+        .query("backupItems")
+        .withIndex("by_number", (q) =>
+            q.eq("serverId", plan.serverId).eq("planId", origin.planId).eq("itemNo", origin.itemNo),
+        )
+        .unique()
+    if (item?.sourceId === channel.sourceId)
+        await backupSetItem(ctx, item, { resolution: found ? "match" : "absent", mappedId: found?.id ?? null })
+    return (await ctx.db.get(origin._id))!
+}
+/** What Fluxer asks for when a channel's permissions change */
+const CHANGE_PERMISSIONS = permissionBits.from(["ManageChannels", "ManageRoles"])
 const noPermissions = { allow: "0", deny: "0" }
 const overwriteJson = (rows: BackupStructureObject["overwrites"]) =>
     canonicalBackupJson([...rows].sort((a, b) => a.id.localeCompare(b.id)))
@@ -372,7 +449,7 @@ function backupEffectiveChannel(
 /** Whether an overwrite holds a bit above the 63 Fluxer stores, so it can be archived but not written */
 const unstorableMask = (channel: BackupStructureObject) =>
     channel.overwrites.some((o) => (BigInt(o.allow) | BigInt(o.deny)) >> 63n)
-/** Why NeonFlux cannot create this channel, from Fluxer's create rule: Manage channels, Manage roles, which a create always sends overwrites for, and no allow beyond NeonFlux's own */
+/** Why NeonFlux cannot create this channel. Only an Administrator gets this far, whose permissions cover everything else Fluxer asks for */
 function backupCreateRefusal(channel: BackupStructureObject, proof: BackupNativeProof): string | null {
     const parent =
         channel.parentId === null
@@ -380,16 +457,7 @@ function backupCreateRefusal(channel: BackupStructureObject, proof: BackupNative
             : proof.references.find((x) => x.id === channel.parentId && x.type === "category")
     if (channel.parentId !== null && !(parent?.exists && parent.botCanAccess && parent.botCanManage))
         return `Its category <#${channel.parentId}> is gone, or NeonFlux cannot manage it`
-    const server = BigInt(proof.botPermissions),
-        need = CREATE_CHANNEL_PERMISSIONS
-    if (permissionBits.has(server, "Administrator")) return unstorableMask(channel) ? unstorable : null
-    if (need & ~server) return lacks(need & ~server, "")
-    if (unstorableMask(channel)) return unstorable
-    const inside = parent ? BigInt(parent.permissions) : server
-    const beyond = channel.overwrites.reduce((bits, o) => bits | (BigInt(o.allow) & ~inside), 0n)
-    return beyond
-        ? `NeonFlux cannot allow ${permissionList(beyond)} in this channel's permissions, because it does not have ${grantIt(beyond)} itself${parent ? ` in <#${channel.parentId}>` : ""}. Grant ${grantIt(beyond)} to the NeonFlux role, then check again`
-        : null
+    return unstorableMask(channel) ? unstorable : null
 }
 /**
  * Why NeonFlux cannot bring this existing channel to the desired one, from Fluxer's edit rule: Manage channels, and for a changed overwrite
@@ -406,7 +474,7 @@ function backupUpdateRefusal(
     const bits = BigInt(channelBits),
         where = ` in <#${observed.sourceId}>`,
         changed = overwriteJson(observed.overwrites) !== overwriteJson(desired.overwrites),
-        need = changed ? CREATE_CHANNEL_PERMISSIONS : Permissions.ManageChannels
+        need = changed ? CHANGE_PERMISSIONS : Permissions.ManageChannels
     if (!permissionBits.has(bits, "Administrator") && need & ~bits) return lacks(need & ~bits, where)
     if (changed) {
         if (unstorableMask(desired)) return unstorable
@@ -481,9 +549,49 @@ export async function backupRewriteConfig(
     }
     await walk(item.value)
     // A setting named by its channel takes the name of the channel it maps to
-    return item.family === "cleanupPolicy" || item.family === "voiceGenerator" || item.family === "sticky"
-        ? { ...item, sourceId: item.value.channelId }
-        : item
+    return backupNamedByChannel(item) ? { ...item, sourceId: item.value.channelId } : item
+}
+/** Whether a setting is named by the channel it belongs to */
+export const backupNamedByChannel = (
+    item: BackupConfigObject,
+): item is Extract<BackupConfigObject, { family: "cleanupPolicy" | "voiceGenerator" | "sticky" | "counter" }> =>
+    item.family === "cleanupPolicy" ||
+    item.family === "voiceGenerator" ||
+    item.family === "sticky" ||
+    item.family === "counter"
+/** Different channels one setting's texts may mention before the rest stay as they are, so a check reads a bounded number of rows */
+const BACKUP_MENTIONS = 100
+/** A setting whose texts mention the channels that restores made in place of the archive's. A channel no restore made again stays as it is */
+export async function backupMapMentions(
+    ctx: BackupRead,
+    plan: Pick<Doc<"backupPlans">, "serverId" | "provider">,
+    item: BackupConfigObject,
+): Promise<BackupConfigObject> {
+    const ids = new Set<string>(),
+        texts = (value: unknown, each: (text: string) => string): unknown =>
+            typeof value === "string"
+                ? each(value)
+                : Array.isArray(value)
+                  ? value.map((x) => texts(x, each))
+                  : value && typeof value === "object"
+                    ? Object.fromEntries(Object.entries(value).map(([key, x]) => [key, texts(x, each)]))
+                    : value
+    texts(item.value, (text) => {
+        for (const match of text.matchAll(/<#(\d{1,19})>/g)) ids.add(match[1]!)
+        return text
+    })
+    const moved = new Map<string, string>()
+    for (const id of [...ids].slice(0, BACKUP_MENTIONS)) {
+        const origin = await backupOriginRow(ctx, plan.serverId, plan.provider, id)
+        if (origin?.state === "created" && origin.mappedId && !backupOpenOrigin(origin)) moved.set(id, origin.mappedId)
+    }
+    if (!moved.size) return item
+    return {
+        ...item,
+        value: texts(item.value, (text) =>
+            text.replace(/<#(\d{1,19})>/g, (mention, id: string) => (moved.has(id) ? `<#${moved.get(id)}>` : mention)),
+        ),
+    } as BackupConfigObject
 }
 /**
  * A setting with each archive channel it names mapped to the channel an earlier restore made for it, or null while such a channel is not
@@ -542,12 +650,20 @@ export async function backupConfigMappingsCurrent(
     }
     return true
 }
-/** An archived channel as a summary, which is what the decisions about other channels read of it */
-export const backupSummary = async (object: BackupStructureObject): Promise<BackupChannelSummary> => ({
+/**
+ * An archived channel as a summary, which is what the decisions about other channels read of it. Without its permissions, which only a
+ * category's change reads, up to 500 channels at once cost next to nothing
+ */
+export const backupSummary = async (
+    object: BackupStructureObject,
+    withPermissions = true,
+): Promise<BackupChannelSummary> => ({
     sourceId: object.sourceId,
     parentId: object.parentId,
     // The hash of backupOverwritesJson, the overwrites in ID order
-    overwrites: await backupHash([...object.overwrites].sort((a, b) => a.id.localeCompare(b.id))),
+    overwrites: withPermissions
+        ? await backupHash([...object.overwrites].sort((a, b) => a.id.localeCompare(b.id)))
+        : "",
     ...(object.managed ? { managed: object.managed } : {}),
     ...(object.position !== undefined ? { position: object.position } : {}),
 })
@@ -694,7 +810,12 @@ export async function backupNativeDecision(
         !own &&
         (origin.state !== "created" || origin.resolved === "absent" || origin.resolved === "conflict")
     )
-        return decide("blocked", "An earlier restore of this channel did not finish", origin.mappedId, origin)
+        return decide(
+            "blocked",
+            "Fluxer did not answer when an earlier restore created this channel. A check a day after that restore looks for it and goes on",
+            origin.mappedId,
+            origin,
+        )
     if (!proof) return decide("blocked", "NeonFlux could not read the server's channels", null, null)
     const observation = proof.observations.find((x) => x.sourceId === mappedId)
     if (!observation || observation.status === "unknown")
@@ -706,6 +827,15 @@ export async function backupNativeDecision(
         )
     const owned = await backupProtected(ctx, plan.serverId, [channel.sourceId, mappedId])
     if (owned) return { ...protectedSkip(owned), expectedHash: await backupHash(null) }
+    // Fluxer answers for a channel NeonFlux cannot view as for one that is gone, and only an Administrator views every channel. Creating one
+    // that is only hidden would leave the server with two
+    if (observation.status === "absent" && !permissionBits.has(BigInt(proof.botPermissions), "Administrator"))
+        return decide(
+            "blocked",
+            "This channel is deleted or hidden from NeonFlux, which cannot tell the two apart. If it still exists, give NeonFlux View channel there. If it is deleted, give the NeonFlux role Administrator for the restore. Then check again",
+            null,
+            null,
+        )
     const observed = observation.channel,
         seen = observed && backupChannelSemantic(observed),
         { channel: effective, dropped } = backupEffectiveChannel(channel, proof, observed)

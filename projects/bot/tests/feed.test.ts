@@ -13,6 +13,8 @@ import { feedAccounts, feedDetail, feedName } from "../src/feed-management.ts"
 import { FeedStoreError, type FeedStore } from "../src/feed-store.ts"
 import { processFeedDelivery, startFeedWorker } from "../src/feed-worker.ts"
 import { renderEmbeds, renderText } from "../src/reply-style.ts"
+import { parseTwitchCommand } from "../src/twitch-command.ts"
+import { parseYoutubeCommand } from "../src/youtube-command.ts"
 import { platform } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
 
@@ -379,7 +381,10 @@ test("A missing channel or permission turns the follow off once, and only the ch
             const notes = p.replies.requests().map(sent)
             assert.equal(notes.length, 1)
             assert.equal(notes[0]!.path, `/channels/${systemId}/messages`)
-            assert.match(notes[0]!.content, /Feed posts of news\.example\.test are off\. NeonFlux cannot find/)
+            assert.match(
+                notes[0]!.content,
+                /Feed posts of news\.example\.test are off\. <#\d+> is gone, hidden from NeonFlux/,
+            )
             assert.match(notes[0]!.content, /!feed add bluesky news\.example\.test #channel/)
             // A report that changed nothing, because the follow was already off or moved, posts no second note
             recorded = false
@@ -562,5 +567,27 @@ test("Store commands accept supported regions and disambiguate stores in the sam
             target: { provider, name: "DE" },
         })
         assert.ok("error" in parseFeedCommand(["add", provider, "https://unknown.test", "<#5001>"]))
+        // A server follows a store for one country, so its name alone finds it
+        assert.deepEqual(parseFeedCommand(["status", provider]), { type: "status", target: { provider, name: "" } })
+    }
+})
+
+test("The role a follow mentions comes last in every add command, and none stops it", () => {
+    const parsers = [
+        (words: string[]) => parseFeedCommand(["add", "bluesky", HANDLE, ...words]),
+        (words: string[]) => parseTwitchCommand(["add", "streamer", ...words]),
+        (words: string[]) => parseYoutubeCommand(["add", `UC${"a".repeat(22)}`, ...words]),
+    ]
+    for (const parse of parsers) {
+        const ends = (words: string[]) => {
+            const command = parse(words)
+            assert.ok(!("error" in command) && command.type === "add", JSON.stringify(command))
+            return [command.channelId, command.roleId]
+        }
+        assert.deepEqual(ends(["<#5001>"]), ["5001", undefined])
+        assert.deepEqual(ends(["<#5001>", "<@&6001>"]), ["5001", "6001"])
+        assert.deepEqual(ends(["<#5001>", "None"]), ["5001", null])
+        for (const words of [["<@&6001>"], ["<@&6001>", "<#5001>"], ["<#5001>", "<@6001>"], ["none"]])
+            assert.ok("error" in parse(words), words.join(" "))
     }
 })

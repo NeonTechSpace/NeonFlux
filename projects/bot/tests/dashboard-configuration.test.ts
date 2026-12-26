@@ -417,6 +417,29 @@ test("A refused dashboard change names the role, the channel or the permission t
         )
         assert.match(reason(result), /^NeonFlux cannot see <#\d+>\. If the channel still exists, allow View channel/)
     })
+    // The first alert would turn such a follow off again and be lost
+    for (const operation of [
+        { family: "youtube", operation: { type: "add", youtubeChannelId: `UC${"a".repeat(22)}`, channelId: "" } },
+        { family: "twitch", operation: { type: "add", twitchChannelId: "streamer", channelId: "" } },
+        {
+            family: "feeds",
+            operation: { type: "add", provider: "bluesky", accountId: "pending:news.example.test", channelId: "" },
+        },
+    ] as const)
+        await t.test(`${operation.family} without Embed links`, async (st) => {
+            const result = await run(
+                st,
+                (ids) => ({
+                    operation: {
+                        ...operation,
+                        operation: { ...operation.operation, channelId: ids.channel },
+                    } as D.DashboardConfigurationOperation,
+                    native: { channelIds: [ids.channel] },
+                }),
+                "missing-embed",
+            )
+            assert.match(reason(result), /^Grant Embed links to the NeonFlux role and allow it in <#\d+>$/)
+        })
 })
 
 test("A dashboard report channel must be a text channel that not everyone can read", async (t) => {
@@ -832,7 +855,7 @@ test("Dashboard event publication binds the job and freshly checks manager indep
         })
 })
 
-test("Bug 2: jail dashboard setup forwards claimToken and undoes created role and channel on HTTP 200 conflict or failed", async (t) => {
+test("A jail setup from the website that is refused in the end removes the role and channel it made", async (t) => {
     for (const terminal of ["conflict", "failed"] as const)
         await t.test(terminal, async (st) => {
             await Effect.runPromise(
@@ -912,7 +935,7 @@ test("Bug 2: jail dashboard setup forwards claimToken and undoes created role an
         })
 })
 
-test("Bug 4 & Bug 9: processRuntimeReloadPass invalidates prefix cache immediately on general reload and presets reload forgets cached event cards", async (t) => {
+test("A new prefix works at once, and an applied preset forgets the remembered event cards", async (t) => {
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
@@ -966,7 +989,7 @@ test("Bug 4 & Bug 9: processRuntimeReloadPass invalidates prefix cache immediate
                 assert.equal(reads, 2)
                 forgetPrefix(serverId)
 
-                // Bug 9: reloadServerRuntime("presets") forgets remembered event cards and reloads analytics and help desk
+                // reloadServerRuntime("presets") forgets remembered event cards and reloads analytics and help desk
                 bot.rest.respond("GET /users/@me", { body: bot.fixtures.botUser() })
                 let analyticsReloads = 0,
                     helpDeskReloads = 0

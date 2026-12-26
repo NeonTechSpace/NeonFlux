@@ -20,6 +20,8 @@ import {
     feedStop,
     FeedTrouble,
     momentOf,
+    MentionRole,
+    mentionValue,
     PostChannel,
 } from "./feed-parts"
 import { Item, Items } from "./page-parts"
@@ -56,6 +58,7 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
         <FeedPost
             catalog={props.catalog}
             channelId={values.channelId}
+            roleId={values.roleId}
             embed={{
                 title: "New post",
                 color: feedColors[provider],
@@ -111,12 +114,16 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
                                             description=""
                                             submitLabel={row.enabled ? "Save channel" : "Start again"}
                                             submitUnchanged={!row.enabled}
-                                            snapshot={{ revision, values: { channelId: row.channelId } }}
+                                            snapshot={{
+                                                revision,
+                                                values: { channelId: row.channelId, roleId: row.roleId ?? "" },
+                                            }}
                                             operation={(values) => ({
                                                 type: "add",
                                                 provider: row.provider,
                                                 accountId: row.accountId,
                                                 channelId: channelValue(values),
+                                                ...mentionValue(values, row.roleId),
                                             })}
                                             fields={(values, edit, disabled) => (
                                                 <Split
@@ -129,6 +136,12 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
                                                     )}
                                                 >
                                                     <PostChannel
+                                                        section={props}
+                                                        values={values}
+                                                        edit={edit}
+                                                        disabled={disabled}
+                                                    />
+                                                    <MentionRole
                                                         section={props}
                                                         values={values}
                                                         edit={edit}
@@ -183,7 +196,7 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
                         title="Follow an account"
                         description=""
                         submitLabel="Follow account"
-                        snapshot={{ revision, values: { provider: "bluesky", account: "", channelId: "" } }}
+                        snapshot={{ revision, values: { provider: "bluesky", account: "", channelId: "", roleId: "" } }}
                         operation={(values) => {
                             const provider: FeedProvider = values.provider === "x" ? "x" : "bluesky"
                             if (provider === "x" && !data.xConfigured)
@@ -193,7 +206,13 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
                             const accountId = accountValue(provider, values.account)
                             if (used.has(`${provider}:${accountId}`))
                                 throw new FormInputError("This server already follows that account")
-                            return { type: "add", provider, accountId, channelId: channelValue(values) }
+                            return {
+                                type: "add",
+                                provider,
+                                accountId,
+                                channelId: channelValue(values),
+                                ...mentionValue(values),
+                            }
                         }}
                         fields={(values, edit, disabled) => {
                             const provider = values.provider === "x" ? "x" : "bluesky",
@@ -232,6 +251,7 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
                                         <p className="field-help">X needs a key from whoever hosts this bot</p>
                                     )}
                                     <PostChannel section={props} values={values} edit={edit} disabled={disabled} />
+                                    <MentionRole section={props} values={values} edit={edit} disabled={disabled} />
                                 </Split>
                             )
                         }}
@@ -257,17 +277,19 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
             isGameStore(row.provider),
         ),
         left = stores.filter((store) => !rows.some((row) => row.provider === store))
-    const operation = (provider: Store, region: string, values: FormValues) => ({
+    const operation = (provider: Store, region: string, values: FormValues, current?: string) => ({
         type: "add" as const,
         provider,
         accountId: `games:${region.toLowerCase()}`,
         channelId: channelValue(values),
+        ...mentionValue(values, current),
         ...(provider === "steam" ? { gameOptions: { trials: Boolean(values.trials), dlc: Boolean(values.dlc) } } : {}),
     })
     const post = (values: FormValues, store: Store, region: string) => (
         <FeedPost
             catalog={props.catalog}
             channelId={values.channelId}
+            roleId={values.roleId}
             embed={{
                 title: "The name of the game",
                 color: feedColors[store],
@@ -335,13 +357,14 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                                                 revision,
                                                 values: {
                                                     channelId: row.channelId,
+                                                    roleId: row.roleId ?? "",
                                                     trials: row.gameOptions?.trials ?? false,
                                                     dlc: row.gameOptions?.dlc ?? false,
                                                 },
                                             }}
                                             submitLabel={row.enabled ? "Save alerts" : "Start again"}
                                             submitUnchanged={!row.enabled}
-                                            operation={(values) => operation(row.provider, region, values)}
+                                            operation={(values) => operation(row.provider, region, values, row.roleId)}
                                             fields={(values, edit, disabled) => (
                                                 <Split preview={post(values, row.provider, region)}>
                                                     <PostChannel
@@ -350,6 +373,12 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                                                         edit={edit}
                                                         disabled={disabled}
                                                         forums={false}
+                                                    />
+                                                    <MentionRole
+                                                        section={props}
+                                                        values={values}
+                                                        edit={edit}
+                                                        disabled={disabled}
                                                     />
                                                     {row.provider === "steam" && extras(values, edit, disabled)}
                                                 </Split>
@@ -409,7 +438,14 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                         submitLabel="Follow store"
                         snapshot={{
                             revision,
-                            values: { store: left[0]!, region: "DE", channelId: "", trials: false, dlc: false },
+                            values: {
+                                store: left[0]!,
+                                region: "DE",
+                                channelId: "",
+                                roleId: "",
+                                trials: false,
+                                dlc: false,
+                            },
                         }}
                         operation={(values) => {
                             // The other store when someone followed this one in the meantime, as the form shows
@@ -434,6 +470,7 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                                         disabled={disabled}
                                         forums={false}
                                     />
+                                    <MentionRole section={props} values={values} edit={edit} disabled={disabled} />
                                     <Choices
                                         label="Country of the store"
                                         value={String(values.region)}

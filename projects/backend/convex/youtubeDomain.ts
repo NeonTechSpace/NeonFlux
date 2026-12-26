@@ -215,6 +215,8 @@ export function parseYoutubeFeed(xml: string, youtubeChannelId: string): Youtube
     }
 }
 
+/** The text of an alert or feed post, which the bot lets notify exactly the role it names. Without a role it is empty */
+export const roleMention = (roleId: string | undefined) => (roleId ? `<@&${roleId}>` : "")
 const clip = (text: string, maximum: number) => (text.length > maximum ? `${cutText(text, maximum - 1)}…` : text)
 /**
  * An alert: A trimmed embed whose title links to the video's watch page, with YouTube's thumbnail and YouTube named as the source.
@@ -226,11 +228,12 @@ export function renderYoutubeAlert(
     video: { videoId: string; title: string } | undefined,
     channelTitle: string | undefined,
     test = false,
+    roleId?: string,
 ): { content: PublishingContent; forumPostName: string } {
     const title = neutralMentions(video?.title ?? "Test alert from NeonFlux")
     const content = publishingContent(
         {
-            content: test && video ? "Test alert from NeonFlux" : "",
+            content: test && video ? "Test alert from NeonFlux" : roleMention(roleId),
             embed: {
                 title: clip(title, 256),
                 url: video ? youtubeWatchUrl(video.videoId) : youtubeChannelUrl(youtubeChannelId),

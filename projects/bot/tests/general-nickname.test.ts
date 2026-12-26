@@ -7,7 +7,12 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
-import { missingNicknamePermission, type GeneralSettingsStore, type NicknameOutcome } from "../src/general-settings.ts"
+import {
+    missingNicknamePermission,
+    recordNicknameOutcome,
+    type GeneralSettingsStore,
+    type NicknameOutcome,
+} from "../src/general-settings.ts"
 import { BackendRequestError } from "../src/backend-http.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
 import { mockBackend } from "./backend-fake.ts"
@@ -252,6 +257,39 @@ test("A dashboard nickname job is applied natively by the bot and its result is 
                 ).pipe(Effect.provide(TestClock.layer())),
             )
         })
+})
+
+test("A nickname result that cannot be recorded is recorded once the backend answers again", async () => {
+    const recorded = async (failures: readonly (number | null)[]) => {
+        let calls = 0
+        await Effect.runPromise(
+            Effect.gen(function* () {
+                yield* recordNicknameOutcome(
+                    {
+                        recordNickname: () =>
+                            Effect.suspend(() => {
+                                const status = failures[calls++]
+                                return status === undefined
+                                    ? Effect.succeed({ recorded: true })
+                                    : Effect.fail(new BackendRequestError({ status }))
+                            }),
+                    },
+                    1,
+                    "Neon",
+                    { state: "applied" },
+                )
+                // The change itself is answered without waiting
+                assert.equal(calls, 1)
+                yield* TestClock.adjust("3 hours")
+            }).pipe(Effect.provide(TestClock.layer())),
+        )
+        return calls
+    }
+    assert.equal(await recorded([]), 1)
+    assert.equal(await recorded([null, 503, null]), 4)
+    // A refusal, such as for a server NeonFlux left, does not change by asking again
+    assert.equal(await recorded([403, 403]), 1)
+    assert.ok((await recorded(Array(100).fill(503))) < 40)
 })
 
 test("nickname command answers cleanly when the general settings backend fails", async () => {

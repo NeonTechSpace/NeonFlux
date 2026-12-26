@@ -482,13 +482,18 @@ test("X polling baselines on its first post, sends since_id afterwards and count
     setTestEnv({ NEONFLUX_X_BEARER_TOKEN: "synthetic-x-token" })
     await f.manage({ type: "add", provider: "x", accountId: "pending:synthetic", channelId: "51" })
     await f.settle()
-    const tweet = (id: string) => ({
+    const tweet = (id: string, at = clock) => ({
         id,
         text: `Post ${id}`,
         author_id: X_ID,
-        created_at: new Date(clock).toISOString(),
+        created_at: new Date(at).toISOString(),
     })
-    timeline = () => Response.json({ data: [tweet("1850000000000000001")], meta: { result_count: 1 }, includes: {} })
+    timeline = () =>
+        Response.json({
+            data: [tweet("1850000000000000001", start - 1000)],
+            meta: { result_count: 1 },
+            includes: {},
+        })
     await f.advance(MINUTE)
     assert.equal((await f.source(X_ID, "x"))?.newestSeenId, "1850000000000000001")
     assert.deepEqual(await f.rows(), [])
@@ -1196,4 +1201,142 @@ test("Only Steam verifies regional licenses, and DLC and temporary access each r
     await f.advance(15 * MINUTE)
     assert.match(decodeURIComponent(requests.at(-1)!), /"appid":1/)
     assert.equal((await f.rows()).length, 3)
+})
+test("The first post after a follow goes out, for an account without posts and one that posts before the first read", async () => {
+    // Posted in the minute between the follow and the first read. What was there before the follow stays out
+    const early = fixture()
+    posts(entry(2, {}, start + 30000), entry(1, {}, start - HOUR))
+    await early.add()
+    await early.settle()
+    await early.advance(MINUTE)
+    assert.deepEqual(
+        (await early.rows()).map((row) => row.itemId),
+        [tid(2)],
+    )
+
+    clock = start
+    const empty = fixture()
+    posts()
+    await empty.add()
+    await empty.settle()
+    await empty.advance(MINUTE)
+    // A row from before the time of the follow was kept has only its last read
+    await empty.t.run(async (ctx) => {
+        const row = (await ctx.db.query("feedSources").first())!
+        await ctx.db.patch(row._id, { readSince: undefined })
+    })
+    clock += 2 * MINUTE
+    posts(entry(3))
+    await empty.advance(POLL)
+    assert.deepEqual(
+        (await empty.rows()).map((row) => row.itemId),
+        [tid(3)],
+    )
+})
+test("A follow that is turned back on starts with news and brings no backlog", async () => {
+    const f = await following()
+    await f.t.run(async (ctx) => {
+        const follow = (await ctx.db.query("feedSubscriptions").first())!
+        await ctx.db.patch(follow._id, { enabled: false })
+    })
+    await f.advance(2 * POLL)
+    assert.equal((await f.source())?.idle, true)
+    posts(entry(2), entry(1))
+    await f.advance(HOUR)
+    await f.add()
+    await f.settle()
+    await f.advance(MINUTE)
+    assert.deepEqual(await f.rows(), [])
+})
+test("Following an account again reads it at once after failures, but not before the time its service named", async () => {
+    const f = await following(),
+        failing = (headers: Record<string, string> = {}) => {
+            feed = () => new Response(null, { status: headers["retry-after"] ? 429 : 503, headers })
+        }
+    // After a long outage the next try is hours away
+    await f.t.run(async (ctx) => {
+        await ctx.db.patch((await ctx.db.query("feedSources").first())!._id, { failures: 8, dueAt: clock + 5 * HOUR })
+    })
+    posts(entry(2))
+    await f.add()
+    await f.settle()
+    await f.advance(MINUTE)
+    assert.equal((await f.source())!.failures, 0)
+    assert.deepEqual(
+        (await f.rows()).map((row) => row.itemId),
+        [tid(2)],
+    )
+    failing({ "retry-after": "7200" })
+    await f.advance(POLL)
+    const { waitUntil } = (await f.source())!
+    assert.ok(waitUntil! > clock + HOUR)
+    await f.add()
+    assert.equal((await f.source())!.dueAt, waitUntil)
+})
+test("A store that names nothing at all closes no offer that still runs", async () => {
+    const f = fixture()
+    feed = () => epicCatalog(start + 3 * HOUR)
+    await f.add(epicFollow)
+    await f.settle()
+    await publishGame(f)
+    const answer = (elements: unknown[]) => () => Response.json({ data: { Catalog: { searchStore: { elements } } } })
+    const offerEnd = () => f.t.run(async (ctx) => (await ctx.db.query("feedItems").first())!.game!.end)
+    feed = answer([])
+    await f.advance(15 * MINUTE)
+    assert.deepEqual([await offerEnd(), (await f.rows())[0]!.state], [start + 3 * HOUR, "sent"])
+    // An answer that names other games only is a real one
+    feed = answer([
+        { ...epicGame(start + 3 * HOUR), productSlug: "paid", price: { totalPrice: { discountPrice: 100 } } },
+    ])
+    await f.advance(HOUR)
+    assert.equal((await offerEnd()) <= clock, true)
+    assert.equal((await f.rows())[0]!.state, "queued")
+})
+test("A change of a posted card that cannot be sent is tried less and less often, and then left alone", async () => {
+    const f = fixture()
+    feed = () => epicCatalog(start + HOUR)
+    await f.add(epicFollow)
+    await f.settle()
+    await publishGame(f)
+    await f.advance(HOUR + 1000)
+    let tries = 0
+    for (let minute = 0; minute < 24 * 60; minute++) {
+        const { deliveries } = await f.call("/feed/work", { serverId: "10", operation: { type: "list" } })
+        if (deliveries.length) {
+            tries++
+            const { binding } = await reserveGame(f),
+                { claimToken: _unclaimed, ...unsent } = binding
+            await f.call("/publishing/outcome", { ...unsent, outcome: "failed" })
+        }
+        clock += MINUTE
+    }
+    assert.ok(tries > 3 && tries < 12, `${tries} tries in a day`)
+    assert.equal((await f.rows())[0]!.state, "sent")
+})
+test("A follow keeps the role its posts mention until another one or none is named, and never mentions everyone", async () => {
+    const f = await following(),
+        role = async () => (await f.query()).subscriptions[0].roleId
+    await f.add({ roleId: "300" })
+    assert.equal(await role(), "300")
+    await f.add({ channelId: "51" })
+    assert.equal(await role(), "300")
+    await f.add({ roleId: "10" }, 400)
+    clock += MINUTE
+    posts(entry(2))
+    await f.advance(POLL)
+    const [row] = await f.rows()
+    const { grant } = await f.call("/feed/work", {
+        serverId: "10",
+        operation: {
+            type: "reserve",
+            provider: "bluesky",
+            accountId: DID,
+            itemId: row!.itemId,
+            context: { originServerId: "10", observedAt: clock, channelId: "51", botId: "99", botAuthorized: true },
+        },
+    })
+    // The text is the mention and nothing a member wrote, since the bot lets it notify that role
+    assert.equal(grant.content.content, "<@&300>")
+    await f.add({ roleId: null })
+    assert.equal(await role(), undefined)
 })

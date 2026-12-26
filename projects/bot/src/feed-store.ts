@@ -7,12 +7,14 @@ import {
     type FeedWorkRequest,
 } from "@neonflux/contracts/feeds"
 import { Data, Effect, Schema } from "effect"
-import { createBackendRequest } from "./backend-http.ts"
+import { createBackendRequest, failureFields, refusedReason } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 
 export class FeedStoreError extends Data.TaggedError("FeedStoreError")<{
     readonly operation: string
     readonly status: number | null
+    /** The backend's sentence for staff, where it gave one */
+    readonly reason?: string
 }> {}
 export interface FeedStore {
     query(input: FeedQueryRequest): Effect.Effect<FeedQueryResult, FeedStoreError>
@@ -24,13 +26,11 @@ export function createFeedStore(config: BackendConfig): FeedStore {
     const call = <A>(operation: string, input: unknown, schema: Schema.Codec<A>) =>
         request(`/feed/${operation}`, input).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })),
-            Effect.mapError(
-                (error) =>
-                    new FeedStoreError({
-                        operation,
-                        status: "status" in error && typeof error.status === "number" ? error.status : null,
-                    }),
-            ),
+            Effect.mapError((error) => {
+                const failure = failureFields(error),
+                    reason = refusedReason(failure)
+                return new FeedStoreError({ operation, status: failure.status, ...(reason ? { reason } : {}) })
+            }),
         )
     return {
         query: (input) => call("query", input, FeedQueryResult),

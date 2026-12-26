@@ -23,7 +23,7 @@ const LOGIN = "synthetic",
     at = Date.parse("2026-10-01T12:30:00Z")
 const catalog = {
     serverId: "2",
-    roles: [],
+    roles: [{ id: "70", name: "Stream fans" }],
     channels: [
         { id: "123", name: "general", type: 0 },
         { id: "124", name: "news", type: 5 },
@@ -92,8 +92,8 @@ async function clickOnce(form: ReturnType<typeof within>, name: string) {
         fireEvent.click(button)
     })
 }
-function pick(form: ReturnType<typeof within>, channel: string) {
-    const picker = form.getByRole("combobox", { name: "Post in", hidden: true })
+function pick(form: ReturnType<typeof within>, channel: string, name = "Post in") {
+    const picker = form.getByRole("combobox", { name, hidden: true })
     fireEvent.change(picker, { target: { value: channel } })
     fireEvent.keyDown(picker, { key: "Enter" })
 }
@@ -253,6 +253,25 @@ test("A followed channel shows its status and problem, moves its alerts and is r
     await submit(add)
     assert.equal(calls.length, 2)
     assert.match(add.getByRole("alert").textContent ?? "", /already follows that Twitch channel/)
+})
+
+test("Alerts mention the chosen role, which is shown before saving and can be taken away again", async () => {
+    const { ui, calls } = setup({ configured: true, subscriptions: [{ ...followed, enabled: true }] })
+    await openAll(ui)
+    const form = section(ui, "Alert channel for Synthetic Channel")
+    pick(form, "stream", "Role to mention")
+    assert.match(ui.container.textContent ?? "", /@Stream fans/)
+    await submit(form)
+    assert.deepEqual(calls, [{ type: "add", twitchChannelId: LOGIN, channelId: "123", roleId: "70" }])
+    cleanup()
+    const named = setup({ configured: true, subscriptions: [{ ...followed, enabled: true, roleId: "70" }] })
+    await openAll(named.ui)
+    const held = section(named.ui, "Alert channel for Synthetic Channel")
+    await act(async () => {
+        fireEvent.click(held.getByRole("button", { name: /Stream fans/, hidden: true }))
+    })
+    await submit(held)
+    assert.deepEqual(named.calls, [{ type: "add", twitchChannelId: LOGIN, channelId: "123", roleId: null }])
 })
 
 test("A removal after a change elsewhere removes the current subscription without a review", async () => {

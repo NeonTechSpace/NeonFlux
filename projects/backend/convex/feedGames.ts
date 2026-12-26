@@ -20,6 +20,7 @@ export function epicPromotions(body: unknown, now: number): FeedRead {
     const rows = record(record(record(record(body)?.data)?.Catalog)?.searchStore)?.elements
     if (!Array.isArray(rows) || !rows.every((x) => typeof record(x)?.title === "string"))
         return { kind: "shape-change" }
+    if (!rows.length) return { kind: "items", items: [], blank: true }
     const items: FeedItem[] = []
     for (const entry of objects(rows)) {
         const labels = objects(entry.categories).map((row) => row.path)

@@ -72,7 +72,12 @@ import { sourceTimestamp } from "./responses.ts"
 import { places } from "@neonflux/contracts/structure"
 import { sorted } from "./structure.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { applyNativeNickname, createGeneralSettingsStore, serverReplyStyle } from "./general-settings.ts"
+import {
+    applyNativeNickname,
+    createGeneralSettingsStore,
+    recordNicknameOutcome,
+    serverReplyStyle,
+} from "./general-settings.ts"
 import { reloadServerRuntime } from "./runtime-reload.ts"
 import { ago, at, code, notSetUp, renderCard, type Card, type RenderedReply } from "./reply-style.ts"
 import { warnFailure } from "./contained.ts"
@@ -204,7 +209,8 @@ const originIds = (object: BackupConfigObject | BackupStructureObject) =>
         : [object.sourceId, ...(object.parentId ? [object.parentId] : [])]
 /**
  * Where earlier restores put archive channels. Only the channels the objects at hand name are looked up, up to 100 a request, so a
- * server may keep any number of mappings. A mapping already known, such as one an item of the plan holds, stays as it is
+ * server may keep any number of mappings. A mapping already known, such as one an item of the plan holds, stays as it is. open are the
+ * archive channels an earlier restore tried to make without NeonFlux knowing what became of them
  */
 function originMappings(
     store: BackupStore,
@@ -216,7 +222,8 @@ function originMappings(
     known?: Effect.Effect<BackupContext, BackupPermissionError>,
 ) {
     const mappings = new Map<string, string>(),
-        asked = new Set<string>()
+        asked = new Set<string>(),
+        open = new Set<string>()
     const load = (objects: readonly (BackupConfigObject | BackupStructureObject)[], ids: readonly string[] = []) =>
         Effect.gen(function* () {
             const wanted = [...new Set([...objects.flatMap(originIds), ...ids])].filter(
@@ -230,14 +237,23 @@ function originMappings(
                     operation: { type: "origins", provider, sourceIds },
                 })
                 if (result.type !== "origins") return yield* Effect.fail(new BackupHandlingError({ reason: "binding" }))
-                for (const origin of result.origins)
-                    if (origin.category === "structure" && origin.mappedId && !mappings.has(origin.sourceId))
+                for (const origin of result.origins) {
+                    if (origin.category !== "structure") continue
+                    if (origin.mappedId && !mappings.has(origin.sourceId))
                         mappings.set(origin.sourceId, origin.mappedId)
+                    if (
+                        origin.state === "uncertain" ||
+                        origin.state === "failed" ||
+                        origin.resolved === "absent" ||
+                        origin.resolved === "conflict"
+                    )
+                        open.add(origin.sourceId)
+                }
                 for (const id of sourceIds) asked.add(id)
             }
             return mappings
         })
-    return { mappings, load }
+    return { mappings, open, load }
 }
 function checkPlan(
     store: BackupStore,
@@ -808,7 +824,8 @@ function applyRestoredNickname(config: BotConfig, client: Client) {
         const store = createGeneralSettingsStore(config.backend!, config.serverId),
             current = yield* store.nickname()
         if (current.result?.state !== "pending" || current.result.nickname !== current.nickname) return
-        yield* store.recordNickname(
+        yield* recordNicknameOutcome(
+            store,
             current.revision,
             current.nickname,
             yield* applyNativeNickname(client, config.serverId, current.nickname),
@@ -998,15 +1015,41 @@ export function processBackupPlanPass(
                                   resumed,
                               )
                             : null
-                    const applied = yield* store.work({
-                        serverId: config.serverId,
-                        operation: {
-                            type: "apply",
-                            binding: backupItemBinding(item),
-                            context: yield* readBackupContext(client, config.serverId, plan.ownerId, privateChannelId),
-                            native,
-                        },
-                    })
+                    const applied = yield* store
+                        .work({
+                            serverId: config.serverId,
+                            operation: {
+                                type: "apply",
+                                binding: backupItemBinding(item),
+                                context: yield* readBackupContext(
+                                    client,
+                                    config.serverId,
+                                    plan.ownerId,
+                                    privateChannelId,
+                                ),
+                                native,
+                            },
+                        })
+                        .pipe(
+                            // The feature refused this one setting, which undid the step. It is left alone with the reason, and the rest goes on
+                            Effect.catch((error) =>
+                                error.reason === undefined || item.category !== "config"
+                                    ? Effect.fail(error)
+                                    : readBackupContext(client, config.serverId, plan.ownerId, privateChannelId).pipe(
+                                          Effect.flatMap((context) =>
+                                              store.work({
+                                                  serverId: config.serverId,
+                                                  operation: {
+                                                      type: "refuse",
+                                                      binding: backupItemBinding(item),
+                                                      context,
+                                                      reason: error.reason!,
+                                                  },
+                                              }),
+                                          ),
+                                      ),
+                            ),
+                        )
                     result = { item: applied.item, recorded: true, outcome: applied.item.state }
                     // The restore is saved, so a failed reaction update leaves the panel's reactions to update, which the next
                     // reaction on the panel or !roles reactions finishes
@@ -1172,10 +1215,24 @@ function makeBackupPlan(
         const { manifest, archiveDigest } = yield* readArchive(config, parts, provider)
         const owner = message.author.id,
             dm = message.channelId
-        const mappings = yield* originMappings(store, config, client, owner, dm, provider).load([
-            ...manifest.structure,
-            ...manifest.config,
-        ])
+        const origins = originMappings(store, config, client, owner, dm, provider),
+            mappings = yield* origins.load([...manifest.structure, ...manifest.config])
+        // A channel creation that got no answer a day or longer ago is settled first, by looking for the channel it may have made
+        const unanswered = manifest.structure.filter((channel) => origins.open.has(channel.sourceId))
+        for (let start = 0; start < unanswered.length; start += BACKUP_RESTORE_LIMITS.originLookup) {
+            const evidence = yield* readBackupEvidence(client, config.serverId, owner, dm)
+            const settled = yield* store.settleOrigins({
+                serverId: config.serverId,
+                context: evidence.context,
+                native: yield* readBackupNativeProof(client, config.serverId, evidence, [], new Map(), [], true),
+                channels: unanswered
+                    .slice(start, start + BACKUP_RESTORE_LIMITS.originLookup)
+                    .map(({ sourceId, name, type }) => ({ sourceId, name, type })),
+            })
+            for (const origin of settled.origins)
+                if (origin.mappedId) mappings.set(origin.sourceId, origin.mappedId)
+                else mappings.delete(origin.sourceId)
+        }
         const segments = backupSegments(manifest, summarize, (object) => backupReferenceKeys(object, mappings))
         const started = yield* store.previewStart({
             serverId: config.serverId,
@@ -1189,7 +1246,32 @@ function makeBackupPlan(
             archive: { channelId: dm, messageId: message.id },
             match,
         })
-        let plan = started.plan,
+        // A check from chat that breaks off is reported as such, so neither the website nor !backup status shows it as running. The website's
+        // own request is answered where it is handled
+        const broken = (error: unknown) =>
+            requestedAt === undefined
+                ? store
+                      .previewFailed(config.serverId, started.plan.createdAt, previewFailure(error))
+                      .pipe(Effect.catch(() => Effect.void))
+                : Effect.void
+        return yield* sendBackupSegments(store, config, client, started.plan, segments, mappings, owner, dm).pipe(
+            Effect.tapError(broken),
+        )
+    })
+}
+/** Sends each segment of a check with fresh evidence of the server for it, and answers the finished plan */
+function sendBackupSegments(
+    store: BackupStore,
+    config: BotConfig,
+    client: Client,
+    started: BackupPlan,
+    segments: ReturnType<typeof backupSegments>,
+    mappings: ReadonlyMap<string, string>,
+    owner: string,
+    dm: string,
+) {
+    return Effect.gen(function* () {
+        let plan = started,
             checked: BackupContext | undefined
         for (const [segmentNo, segment] of segments.entries()) {
             // Channels and the deletions of a match restore read the server's channel list, and settings read what they name
@@ -1221,7 +1303,7 @@ function makeBackupPlan(
             plan = (yield* store.previewSegment({
                 serverId: config.serverId,
                 context,
-                planId: started.plan.planId,
+                planId: started.planId,
                 segmentNo,
                 segment,
                 native: native && freshBackupProof(native, yield* Clock.currentTimeMillis),
@@ -1253,7 +1335,6 @@ const familyNames: Partial<Record<string, string>> = {
     twitch: "Twitch alerts for",
     feeds: "Feed posts for",
     counters: "Counter channels",
-    counter: "Counter in channel",
     boards: "Boards",
     board: "Board",
 }
@@ -1282,6 +1363,7 @@ function itemTarget(i: {
     if (i.family === "cleanupPolicy") return `Message cleanup in ${format.channelMention(i.sourceId)}`
     if (i.family === "voiceGenerator") return `Voice generator ${format.channelMention(i.sourceId)}`
     if (i.family === "sticky") return `Sticky message in ${format.channelMention(i.sourceId)}`
+    if (i.family === "counter") return `Counter in ${format.channelMention(i.sourceId)}`
     if (i.family === "commandRule") return `Rule for !${i.sourceId}`
     if (i.family === "access") return accessNames[i.sourceId] ?? `${capital(i.sourceId)} access`
     if (i.family === "milestoneRoute") return `${capital(i.sourceId)} posts`
@@ -1291,7 +1373,7 @@ function itemTarget(i: {
         return `${capital(kind)}${i.family === "response" ? " response" : ""} **${name}**`
     return i.sourceId === i.family
         ? (familyNames[i.family] ?? capital(i.family))
-        : `${familyNames[i.family] ?? capital(i.family)} **${i.sourceId}**`
+        : `${familyNames[i.family] ?? capital(i.family)} **${i.name ?? i.sourceId}**`
 }
 // What an archive leaves out, in plain words. Delivery receipts, leases, claims and live ownership are all live state
 const exclusionNames: Partial<Record<string, string>> = {
@@ -1376,6 +1458,7 @@ export function processBackupJobPass(
         if (job.reconcile && job.plan) {
             const failure = yield* reconcileBackupPlan(store, config, client, job.plan, job.channelId).pipe(
                 Effect.as(undefined),
+                Effect.tapError((error) => warnFailure("A restore's unconfirmed channels could not be checked", error)),
                 Effect.catch((error) => Effect.succeed(previewFailure(error))),
             )
             if (failure) yield* store.previewFailed(config.serverId, job.requestedAt, failure)
@@ -1399,6 +1482,7 @@ export function processBackupJobPass(
                     : Effect.fail(new BackupHandlingError({ reason: "binding" })),
             ),
             Effect.as(undefined),
+            Effect.tapError((error) => warnFailure("A backup could not be checked for the website", error)),
             Effect.catch((error) => Effect.succeed(previewFailure(error))),
         )
         if (failure) yield* store.previewFailed(config.serverId, job.requestedAt, failure)
@@ -1429,6 +1513,7 @@ function runBackupJob(
             syncPanel,
         ).pipe(
             Effect.as(undefined),
+            Effect.tapError((error) => warnFailure("A step of a restore failed and is tried again", error)),
             Effect.catch((error) =>
                 Effect.succeed(
                     error instanceof BackupPermissionError && (error.reason === "owner" || error.reason === "private")
@@ -1495,7 +1580,6 @@ const previewFailureText: Record<BackupPreviewFailedRequest["failure"], string> 
 const olderArchive =
     "This backup was made by an older NeonFlux and can no longer be restored. Make a new one with !backup export"
 const allParts = (count: number) => `Attach all ${count} parts of this backup to one message`
-const restoreRunning = "A restore is running. Preview again when it ends"
 const planCapacity = `This server reached the limit of ${BACKUP_RESTORE_LIMITS.plans} open restore plans. Finish a restore or clear one with !backup forget`
 const itemStates: Record<BackupItemState, string> = {
     planned: "Waiting",
@@ -1505,7 +1589,7 @@ const itemStates: Record<BackupItemState, string> = {
     updated: "Updated",
     deleted: "Deleted",
     skipped: "Already identical",
-    conflict: "Left alone because it conflicts",
+    conflict: "Left alone",
     blocked: "Blocked",
     failed: "Failed",
     uncertain: "Not confirmed yet",
@@ -1513,7 +1597,7 @@ const itemStates: Record<BackupItemState, string> = {
 // What a check after an unconfirmed creation found
 const resolutions: Record<NonNullable<BackupItem["resolution"]>, string> = {
     match: "Created, found by a later check",
-    absent: "Not created, a later check found it missing. It is not created again",
+    absent: "Not created, a later check found it missing. A new restore creates it a day later",
     conflict: "A later check found it, but it differs from the backup",
 }
 function itemLine(i: BackupItem) {
@@ -1575,18 +1659,21 @@ function planCard(plan: BackupPlan, now: number, config: BotConfig): Card {
     const command = (text: string) => code(serverCommands(text, config)),
         confirmed = plan.confirmedAt !== undefined,
         open = !plan.forgotten && (confirmed || now < plan.expiresAt),
-        toDo = stageCounts(plan).get("still to do") ?? 0
+        toDo = stageCounts(plan).get("still to do") ?? 0,
+        building = plan.state === "building" && now < plan.expiresAt
     const state = plan.forgotten
         ? "Forgotten"
         : plan.state === "building"
-          ? "NeonFlux is still checking the backup"
+          ? building
+              ? "NeonFlux is still checking the backup"
+              : "The check stopped before it was done"
           : confirmed
             ? `Confirmed ${ago(plan.confirmedAt!)}${toDo ? "" : ". Every item is done"}`
             : !open
               ? `Expired ${ago(plan.expiresAt)}`
               : `Waiting for your confirmation. Expires ${at(plan.expiresAt)}`
     const steps = [
-        ...(plan.forgotten || plan.state === "building" || (confirmed && !toDo)
+        ...(plan.forgotten || building || (confirmed && !toDo)
             ? []
             : open
               ? [
@@ -1681,9 +1768,29 @@ function outcomeCard(plan: BackupPlan, failure: BackupPreviewFailure | undefined
         footer: "Finished items stay in place. Nothing is rolled back",
     }
 }
+/** What a failed command tells the owner: the backend's own reason, the channel that stopped an export, or who has to try again when */
+function failureText(error: unknown) {
+    if (error instanceof BackupStoreError)
+        return (
+            error.reason ??
+            (error.status === 403
+                ? "NeonFlux refuses backups while the owner or NeonFlux itself is under a moderation action"
+                : "NeonFlux could not reach its own storage. Try again in a minute. !backup status shows where a restore stands")
+        )
+    if (error instanceof BackupPermissionError) {
+        if (error.reason === "owner") return "Only the server owner can back up or restore a server"
+        if (error.reason === "private")
+            return "Backups work only in a direct message between the server owner and NeonFlux"
+        if (error.reason === "snapshot" && error.channelId)
+            return `The channel ${format.channelMention(error.channelId)} holds something a backup cannot store, so no backup was made. Save it once in its Fluxer settings and try again, or leave channels out with !backup export config xp`
+    }
+    if (error instanceof BackupPermissionError || error instanceof BackupAttachmentError)
+        return "Fluxer did not answer as it should. Try again in a minute. !backup status shows where a restore stands"
+    return "NeonFlux could not finish this. Try again in a minute. !backup status shows where a restore stands"
+}
 const reconcileWords: Record<NonNullable<BackupItem["resolution"]>, string> = {
     match: "found as planned",
-    absent: "missing and not created again",
+    absent: "missing, which a new restore creates a day later",
     conflict: "found but different from the backup",
 }
 export function handleBackupCommand(
@@ -1702,7 +1809,23 @@ export function handleBackupCommand(
             return
         }
         if (message.author.isBot || message.author.isSystem || message.webhookId) return
-        let fresh = yield* readBackupContext(client, config.serverId, message.author.id, message.channelId)
+        // The first check decides whether the rest may answer at all, so whoever fails it is told why instead of hearing nothing
+        const first = yield* readBackupContext(client, config.serverId, message.author.id, message.channelId).pipe(
+            Effect.catch((error) =>
+                context
+                    .reply({
+                        content:
+                            error.reason === "owner"
+                                ? "Only the server owner can back up or restore a server"
+                                : error.reason === "private"
+                                  ? "Backups work only in a direct message between the server owner and NeonFlux"
+                                  : "NeonFlux could not check who owns the server. Try again in a minute",
+                    })
+                    .pipe(Effect.as(undefined)),
+            ),
+        )
+        if (!first) return
+        let fresh = first
         const label = config.scope?.mode === "multi" ? yield* serverLabel(client, config.serverId) : undefined
         // Each message rechecks the owner and the private conversation right before it leaves
         const deliver = (bodies: readonly RenderedReply[]) =>
@@ -1736,6 +1859,7 @@ export function handleBackupCommand(
         const run = Effect.gen(function* () {
             const provider = yield* providerFor(client)
             if (command.type === "export") {
+                yield* send("NeonFlux is making the backup. For a large server this takes a few minutes")
                 const categories = command.selected.filter((c): c is "config" | "xp" => c !== "structure")
                 // The database is read in pages, each with a fresh Owner check, until the backend says there is no next page
                 const config_: BackupManifest["config"] = [],
@@ -1748,6 +1872,7 @@ export function handleBackupCommand(
                         serverId: config.serverId,
                         context: fresh,
                         selected: categories,
+                        names: true,
                         ...(cursor ? { cursor } : {}),
                     })
                     databaseAt ??= page.capturedAt
@@ -1810,6 +1935,17 @@ export function handleBackupCommand(
                     manifest.backupId,
                     readBackupContext(client, config.serverId, message.author.id, message.channelId),
                     label,
+                )
+                const { selected, counts } = manifest,
+                    saved = [
+                        ...(selected.includes("config") ? [plural(counts.config, "setting")] : []),
+                        ...(selected.includes("xp") ? [`the XP of ${plural(counts.xp, "member")}`] : []),
+                        ...(selected.includes("structure")
+                            ? [plural(counts.structure, "channel or category", "channels and categories")]
+                            : []),
+                    ]
+                yield* send(
+                    `The backup holds ${saved.length > 1 ? `${saved.slice(0, -1).join(", ")} and ${saved.at(-1)}` : saved[0]}${native && !native.complete ? ". Channels hidden from NeonFlux are not in it. To save those too, give NeonFlux View channel there and make a new backup" : ""}`,
                 )
                 return
             }
@@ -1886,8 +2022,12 @@ export function handleBackupCommand(
                     yield* send(keyMissing)
                     return
                 }
+                yield* send(
+                    "NeonFlux is comparing the backup with the server. For a large server this takes a few minutes",
+                )
                 const made = yield* makeBackupPlan(store, config, client, message, !!command.match).pipe(
                     Effect.map((plan) => ({ plan })),
+                    Effect.tapError((error) => warnFailure("A backup could not be checked", error)),
                     // A file with the wrong name, size or type has its own reply, and so do an older archive and missing parts
                     Effect.catch((error) =>
                         error instanceof BackupAttachmentError && error.reason === "metadata"
@@ -1898,8 +2038,8 @@ export function handleBackupCommand(
                                           ? serverCommands(olderArchive, config)
                                           : error instanceof BackupHandlingError && error.reason === "parts"
                                             ? allParts(error.partCount ?? 1)
-                                            : error instanceof BackupStoreError && error.status === 409
-                                              ? restoreRunning
+                                            : error instanceof BackupStoreError && error.reason !== undefined
+                                              ? error.reason
                                               : error instanceof BackupStoreError && error.status === 429
                                                 ? serverCommands(planCapacity, config)
                                                 : previewFailureText[previewFailure(error)],
@@ -2026,7 +2166,7 @@ export function handleBackupCommand(
                 const items = yield* reconcileBackupPlan(store, config, client, found, message.channelId)
                 if (!items.length) {
                     yield* send(
-                        "No channels need checking. A channel whose creation was not confirmed stays blocked and is never created again",
+                        "No channels need checking now. When Fluxer did not answer to the creation of a channel, the first check of a backup a day later looks for it",
                     )
                     return
                 }
@@ -2036,6 +2176,12 @@ export function handleBackupCommand(
                             [items.filter((i) => i.resolution === resolution).length, words] as const,
                     )
                     .filter(([count]) => count)
+                const open = items.filter((i) => !i.resolution).length
+                if (open)
+                    checked.push([
+                        open,
+                        "still open, since NeonFlux without Administrator cannot tell a deleted channel from a hidden one",
+                    ])
                 yield* card({
                     title: "Restore check",
                     description: `Checked ${plural(items.length, "channel")}: ${checked.map(([count, words]) => `${count} ${words}`).join(", ")}`,
@@ -2047,20 +2193,28 @@ export function handleBackupCommand(
                 return
             }
             if (command.type === "confirm") {
+                const now = yield* Clock.currentTimeMillis
                 if (found.state === "building") {
                     yield* send(
                         serverCommands(
-                            "NeonFlux is still checking this backup. Send !backup status in a moment",
+                            now < found.expiresAt
+                                ? "NeonFlux is still checking this backup. Send !backup status in a moment"
+                                : "The check of this backup stopped before it was done. Attach the backup to !backup preview again",
                             config,
                         ),
                     )
                     return
                 }
+                // Nothing is left to do, so the outcome shows once more instead of a start that changes nothing
+                if (found.settledAt !== undefined) {
+                    yield* card({
+                        ...outcomeCard(found, undefined, config),
+                        title: "This restore is already finished",
+                    })
+                    return
+                }
                 // A check nobody confirmed stays confirmable for a day, and a confirmed plan runs again until it is done
-                if (
-                    found.forgotten ||
-                    (found.confirmedAt === undefined && (yield* Clock.currentTimeMillis) >= found.expiresAt)
-                ) {
+                if (found.forgotten || (found.confirmedAt === undefined && now >= found.expiresAt)) {
                     yield* send(
                         serverCommands(
                             `This restore plan ${found.forgotten ? "was forgotten" : `expired ${ago(found.expiresAt)}`}. Attach the backup to !backup preview again to make a new one`,
@@ -2081,17 +2235,15 @@ export function handleBackupCommand(
                 })
                 .pipe(
                     Effect.map((value) => ({ value })),
-                    // Another plan's restore is running, so this one waits for it
+                    // Another plan's restore may be running, or a creation without an answer keeps this one for a day
                     Effect.catch((error) =>
-                        command.type === "confirm" && error instanceof BackupStoreError && error.status === 409
-                            ? Effect.succeed({ running: true as const })
+                        error instanceof BackupStoreError && error.reason !== undefined
+                            ? Effect.succeed({ refused: error.reason })
                             : Effect.fail(error),
                     ),
                 )
-            if ("running" in result) {
-                yield* send(
-                    serverCommands("Another restore is running. Send !backup confirm again when it ends", config),
-                )
+            if ("refused" in result) {
+                yield* send(result.refused)
                 return
             }
             if (command.type === "forget") {
@@ -2114,6 +2266,7 @@ export function handleBackupCommand(
             )
         })
         yield* run.pipe(
+            Effect.tapError((error) => warnFailure(`The command !backup ${command.type} failed`, error)),
             Effect.catch((error) =>
                 error instanceof BackupAttachmentError && error.reason === "metadata"
                     ? send(`NeonFlux cannot use the attached file. Check its name, size and type. ${attachmentName}`)
@@ -2133,13 +2286,7 @@ export function handleBackupCommand(
                               ? send(
                                     "NeonFlux cannot read that file as a backup. Send a backup that NeonFlux made with the current backup key",
                                 )
-                              : send(
-                                    serverCommands(
-                                        "The backup command was refused or could not be checked. Make sure you still own the server, this is a direct message with NeonFlux, and the backup was made with the current backup key. " +
-                                            "Run !backup status to see where a restore stands. A channel whose creation was not confirmed is never created again",
-                                        config,
-                                    ),
-                                ),
+                              : send(serverCommands(failureText(error), config)),
             ),
         )
     })

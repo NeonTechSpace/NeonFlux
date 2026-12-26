@@ -39,7 +39,7 @@ type HubCall = Record<string, string>
 let hubCalls: HubCall[] = [],
     hubStatus = 202,
     feedCalls: string[] = [],
-    feedAnswer: (signal: AbortSignal) => Response = () => new Response(null, { status: 404 })
+    feedAnswer: (signal: AbortSignal) => Response = () => new Response(null, { status: 503 })
 let currentTest: TestContext | undefined
 const test = scopedTest({
     clearEnv: keys,
@@ -56,7 +56,7 @@ const test = scopedTest({
         hubCalls = []
         hubStatus = 202
         feedCalls = []
-        feedAnswer = () => new Response(null, { status: 404 })
+        feedAnswer = () => new Response(null, { status: 503 })
         t.mock.method(Date, "now", () => clock)
         t.mock.method(Math, "random", () => random)
         t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -731,6 +731,21 @@ test("Adding a channel reads its public feed once for its name and newest upload
     )
 })
 
+test("An ID YouTube has no feed for shows as unknown until a second read or a notification proves the channel", async () => {
+    feedAnswer = () => new Response(null, { status: 404 })
+    const f = await fixture(),
+        statusOf = async () => (await f.call("/youtube/query", { serverId: "10" })).subscriptions[0].status
+    await f.manage({ type: "add", youtubeChannelId: UC, channelId: "50" })
+    await f.settle()
+    const unknown = await statusOf()
+    // NeonFlux does not promise to get there by itself, since only another ID helps
+    assert.deepEqual([typeof unknown.hubError, unknown.retrying], ["string", false])
+    assert.ok(JSON.stringify(await f.call("/recovery/list", { serverId: "10" })).includes(UC))
+    // YouTube has answered so for channels that exist
+    await f.confirm()
+    assert.equal(await f.notify(feed(entry(video("pushed"), "Pushed upload", clock))), 204)
+    assert.equal((await statusOf()).hubError, undefined)
+})
 test("A feed read that fails or runs long keeps the ID without another try, and the test falls back to a placeholder that names a known channel", async () => {
     // A feed that never answers is cut off at exactly 5 seconds
     let deadline: number | undefined

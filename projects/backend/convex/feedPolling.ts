@@ -53,6 +53,7 @@ const claimedSource = v.object({
     accountId: v.string(),
     handle: v.optional(v.string()),
     newestSeenId: v.optional(v.string()),
+    since: v.optional(v.number()),
     activeGameIds: v.optional(v.array(v.string())),
     resolve: v.boolean(),
 })
@@ -82,9 +83,11 @@ async function followState(ctx: MutationCtx, row: Doc<"feedSources">) {
     return { state: any ? ("idle" as const) : ("none" as const) }
 }
 const claimed = async (ctx: MutationCtx, row: Doc<"feedSources">, interval: number, now: number) => {
+    // A follow that is wanted again starts now, so what came meanwhile is no news. An empty account's first post is newer than its last read
+    const since = row.idle ? now : (row.readSince ?? row.lastReadAt)
     await ctx.db.patch(row._id, {
         dueAt: feedDueAt(now, interval),
-        ...(row.idle ? { idle: undefined } : {}),
+        ...(row.idle ? { idle: undefined, readSince: now } : {}),
         ...(row.followScanAfter !== undefined ? { followScanAfter: undefined } : {}),
     })
     return {
@@ -92,6 +95,7 @@ const claimed = async (ctx: MutationCtx, row: Doc<"feedSources">, interval: numb
         accountId: row.accountId,
         ...(row.handle ? { handle: row.handle } : {}),
         ...(row.newestSeenId ? { newestSeenId: row.newestSeenId } : {}),
+        ...(since !== undefined ? { since } : {}),
         ...(row.activeGameIds ? { activeGameIds: row.activeGameIds } : {}),
         resolve: !isGameStore(row.provider) && !row.resolvedAt,
     }
@@ -198,6 +202,7 @@ const readResult = v.object({
     status: v.optional(v.number()),
     retryAt: v.optional(v.number()),
     reads: v.optional(v.number()),
+    blank: v.optional(v.boolean()),
 })
 type ReadResult = Infer<typeof readResult>
 
@@ -215,8 +220,13 @@ function readOutcome(source: Infer<typeof claimedSource>, read: FeedRead, now: n
         return { ...base, kind: "shape-change", ...(read.reads ? { reads: read.reads } : {}) }
     if (read.kind === "empty") return { ...base, kind: "empty", ...(read.reads ? { reads: read.reads } : {}) }
     if (isGameStore(source.provider))
-        return { ...base, kind: "items", post: read.items.map(({ posted: _posted, ...item }) => item) }
-    const plan = planFeedRead(source.newestSeenId, read.items, now),
+        return {
+            ...base,
+            kind: "items",
+            post: read.items.map(({ posted: _posted, ...item }) => item),
+            ...(read.blank ? { blank: true } : {}),
+        }
+    const plan = planFeedRead(source.newestSeenId, read.items, now, source.since),
         posted = read.items.filter((item) => item.posted)
     return {
         ...base,
@@ -297,6 +307,7 @@ async function recordFailure(
     await ctx.db.patch(row._id, {
         failures,
         dueAt: Math.max(now + feedFailureWait(interval, failures), result.retryAt ?? 0),
+        waitUntil: result.retryAt,
         ...(shape || isGameStore(row.provider) || failures >= FEED_ERROR_FAILURES
             ? { lastError: failureText(result), shapeChange: shape }
             : {}),
@@ -336,6 +347,16 @@ export const record = internalMutation({
             }
             if (isGameStore(row.provider) && result.kind === "items") {
                 const activeGameIds: string[] = []
+                // A store that names nothing at all while offers still run was not read right, so no card is closed
+                if (result.blank) {
+                    let running = false
+                    for (const itemId of row.activeGameIds ?? [])
+                        running ||= ((await feedItem(ctx, row.provider, row.accountId, itemId))?.game?.end ?? 0) > now
+                    if (running) {
+                        await recordFailure(ctx, row, { ...result, kind: "unreadable" }, interval, now)
+                        continue
+                    }
+                }
                 for (const offer of result.post ?? []) {
                     if (!offer.game || offer.game.end <= now) continue
                     activeGameIds.push(offer.id)
@@ -475,7 +496,7 @@ export const resolved = internalMutation({
             await ctx.db.patch(target._id, {
                 ...details,
                 lastError: undefined,
-                ...(target.idle ? { idle: undefined, dueAt: now } : {}),
+                ...(target.idle ? { idle: undefined, dueAt: now, readSince: now } : {}),
             })
         else {
             await ctx.db.insert("feedSources", {
@@ -483,6 +504,7 @@ export const resolved = internalMutation({
                 accountId,
                 ...details,
                 dueAt: now,
+                readSince: row.readSince ?? row.createdAt,
                 createdAt: row.createdAt,
             })
             await countFeedSources(ctx, 1)

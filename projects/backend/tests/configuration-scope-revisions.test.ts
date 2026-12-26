@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { api } from "../convex/_generated/api.js"
+import { configurationScopes } from "../convex/configurationScope.ts"
 import {
     MAX_SCOPE_FIELDS,
+    deletedScopeKeys,
     readScopeFieldRevisions,
     recordScopeFieldRevisions,
     type FieldChangeSource,
@@ -82,6 +84,22 @@ async function admit(backend: ReturnType<typeof convexBackend>) {
 }
 
 const uuid = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`
+
+test("Two follows that post into one channel are saved side by side, and removing one frees its own scope", () => {
+    const channelId = "30",
+        add = (key: object) => ({ type: "add", channelId, ...key })
+    for (const [family, one, two] of [
+        ["twitch", { twitchChannelId: "one" }, { twitchChannelId: "two" }],
+        ["youtube", { youtubeChannelId: "UCone" }, { youtubeChannelId: "UCtwo" }],
+        ["feeds", { provider: "epic", accountId: "games:de" }, { provider: "steam", accountId: "games:de" }],
+    ] as const) {
+        const [first, second] = [configurationScopes(family, add(one)), configurationScopes(family, add(two))]
+        assert.equal(first.length, 1)
+        assert.notDeepEqual(first, second)
+        assert.deepEqual(configurationScopes(family, { type: "remove", ...one }), first)
+        assert.deepEqual(deletedScopeKeys(family, { type: "remove", ...one }), first)
+    }
+})
 
 test("Phase 3: catches ABA toggles (A -> B -> A) in general and moderation via expectedFieldRevs with actor/source attribution", async () => {
     const backend = convexBackend(modules)
@@ -224,7 +242,7 @@ test("Phase 3: supports all 6 canonical change sources, deletes scope rows on it
     const presetMeta = await backend.run((ctx) =>
         ctx.db
             .query("configurationScopeRevisions")
-            .withIndex("by_family", (q) => q.eq("serverId", "10").eq("family", "moderation"))
+            .withIndex("by_scope", (q) => q.eq("serverId", "10").eq("family", "moderation"))
             .collect(),
     )
     assert.ok(presetMeta.some((row) => Object.values(row.fields).some((m) => m.source === "preset")))

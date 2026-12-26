@@ -18,7 +18,8 @@ export type FeedAuthor = { handle: string; name?: string }
  * raises an alert. reads is what the answer counts against X's monthly cap, and retryAt when the service asks to wait longer
  */
 export type FeedRead =
-    | { kind: "items"; items: FeedItem[]; author?: FeedAuthor; reads?: number }
+    /** blank is a store's answer without a single entry, not even a paid one, which says nothing about offers that still run */
+    | { kind: "items"; items: FeedItem[]; author?: FeedAuthor; reads?: number; blank?: true }
     | { kind: "empty"; reads?: number }
     | { kind: "unreadable"; status?: number; retryAt?: number }
     | { kind: "shape-change"; reads?: number }

@@ -264,7 +264,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             break
         }
         case "panel": {
-            const { name, kind, enabled, exclusive, mappings } = item.value,
+            const { name, title, kind, enabled, exclusive, mappings } = item.value,
                 exists = await ctx.db
                     .query("rolePanels")
                     .withIndex("by_server_name", (q) => q.eq("serverId", serverId).eq("name", name))
@@ -297,7 +297,15 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                 await applyRoleManagement(
                     ctx,
                     { serverId, jobId: `${w.key}:panel` },
-                    { type: "panel-create", name, kind, exclusive, mappings, roles: w.roles },
+                    {
+                        type: "panel-create",
+                        name,
+                        ...(title ? { title } : {}),
+                        kind,
+                        exclusive,
+                        mappings,
+                        roles: w.roles,
+                    },
                     now,
                 )
                 // A new panel starts on, so an archived panel that is off is turned off here
@@ -469,6 +477,17 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     identity("threads"),
                     undefined,
                     { type: "threads", expectedRevision: latest.revision, enabled: threads },
+                    now,
+                )
+            // An archive from before reminders mentioned members leaves that on, as a new server has it
+            const newest = await eventState(ctx, serverId),
+                mentions = item.value.mentions ?? true
+            if ((newest.mentions ?? true) !== mentions)
+                await applyEventsManagement(
+                    ctx,
+                    identity("mentions"),
+                    undefined,
+                    { type: "mentions", expectedRevision: newest.revision, enabled: mentions },
                     now,
                 )
             break
@@ -714,11 +733,19 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             break
         // Following again makes the YouTube subscription NeonFlux needs, with a new secret
         case "youtube":
-            await applyYoutubeManagement(ctx, identity("youtube"), { type: "add", ...item.value })
+            await applyYoutubeManagement(ctx, identity("youtube"), {
+                type: "add",
+                ...item.value,
+                roleId: item.value.roleId ?? null,
+            })
             break
         // Following again makes the Twitch subscription NeonFlux needs, with a new secret
         case "twitch":
-            await applyTwitchManagement(ctx, identity("twitch"), { type: "add", ...item.value })
+            await applyTwitchManagement(ctx, identity("twitch"), {
+                type: "add",
+                ...item.value,
+                roleId: item.value.roleId ?? null,
+            })
             break
         case "counters":
             await applyCounterManagement(ctx, identity("counters"), { type: "module", enabled: item.value.enabled })
@@ -734,7 +761,11 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             break
         // A social source starts at its newest post. Stores announce active offers on restore
         case "feeds":
-            await applyFeedManagement(ctx, identity("feeds"), { type: "add", ...item.value })
+            await applyFeedManagement(ctx, identity("feeds"), {
+                type: "add",
+                ...item.value,
+                roleId: item.value.roleId ?? null,
+            })
             break
     }
     const family = item.family === "access" ? item.value.feature : (feature[item.family] ?? undefined)

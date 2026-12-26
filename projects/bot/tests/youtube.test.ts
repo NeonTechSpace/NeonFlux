@@ -268,7 +268,7 @@ test("The status of 10 channels that are all off fits one short reply with one h
     const lines = card.description!.split("\n")
     assert.equal(lines.length, 10)
     assert.deepEqual(lines.slice(0, 2), [
-        "Synthetic Channel With A Long Name 0 to <#5001>: Off (channel gone)",
+        "Synthetic Channel With A Long Name 0 to <#5001>: Off (channel gone or hidden)",
         "Synthetic Channel With A Long Name 1 to <#5002>: Off (missing permission)",
     ])
     assert.deepEqual(
@@ -280,10 +280,22 @@ test("The status of 10 channels that are all off fits one short reply with one h
     assert.deepEqual([more.length, renderEmbeds(card).length], [0, 1])
     assert.ok((text as { content: string }).content.split("\n").length <= 13)
     assert.ok(!/UC[\w-]{22}/.test(JSON.stringify(card)) && !/subscri|hub/i.test(JSON.stringify(card)))
+    // Trouble with YouTube shows in the list too, since such a follow posts nothing
+    const [on, troubled] = youtubeChannels(
+        {
+            configured: true,
+            subscriptions: [undefined, "YouTube is not reachable"].map((hubError) => {
+                const { problem: _problem, ...row } = offRow(0)
+                return { ...row, enabled: true, status: { title: "Channel", ...(hubError ? { hubError } : {}) } }
+            }),
+        },
+        "!",
+    ).description!.split("\n")
+    assert.ok(on!.endsWith(": On") && troubled!.endsWith(": YouTube is not reachable"))
     // A channel whose name YouTube has not sent yet shows its ID, because that is what staff type
     assert.equal(
         youtubeChannels({ configured: true, subscriptions: [{ ...offRow(0), status: {} }] }, "!").description,
-        `\`UC${"0".padStart(22, "a")}\` to <#5001>: Off (channel gone)`,
+        `\`UC${"0".padStart(22, "a")}\` to <#5001>: Off (channel gone or hidden)`,
     )
 })
 
@@ -418,7 +430,7 @@ test("A missing channel or permission turns the subscription off once, and only 
             assert.deepEqual(p.replies.requests().map(sent), [
                 {
                     path: `/channels/${systemId}/messages`,
-                    content: `YouTube alerts for Synthetic Channel are off. NeonFlux cannot find <#${missing}>, or it is not a text, announcement or forum channel. Choose another channel, then turn them back on with \`!youtube add Synthetic Channel #channel\``,
+                    content: `YouTube alerts for Synthetic Channel are off. <#${missing}> is gone, hidden from NeonFlux or cannot hold alerts. If it still exists, give NeonFlux View channel there, otherwise choose a text, announcement or forum channel, then turn them back on with \`!youtube add Synthetic Channel #channel\``,
                 },
             ])
             // A report that changed nothing, because the subscription was already off or moved, posts no second note

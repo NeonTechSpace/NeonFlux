@@ -35,7 +35,7 @@ export function sourceFromAuditActor(actor: AuditActor, override?: FieldChangeSo
     if (actor.source === "command" || actor.source === "chat") return "chat"
     if (actor.source === "mcp" || actor.source === "preset" || actor.source === "backup" || actor.source === "system")
         return actor.source
-    if (actor.name && /\(MCP:/.test(actor.name)) return "mcp"
+    if (actor.name && /\((?:MCP|AI access):/.test(actor.name)) return "mcp"
     return "dashboard"
 }
 
@@ -126,6 +126,13 @@ export async function deleteScopeFieldRevisions(ctx: MutationCtx, serverId: stri
     if (row) await ctx.db.delete(row._id)
 }
 
+/** What names a follow among a server's follows: the account, since several accounts may post into one channel */
+export function followKey(op: Record<string, unknown>): string | undefined {
+    const key = op.youtubeChannelId ?? op.twitchChannelId ?? op.accountId
+    if (typeof key !== "string" || !key) return undefined
+    return typeof op.provider === "string" ? `${op.provider}:${key.toLowerCase()}` : key.toLowerCase()
+}
+
 /** Returns scope key(s) deleted by a configuration operation so their field revision rows do not leak */
 export function deletedScopeKeys(family: string, operation: unknown): string[] {
     const op = object(operation)
@@ -181,7 +188,10 @@ export function deletedScopeKeys(family: string, operation: unknown): string[] {
             return []
         case "youtube":
         case "twitch":
-        case "feeds":
+        case "feeds": {
+            const key = followKey(op)
+            return type === "remove" && key ? [`item:${key}`] : []
+        }
         case "counters":
         case "boards": {
             if (type === "remove" || type === "delete") {

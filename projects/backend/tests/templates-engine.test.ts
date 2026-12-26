@@ -354,8 +354,12 @@ function allFamilySamples(): BackupConfigObject[] {
             intervalMinutes: 60,
         }),
         makeItem("profile", { enabled: true, cooldownSeconds: 60 }),
-        makeItem("youtube", { youtubeChannelId: "UC1234567890123456789012", channelId: SRC_CHAN_TEXT }),
-        makeItem("twitch", { twitchChannelId: "123456", channelId: SRC_CHAN_TEXT }),
+        makeItem("youtube", {
+            youtubeChannelId: "UC1234567890123456789012",
+            channelId: SRC_CHAN_TEXT,
+            roleId: SRC_ROLE_1,
+        }),
+        makeItem("twitch", { twitchChannelId: "123456", channelId: SRC_CHAN_TEXT, roleId: SRC_ROLE_1 }),
         makeItem("counters", { enabled: true }),
         makeItem("counter", {
             channelId: SRC_CHAN_VOICE,
@@ -377,6 +381,7 @@ function allFamilySamples(): BackupConfigObject[] {
             provider: "bluesky",
             accountId: "did:plc:abcdefghijklmnopqrstuvwx",
             channelId: SRC_CHAN_TEXT,
+            roleId: SRC_ROLE_1,
         }),
     ]
 }
@@ -426,6 +431,22 @@ test("all 46 backup config families sanitize, extract references and rewrite wit
         const rewrittenJson = JSON.stringify(rewritten.item)
         for (const sourceId of allSourceIds)
             assert.ok(!rewrittenJson.includes(sourceId), `${item.family} retained unmapped source ID ${sourceId}`)
+    }
+})
+
+test("A follow keeps the role its alerts mention through its mapping and is copied without a role that has none", () => {
+    const follows = allFamilySamples().filter((item) => ["youtube", "twitch", "feeds"].includes(item.family))
+    assert.equal(follows.length, 3)
+    for (const follow of follows) {
+        assert.deepEqual(
+            extractTemplateReferences(follow).roles.map((role) => role.id),
+            [SRC_ROLE_1],
+        )
+        const mapped = rewriteTemplateConfig(follow, fullMapping, DST_OWNER)
+        assert.equal((mapped.item!.value as { roleId?: string }).roleId, DST_ROLE_1)
+        const without = rewriteTemplateConfig(follow, { roles: {}, channels: fullMapping.channels }, DST_OWNER)
+        assert.deepEqual([without.leftOutRoles, without.missingRoles], [[SRC_ROLE_1], []])
+        assert.equal(Object.hasOwn(without.item!.value, "roleId"), false)
     }
 })
 

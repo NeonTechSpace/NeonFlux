@@ -19,6 +19,8 @@ import {
     FeedTrouble,
     momentOf,
     NotConnected,
+    MentionRole,
+    mentionValue,
     PostChannel,
 } from "./feed-parts"
 import { Item, Items } from "./page-parts"
@@ -57,6 +59,7 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
         <FeedPost
             catalog={props.catalog}
             channelId={values.channelId}
+            roleId={values.roleId}
             embed={{
                 title: row?.status.latestVideo?.title ?? "The title of the new video",
                 url: row?.status.latestVideo
@@ -88,7 +91,11 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
                                 {() => (
                                     <>
                                         <Gone missing={missing} />
-                                        <FeedTrouble problem={row.problem} error={row.status.hubError} retrying />
+                                        <FeedTrouble
+                                            problem={row.problem}
+                                            error={row.status.hubError}
+                                            retrying={row.status.retrying !== false}
+                                        />
                                         <ConfigForm<"youtube">
                                             {...card}
                                             embedded
@@ -97,15 +104,25 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
                                             description=""
                                             submitLabel={row.enabled ? "Save channel" : "Start again"}
                                             submitUnchanged={!row.enabled}
-                                            snapshot={{ revision, values: { channelId: row.channelId } }}
+                                            snapshot={{
+                                                revision,
+                                                values: { channelId: row.channelId, roleId: row.roleId ?? "" },
+                                            }}
                                             operation={(values) => ({
                                                 type: "add",
                                                 youtubeChannelId: row.youtubeChannelId,
                                                 channelId: channelValue(values),
+                                                ...mentionValue(values, row.roleId),
                                             })}
                                             fields={(values, edit, disabled) => (
                                                 <Split preview={post(values, row)}>
                                                     <PostChannel
+                                                        section={props}
+                                                        values={values}
+                                                        edit={edit}
+                                                        disabled={disabled}
+                                                    />
+                                                    <MentionRole
                                                         section={props}
                                                         values={values}
                                                         edit={edit}
@@ -185,12 +202,17 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
                         title="Follow a YouTube channel"
                         description=""
                         submitLabel="Follow channel"
-                        snapshot={{ revision, values: { youtubeChannelId: "", channelId: "" } }}
+                        snapshot={{ revision, values: { youtubeChannelId: "", channelId: "", roleId: "" } }}
                         operation={(values) => {
                             const youtubeChannelId = youtubeChannelValue(values.youtubeChannelId)
                             if (used.has(youtubeChannelId))
                                 throw new FormInputError("This server already follows that YouTube channel")
-                            return { type: "add", youtubeChannelId, channelId: channelValue(values) }
+                            return {
+                                type: "add",
+                                youtubeChannelId,
+                                channelId: channelValue(values),
+                                ...mentionValue(values),
+                            }
                         }}
                         fields={(values, edit, disabled) => (
                             <Split preview={post(values)}>
@@ -210,6 +232,7 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
                                     </p>
                                 )}
                                 <PostChannel section={props} values={values} edit={edit} disabled={disabled} />
+                                <MentionRole section={props} values={values} edit={edit} disabled={disabled} />
                             </Split>
                         )}
                     />

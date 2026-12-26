@@ -282,6 +282,7 @@ const values = {
     roles: Schema.Struct({ ...roles, advancedVerificationEnabled: Schema.optionalKey(Schema.Boolean) }),
     panel: Schema.Struct({
         name: RolesPanel.fields.name,
+        title: RolesPanel.fields.title,
         kind: RolesPanelKind,
         enabled: Schema.Boolean,
         exclusive: Schema.Boolean,
@@ -343,7 +344,11 @@ const values = {
                 (!v.allChannels || v.messageChannelIds.length === 0),
         ),
     ),
-    events: Schema.Struct({ enabled: Schema.Boolean, threads: optional(Schema.Boolean) }),
+    events: Schema.Struct({
+        enabled: Schema.Boolean,
+        threads: optional(Schema.Boolean),
+        mentions: optional(Schema.Boolean),
+    }),
     /** An event restores as a draft. Its calendar returns only while every date is ahead */
     event: Schema.Struct(event),
     schedules: enabled,
@@ -390,11 +395,13 @@ const values = {
     youtube: Schema.Struct({
         youtubeChannelId: PublishingYoutubeConsumer.fields.youtubeChannelId,
         channelId: Id,
+        roleId: optional(Id),
     }),
     /** A Twitch follow. EventSub secrets and tokens stay out, and a restore follows the stable broadcaster again */
     twitch: Schema.Struct({
         twitchChannelId: PublishingTwitchConsumer.fields.twitchChannelId,
         channelId: Id,
+        roleId: optional(Id),
     }),
     counters: enabled,
     /** A counter channel. A restore turns it back on, and its next check renames the channel */
@@ -421,6 +428,7 @@ const values = {
         accountId: FeedAccountKey,
         gameOptions: Schema.optionalKey(GameOptions),
         channelId: Id,
+        roleId: optional(Id),
     }).check(Schema.makeFilter(validFeedSource)),
 }
 export type BackupConfigValues = { readonly [K in keyof typeof values]: (typeof values)[K]["Type"] }
@@ -429,7 +437,13 @@ export const backupConfigFamilies = Object.keys(values) as (keyof typeof values)
 export const BackupConfigFamily = Schema.Literals(backupConfigFamilies)
 export type BackupConfigFamily = typeof BackupConfigFamily.Type
 const entry = <K extends BackupConfigFamily>(family: K) =>
-    Schema.Struct({ family: Schema.Literal(family), sourceId: Token, value: values[family] })
+    Schema.Struct({
+        family: Schema.Literal(family),
+        sourceId: Token,
+        value: values[family],
+        /** What a restore check calls it, such as a streamer's name, where its source ID says nothing. It is not restored */
+        name: optional(label(100)),
+    })
 const configObjects = Schema.Union([
     entry("moderation"),
     entry("responses"),
@@ -1093,6 +1107,8 @@ export const BackupSnapshotPageRequest = Schema.Struct({
     context: BackupContext,
     selected: selection(["config", "xp"]),
     cursor,
+    /** Whether the settings come with their names, which a bot from before they had one could not read */
+    names: optional(Schema.Literal(true)),
 })
 export type BackupSnapshotPageRequest = typeof BackupSnapshotPageRequest.Type
 export const BackupQueryRequest = Schema.Struct({
@@ -1197,20 +1213,41 @@ export const BackupWorkRequest = Schema.Struct({
             context: BackupContext,
             native: BackupNativeProof,
         }),
+        /** Leaves a setting alone that its feature refused when it was applied, with the feature's own reason, so the restore goes on */
+        Schema.Struct({
+            type: Schema.Literal("refuse"),
+            binding: BackupItemBinding,
+            context: BackupContext,
+            reason: label(512),
+        }),
     ]),
 })
 export type BackupWorkRequest = typeof BackupWorkRequest.Type
+/**
+ * Settles channel creations that got no answer more than a day ago, from the list of the server's channels in native. A check sends the
+ * archived channels whose origin is open before it starts
+ */
+export const BackupSettleOriginsRequest = Schema.Struct({
+    serverId: Id,
+    context: BackupContext,
+    native: BackupNativeProof,
+    channels: List(
+        Schema.Struct({ sourceId: Id, name: channelName, type: BackupChannelType }),
+        BACKUP_RESTORE_LIMITS.originLookup,
+    ).check(Schema.isMinLength(1)),
+})
+export type BackupSettleOriginsRequest = typeof BackupSettleOriginsRequest.Type
+/** Where the archived channels of the request went, as an origins query answers it */
+export const BackupSettleOriginsResult = Schema.Struct({
+    origins: List(BackupOrigin, BACKUP_RESTORE_LIMITS.originLookup),
+})
+export type BackupSettleOriginsResult = typeof BackupSettleOriginsResult.Type
 export const BackupWorkResult = Schema.Union([
     /** panel is a restored posted role panel with reactions to clear, which the bot clears at once as after a staff edit */
     Schema.Struct({ type: Schema.Literal("item"), item: BackupItem, panel: optional(RolesPanel) }),
     Schema.Struct({ type: Schema.Literal("grant"), item: BackupItem, grant: BackupGrant, claimed: Schema.Boolean }),
 ])
 export type BackupWorkResult = typeof BackupWorkResult.Type
-/**
- * One part of an archive's objects for a restore check, in the order a plan runs them: categories, then other channels, up to 100 a segment,
- * then the structure segment that holds the deletions of a match restore and the order item, then settings, up to 500 a segment, then XP
- * pages of up to 100 members
- */
 /**
  * An archived channel as a category's decision reads it: Fluxer copies a category's permission change to the channels that follow it, and
  * the decision compares each one's archived permissions, by the digest of backupOverwritesJson, before the channels come in their own
@@ -1228,6 +1265,11 @@ export type BackupChannelSummary = typeof BackupChannelSummary.Type
 export const backupOverwritesJson = (overwrites: readonly BackupOverwrite[]) =>
     canonicalBackupJson([...overwrites].sort((a, b) => a.id.localeCompare(b.id)))
 const segmentChannels = List(BackupStructureObject, BACKUP_RESTORE_LIMITS.segmentChannels).check(Schema.isMinLength(1))
+/**
+ * One part of an archive's objects for a restore check, in the order a plan runs them: categories, then other channels, up to 100 a segment,
+ * then the structure segment that holds the deletions of a match restore and the order item, then settings, up to 500 a segment, then XP
+ * pages of up to 100 members
+ */
 export const BackupSegment = Schema.Union([
     /** Categories carry every other archived channel as a summary */
     Schema.Struct({

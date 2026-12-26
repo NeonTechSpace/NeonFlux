@@ -68,6 +68,7 @@ export async function publicFeedSubscription(ctx: Read, row: Doc<"feedSubscripti
         provider: row.provider,
         accountId: row.accountId,
         channelId: row.channelId,
+        ...(row.roleId ? { roleId: row.roleId } : {}),
         enabled: row.enabled,
         ...(row.problem ? { problem: row.problem } : {}),
         createdAt: row.createdAt,
@@ -128,14 +129,18 @@ export async function countFeedSources(ctx: MutationCtx, change: number) {
 /** Adds the source a follow needs. It waits for its lookup, or for its first read when the account is already known by its ID */
 export async function followFeedSource(ctx: MutationCtx, provider: FeedProvider, accountId: string, now: number) {
     const source = await feedSource(ctx, provider, accountId)
-    if (source && !source.stopped && !source.idle) return
-    if (source)
+    if (source && !source.stopped && !source.idle && !source.failures) return
+    // The wait after failed reads grows to hours, so staff who follow the account again have it read at once, unless the service named a time
+    if (source && !source.stopped && !source.idle)
+        await ctx.db.patch(source._id, { dueAt: Math.max(now, source.waitUntil ?? 0) })
+    else if (source)
         await ctx.db.patch(source._id, {
             stopped: false,
             idle: undefined,
             lastError: undefined,
             failures: 0,
             dueAt: now,
+            readSince: now,
         })
     else {
         if (((await feedPollerRow(ctx))?.sourceCount ?? 0) >= feedSourceLimit())
@@ -147,6 +152,7 @@ export async function followFeedSource(ctx: MutationCtx, provider: FeedProvider,
             ...(handle ? { handle } : {}),
             dueAt: now,
             failures: 0,
+            readSince: now,
             createdAt: now,
         })
     }
@@ -182,6 +188,8 @@ async function releaseFeedPost(ctx: MutationCtx, attempt: Doc<"publishingAttempt
     if (post?.attemptId === attempt._id) await ctx.db.delete(post._id)
     await ctx.db.delete(attempt._id)
 }
+/** A change of a posted card that never reached Fluxer waits twice as long each time, and after this many tries the card stays as it is */
+const FEED_EDIT_TRIES = 8
 // The publisher reports each outcome here. An attempt that never reached Fluxer is released and the post waits for another try,
 // which the bot only makes while the post is recent. An unknown outcome is never retried
 export async function syncFeedPublishing(
@@ -195,7 +203,13 @@ export async function syncFeedPublishing(
     if (!delivery || delivery.attemptId !== attempt._id) return
     const now = Date.now()
     if (outcome === "failed" && attempt.dispatchedAt === undefined && attempt.action === "edit") {
-        await ctx.db.patch(delivery._id, { state: "queued", nextCheckAt: now + FEED_RETRY_MS })
+        const tries = (delivery.tries ?? 0) + 1
+        await ctx.db.patch(
+            delivery._id,
+            tries >= FEED_EDIT_TRIES
+                ? { state: "sent", tries: undefined }
+                : { state: "queued", tries, nextCheckAt: now + FEED_RETRY_MS * 2 ** (tries - 1) },
+        )
         return
     }
     if (outcome === "failed" && attempt.dispatchedAt === undefined) {
@@ -208,7 +222,7 @@ export async function syncFeedPublishing(
         })
         return
     }
-    await ctx.db.patch(delivery._id, { state: outcome })
+    await ctx.db.patch(delivery._id, { state: outcome, ...(delivery.tries ? { tries: undefined } : {}) })
     const subscription =
         outcome === "sent" ? await feedSubscription(ctx, attempt.serverId, consumer.provider, consumer.accountId) : null
     if (subscription) {
@@ -288,7 +302,8 @@ export function selectedGame(follow: Doc<"feedSubscriptions">, item: Doc<"feedIt
 }
 
 // Initial delivery, changed deadline and expiry all share one durable server/offer identity.
-// Edits stay on the original channel and never replace a missing or uncertain post.
+// Edits stay on the original channel and never replace a missing or uncertain post. A follow that moved to another channel gets a new card
+// there for an offer that still runs, and the earlier card stays as it is.
 export async function queueGameOffer(
     ctx: MutationCtx,
     follow: Doc<"feedSubscriptions">,
@@ -301,6 +316,29 @@ export async function queueGameOffer(
     const gameExpired = item.game.end <= now
     const expiresAt = Math.max(now, item.game.end) + FEED_DELIVERY_RETENTION_MS
     if (previous) {
+        const settled = previous.state === "sent" || previous.state === "failed" || previous.state === "skipped",
+            attempt = previous.attemptId ? await ctx.db.get(previous.attemptId) : null
+        if (
+            previous.gameChannelId !== follow.channelId &&
+            (settled || previous.state === "queued") &&
+            !attempt?.unresolved &&
+            !gameExpired &&
+            selectedGame(follow, item)
+        ) {
+            if (attempt) await releaseFeedPost(ctx, attempt)
+            await ctx.db.patch(previous._id, {
+                state: "queued",
+                gameChannelId: follow.channelId,
+                gameEnd: undefined,
+                gameExpired: undefined,
+                postNo: undefined,
+                attemptId: undefined,
+                tries: undefined,
+                nextCheckAt: now,
+                expiresAt,
+            })
+            return true
+        }
         if (previous.state === "skipped" && !previous.postNo && !gameExpired && selectedGame(follow, item)) {
             await ctx.db.patch(previous._id, {
                 state: "queued",

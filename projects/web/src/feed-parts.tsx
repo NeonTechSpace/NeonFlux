@@ -4,7 +4,8 @@ import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { CopyInstruction } from "./copy-instruction"
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { Empty } from "./page-parts"
-import { channelName, Mark, shortTime, DraftFold } from "./form-parts"
+import { selectableRoles } from "./catalog-options"
+import { channelName, Mark, roleName, shortTime, DraftFold } from "./form-parts"
 import { SearchPicker } from "./search-picker"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
@@ -51,21 +52,56 @@ export function PostChannel({
     )
 }
 
+/** The role a form names for its posts, where it changes the one a follow has. Null takes it away */
+export const mentionValue = (values: FormValues, current = ""): { roleId?: string | null } =>
+    typeof values.roleId !== "string" || values.roleId === current ? {} : { roleId: values.roleId || null }
+/** The one role every post mentions, if any */
+export function MentionRole({
+    section,
+    values,
+    edit,
+    disabled,
+}: {
+    section: {
+        catalog?: DashboardCatalog | undefined
+        catalogLoading?: boolean | undefined
+        catalogError?: boolean | undefined
+    }
+    values: FormValues
+    edit: Edit
+    disabled: boolean
+}) {
+    return (
+        <SearchPicker
+            catalog
+            label="Role to mention"
+            options={selectableRoles(section.catalog)}
+            loading={section.catalogLoading}
+            allowManual={section.catalogError}
+            value={values.roleId ? [String(values.roleId)] : []}
+            disabled={disabled}
+            onChange={(ids) => edit("roleId", ids[0] ?? "")}
+        />
+    )
+}
+
 /** How a post of a source looks in the chosen channel */
 export function FeedPost({
     catalog,
     channelId,
+    roleId,
     embed,
     picture,
 }: {
     catalog: DashboardCatalog | undefined
     channelId: FormValues[string] | undefined
+    roleId?: FormValues[string] | undefined
     embed: NonNullable<PublishingContent["embed"]>
     picture?: string | undefined
 }) {
     return (
         <FluxerMessagePreview
-            message={{ content: "", embed }}
+            message={{ content: roleId ? `@${roleName(catalog, String(roleId))}` : "", embed }}
             channelLabel={channelId ? channelName(catalog, String(channelId)) : undefined}
             timestampLabel="When it happens"
             picture={picture}
@@ -89,7 +125,7 @@ export function FeedTrouble({
     return (
         <p className="notice" role="status">
             {problem === "channel"
-                ? "Its channel is gone. Choose another one below to start again"
+                ? "Its channel is deleted or hidden from NeonFlux. If it still exists, allow NeonFlux to view it and start again. Otherwise choose another one below"
                 : problem === "permission"
                   ? "NeonFlux may not post in this channel. Allow it to view the channel, send messages and embed links there, then start again"
                   : `${error}${retrying ? ". NeonFlux tries again by itself" : ""}`}
@@ -109,7 +145,7 @@ export const feedPlace = (catalog: DashboardCatalog | undefined, row: { channelI
 /** What keeps a source from being posted, said below its name because nothing comes until someone looks at it */
 export const feedStop = (row: { problem?: FeedProblem | undefined }) =>
     row.problem === "channel"
-        ? "The channel is gone"
+        ? "The channel is gone or hidden"
         : row.problem === "permission"
           ? "NeonFlux may not post there"
           : undefined

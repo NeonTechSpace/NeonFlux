@@ -87,10 +87,12 @@ export async function applyYoutubeManagement(
         await unfollowYoutubeSource(ctx, op.youtubeChannelId, now)
         return { type: "removed", subscription }
     }
+    if (op.roleId === serverId) fail(400, "Choose a role other than everyone", "REFUSED")
     if (!websubConfig()) fail(503, "YouTube alerts are not configured")
     if (row)
         await ctx.db.patch(row._id, {
             channelId: op.channelId,
+            ...(op.roleId !== undefined ? { roleId: op.roleId ?? undefined } : {}),
             enabled: true,
             problem: undefined,
             updatedAt: now,
@@ -103,6 +105,7 @@ export async function applyYoutubeManagement(
             serverId,
             youtubeChannelId: op.youtubeChannelId,
             channelId: op.channelId,
+            ...(op.roleId ? { roleId: op.roleId } : {}),
             enabled: true,
             createdAt: now,
             updatedAt: now,
@@ -197,6 +200,8 @@ export const work = serviceMutation({
             row.youtubeChannelId,
             row,
             (await youtubeSource(ctx, row.youtubeChannelId))?.title,
+            false,
+            subscription.roleId,
         )
         const consumer: PublishingYoutubeConsumer = {
             type: "youtube",

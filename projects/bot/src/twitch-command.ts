@@ -5,8 +5,7 @@ import {
     twitchLink,
     TWITCH_CHANNEL_ID_HINT,
 } from "@neonflux/contracts/twitch"
-import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { followDestination } from "./follow-role.ts"
 
 /** A Twitch channel by its ID, or by the name Twitch gave a channel the server follows */
 export type TwitchTarget = { twitchChannelId: string } | { name: string }
@@ -15,11 +14,12 @@ export type TwitchCommand =
     | { type: "status"; target?: TwitchTarget }
     | { type: "remove"; target: TwitchTarget }
     | { type: "test"; target: TwitchTarget }
-    | { type: "add"; target: TwitchTarget; channelId: string }
+    | { type: "add"; target: TwitchTarget; channelId: string; roleId?: string | null }
 
 export const channelIdHint = TWITCH_CHANNEL_ID_HINT
 export const twitchHelp = [
     `!twitch add <login-or-link> #channel: Post a Twitch streamer's live alerts there, up to ${TWITCH_LIMIT} channels. Run it again to move or restart alerts`,
+    "!twitch add <name> #channel @role: The same, and each alert mentions that role. Write none instead of a role to stop that",
     "!twitch remove <name>: Stop following a channel, named by its Twitch login or display name",
     "!twitch status [name]: Whether alerts are on, or one channel's latest activity",
     "!twitch test <name>: Post a test alert now",
@@ -55,10 +55,12 @@ export function parseTwitchCommand(args: readonly string[]): TwitchCommand | { e
         args.length < (verb === "add" ? 3 : 2)
     )
         return syntax
-    const channelId = verb === "add" ? commands.parseArgument(args.at(-1), argument.channel) : undefined
-    if (verb === "add" && !channelId)
+    const destination = verb === "add" ? followDestination(args) : undefined
+    if (verb === "add" && !destination)
         return { error: "Name the channel for the alerts, such as !twitch add streamer #streams" }
-    const target = twitchTarget(args.slice(1, verb === "add" ? -1 : undefined))
+    const target = twitchTarget(args.slice(1, destination ? -destination.count : undefined))
     if ("error" in target) return target
-    return verb === "add" ? { type: "add", target, channelId: channelId! } : { type: verb, target }
+    if (!destination) return { type: verb as Exclude<typeof verb, "add">, target }
+    const { channelId, roleId } = destination
+    return { type: "add", target, channelId, ...(roleId !== undefined ? { roleId } : {}) }
 }

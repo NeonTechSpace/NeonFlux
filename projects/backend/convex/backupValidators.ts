@@ -52,6 +52,7 @@ export const backupConfigValues = {
     roles: v.object(roles),
     panel: v.object({
         name: v.string(),
+        title: v.optional(v.string()),
         kind: rolesKind,
         enabled: v.boolean(),
         exclusive: v.boolean(),
@@ -99,7 +100,11 @@ export const backupConfigValues = {
         messageChannelIds: v.array(v.string()),
         excludedChannelIds: v.array(v.string()),
     }),
-    events: v.object({ enabled: v.boolean(), threads: v.optional(v.boolean()) }),
+    events: v.object({
+        enabled: v.boolean(),
+        threads: v.optional(v.boolean()),
+        mentions: v.optional(v.boolean()),
+    }),
     event: v.object({
         name: v.string(),
         channelId: v.string(),
@@ -147,6 +152,7 @@ export const backupConfigValues = {
         menus: v.array(
             v.object({
                 name: v.string(),
+                title: v.optional(v.string()),
                 description: v.optional(v.string()),
                 mode: v.union(v.literal("single"), v.literal("multi")),
                 roleIds: v.array(v.string()),
@@ -213,13 +219,14 @@ export const backupConfigValues = {
         intervalMinutes: nullNumber,
     }),
     profile: v.object({ enabled: v.boolean(), cooldownSeconds: nullNumber }),
-    youtube: v.object({ youtubeChannelId: v.string(), channelId: v.string() }),
-    twitch: v.object({ twitchChannelId: v.string(), channelId: v.string() }),
+    youtube: v.object({ youtubeChannelId: v.string(), channelId: v.string(), roleId: v.optional(v.string()) }),
+    twitch: v.object({ twitchChannelId: v.string(), channelId: v.string(), roleId: v.optional(v.string()) }),
     feeds: v.object({
         gameOptions: v.optional(gameOptions),
         provider: feedProvider,
         accountId: v.string(),
         channelId: v.string(),
+        roleId: v.optional(v.string()),
     }),
     counters: enabled,
     counter: v.object({

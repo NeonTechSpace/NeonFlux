@@ -5,6 +5,7 @@ import { neutralMentions } from "./memberContent.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import { decode, fail } from "./validation.ts"
 export { TWITCH_LIMIT } from "@neonflux/contracts/twitch"
+import { roleMention } from "./youtubeDomain.ts"
 export { hubBackoff, readBody } from "./youtubeDomain.ts"
 // A live alert is stale long before a video is, so one the bot could not post within two hours is dropped
 export const TWITCH_ALERT_WINDOW_MS = 7200000,
@@ -74,12 +75,13 @@ export async function twitchSignatureMatches(
     return crypto.subtle.verify("HMAC", key, digest, bytes)
 }
 const clip = (text: string, max: number) => (text.length > max ? `${cutText(text, max - 1)}…` : text)
-/** One embed, with mentions broken up and a placeholder when no stream is known */
+/** One embed, with mentions broken up and a placeholder when no stream is known. The text is only the mention of the follow's role */
 export function renderTwitchAlert(
     login: string,
     stream: { title: string; game?: string; thumbnail?: string } | undefined,
     displayName: string | undefined,
     test = false,
+    roleId?: string,
 ): { content: PublishingContent; forumPostName: string } {
     const title = neutralMentions(
             stream?.title || (test ? "Test alert from NeonFlux" : `${displayName ?? login} is live`),
@@ -89,7 +91,7 @@ export function renderTwitchAlert(
         forumPostName: clip(title, 100),
         content: publishingContent(
             {
-                content: test && stream ? "Test alert from NeonFlux" : "",
+                content: test && stream ? "Test alert from NeonFlux" : roleMention(roleId),
                 embed: {
                     title: clip(title, 256),
                     url,

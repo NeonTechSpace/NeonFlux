@@ -39,6 +39,16 @@ export {
 export const BACKUP_RETENTION = 604800000,
     BACKUP_DISPATCH_MS = 120000,
     BACKUP_SETTLE_MS = 10000
+/**
+ * Archives hold stage channels since a release of December 2026, in the same format as before. A match restore of an archive from before this
+ * time therefore leaves stage channels alone, with a week for hosts that updated later
+ */
+export const BACKUP_STAGES_SINCE = Date.UTC(2026, 11, 10)
+/** An archived setting without the name it is shown by, which is no part of what it restores to */
+export function backupUnnamed(archived: BackupConfigObject): { object: BackupConfigObject; name?: string } {
+    const { name, ...object } = archived
+    return { object: object as BackupConfigObject, ...(name !== undefined ? { name } : {}) }
+}
 export async function backupHash(value: unknown) {
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalBackupJson(value)))
     return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
@@ -222,7 +232,10 @@ export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
             }
         }
         case "events":
-            return { ...item, value: { ...item.value, threads: item.value.threads ?? false } }
+            return {
+                ...item,
+                value: { ...item.value, threads: item.value.threads ?? false, mentions: item.value.mentions ?? true },
+            }
         case "leveling":
             return { ...item, value: { ...item.value, rewardMode: item.value.rewardMode ?? "stack" } }
         case "general":

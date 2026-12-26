@@ -59,6 +59,8 @@ export type TwitchStatus = typeof TwitchStatus.Type
 export const TwitchSubscription = Schema.Struct({
     twitchChannelId,
     channelId: Id,
+    /** The role its alerts mention */
+    roleId: optional(Id),
     enabled: Schema.Boolean,
     problem: optional(TwitchProblem),
     createdAt: Millis,
@@ -71,9 +73,9 @@ export const TwitchView = Schema.Struct({
     subscriptions: List(TwitchSubscription, TWITCH_LIMIT),
 })
 export type TwitchView = typeof TwitchView.Type
-/** Add follows a channel or, for one already followed, changes its destination and turns it back on */
+/** Add follows a channel or, for one already followed, changes its destination and turns it back on. roleId names the role its alerts mention, null mentions none and absent keeps what it has */
 export const TwitchOperation = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("add"), twitchChannelId, channelId: Id }),
+    Schema.Struct({ type: Schema.Literal("add"), twitchChannelId, channelId: Id, roleId: optional(Schema.NullOr(Id)) }),
     Schema.Struct({ type: Schema.Literal("remove"), twitchChannelId }),
 ])
 export type TwitchOperation = typeof TwitchOperation.Type

@@ -237,7 +237,11 @@ export const notify = internalMutation({
         }
         const now = Date.now(),
             channelTitle = entries.find((entry) => entry.channelTitle)?.channelTitle
-        await ctx.db.patch(row._id, { lastNotificationAt: now, ...(channelTitle ? { title: channelTitle } : {}) })
+        await ctx.db.patch(row._id, {
+            lastNotificationAt: now,
+            missing: undefined,
+            ...(channelTitle ? { title: channelTitle } : {}),
+        })
         let created = 0
         for (const entry of entries) {
             const seen = await ctx.db
@@ -330,20 +334,24 @@ async function readStart(response: Response, max: number) {
     await reader?.cancel().catch(() => undefined)
     return new TextDecoder().decode(bytes.subarray(0, size))
 }
+const FEED_AGAIN_MS = 3600000
 /**
  * The channel's public feed, read once when a channel without a name is added, for its name and newest upload. Only the feed's first
- * 64 KiB are read within 5 seconds. A failed read keeps the ID and is not tried again. Nothing from the feed counts as a seen video, so
+ * 64 KiB are read within 5 seconds. A failed read keeps the ID and is not tried again, except that an ID YouTube answers 404 for is marked
+ * and read once more an hour later, since YouTube has answered so for channels that exist. Nothing from the feed counts as a seen video, so
  * it never starts or stops an alert
  */
 export const readFeed = internalAction({
-    args: { youtubeChannelId: v.string() },
-    handler: async (ctx, { youtubeChannelId }) => {
+    args: { youtubeChannelId: v.string(), again: v.optional(v.boolean()) },
+    handler: async (ctx, { youtubeChannelId, again }) => {
         // The deadline covers reading the body too. A timer works in every runtime, where AbortSignal.timeout may be missing
         const controller = new AbortController(),
             timer = setTimeout(() => controller.abort(), YOUTUBE_FEED_TIMEOUT_MS)
-        let feed: YoutubeFeed | undefined
+        let feed: YoutubeFeed | undefined,
+            missing = false
         try {
             const response = await fetch(youtubeFeedUrl(youtubeChannelId), { signal: controller.signal })
+            missing = response.status === 404
             feed = response.ok
                 ? parseYoutubeFeed(await readStart(response, YOUTUBE_NOTIFICATION_BYTES), youtubeChannelId)
                 : undefined
@@ -352,16 +360,37 @@ export const readFeed = internalAction({
         } finally {
             clearTimeout(timer)
         }
-        if (feed?.title || feed?.newest)
-            await ctx.runMutation(internal.youtubeHub.feedRead, { youtubeChannelId, ...feed })
+        if (missing || feed?.title || feed?.newest)
+            await ctx.runMutation(internal.youtubeHub.feedRead, {
+                youtubeChannelId,
+                ...feed,
+                ...(missing ? { missing, again: !again } : {}),
+            })
     },
 })
 export const feedRead = internalMutation({
-    args: { youtubeChannelId: v.string(), title: v.optional(v.string()), newest: v.optional(youtubePreview) },
+    args: {
+        youtubeChannelId: v.string(),
+        title: v.optional(v.string()),
+        newest: v.optional(youtubePreview),
+        missing: v.optional(v.boolean()),
+        again: v.optional(v.boolean()),
+    },
     handler: async (ctx, args) => {
         const row = await youtubeSource(ctx, args.youtubeChannelId)
-        if (row)
+        if (!row) return
+        // A notification since then proves the channel, whatever its feed answered
+        if (args.missing) {
+            if (row.title) return
+            await ctx.db.patch(row._id, { missing: true })
+            if (args.again)
+                await ctx.scheduler.runAfter(FEED_AGAIN_MS, internal.youtubeHub.readFeed, {
+                    youtubeChannelId: args.youtubeChannelId,
+                    again: true,
+                })
+        } else
             await ctx.db.patch(row._id, {
+                missing: undefined,
                 ...(args.title ? { title: args.title } : {}),
                 ...(args.newest ? { preview: args.newest } : {}),
             })

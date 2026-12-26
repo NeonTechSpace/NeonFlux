@@ -20,6 +20,8 @@ import {
     FeedTrouble,
     momentOf,
     NotConnected,
+    MentionRole,
+    mentionValue,
     PostChannel,
 } from "./feed-parts"
 import { Item, Items } from "./page-parts"
@@ -63,6 +65,7 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
             <FeedPost
                 catalog={props.catalog}
                 channelId={values.channelId}
+                roleId={values.roleId}
                 embed={{
                     title: row?.status.latestStream?.title ?? `${name} is live`,
                     url: `https://www.twitch.tv/${login}`,
@@ -111,15 +114,25 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                                             description=""
                                             submitLabel={restart ? "Start again" : "Save channel"}
                                             submitUnchanged={restart}
-                                            snapshot={{ revision, values: { channelId: row.channelId } }}
+                                            snapshot={{
+                                                revision,
+                                                values: { channelId: row.channelId, roleId: row.roleId ?? "" },
+                                            }}
                                             operation={(values) => ({
                                                 type: "add",
                                                 twitchChannelId: row.twitchChannelId,
                                                 channelId: channelValue(values),
+                                                ...mentionValue(values, row.roleId),
                                             })}
                                             fields={(values, edit, disabled) => (
                                                 <Split preview={post(values, row)}>
                                                     <PostChannel
+                                                        section={props}
+                                                        values={values}
+                                                        edit={edit}
+                                                        disabled={disabled}
+                                                    />
+                                                    <MentionRole
                                                         section={props}
                                                         values={values}
                                                         edit={edit}
@@ -200,12 +213,17 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                         title="Follow a Twitch channel"
                         description=""
                         submitLabel="Follow channel"
-                        snapshot={{ revision, values: { twitchChannelId: "", channelId: "" } }}
+                        snapshot={{ revision, values: { twitchChannelId: "", channelId: "", roleId: "" } }}
                         operation={(values) => {
                             const twitchChannelId = twitchChannelValue(values.twitchChannelId)
                             if (used.has(twitchChannelId))
                                 throw new FormInputError("This server already follows that Twitch channel")
-                            return { type: "add", twitchChannelId, channelId: channelValue(values) }
+                            return {
+                                type: "add",
+                                twitchChannelId,
+                                channelId: channelValue(values),
+                                ...mentionValue(values),
+                            }
                         }}
                         fields={(values, edit, disabled) => (
                             <Split preview={post(values)}>
@@ -220,6 +238,7 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                                     />
                                 </label>
                                 <PostChannel section={props} values={values} edit={edit} disabled={disabled} />
+                                <MentionRole section={props} values={values} edit={edit} disabled={disabled} />
                             </Split>
                         )}
                     />

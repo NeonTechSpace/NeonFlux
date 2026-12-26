@@ -23,11 +23,13 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect, Schema } from "effect"
 import { STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
-import { readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
+import { readSafetyAuthority, SafetyPermissionError, type SafetyAuthority } from "./safety-permissions.ts"
 import { sorted } from "./structure.ts"
 
 export class BackupPermissionError extends Data.TaggedError("BackupPermissionError")<{
     readonly reason: "owner" | "private" | "identity" | "snapshot" | "limit" | "reference" | "transport"
+    /** The channel an export could not take, for a snapshot that failed */
+    readonly channelId?: string
 }> {}
 const validTime = (v: string | null | undefined, now: number) =>
     v === null || (typeof v === "string" && v.length <= 64 && Number.isFinite(Date.parse(v)) && Date.parse(v) <= now)
@@ -82,7 +84,12 @@ export function readBackupEvidence(client: Client, serverId: string, ownerId: st
         return evidence
     }).pipe(
         Effect.mapError((e) =>
-            e instanceof BackupPermissionError ? e : new BackupPermissionError({ reason: "transport" }),
+            e instanceof BackupPermissionError
+                ? e
+                : new BackupPermissionError({
+                      // Someone who is not in the server does not own it
+                      reason: e instanceof SafetyPermissionError && e.memberAbsent ? "owner" : "transport",
+                  }),
         ),
     )
 }
@@ -173,7 +180,7 @@ export function snapshotBackupChannel(channel: GuildChannel, capturedAt: number)
 }
 export function captureBackupStructure(client: Client, serverId: string, ownerId: string, privateChannelId: string) {
     return Effect.gen(function* () {
-        yield* readBackupContext(client, serverId, ownerId, privateChannelId)
+        const { authority } = yield* readBackupEvidence(client, serverId, ownerId, privateChannelId)
         const startedAt = yield* Clock.currentTimeMillis
         const all = yield* client.channels.fetchAll(serverId, { timeoutMs: 5000 })
         const observedAt = yield* Clock.currentTimeMillis
@@ -191,11 +198,15 @@ export function captureBackupStructure(client: Client, serverId: string, ownerId
             place.set(channel.id, counts.get(parentId) ?? 0)
             counts.set(parentId, (counts.get(parentId) ?? 0) + 1)
         }
-        const objects = yield* Effect.try({
-            try: () => channels.map((c) => ({ ...snapshotBackupChannel(c, observedAt), position: place.get(c.id)! })),
-            catch: () => new BackupPermissionError({ reason: "snapshot" }),
-        })
-        if (objects.some((c) => c.parentId && !objects.some((p) => p.sourceId === c.parentId && p.type === "category")))
+        const objects = yield* Effect.forEach(channels, (c) =>
+            Effect.try({
+                try: () => ({ ...snapshotBackupChannel(c, observedAt), position: place.get(c.id)! }),
+                catch: () => new BackupPermissionError({ reason: "snapshot", channelId: c.id }),
+            }),
+        )
+        // A category NeonFlux cannot view is missing from the list. Its channels that NeonFlux can view keep naming it, and a restore leaves
+        // them there
+        if (objects.some((c) => objects.some((p) => p.sourceId === c.parentId && p.type !== "category")))
             return yield* Effect.fail(new BackupPermissionError({ reason: "snapshot" }))
         yield* readBackupContext(client, serverId, ownerId, privateChannelId)
         return {
@@ -210,6 +221,15 @@ export function captureBackupStructure(client: Client, serverId: string, ownerId
             ),
             startedAt,
             finishedAt: yield* Clock.currentTimeMillis,
+            /** Whether NeonFlux sees every channel. Without Administrator some may be hidden from it, which the list does not tell */
+            complete: permissionBits.has(
+                client.permissions.calculate({
+                    guild: authority.guild,
+                    member: authority.bot,
+                    roles: authority.roles,
+                }),
+                "Administrator",
+            ),
         }
     }).pipe(
         Effect.mapError((e) =>
@@ -217,12 +237,6 @@ export function captureBackupStructure(client: Client, serverId: string, ownerId
         ),
     )
 }
-/**
- * Exact original/response-bound IDs only. No name discovery or creation inference. The evidence is the step's own fresh Owner check.
- * withChannels also lists every channel of the server from one read, which a restore needs to see the channels the archive does not hold and the
- * channels a category's permission change would also reach. fromList takes each object's channel from that one read instead of reading it by ID,
- * so a pass can observe many channels, and the categories they name, with a single request. A channel the list does not hold is observed as absent
- */
 /**
  * The roles, members and channels the evidence of an object reads, as role:ID, member:ID and channel:ID, by the ID they have on the server.
  * A setting names them by key, such as a role ID list or a channel ID, and a channel by its category and the targets of its overwrites. Member
@@ -283,6 +297,13 @@ export const freshBackupProof = (proof: BackupNativeProof, now: number): BackupN
 const OMITTED_READS = 10
 /** A proof reads the Owner and DM check and the server's authority again when the given one is older than this once its members are read */
 const EVIDENCE_REUSE_MS = 30_000
+/**
+ * Exact original/response-bound IDs only. No name discovery or creation inference. The evidence is the step's own fresh Owner check.
+ * withChannels also lists every channel of the server from one read, which a restore needs to see the channels the archive does not hold and the
+ * channels a category's permission change would also reach. fromList takes each object's channel from that one read instead of reading it by ID,
+ * so a pass can observe many channels, and the categories they name, with a single request. A channel Fluxer answers as missing is observed
+ * as absent, which the backend takes as deleted only when NeonFlux is Administrator, since Fluxer answers for a hidden one alike
+ */
 export function readBackupNativeProof(
     client: Client,
     serverId: string,
@@ -344,8 +365,8 @@ export function readBackupNativeProof(
         const listed = withChannels || fromList ? yield* list : []
         const byId = new Map(listed.map((c) => [c.id, c]))
         // The listing holds only the channels NeonFlux can view, so a channel it leaves out may still exist. Each is read by its ID, a few at
-        // a time so they all stay fresh, and only Fluxer's answer that it is gone makes it absent. Any other answer, such as for a channel
-        // NeonFlux cannot view, leaves it unknown, which blocks only what names it. null is that unknown answer
+        // a time so they all stay fresh, and only Fluxer's answer that it is missing makes it absent. Any other answer leaves it unknown, which
+        // blocks only what names it. null is that unknown answer
         const omitted = new Map<string, { channel: GuildChannel | undefined | null; observedAt: number }>()
         if (fromList) {
             const ids = new Set<string>()

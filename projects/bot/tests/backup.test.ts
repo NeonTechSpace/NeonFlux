@@ -176,8 +176,9 @@ const manifest = (): BackupManifest => ({
     structure: [],
 })
 
-test("backup grammar requires explicit categories, takes plan as another word for preview and never takes a typed plan", () => {
+test("backup grammar saves everything when no part is named, takes plan as another word for preview and never takes a typed plan", () => {
     assert.deepEqual(parseBackupCommand(["export", "config", "xp"]), { type: "export", selected: ["config", "xp"] })
+    assert.deepEqual(parseBackupCommand(["export"]), { type: "export", selected: ["config", "xp", "structure"] })
     assert.deepEqual(parseBackupCommand(["inspect"]), { type: "inspect" })
     for (const type of ["status", "confirm", "reconcile", "forget"])
         assert.deepEqual(parseBackupCommand([type]), { type })
@@ -189,7 +190,6 @@ test("backup grammar requires explicit categories, takes plan as another word fo
     // The plan ID and hashes the owner once typed are refused, with no alias
     const typed = ["synthetic-plan", "a".repeat(64), "b".repeat(64)]
     for (const args of [
-        ["export"],
         ["export", "all"],
         ["export", "xp", "xp"],
         ["plan", "https://synthetic.invalid/private"],
@@ -691,9 +691,10 @@ test("an export larger than an archive holds names the 40 MiB limit instead of t
                 yield* p.replies.next()
                 yield* bot.idle()
                 assert.equal(pages.length, 200)
-                assert.equal(p.replies.requests().length, 1)
+                // The first message says that the backup is being made
+                assert.equal(p.replies.requests().length, 2)
                 assert.match(
-                    (p.replies.requests()[0]!.body as { content: string }).content,
+                    (p.replies.requests()[1]!.body as { content: string }).content,
                     /^This backup is over the 40 MB limit across 10 files\. Export fewer categories at a time$/,
                 )
             }),
@@ -761,9 +762,11 @@ test("a structure export keeps an overwrite that allows Manage messages instead 
                 yield* bot.emit("MESSAGE_CREATE", message)
                 yield* p.replies.next()
                 yield* bot.idle()
-                // The one reply is the encrypted file, not a refusal
-                assert.equal(p.replies.requests().length, 1)
-                assert.equal(p.replies.requests()[0]!.files.length, 1)
+                // The file sits between the note that the backup is being made and what it holds
+                assert.deepEqual(
+                    p.replies.requests().map((request) => request.files.length),
+                    [0, 1, 0],
+                )
                 assert.deepEqual(asked, [[channel.id]])
             }),
         ),
@@ -928,9 +931,11 @@ const ownerDm =
             yield* bot.emit("MESSAGE_CREATE", message)
             yield* p.replies.next()
             yield* bot.idle()
+            // The answer itself, without the note that a check has started
             return p.replies
                 .requests()
                 .slice(before)
+                .filter(({ body }) => !(body as { content?: string }).content?.startsWith("NeonFlux is comparing"))
                 .map((request) => {
                     const { content, embeds } = request.body as {
                         content?: string
@@ -1338,7 +1343,7 @@ test("a match preview asks for deletions and the card says what will be deleted,
                     yield* sayBig("!backup preview", attachedBig()),
                     /^This backup file is damaged or incomplete, so nothing was restored$/,
                 )
-                // A check made while a restore runs says why it is refused
+                // A check the backend refuses, such as while a restore runs, says why
                 const running = yield* createTestBot(
                     createBotOptions(
                         { token, serverId: f.ids.guild, backupKey: key() },
@@ -1346,7 +1351,13 @@ test("a match preview asks for deletions and the card says what will be deleted,
                             backup: {
                                 ...store,
                                 previewStart: () =>
-                                    Effect.fail(new BackupStoreError({ operation: "previewStart", status: 409 })),
+                                    Effect.fail(
+                                        new BackupStoreError({
+                                            operation: "previewStart",
+                                            status: 409,
+                                            reason: "The backend's own reason",
+                                        }),
+                                    ),
                             } as unknown as BackupStore,
                         },
                     ),
@@ -1356,8 +1367,39 @@ test("a match preview asks for deletions and the card says what will be deleted,
                 forgetShown(r)
                 assert.equal(
                     yield* ownerDm(running, r)("!backup preview", attachArchive(running, r, archive)()),
-                    "A restore is running. Preview again when it ends",
+                    "The backend's own reason",
                 )
+                // A check that breaks off between two parts is reported, so it does not look as if it still runs
+                const startedAt = 1234567890123,
+                    broken: unknown[][] = []
+                const failing = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild, backupKey: key() },
+                        {
+                            backup: {
+                                ...store,
+                                previewStart: (input: BackupPreviewStartRequest) =>
+                                    store.previewStart(input).pipe(
+                                        Effect.map(({ plan }) => ({
+                                            plan: { ...plan, createdAt: startedAt, state: "building" as const },
+                                        })),
+                                    ),
+                                previewSegment: () =>
+                                    Effect.fail(new BackupStoreError({ operation: "previewSegment", status: null })),
+                                previewFailed: (...args: unknown[]) =>
+                                    Effect.sync(() => {
+                                        broken.push(args)
+                                        return { recorded: true }
+                                    }),
+                            } as unknown as BackupStore,
+                        },
+                    ),
+                )
+                const s = platform(failing)
+                yield* failing.ready()
+                forgetShown(s)
+                yield* ownerDm(failing, s)("!backup preview", attachArchive(failing, s, archive)())
+                assert.deepEqual(broken, [[f.ids.guild, startedAt, "error"]])
                 // A server that keeps the most plans it may is told so, instead of to try again shortly
                 const full = yield* createTestBot(
                     createBotOptions(
@@ -1429,6 +1471,12 @@ test("confirm starts the restore plan shown last with its exact hashes in the ba
                 const progress = yield* say("!backup confirm")
                 const confirms = managed.map((row) => (row.operation as { binding: BackupBinding }).binding)
                 assert.deepEqual(confirms, [backupBinding(plans.get("synthetic-plan-2")!)])
+                // Once every item settled, another confirmation starts nothing and shows the result
+                const running = plans.get("synthetic-plan-2")!
+                plans.set(running.planId, { ...running, settledAt: Date.now() })
+                assert.match(yield* say("!backup confirm"), /^This restore is already finished\n/)
+                assert.equal(managed.length, 1)
+                plans.set(running.planId, running)
                 assert.equal(first.confirmedAt, undefined)
                 // The command only starts the run, which goes on in the background and posts its outcome
                 assert.equal(
@@ -1578,8 +1626,11 @@ test("production private disabled backup commands check actual Owner before reve
                 })
                 yield* bot.emit("MESSAGE_CREATE", { ...message, id: bot.fixtures.nextId() })
                 yield* bot.idle()
-                // A refused owner check stays silent and never fails the shared message handler
-                assert.equal(p.replies.requests().length, 1)
+                // Someone who does not own the server is told only that, and it never fails the shared message handler
+                assert.deepEqual(
+                    p.replies.requests().map((request) => (request.body as { content: string }).content)[1],
+                    "Only the server owner can back up or restore a server",
+                )
                 assert.equal(bot.failures().length, 0)
             }),
         ),

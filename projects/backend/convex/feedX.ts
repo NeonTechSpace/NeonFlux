@@ -93,6 +93,8 @@ const firstMediaImage = (post: Record<string, unknown>, includes: Record<string,
     const found = record(media.find((row) => record(row)?.media_key === key[0]))
     return feedImage(found?.url) ?? feedImage(found?.preview_image_url)
 }
+/** X sends &, < and > in a post's text in their HTML form */
+const plainText = (text: string) => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&")
 /** X adds a t.co link for attached media or a quoted post at the end of the text, and the post's own link replaces those */
 const withoutTrailingLinks = (text: string) => text.replace(/(?:\s*https:\/\/t\.co\/\w+)+\s*$/, "").trim()
 /** Reads one 200 answer of the timeline. errors beside data are partial, so the posts count. errors alone mean X read nothing */
@@ -120,7 +122,7 @@ export function xPostsAnswer(account: string, body: unknown, handle: string | un
             id: post.id as string,
             publishedAt: Date.parse(post.created_at as string),
             posted: xItemPosted(account, { post, includes }),
-            text: withoutTrailingLinks(post.text as string),
+            text: plainText(withoutTrailingLinks(post.text as string)),
             url: `https://x.com/${handle ?? "i"}/status/${post.id as string}`,
             ...(image ? { image } : {}),
         })

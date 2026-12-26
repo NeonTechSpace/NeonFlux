@@ -14,11 +14,13 @@ import { SafetyPermissionError, channelPermissionInput } from "./safety-permissi
 import { channelIdHint, parseYoutubeCommand, youtubeHelp, type YoutubeTarget } from "./youtube-command.ts"
 import { YoutubeStoreError, type YoutubeStore } from "./youtube-store.ts"
 import {
-    readYoutubeDestination,
-    youtubeAlertChannel,
-    youtubePostPermissions,
-    youtubeProblemText,
-} from "./youtube-worker.ts"
+    alertChannel as youtubeAlertChannel,
+    alertPermissions as youtubePostPermissions,
+    alertProblemState,
+    alertProblemText as youtubeProblemText,
+} from "./follow-alerts.ts"
+import { followRole } from "./follow-role.ts"
+import { readYoutubeDestination } from "./youtube-worker.ts"
 
 const managers = "Only the server owner or members with Manage community can manage YouTube alerts",
     CHANNELS = YOUTUBE_LIMIT
@@ -64,7 +66,7 @@ export function youtubeChannels(view: YoutubeView, prefix: string): Card {
         description: rows
             .map(
                 (row) =>
-                    `${row.status.title ?? code(row.youtubeChannelId)} to ${format.channelMention(row.channelId)}: ${row.enabled ? "On" : `Off (${row.problem === "permission" ? "missing permission" : "channel gone"})`}`,
+                    `${row.status.title ?? code(row.youtubeChannelId)} to ${format.channelMention(row.channelId)}${row.roleId ? ` for ${format.roleMention(row.roleId)}` : ""}: ${row.enabled ? (row.status.hubError ?? "On") : `Off (${alertProblemState(row.problem)})`}`,
             )
             .join("\n"),
         note: rows.some((row) => !row.enabled)
@@ -80,7 +82,7 @@ export function youtubeDetail(row: YoutubeSubscription, now: number, prefix: str
     const status = row.status,
         when = (value: number | undefined) => (value !== undefined ? ago(value) : "None yet")
     const connection = status.hubError
-        ? `${status.hubError}. NeonFlux tries again on its own`
+        ? `${status.hubError}${status.retrying === false ? "" : ". NeonFlux tries again on its own"}`
         : status.subscribedUntil !== undefined && status.subscribedUntil > now
           ? undefined
           : "Waiting for YouTube to confirm"
@@ -88,6 +90,7 @@ export function youtubeDetail(row: YoutubeSubscription, now: number, prefix: str
         title: status.title ?? "YouTube channel",
         description: `Alerts in ${format.channelMention(row.channelId)}: ${row.enabled ? "On" : `Off. ${youtubeProblemText(row.problem ?? "channel", row.channelId)}`}`,
         fields: [
+            ...(row.roleId ? [["Mentions", format.roleMention(row.roleId)] as const] : []),
             ["Last notification", when(status.lastNotificationAt)],
             ["Last post", when(status.lastPostAt)],
             ...(status.latestVideo
@@ -224,9 +227,19 @@ export function handleYoutubeCommand(
             )
             return
         }
-        const result = yield* manage({ type: "add", youtubeChannelId, channelId: command.channelId })
+        const mention = followRole(client, authority, command.roleId)
+        if ("refused" in mention) {
+            yield* reply(mention.refused!)
+            return
+        }
+        const result = yield* manage({
+            type: "add",
+            youtubeChannelId,
+            channelId: command.channelId,
+            ...(command.roleId !== undefined ? { roleId: command.roleId } : {}),
+        })
         yield* reply(
-            `NeonFlux posts new uploads of ${youtubeName(result.subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}. Videos published before now are not posted, and the first alert can take a few minutes while YouTube confirms the subscription`,
+            `NeonFlux posts new uploads of ${youtubeName(result.subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}${mention.note}. Videos published before now are not posted, and the first alert can take a few minutes while YouTube confirms the subscription${result.subscription.status.title ? "" : `. ${code(`${prefix}youtube status ${youtubeChannelId}`)} shows in a minute whether YouTube knows this channel`}`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),

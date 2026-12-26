@@ -1120,7 +1120,7 @@ test("Owner can forget a settled check and reconcile unconfirmed channels from t
             .query("backupItems")
             .withIndex("by_plan", (q) => q.eq("planId", planId))
             .first()
-        await ctx.db.patch(item!._id, { state: "uncertain" })
+        await ctx.db.patch(item!._id, { state: "uncertain", finishedAt: Date.now() })
         await ctx.db.patch(planId, { stateCounts: { uncertain: 1 } })
     })
     // Forget is refused while an unresolved uncertain channel anchor remains

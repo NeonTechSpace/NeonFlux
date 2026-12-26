@@ -13,7 +13,9 @@ import { useAnimatedMount } from "./neonflux-art"
 import { CopyInstruction } from "./copy-instruction"
 import { dmCommand } from "./dm-command"
 import { SectionSkeleton } from "./section-skeleton"
-import { capital, ChangeRow, FieldChanges } from "./change-table"
+import { ChangeRow, FieldChanges } from "./change-table"
+import { settingName } from "./setting-names"
+import { LoadProblem } from "./load-problem"
 
 const AUTO_CHECK_COOLDOWN_MS = 60 * 1000
 const REQUEST_SAFETY_MS = 10_000
@@ -56,51 +58,13 @@ const itemStates: Record<BackupItemState, string> = {
     updated: "Updated",
     deleted: "Deleted",
     skipped: "Already identical",
-    conflict: "Left alone because it changed",
+    conflict: "Left alone",
     blocked: "Blocked",
     failed: "Failed",
     uncertain: "Not confirmed",
 }
-const familyNames: Partial<Record<string, string>> = {
-    ticketCategory: "Ticket category",
-    milestoneRoute: "Milestone route",
-    automod: "Automod rule",
-    panel: "Role panel",
-    metadata: "Metadata logs",
-    general: "Prefix, reply style and nickname",
-    leveling: "Levels",
-    rolepicker: "Role picker",
-    temproles: "Temporary role defaults",
-    onboarding: "Newcomer checklist",
-    alerts: "Alerts",
-    lockdown: "Lockdown exempt channels",
-    antinuke: "Anti-nuke",
-    helpdesk: "Help desk",
-    helpdeskAnswer: "Saved answer",
-    lfg: "Looking for group",
-    showcase: "Showcases",
-    profile: "Profiles",
-    youtube: "YouTube alerts for",
-    twitch: "Twitch alerts for",
-    commandRule: "Command rule for",
-    feeds: "Feed posts for",
-    counters: "Counters",
-    counter: "Counter in channel",
-    boards: "Boards",
-    board: "Board",
-}
-const accessNames: Partial<Record<string, string>> = {
-    rolepicker: "Role picker access",
-    showcase: "Showcase access",
-    profile: "Profile access",
-}
 const plural = (count: number, word: string, words = `${word}s`) => `${count} ${count === 1 ? word : words}`
 /** What an archive item is, as the bot's preview names it. Restores stay in their own server, so an archive channel's ID names the channel there while it exists */
-const channelFamilies: Partial<Record<string, string>> = {
-    cleanupPolicy: "Message cleanup in",
-    voiceGenerator: "Voice generator",
-    sticky: "Sticky message in",
-}
 const target = (
     item: Pick<DashboardBackupChangedItem, "category" | "family" | "sourceId" | "name"> & { order?: true },
     names?: MentionNames,
@@ -111,13 +75,7 @@ const target = (
           ? `Channel ${item.name ?? mentionText(`<#${item.sourceId}>`, names)}`
           : item.category === "xp"
             ? `XP of ${mentionText(item.name ?? `<@${item.sourceId}>`)}`
-            : channelFamilies[item.family]
-              ? `${channelFamilies[item.family]} ${mentionText(`<#${item.sourceId}>`, names)}`
-              : item.family === "access"
-                ? (accessNames[item.sourceId] ?? `${capital(item.sourceId)} access`)
-                : item.sourceId === item.family
-                  ? (familyNames[item.family] ?? capital(item.family))
-                  : `${familyNames[item.family] ?? capital(item.family)} ${item.sourceId}`
+            : settingName(item.family, item.name ?? item.sourceId, names)
 function Changes({ changes, names }: { changes: BackupChange[]; names?: MentionNames | undefined }) {
     const fields = changes.flatMap((x) => (x.kind === "field" ? [x] : [])),
         overwrites = changes.flatMap((x) => (x.kind === "overwrite" ? [x] : []))
@@ -676,11 +634,7 @@ export function BackupSection({
     )
     return (
         <div className="role-section" data-connecting={!connected && isConnecting ? "true" : undefined}>
-            {(failed || error) && (
-                <p className="notice error" role="alert">
-                    The backup could not be loaded. Refresh your sign-in or try again
-                </p>
-            )}
+            {(failed || error) && <LoadProblem>The backup could not be loaded</LoadProblem>}
             {data === undefined && !error && <SectionSkeleton inline label="Loading…" />}
             {data?.state === "failed" && data.failure && (
                 <p className="notice error" role="alert">

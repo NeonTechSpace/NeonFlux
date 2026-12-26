@@ -377,7 +377,7 @@ test("The restore page leads with what needs attention, says what each change do
     assert.deepEqual(attention.getAllByRole("listitem").map(text), [
         "1 channel or category will be deleted: The messages go too, and nothing brings them back",
         "1 change allows more than now: Manage messages",
-        "Switches on: Response custom_hello",
+        "Switches on: Answer custom_hello",
         "1 thing may delete or post messages",
     ])
     const list = ui.container.querySelectorAll<HTMLElement>(".change-row")
@@ -413,7 +413,7 @@ test("The restore page leads with what needs attention, says what each change do
     ])
     // A switch that turns on is marked, a warning is shown and a long value is collapsed with its whole text kept
     const switchRow = list[3]!
-    assert.match(text(switchRow)!, /Response custom_helloTurns on2 changes/)
+    assert.match(text(switchRow)!, /Answer custom_helloTurns on2 changes/)
     assert.match(text(switchRow)!, /Turns on message cleanup: messages older than 30 days in #news will be deleted/)
     assert.equal(switchRow.querySelectorAll("td details").length, 1)
     assert.equal(switchRow.querySelector("td details pre")!.textContent, "x".repeat(150))
@@ -656,18 +656,22 @@ test("Each restore row names what it restores, with a channel by name and the or
             config(6, "general", "general"),
             config(7, "event", "launch"),
             config(8, "youtube", "UCsyntheticBackupChannel"),
+            { ...config(9, "twitch", "123456"), name: "Synthetic Streamer" },
+            config(10, "counter", "50"),
         ]),
     })
     await act(async () => {})
     assert.deepEqual([...ui.container.querySelectorAll(".change-row :is(summary, .change-head) > strong")].map(text), [
         "Channel order",
-        "Voice generator #news",
+        "Rooms opened by #news",
         "Sticky message in #news",
-        "Showcase access",
-        "Saved answer faq",
+        "Who may post showcases",
+        "Ready answer faq",
         "Prefix, reply style and nickname",
         "Event launch",
-        "YouTube alerts for UCsyntheticBackupChannel",
+        "YouTube UCsyntheticBackupChannel",
+        "Twitch Synthetic Streamer",
+        "Counter in #news",
     ])
 })
 
@@ -845,7 +849,7 @@ test("BackupSection auto-retries failed states including stale failed building p
     mount4.unmount()
 })
 
-test("BackupSection Check again shows Frame-0 optimistic Checking state before mutation resolves and calm cooldown feedback on false", async () => {
+test("Check again on the backup page shows at once that it runs, and says so when the last check was just now", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: CHECKED + 10_000 })
     try {
         let currentView: DashboardBackupRestore = restore("done")
@@ -926,6 +930,7 @@ test("Recovery copies only the check with the server prefix and never retries un
         "recovery:inbox": {
             serverId: "2",
             truncated: false,
+            cut: ["tickets"],
             entries: [
                 {
                     kind: "work",
@@ -933,7 +938,13 @@ test("Recovery copies only the check with the server prefix and never retries un
                     summary: "Unknown ticket",
                     next: "!ticket show 7. Check Fluxer first. The owner can free the slot with !ticket abandon 7",
                 },
-                { kind: "work", source: "roles", summary: "Unknown role", next: "!autorole reconcile <@30>" },
+                {
+                    kind: "work",
+                    source: "roles",
+                    section: "autorole",
+                    summary: "Unknown role",
+                    next: "!autorole reconcile <@30>",
+                },
                 {
                     kind: "work",
                     source: "publishing",
@@ -958,6 +969,8 @@ test("Recovery copies only the check with the server prefix and never retries un
         Reflect.deleteProperty(navigator, "clipboard")
     })
     const ui = render(createElement(RecoverySection, props("recovery", live.client, opened)))
+    assert.ok(ui.getByRole("heading", { name: "At least 4 things need a look" }))
+    assert.ok(ui.getByText(/^Tickets lists only the newest ones/))
     const buttons = ui.getAllByRole("button")
     assert.deepEqual(
         buttons.map((button) => button.getAttribute("aria-label")),

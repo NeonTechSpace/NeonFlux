@@ -117,11 +117,17 @@ export async function applyFeedManagement(
     }
     if (op.gameOptions && provider !== "steam") fail(400, "Only Steam supports trial and DLC filters")
     if (isGameStore(provider) && !row && (await feedSubscriptions(ctx, serverId)).some((x) => x.provider === provider))
-        fail(409, "Remove the current store region before changing it")
+        fail(
+            409,
+            `This server already follows ${feedProviderNames[provider]} for another country. Remove that follow first, then add this one`,
+            "REFUSED",
+        )
+    if (op.roleId === serverId) fail(400, "Choose a role other than everyone", "REFUSED")
     if (provider === "x" && !xConfig()) fail(503, "X feeds are not configured")
     if (row)
         await ctx.db.patch(row._id, {
             channelId: op.channelId,
+            ...(op.roleId !== undefined ? { roleId: op.roleId ?? undefined } : {}),
             enabled: true,
             problem: undefined,
             ...(op.gameOptions ? { gameOptions: op.gameOptions } : {}),
@@ -137,6 +143,7 @@ export async function applyFeedManagement(
             accountId,
             ...(op.gameOptions ? { gameOptions: op.gameOptions } : {}),
             channelId: op.channelId,
+            ...(op.roleId ? { roleId: op.roleId } : {}),
             enabled: true,
             createdAt: now,
             updatedAt: now,
@@ -253,6 +260,12 @@ export const work = serviceMutation({
         }
         const row = await feedDelivery(ctx, serverId, op.provider, op.accountId, op.itemId)
         if (!row) fail(404, "Feed post not found")
+        if (op.type === "gone") {
+            // The publisher queued the change again when it failed. The deleted card gets no other one
+            if (row.state !== "queued" || !row.postNo) return { type: "progress", recorded: false }
+            await ctx.db.patch(row._id, { state: "skipped", tries: undefined })
+            return { type: "progress", recorded: true }
+        }
         if (op.type === "defer") {
             if (row.state !== "queued") return { type: "progress", recorded: false }
             await ctx.db.patch(row._id, { nextCheckAt: now + FEED_RETRY_MS })
@@ -294,12 +307,14 @@ export const work = serviceMutation({
             return { type: "skipped" }
         }
         const post = isGameStore(row.provider)
-            ? renderGameCard(row.provider, row.accountId, item, now)
+            ? renderGameCard(row.provider, row.accountId, item, now, false, subscription.roleId)
             : renderFeedPost(
                   row.provider,
                   feedAuthorName(account, feedProviderNames[row.provider]),
                   feedProfileUrl(row.provider, row.accountId, account?.handle),
                   item,
+                  false,
+                  subscription.roleId,
               )
         const consumer: PublishingFeedConsumer = {
             type: "feed",

@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema, Struct } from "effect"
+import { Clock, Effect, Schedule, Schema, Struct } from "effect"
 import { errors, Permissions, type BotEventContext, type Client } from "@neontechspace/fluxerly/effect"
 import {
     GeneralGetResult,
@@ -103,8 +103,11 @@ export function applyNativeNickname(client: Client, serverId: string, value: str
     )
 }
 
-// Each managed server's prefix, reply style and command rules in bot memory. Chat changes apply at once and dashboard changes within the TTL
-export const prefixTtlMs = 30000
+// Each managed server's prefix, reply style and command rules in bot memory. Chat, dashboard and restore changes make the next command
+// read them again, so the hour only bounds a change the bot missed
+export const prefixTtlMs = 3600000
+/** After a failed read the last known settings serve this long before the next try */
+export const prefixRetryMs = 30000
 export type ReplyStyle = "embed" | "text"
 type General = {
     readonly prefix: string
@@ -116,12 +119,21 @@ type General = {
 /** Settings as the backend answered them, which leaves ownWords out when no custom command answers to a moderation word */
 const readGeneral = (value: General): General => ({ ...value, ownWords: value.ownWords ?? [] })
 const prefixes = new Map<string, { -readonly [K in keyof General]: General[K] } & { readAt: number }>()
-const remember = (serverId: string, { prefix, replyStyle, commandRules, ownWords }: General) =>
+// Counts the changes announced so far. What a command asked the backend before a change may still hold the old settings
+let announced = 0
+const remember = (serverId: string, { prefix, replyStyle, commandRules, ownWords }: General, asked: number) =>
     Clock.currentTimeMillis.pipe(
-        Effect.map((readAt) => {
+        Effect.map((now) => {
+            const readAt = asked === announced ? now : Number.NEGATIVE_INFINITY
             prefixes.set(serverId, { prefix, replyStyle, commandRules, ownWords, readAt })
         }),
     )
+/** Reads the settings and keeps them for the next commands */
+const readAndRemember = (store: GeneralSettingsStore, serverId: string) =>
+    Effect.suspend(() => {
+        const asked = announced
+        return store.get().pipe(Effect.tap((value) => remember(serverId, readGeneral(value), asked)))
+    })
 /** The rule on a command, from memory, so a command without one costs nothing */
 export const serverCommandRule = (serverId: string, command: string | undefined): CommandRule | undefined =>
     prefixes.get(serverId)?.commandRules?.find((rule) => rule.command === command)
@@ -169,6 +181,7 @@ export const forgetPrefix = (serverId: string) => {
 
 /** Make the next command read a server's prefix and reply style again, keeping the last known ones until it does */
 export const refreshPrefix = (serverId: string) => {
+    announced++
     const cached = prefixes.get(serverId)
     if (cached) cached.readAt = Number.NEGATIVE_INFINITY
 }
@@ -180,18 +193,22 @@ export function createPrefixReader(store: GeneralSettingsStore | undefined, serv
         if (!store) return "!"
         const cached = prefixes.get(serverId)
         if (cached && (yield* Clock.currentTimeMillis) - cached.readAt < prefixTtlMs) return cached.prefix
-        // A failed refresh keeps the last known settings, or ! and embeds without them, for another TTL
-        const value = yield* store.get().pipe(
-            Effect.map(readGeneral),
+        return yield* readAndRemember(store, serverId).pipe(
             Effect.catch((error) =>
-                warnFailure(
-                    "The configured prefix could not be read. Commands use the last known prefix or !",
-                    error,
-                ).pipe(Effect.as<General>(cached ?? { prefix: "!", replyStyle: "embed" })),
+                Effect.gen(function* () {
+                    yield* warnFailure(
+                        "The configured prefix could not be read. Commands use the last known prefix or !",
+                        error,
+                    )
+                    // The last known settings, or ! and embeds without them, serve until the next try
+                    const known: General = cached ?? { prefix: "!", replyStyle: "embed" },
+                        readAt = (yield* Clock.currentTimeMillis) - prefixTtlMs + prefixRetryMs
+                    prefixes.set(serverId, { ...known, readAt })
+                    return known
+                }),
             ),
+            Effect.map((value) => value.prefix),
         )
-        yield* remember(serverId, value)
-        return value.prefix
     })
 }
 
@@ -208,8 +225,8 @@ export function handlePrefixCommand(
             return
         }
         if (context.message.guildId !== serverId) return
-        const current = yield* store.get()
-        yield* remember(serverId, readGeneral(current))
+        const asked = announced,
+            current = yield* readAndRemember(store, serverId)
         if (!args.length) {
             yield* respond(`Current prefix: ${current.prefix}`)
             return
@@ -228,7 +245,7 @@ export function handlePrefixCommand(
             return
         }
         const saved = yield* store.set(context.message.author.id, { prefix: args[0]! }, current.revision)
-        if (saved.saved) yield* remember(serverId, { ...readGeneral(current), prefix: args[0]! })
+        if (saved.saved) yield* remember(serverId, { ...readGeneral(current), prefix: args[0]! }, asked)
         yield* respond(
             saved.saved
                 ? `Prefix changed to ${args[0]}`
@@ -257,10 +274,10 @@ export function handleRepliesCommand(
             return
         }
         if (context.message.guildId !== serverId) return
-        const current = yield* store.get(),
+        const asked = announced,
+            current = yield* readAndRemember(store, serverId),
             style = args[0]?.toLowerCase(),
             choices = `${code(`${current.prefix}replies embed`)} or ${code(`${current.prefix}replies text`)}`
-        yield* remember(serverId, readGeneral(current))
         if (!args.length) {
             yield* respond(
                 `Replies use ${styleNames[current.replyStyle]}. Server managers can change it with ${choices}`,
@@ -281,7 +298,7 @@ export function handleRepliesCommand(
             return
         }
         const saved = yield* store.set(context.message.author.id, { replyStyle: style }, current.revision)
-        if (saved.saved) yield* remember(serverId, { ...readGeneral(current), replyStyle: style })
+        if (saved.saved) yield* remember(serverId, { ...readGeneral(current), replyStyle: style }, asked)
         yield* respond(
             saved.saved
                 ? `Replies now use ${styleNames[style]}`
@@ -339,6 +356,39 @@ export function readServerManager(client: Client, serverId: string, userId: stri
 
 const nicknameUsage = (prefix: string) =>
     `Use ${code(`${prefix}nickname`)} to show the bot's nickname, ${code(`${prefix}nickname set <name>`)} with 1 to 32 characters, or ${code(`${prefix}nickname reset`)} to show the bot's username`
+
+const unreachable = (error: unknown) =>
+    !(error instanceof BackendRequestError) || error.status === null || error.status >= 500
+/**
+ * Records what Fluxer kept of a nickname change. While the backend cannot be reached it goes on in the background, every five minutes for two
+ * hours, so an outage does not leave the change as not confirmed for good. A newer change makes the backend ignore this one
+ */
+export function recordNicknameOutcome(
+    store: Pick<GeneralSettingsStore, "recordNickname">,
+    revision: number,
+    value: string | null,
+    outcome: NicknameOutcome,
+) {
+    const record = store.recordNickname(revision, value, outcome)
+    return record.pipe(
+        Effect.asVoid,
+        Effect.catch((error) =>
+            warnFailure("The nickname result could not be recorded", error).pipe(
+                Effect.andThen(
+                    unreachable(error)
+                        ? record.pipe(
+                              Effect.delay("1 minute"),
+                              Effect.retry({ schedule: Schedule.spaced("4 minutes"), times: 24, while: unreachable }),
+                              Effect.ignore,
+                              Effect.forkDetach,
+                          )
+                        : Effect.void,
+                ),
+                Effect.asVoid,
+            ),
+        ),
+    )
+}
 
 /** Set, reset or show the bot's nickname in this server. Changes apply at once and the result is recorded for the website */
 export function handleNicknameCommand(
@@ -414,9 +464,7 @@ export function handleNicknameCommand(
             return
         }
         const result = yield* applyNativeNickname(context.client, serverId, value)
-        yield* store
-            .recordNickname(saved, value, result)
-            .pipe(Effect.catch((error) => warnFailure("The nickname result could not be recorded", error)))
+        yield* recordNicknameOutcome(store, saved, value, result)
         yield* respond(
             result.state === "failed"
                 ? `The nickname was not applied. ${result.error}`

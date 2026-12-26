@@ -13,6 +13,8 @@ import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-st
 import { SafetyPermissionError, channelPermissionInput } from "./safety-permissions.ts"
 import { channelIdHint, parseTwitchCommand, twitchHelp, type TwitchTarget } from "./twitch-command.ts"
 import { TwitchStoreError, type TwitchStore } from "./twitch-store.ts"
+import { alertProblemState } from "./follow-alerts.ts"
+import { followRole } from "./follow-role.ts"
 import { readTwitchDestination, twitchAlertChannel, twitchPostPermissions, twitchProblemText } from "./twitch-worker.ts"
 
 const managers = "Only the server owner or members with Manage community can manage Twitch alerts",
@@ -62,7 +64,7 @@ export function twitchChannels(view: TwitchView, prefix: string): Card {
         description: rows
             .map(
                 (row) =>
-                    `${row.status.title ?? code(row.status.login ?? row.twitchChannelId)} to ${format.channelMention(row.channelId)}: ${row.enabled ? (row.status.hubError ?? "On") : `Off (${row.problem === "permission" ? "missing permission" : "channel gone"})`}`,
+                    `${row.status.title ?? code(row.status.login ?? row.twitchChannelId)} to ${format.channelMention(row.channelId)}${row.roleId ? ` for ${format.roleMention(row.roleId)}` : ""}: ${row.enabled ? (row.status.hubError ?? "On") : `Off (${alertProblemState(row.problem)})`}`,
             )
             .join("\n"),
         note: rows.some((row) => !row.enabled)
@@ -86,6 +88,7 @@ export function twitchDetail(row: TwitchSubscription, _now: number, prefix: stri
         title: status.title ?? "Twitch channel",
         description: `Alerts in ${format.channelMention(row.channelId)}: ${row.enabled ? "On" : `Off. ${twitchProblemText(row.problem ?? "channel", row.channelId)}`}`,
         fields: [
+            ...(row.roleId ? [["Mentions", format.roleMention(row.roleId)] as const] : []),
             ["Last notification", when(status.lastNotificationAt)],
             ["Last post", when(status.lastPostAt)],
             ...(status.latestStream
@@ -222,9 +225,19 @@ export function handleTwitchCommand(
             )
             return
         }
-        const result = yield* manage({ type: "add", twitchChannelId, channelId: command.channelId })
+        const mention = followRole(client, authority, command.roleId)
+        if ("refused" in mention) {
+            yield* reply(mention.refused!)
+            return
+        }
+        const result = yield* manage({
+            type: "add",
+            twitchChannelId,
+            channelId: command.channelId,
+            ...(command.roleId !== undefined ? { roleId: command.roleId } : {}),
+        })
         yield* reply(
-            `NeonFlux posts live alerts of ${twitchName(result.subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}. Streams published before now are not posted, and the first alert can take a few minutes while Twitch confirms the subscription`,
+            `NeonFlux posts live alerts of ${twitchName(result.subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}${mention.note}. Streams published before now are not posted, and the first alert can take a few minutes while Twitch confirms the subscription${result.subscription.status.login && /^\d+$/.test(result.subscription.twitchChannelId) ? "" : `. NeonFlux still looks this name up. In a minute ${code(`${prefix}twitch status ${typed(result.subscription).replace(/^pending:/, "")}`)} says whether it exists`}`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),

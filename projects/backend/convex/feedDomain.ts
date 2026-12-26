@@ -10,6 +10,7 @@ import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { neutralMentions } from "@neonflux/contracts/member-content"
 import type { FeedItem } from "./feedRead.ts"
 import { publishingContent } from "./publishingDomain.ts"
+import { roleMention } from "./youtubeDomain.ts"
 import { decode, fail } from "./validation.ts"
 import { xPollMs } from "./feedX.ts"
 export { FEED_LIMIT } from "@neonflux/contracts/feeds"
@@ -58,15 +59,25 @@ export const feedFailureWait = (interval: number, failures: number) =>
 /** Whether a post ID is newer than another. Bluesky's record keys share one length and sort as text, and X's IDs are decimal numbers */
 export const feedNewer = (id: string, than: string) => (id.length !== than.length ? id.length > than.length : id > than)
 /**
- * The shared rules for one read's posts. A source's first read records the newest ID and posts nothing. After that only newer posts count,
- * and of those only posts selected for posting and under a day old, the newest few of a burst
+ * The shared rules for one read's posts. A source's first read records the newest ID and posts only what was published since someone wants
+ * the source, such as an account's very first post. After that only newer posts count, and of all these only posts selected for posting and
+ * under a day old, the newest few of a burst
  */
-export function planFeedRead(newestSeenId: string | undefined, items: readonly FeedItem[], now: number) {
+export function planFeedRead(
+    newestSeenId: string | undefined,
+    items: readonly FeedItem[],
+    now: number,
+    since: number = Infinity,
+) {
     let newest = newestSeenId
     for (const { id } of items) if (newest === undefined || feedNewer(id, newest)) newest = id
-    if (newestSeenId === undefined) return { newestSeenId: newest, post: [] as FeedItem[] }
     const post = items
-        .filter((item) => item.posted && feedNewer(item.id, newestSeenId) && now - item.publishedAt < FEED_WINDOW_MS)
+        .filter(
+            (item) =>
+                item.posted &&
+                (newestSeenId === undefined ? item.publishedAt > since : feedNewer(item.id, newestSeenId)) &&
+                now - item.publishedAt < FEED_WINDOW_MS,
+        )
         .sort((a, b) => (feedNewer(a.id, b.id) ? -1 : 1))
         .slice(0, FEED_BURST)
     return { newestSeenId: newest, post }
@@ -104,6 +115,7 @@ export function renderFeedPost(
     profile: string,
     item: { text: string; url: string; image?: string } | undefined,
     test = false,
+    roleId?: string,
 ): { content: PublishingContent; forumPostName: string } {
     const excerpt = neutralMentions(feedExcerpt(item?.text ?? "")),
         name = clip(neutralMentions(author), 256),
@@ -112,7 +124,7 @@ export function renderFeedPost(
         forumPostName: clip(excerpt ? `${name}: ${excerpt}`.replace(/\s+/g, " ") : name, 100),
         content: publishingContent(
             {
-                content: test && item ? "Test post from NeonFlux" : "",
+                content: test && item ? "Test post from NeonFlux" : roleMention(roleId),
                 embed: {
                     title,
                     url: item?.url ?? profile,
@@ -139,6 +151,7 @@ export function renderGameCard(
     item: Pick<FeedItem, "text" | "image" | "game" | "url"> | undefined,
     now: number,
     test = false,
+    roleId?: string,
 ) {
     const store = feedProviderNames[provider],
         region = accountId.slice(-2).toUpperCase()
@@ -170,7 +183,7 @@ export function renderGameCard(
         forumPostName: clip(name + " · " + title, 100),
         content: publishingContent(
             {
-                content: test ? "Test alert from NeonFlux" : "",
+                content: test ? "Test alert from NeonFlux" : roleMention(roleId),
                 embed: {
                     title,
                     ...(item && !expired ? { url: item.url } : {}),

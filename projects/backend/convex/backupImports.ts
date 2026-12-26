@@ -21,7 +21,7 @@ import { CLEANUP_POLICY_LIMIT } from "@neonflux/contracts/cleanup"
 import { VOICE_GENERATOR_LIMIT } from "@neonflux/contracts/voice"
 import { YOUTUBE_LIMIT } from "@neonflux/contracts/youtube"
 import { TWITCH_LIMIT } from "@neonflux/contracts/twitch"
-import { FEED_LIMIT } from "@neonflux/contracts/feeds"
+import { FEED_LIMIT, feedProviderNames, isGameStore } from "@neonflux/contracts/feeds"
 import { COUNTER_LIMIT } from "@neonflux/contracts/counters"
 import { BOARD_LIMIT } from "@neonflux/contracts/boards"
 import { object } from "./validation.ts"
@@ -156,6 +156,15 @@ async function backupConfigurationCapacity(
     const limit = limits[item.family]
     if (limit && rows.length + same.length >= limit[0])
         return `The server has reached its limit of ${limit[0]} ${limit[1]}`
+    // A server follows each game store for one country
+    if (item.family === "feeds" && isGameStore(item.value.provider)) {
+        const { provider } = item.value,
+            followed = [...rows, ...planned.flatMap((x) => (x.family === "feeds" ? [x.value] : []))].find(
+                (x) => x.provider === provider,
+            )
+        if (followed)
+            return `This server follows ${feedProviderNames[provider]} for ${String(followed.accountId).slice(-2).toUpperCase()}. Remove that follow first, then check again`
+    }
     // Events and schedules count their live definitions in the feature's settings counter, which release lowers on cancellation and
     // completion. Definitions that ended before release existed still sit in the counter, so they are left out as the features do
     if (item.family === "event" || item.family === "schedule") {
@@ -322,10 +331,13 @@ function backupConfigReferences(
         case "event":
         case "schedule":
         case "sticky":
+            channel(item.value.channelId)
+            break
         case "youtube":
         case "twitch":
         case "feeds":
             channel(item.value.channelId)
+            if (item.value.roleId) role(item.value.roleId, false, false, true)
             break
         case "counter":
             channel(item.value.channelId)
@@ -403,6 +415,212 @@ const referenceName = ({ id, type }: { id: string; type: BackupReferenceType }) 
 // Settings that take any channel, such as a counter or a list of exempt channels, also hold voice channels
 const fitsReference = (type: string, wanted: BackupReferenceType) =>
     type === wanted || (wanted === "text" && type === "voice")
+type LeftOut = { id: string; type: "role" | "text" }
+/**
+ * A setting without the roles and channels in its lists that are gone, and which those are, so one deleted role does not keep the rest from
+ * coming back. A list that limits who or where, such as the roles that may use a command, keeps its entries when none would be left, since an
+ * empty one would open it to everyone, and the reference check then says what is missing. A single channel or role a setting needs stays
+ * too, and one it works without is cleared. A channel hidden from NeonFlux reads as gone
+ */
+function backupLeaveOut(
+    item: BackupConfigObject,
+    proof: BackupNativeProof | null,
+    pendingChannels: ReadonlyMap<string, string> = new Map(),
+): { item: BackupConfigObject; left: LeftOut[] } {
+    const missing = proof?.references.filter((x) => !x.exists && x.type !== "member") ?? []
+    if (!missing.length) return { item, left: [] }
+    const roles = new Set(missing.filter((x) => x.type === "role").map((x) => x.id)),
+        channels = new Set(missing.filter((x) => x.type !== "role" && !pendingChannels.has(x.id)).map((x) => x.id)),
+        left = new Map<string, LeftOut>()
+    const leave = (id: string, type: LeftOut["type"]) => {
+        if (!(type === "role" ? roles : channels).has(id)) return false
+        left.set(`${type}:${id}`, { id, type })
+        return true
+    }
+    const gone = { role: (id: string) => roles.has(id), text: (id: string) => channels.has(id) }
+    /** The list without what is gone. limits is a list that keeps at least one entry */
+    const list = (ids: readonly string[], type: LeftOut["type"], limits = false) =>
+            limits && ids.every(gone[type]) ? [...ids] : ids.filter((id) => !leave(id, type)),
+        roleList = (ids: readonly string[], limits = false) => list(ids, "role", limits),
+        channelList = (ids: readonly string[], limits = false) => list(ids, "text", limits),
+        rows = <T extends { readonly roleId: string }>(all: readonly T[]) => all.filter((x) => !leave(x.roleId, "role"))
+    const kept = ((): BackupConfigObject => {
+        switch (item.family) {
+            case "moderation": {
+                const { staffRoleIds, probationExemptRoleIds, privateDataRoleId, reportChannelId, ...value } =
+                    item.value
+                return {
+                    ...item,
+                    value: {
+                        ...value,
+                        staffRoleIds: Object.fromEntries(
+                            Object.entries(staffRoleIds).map(([kind, ids]) => [kind, roleList(ids)]),
+                        ) as typeof staffRoleIds,
+                        honeypotChannelIds: channelList(value.honeypotChannelIds),
+                        logChannelId:
+                            value.logChannelId && leave(value.logChannelId, "text") ? null : value.logChannelId,
+                        ...(probationExemptRoleIds ? { probationExemptRoleIds: roleList(probationExemptRoleIds) } : {}),
+                        ...(reportChannelId !== undefined
+                            ? {
+                                  reportChannelId:
+                                      reportChannelId && leave(reportChannelId, "text") ? null : reportChannelId,
+                              }
+                            : {}),
+                        ...(privateDataRoleId && !leave(privateDataRoleId, "role") ? { privateDataRoleId } : {}),
+                    },
+                }
+            }
+            case "response":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        roleIds: roleList(item.value.roleIds, true),
+                        channelIds: channelList(item.value.channelIds, true),
+                    },
+                }
+            case "automod":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        channelIds: channelList(item.value.channelIds, true),
+                        exemptChannelIds: channelList(item.value.exemptChannelIds),
+                        exemptRoleIds: roleList(item.value.exemptRoleIds),
+                    },
+                }
+            case "roles": {
+                const { reservations, ...value } = item.value
+                return {
+                    ...item,
+                    value: {
+                        ...value,
+                        autoroleIds: roleList(value.autoroleIds),
+                        ...(reservations
+                            ? {
+                                  reservations: reservations
+                                      .map((row) => ({ ...row, roleIds: roleList(row.roleIds) }))
+                                      .filter((row) => row.roleIds.length),
+                              }
+                            : {}),
+                    },
+                }
+            }
+            case "panel": {
+                // A role that needs one that is gone could not be picked by anyone, so it goes too
+                const lost = (m: (typeof item.value.mappings)[number]) =>
+                    [m.roleId, ...m.prerequisiteRoleIds].filter(gone.role)
+                if (item.value.mappings.length && item.value.mappings.every((m) => lost(m).length)) return item
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        mappings: item.value.mappings
+                            .filter((m) => !lost(m).filter((id) => leave(id, "role")).length)
+                            .map((m) => ({ ...m, exclusionRoleIds: roleList(m.exclusionRoleIds) })),
+                    },
+                }
+            }
+            case "ticketCategory":
+                return { ...item, value: { ...item.value, supportRoleIds: roleList(item.value.supportRoleIds, true) } }
+            case "leveling": {
+                const { onlyChannelIds, ...value } = item.value
+                return {
+                    ...item,
+                    value: {
+                        ...value,
+                        ...(onlyChannelIds ? { onlyChannelIds: channelList(onlyChannelIds, true) } : {}),
+                        excludedChannelIds: channelList(value.excludedChannelIds),
+                        excludedRoleIds: roleList(value.excludedRoleIds),
+                        mappings: rows(value.mappings),
+                    },
+                }
+            }
+            case "metadata":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        messageChannelIds: channelList(item.value.messageChannelIds),
+                        excludedChannelIds: channelList(item.value.excludedChannelIds),
+                    },
+                }
+            case "board":
+                return {
+                    ...item,
+                    value: { ...item.value, ignoredChannelIds: channelList(item.value.ignoredChannelIds) },
+                }
+            case "commandRule":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        channelIds: channelList(item.value.channelIds, true),
+                        roleIds: roleList(item.value.roleIds, true),
+                    },
+                }
+            case "rolepicker":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        menus: item.value.menus.map((menu) => ({ ...menu, roleIds: roleList(menu.roleIds) })),
+                    },
+                }
+            case "access":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        allowRoleIds: roleList(item.value.allowRoleIds, !item.value.allowUserIds.length),
+                        blockRoleIds: roleList(item.value.blockRoleIds),
+                    },
+                }
+            case "temproles":
+                return { ...item, value: { ...item.value, roles: rows(item.value.roles) } }
+            case "onboarding":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        completionRoleId:
+                            item.value.completionRoleId && leave(item.value.completionRoleId, "role")
+                                ? null
+                                : item.value.completionRoleId,
+                    },
+                }
+            case "lockdown":
+                return {
+                    ...item,
+                    value: { ...item.value, exemptChannelIds: channelList(item.value.exemptChannelIds) },
+                }
+            case "helpdesk":
+                return {
+                    ...item,
+                    value: {
+                        ...item.value,
+                        forumIds: channelList(item.value.forumIds),
+                        guardChannelId:
+                            item.value.guardChannelId && leave(item.value.guardChannelId, "text")
+                                ? null
+                                : item.value.guardChannelId,
+                    },
+                }
+            case "youtube":
+            case "twitch":
+            case "feeds": {
+                const { roleId, ...value } = item.value
+                return roleId && leave(roleId, "role") ? ({ ...item, value } as BackupConfigObject) : item
+            }
+            default:
+                return item
+        }
+    })()
+    return left.size ? { item: kept, left: [...left.values()] } : { item, left: [] }
+}
+/** What the preview and the finished item say about the roles and channels a setting is restored without */
+const backupLeftOut = (left: readonly LeftOut[]) =>
+    left.length ? fit("Left out, since they are gone or hidden from NeonFlux: ", left.map(referenceName)) : null
 async function backupValidateConfigReferences(
     ctx: Read,
     serverId: string,
@@ -605,6 +823,11 @@ function backupEscalation(item: BackupConfigObject, current: BackupConfigObject 
         const was = current?.family === "sticky" ? current.value : null
         return !was || was.content !== item.value.content ? { ...none, posts: [item.value.channelId] } : null
     }
+    // A store that is followed again posts the offers that run now, not only new ones
+    if (item.family === "feeds" && isGameStore(item.value.provider)) {
+        const was = current?.family === "feeds" ? current.value : null
+        return was?.channelId !== item.value.channelId ? { ...none, posts: [item.value.channelId] } : null
+    }
     if (item.family === "cleanupPolicy") {
         const was = current?.family === "cleanupPolicy" ? current.value : null
         return item.value.enabled && (!was?.enabled || item.value.ageMs < was.ageMs)
@@ -698,7 +921,9 @@ function backupWarning(
     if (escalation.posts.length)
         return item.family === "sticky"
             ? `Posts a sticky message in <#${escalation.posts[0]}> and posts it again below new messages`
-            : `Turns on scheduled posts: they go to <#${escalation.posts[0]}> on its dates`
+            : item.family === "feeds"
+              ? `Posts the games that are free now in <#${escalation.posts[0]}> within minutes`
+              : `Turns on scheduled posts: they go to <#${escalation.posts[0]}> on its dates`
     if (escalation.cleanups.length)
         return fit(
             "Turns on message cleanup: ",
@@ -762,6 +987,8 @@ export const backupImports = {
     backupDependencyRefusal,
     backupDestinationRefusal,
     backupFamilyRefusal,
+    backupLeaveOut,
+    backupLeftOut,
     backupRetainedPolicies,
     backupWarning,
     backupValidateConfigReferences,

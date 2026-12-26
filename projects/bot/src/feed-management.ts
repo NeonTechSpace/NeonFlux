@@ -1,6 +1,7 @@
 import {
     FEED_LIMIT,
     isGameStore,
+    feedGameName,
     feedPendingHandle,
     feedProviderNames,
     type FeedOperation,
@@ -12,6 +13,8 @@ import { Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { feedHelp, parseFeedCommand, type FeedTarget } from "./feed-command.ts"
 import { FeedStoreError, type FeedStore } from "./feed-store.ts"
+import { alertProblemState } from "./follow-alerts.ts"
+import { followRole } from "./follow-role.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { ago, code, notSetUp, replyCard, replyText, type Card } from "./reply-style.ts"
@@ -21,6 +24,7 @@ import { readTwitchDestination, twitchAlertChannel, twitchPostPermissions, twitc
 const managers = "Only the server owner or members with Manage community can manage feeds"
 function describe(error: unknown) {
     if (error instanceof FeedStoreError) {
+        if (error.reason !== undefined) return error.reason
         if (error.status === 404) return "This server does not follow that account. Check !feed status"
         if (error.status === 429) return `A server can follow at most ${FEED_LIMIT} accounts. Remove one first`
         if (error.status === 507) return "NeonFlux follows as many accounts as it can right now. Try again later"
@@ -36,13 +40,22 @@ function describe(error: unknown) {
 }
 /** What staff type to name a followed account in a command */
 const typed = (row: FeedSubscription) => row.status.handle ?? feedPendingHandle(row.accountId) ?? row.accountId
-/** A followed account in a sentence, by its display name once a read gave one */
-export const feedName = (row: FeedSubscription) => row.status.name ?? code(typed(row))
+/** A followed account in a sentence, by its display name once a read gave one, and a game store by its name and country */
+export const feedName = (row: FeedSubscription) =>
+    isGameStore(row.provider)
+        ? `${feedProviderNames[row.provider]} for ${typed(row)}`
+        : (row.status.name ?? code(typed(row)))
+/** What a server gets from a follow, in a sentence */
+const feedPosts = (row: FeedSubscription) =>
+    isGameStore(row.provider)
+        ? feedGameName(row.provider, row.accountId)
+        : `${feedProviderNames[row.provider]} posts of ${feedName(row)}`
 const fold = (name: string) => name.toLowerCase().replace(/^@/, "").replace(/\s+/g, " ").trim()
 /** The followed accounts a command names. A display name can match several */
 const matching = (rows: readonly FeedSubscription[], target: FeedTarget) => {
     const name = fold(target.name),
         named = (row: FeedSubscription) =>
+            (!name && isGameStore(row.provider)) ||
             fold(typed(row)) === name ||
             row.accountId === name ||
             (!!row.status.name && fold(row.status.name) === name) ||
@@ -63,26 +76,27 @@ const state = (row: FeedSubscription, view: FeedKey) =>
         ? xOff(row, view)
             ? "Off (not set up)"
             : (row.status.error ?? "On")
-        : `Off (${row.problem === "permission" ? "missing permission" : "channel gone"})`
+        : `Off (${alertProblemState(row.problem)})`
 
 /** Every followed account on one line. A server follows at most 10, so it needs no pages */
 export function feedAccounts(view: FeedView, prefix: string): Card {
     const rows = view.subscriptions,
         adding = code(`${prefix}feed add bluesky <handle> #channel`)
-    const paused = view.xPaused && rows.some((row) => row.provider === "x")
+    const paused = view.xPaused && rows.some((row) => row.provider === "x"),
+        off = rows.find((row) => !row.enabled)
     if (!rows.length) return { title: "Feeds", description: `No followed accounts yet. Add one with ${adding}` }
     return {
         title: "Feeds",
         description: rows
             .map(
                 (row) =>
-                    `${feedProviderNames[row.provider]} ${feedName(row)} to ${format.channelMention(row.channelId)}: ${state(row, view)}`,
+                    `${isGameStore(row.provider) ? "" : `${feedProviderNames[row.provider]} `}${feedName(row)} to ${format.channelMention(row.channelId)}${row.roleId ? ` for ${format.roleMention(row.roleId)}` : ""}: ${state(row, view)}`,
             )
             .join("\n"),
         note: paused
             ? "This NeonFlux used its X reads for this month, so X accounts wait for the next month"
-            : rows.some((row) => !row.enabled)
-              ? `To turn one back on, grant NeonFlux View channel, Send messages and Embed links in its channel or choose another, then send ${adding}`
+            : off
+              ? `To turn one back on, grant NeonFlux View channel, Send messages and Embed links in its channel or choose another, then send ${code(`${prefix}feed add ${off.provider} ${typed(off)} #channel`)}`
               : `See an account's latest activity with ${code(`${prefix}feed status <name>`)}`,
         ...(rows.length >= FEED_LIMIT * 0.8
             ? { footer: `${rows.length} of the ${FEED_LIMIT} accounts a server can follow` }
@@ -107,6 +121,7 @@ export function feedDetail(row: FeedSubscription, view: FeedKey, prefix: string)
             : (status.name ?? status.handle ?? `${service} account`),
         description: `Posts in ${format.channelMention(row.channelId)}: ${!row.enabled ? `Off. ${twitchProblemText(row.problem ?? "channel", row.channelId)}` : xOff(row, view) ? "Off" : "On"}`,
         fields: [
+            ...(row.roleId ? [["Mentions", format.roleMention(row.roleId)] as const] : []),
             ["Last check", when(status.lastReadAt)],
             ...(status.activeFullGames !== undefined
                 ? [["Full games to keep", String(status.activeFullGames)] as const]
@@ -191,20 +206,31 @@ export function handleFeedCommand(
                 )
                 return
             }
+            const mention = followRole(client, authority, command.roleId)
+            if ("refused" in mention) {
+                yield* reply(mention.refused!)
+                return
+            }
             const { subscription } = yield* manage({
                 type: "add",
                 provider: command.provider,
                 accountId: command.accountId,
                 channelId: command.channelId,
+                ...(command.roleId !== undefined ? { roleId: command.roleId } : {}),
             })
             if (isGameStore(command.provider)) {
                 yield* reply(
-                    `Current and new ${feedProviderNames[command.provider]} offers for ${command.accountId.slice(-2).toUpperCase()} go to ${format.channelMention(command.channelId)}. The first check can take a few minutes`,
+                    `Current and new ${feedProviderNames[command.provider]} offers for ${command.accountId.slice(-2).toUpperCase()} go to ${format.channelMention(command.channelId)}${mention.note}. The first check can take a few minutes`,
                 )
                 return
             }
+            // Nobody has looked up a handle that no server followed yet, so a typing error shows only in a moment
             yield* reply(
-                `NeonFlux posts new ${feedProviderNames[command.provider]} posts of ${feedName(subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}. Nothing published before now is posted, and the first check can take a few minutes`,
+                `NeonFlux posts new ${feedPosts(subscription)} in ${format.channelMention(command.channelId)}${channel?.type === ChannelType.Forum ? ", each as its own forum post" : ""}${mention.note}. Nothing published before now is posted, and the first check can take a few minutes${
+                    feedPendingHandle(subscription.accountId)
+                        ? `. NeonFlux still looks this name up. In a minute ${code(`${prefix}feed status ${command.provider} ${typed(subscription)}`)} says whether it exists`
+                        : ""
+                }`,
             )
             return
         }
@@ -219,7 +245,9 @@ export function handleFeedCommand(
             yield* reply(
                 found.length
                     ? `Several followed accounts are called ${target.name}. Name the service too, such as !feed ${command.type} x ${target.name}`
-                    : `This server does not follow an account called ${target.name}. Check !feed status`,
+                    : target.name
+                      ? `This server does not follow an account called ${target.name}. Check !feed status`
+                      : `This server does not follow ${feedProviderNames[target.provider!]}. Check !feed status`,
             )
             return
         }
@@ -230,9 +258,7 @@ export function handleFeedCommand(
         }
         if (command.type === "remove") {
             const result = yield* manage({ type: "remove", provider: row.provider, accountId: row.accountId })
-            yield* reply(
-                `NeonFlux no longer posts ${feedProviderNames[row.provider]} posts of ${feedName(result.subscription)}`,
-            )
+            yield* reply(`NeonFlux no longer posts ${feedPosts(result.subscription)}`)
             return
         }
         const { sample } = yield* store.query({

@@ -1,6 +1,6 @@
 import type { MutationCtx } from "./_generated/server.js"
 import { BACKUP_SETTLE_MS } from "./backupDomain.ts"
-import { backupPlanUnresolved, backupSetItem, backupSetRetention } from "./backupStore.ts"
+import { BACKUP_OPEN_MS, backupPlanUnresolved, backupSetItem, backupSetRetention } from "./backupStore.ts"
 import type { Doc, Id } from "./_generated/dataModel.js"
 
 /** An item whose dispatch window and settle time have passed: a reservation fails, and a claim is not confirmed. No origin is left open */
@@ -29,7 +29,7 @@ export async function backupAgeItem(ctx: MutationCtx, item: Doc<"backupItems">, 
         if (item.originId) {
             const origin = await ctx.db.get(item.originId)
             if (origin?.state === "claimed" && origin.planId === item.planId && origin.itemNo === item.itemNo)
-                await ctx.db.patch(origin._id, { state: "uncertain" })
+                await ctx.db.patch(origin._id, { state: "uncertain", openedAt: now })
         }
     }
 }
@@ -54,6 +54,12 @@ export async function cleanupBackups(ctx: MutationCtx, now: number) {
         const plan = await ctx.db.get(id)
         if (plan) await backupSetRetention(ctx, plan)
     }
+    // A plan without a cleanup time has writes in flight, or kept a creation without an answer from before such a creation settled by itself
+    for (const plan of await ctx.db
+        .query("backupPlans")
+        .withIndex("by_cleanup", (q) => q.eq("cleanupAt", undefined))
+        .take(20))
+        if (!(await backupPlanUnresolved(ctx, plan._id))) await backupSetRetention(ctx, plan)
     const plans = await ctx.db
         .query("backupPlans")
         .withIndex("by_cleanup", (q) => q.gte("cleanupAt", 0).lte("cleanupAt", now))
@@ -61,7 +67,7 @@ export async function cleanupBackups(ctx: MutationCtx, now: number) {
     more ||= plans.length === 2
     for (const plan of plans) {
         if (await backupPlanUnresolved(ctx, plan._id)) {
-            await ctx.db.patch(plan._id, { cleanupAt: undefined })
+            await ctx.db.patch(plan._id, { cleanupAt: now + BACKUP_OPEN_MS })
             continue
         }
         const items = await ctx.db

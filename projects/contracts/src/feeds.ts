@@ -25,6 +25,9 @@ export const feedProviderNames: Record<FeedProvider, string> = {
     epic: "Epic Games Store",
     steam: "Steam",
 }
+/** A followed game store in a sentence, such as free games of Steam for DE */
+export const feedGameName = (provider: FeedProvider, accountId: string) =>
+    `free games of ${feedProviderNames[provider]} for ${accountId.slice(-2).toUpperCase()}`
 export const FEED_ACCOUNT_HINTS: Record<FeedProvider, string> = {
     epic: "Use DE or US for the Epic Games Store region",
     steam: "Use DE or US for the Steam region",
@@ -108,6 +111,8 @@ export const FeedSubscription = Schema.Struct({
     provider: FeedProvider,
     accountId: FeedAccountKey,
     channelId: Id,
+    /** The role its posts mention */
+    roleId: optional(Id),
     enabled: Schema.Boolean,
     problem: optional(FeedProblem),
     createdAt: Millis,
@@ -132,6 +137,8 @@ export const FeedOperation = Schema.Union([
         provider: FeedProvider,
         accountId: FeedAccountKey,
         channelId: Id,
+        /** The role its posts mention. null mentions none, and absent keeps what a followed account has */
+        roleId: optional(Schema.NullOr(Id)),
         gameOptions: optional(GameOptions),
     }),
     Schema.Struct({ type: Schema.Literal("remove"), provider: FeedProvider, accountId: FeedAccountKey }),
@@ -198,6 +205,8 @@ export const FeedWorkOperation = Schema.Union([
         channelId: Id,
         reason: FeedProblem,
     }),
+    /** The posted card a change belongs to was deleted, so nothing about it is sent again */
+    Schema.Struct({ type: Schema.Literal("gone"), provider: FeedProvider, accountId, itemId }),
 ])
 export type FeedWorkOperation = typeof FeedWorkOperation.Type
 export const FeedWorkRequest = Schema.Struct({ serverId: Id, operation: FeedWorkOperation })

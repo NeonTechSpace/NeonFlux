@@ -314,9 +314,10 @@ export async function configurationNativeTarget(
         add(op.channelIds, channels)
         add(op.roleIds, roles)
     }
-    if (family === "youtube" && op.type === "add") channels.add(requireId(op.channelId))
-    if (family === "twitch" && op.type === "add") channels.add(requireId(op.channelId))
-    if (family === "feeds" && op.type === "add") channels.add(requireId(op.channelId))
+    if ((family === "youtube" || family === "twitch" || family === "feeds") && op.type === "add") {
+        channels.add(requireId(op.channelId))
+        if (typeof op.roleId === "string") roles.add(requireId(op.roleId))
+    }
     if (family === "boards" && typeof op.channelId === "string" && op.type !== "ignore")
         channels.add(requireId(op.channelId))
     if (family === "counters" && (op.type === "add" || op.type === "set")) channels.add(requireId(op.channelId))

@@ -217,7 +217,7 @@ test("The status of 10 channels that are all off fits one short reply with one h
     const lines = card.description!.split("\n")
     assert.equal(lines.length, 10)
     assert.deepEqual(lines.slice(0, 2), [
-        "Synthetic Channel With A Long Name 0 to <#5001>: Off (channel gone)",
+        "Synthetic Channel With A Long Name 0 to <#5001>: Off (channel gone or hidden)",
         "Synthetic Channel With A Long Name 1 to <#5002>: Off (missing permission)",
     ])
     assert.deepEqual(
@@ -232,7 +232,7 @@ test("The status of 10 channels that are all off fits one short reply with one h
     // A channel whose name Twitch has not sent yet shows its ID, because that is what staff type
     assert.equal(
         twitchChannels({ configured: true, subscriptions: [{ ...offRow(0), status: {} }] }, "!").description,
-        `\`synthetic0\` to <#5001>: Off (channel gone)`,
+        `\`synthetic0\` to <#5001>: Off (channel gone or hidden)`,
     )
 })
 
@@ -367,7 +367,7 @@ test("A missing channel or permission turns the subscription off once, and only 
             assert.deepEqual(p.replies.requests().map(sent), [
                 {
                     path: `/channels/${systemId}/messages`,
-                    content: `Twitch alerts for Synthetic Channel are off. NeonFlux cannot find <#${missing}>, or it is not a text, announcement or forum channel. Choose another channel, then turn them back on with \`!twitch add Synthetic Channel #channel\``,
+                    content: `Twitch alerts for Synthetic Channel are off. <#${missing}> is gone, hidden from NeonFlux or cannot hold alerts. If it still exists, give NeonFlux View channel there, otherwise choose a text, announcement or forum channel, then turn them back on with \`!twitch add Synthetic Channel #channel\``,
                 },
             ])
             // A report that changed nothing, because the subscription was already off or moved, posts no second note

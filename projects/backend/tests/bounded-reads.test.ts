@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs"
 import type { TestContext } from "node:test"
 import type { MutationCtx } from "../convex/_generated/server.js"
 import { internal } from "../convex/_generated/api.js"
-import { backupOriginRow, backupSetRetention } from "../convex/backupStore.ts"
+import { BACKUP_OPEN_MS, backupOriginRow, backupSetRetention } from "../convex/backupStore.ts"
 import { metadataCounters } from "../convex/metadataLogsStore.ts"
 import { evaluate } from "../convex/responses.ts"
 import { guardedMutation } from "../convex/serviceGuard.ts"
@@ -99,18 +99,18 @@ test("Restore steps check plan anchors and look up origins without reading the p
     })
     const resolved = await measure(t, async (ctx) => backupSetRetention(ctx, (await ctx.db.get(planId))!))
     assert(resolved.read <= 2, `Retention read ${resolved.read} documents`)
-    assert.notEqual((await t.run((ctx) => ctx.db.get(planId)))!.cleanupAt, undefined)
-    // One unresolved item still keeps the plan's anchors
+    const settled = (await t.run((ctx) => ctx.db.get(planId)))!.cleanupAt!
+    // One unresolved item keeps the plan's anchors for longer
     await t.run(async (ctx) => {
         const item = (await ctx.db
             .query("backupItems")
             .withIndex("by_plan", (q) => q.eq("planId", planId).eq("itemNo", 250))
             .unique())!
-        await ctx.db.patch(item._id, { state: "uncertain" })
+        await ctx.db.patch(item._id, { state: "uncertain", finishedAt: now })
     })
     const unresolved = await measure(t, async (ctx) => backupSetRetention(ctx, (await ctx.db.get(planId))!))
     assert(unresolved.read <= 3, `Retention read ${unresolved.read} documents`)
-    assert.equal((await t.run((ctx) => ctx.db.get(planId)))!.cleanupAt, undefined)
+    assert((await t.run((ctx) => ctx.db.get(planId)))!.cleanupAt! >= settled + BACKUP_OPEN_MS)
     // Looking up where an archive channel went reads its own mapping, never the others
     const looked = await measure(t, (ctx) => backupOriginRow(ctx, "10", provider, "1"))
     assert(looked.read <= 1, `Lookup read ${looked.read} documents`)

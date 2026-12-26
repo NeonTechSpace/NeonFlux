@@ -167,7 +167,7 @@ test("600 templates export in pages and plan across segments of 25 settings", as
     const planned = await f.plan(f.manifest(changed))
     assert.deepEqual([planned.plan.itemCount, planned.plan.counts.update], [600, 600])
     const row = await f.db.run((ctx) => ctx.db.get(planned.plan.planId as never))
-    assert.equal((row as { segmentDigests: string[] }).segmentDigests.length, 24)
+    assert.equal((row as { built: number }).built, 24)
 })
 
 test("A check of a full server goes in segments a mutation decides well within Convex's one second", async (t) => {

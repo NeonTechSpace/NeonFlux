@@ -215,71 +215,26 @@ test("An edit needs what Fluxer's edit rule needs, read from NeonFlux's own perm
     assert.equal((await reasonFor(f.channel("102"), renames, VIEW_CHANNEL))[0], "blocked")
 })
 
-test("A create needs Manage channels and Manage roles and no allow beyond NeonFlux's own where it goes", async (t) => {
+test("A channel Fluxer answers as missing is created only by an Administrator, since it may be hidden from NeonFlux", async (t) => {
     const f = await fixture(t),
-        plain: BackupStructureObject = { ...f.channel("100"), overwrites: [] },
-        allows: BackupStructureObject = {
-            ...f.channel("101"),
-            overwrites: [
-                {
-                    id: "1",
-                    type: "role",
-                    allow: SEND_MESSAGES.toString(),
-                    deny: (VIEW_CHANNEL | MANAGE_ROLES).toString(),
-                },
-            ],
-        }
-    const reasonFor = async (
-        archive: BackupStructureObject,
-        bits: bigint,
-        refs = [] as never[],
-        listed = [] as never[],
-    ) => {
-        const planned = await f.plan(f.manifest([], [], [archive]), {
-            ...f.proof([archive], refs, [], listed),
-            botPermissions: bits.toString(),
-        })
-        return onlyItem(planned).reason
-    }
-    assert.equal(
-        await reasonFor(plain, SEND_MESSAGES),
-        "NeonFlux needs Manage channels, Manage roles. Grant them to the NeonFlux role, then check again",
+        archive: BackupStructureObject = { ...f.channel("100"), overwrites: [] }
+    const decided = async (bits: bigint) =>
+        onlyItem(
+            await f.plan(f.manifest([], [], [archive]), { ...f.proof([archive]), botPermissions: bits.toString() }),
+        )
+    const hidden = await decided(MANAGE_CHANNELS | MANAGE_ROLES)
+    assert.equal(hidden.disposition, "blocked")
+    // The reason names both ways on: seeing the channel, or the permission that shows it is really gone
+    assert.match(hidden.reason!, /View channel/)
+    assert.match(hidden.reason!, /Administrator/)
+    assert.equal((await decided(ADMINISTRATOR)).disposition, "create")
+    // A restore step decides again, so a permission taken away meanwhile creates no second channel either
+    const planned = await f.plan(f.manifest([], [], [archive]), f.proof([archive]))
+    await f.confirm(planned.plan)
+    const step = await read(
+        await f.reserve(planned.items[0]!, { ...f.proof([archive]), botPermissions: MANAGE_CHANNELS.toString() }),
     )
-    // A create always sends its overwrite list, even an empty one, and Fluxer asks for Manage roles then
-    assert.equal(
-        await reasonFor(plain, MANAGE_CHANNELS),
-        "NeonFlux needs Manage roles. Grant it to the NeonFlux role, then check again",
-    )
-    assert.equal(await reasonFor(plain, MANAGE_CHANNELS | MANAGE_ROLES), null)
-    assert.equal(
-        await reasonFor(allows, MANAGE_CHANNELS),
-        "NeonFlux needs Manage roles. Grant it to the NeonFlux role, then check again",
-    )
-    // The deny of a permission NeonFlux lacks is not checked, and its allow within the server is
-    assert.equal(
-        await reasonFor(allows, MANAGE_CHANNELS | MANAGE_ROLES),
-        "NeonFlux cannot allow Send messages in this channel's permissions, because it does not have it itself. Grant it to the NeonFlux role, then check again",
-    )
-    assert.equal(await reasonFor(allows, MANAGE_CHANNELS | MANAGE_ROLES | SEND_MESSAGES), null)
-    // In a category the allow is measured by NeonFlux's permissions in that category, which its reference holds
-    const category = f.channel("200", "category"),
-        inside: BackupStructureObject = { ...allows, parentId: "200" }
-    const withParent = async (parentBits: bigint) =>
-        (
-            await f.plan(f.manifest([], [], [category, inside]), {
-                ...f.proof(
-                    [inside],
-                    [f.ref("200", "category", { permissions: parentBits.toString() })],
-                    [f.seen(category)],
-                ),
-                botPermissions: (MANAGE_CHANNELS | MANAGE_ROLES).toString(),
-            })
-        ).items.find((x) => x.sourceId === "101")!
-    assert.equal(
-        (await withParent(MANAGE_CHANNELS | MANAGE_ROLES)).reason,
-        "NeonFlux cannot allow Send messages in this channel's permissions, because it does not have it itself in <#200>. Grant it to the NeonFlux role, then check again",
-    )
-    assert.equal((await withParent(SEND_MESSAGES)).reason, null)
+    assert.deepEqual([step.type, step.item.state], ["item", "blocked"])
 })
 
 test("An overwrite for a role or member that is gone is left out and shown as dropped, and is no difference by itself", async (t) => {
@@ -1258,16 +1213,11 @@ test("A permission refusal names a few permissions and stays within the reason l
         current = live(archive, { overwrites: [] })
     const bits = (MANAGE_CHANNELS | MANAGE_ROLES).toString()
     const update = await f.plan(f.manifest([], [], [archive]), f.proof([], [], [f.seen(current, bits)]))
-    const create = await f.plan(f.manifest([], [], [archive]), {
-        ...f.proof([archive]),
-        botPermissions: bits,
-    })
-    for (const item of [onlyItem(update), onlyItem(create)]) {
-        assert.equal(item.disposition, "blocked")
-        assert.match(item.reason!, /^[^]*, [^]*, [^]*, [^]* and \d+ more[^]*$/)
-        assert(item.reason!.length < 512, `${item.reason!.length} characters`)
-        assert.doesNotThrow(() => Schema.decodeUnknownSync(BackupItem)(item))
-    }
+    const item = onlyItem(update)
+    assert.equal(item.disposition, "blocked")
+    assert.match(item.reason!, /^[^]*, [^]*, [^]*, [^]* and \d+ more[^]*$/)
+    assert(item.reason!.length < 512, `${item.reason!.length} characters`)
+    assert.doesNotThrow(() => Schema.decodeUnknownSync(BackupItem)(item))
 })
 
 test("A category's reason stays within the limit of an item's reason, whatever channels follow it", async (t) => {

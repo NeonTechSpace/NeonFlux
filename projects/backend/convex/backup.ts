@@ -1,4 +1,5 @@
-import { v } from "convex/values"
+import { ConvexError, v } from "convex/values"
+import { permissionBits } from "@neontechspace/fluxerly/core"
 import {
     BACKUP_RESTORE_LIMITS,
     BACKUP_RUN_IDLE_MS,
@@ -11,13 +12,13 @@ import {
     BackupQueryRequest,
     BackupRunStepRequest,
     BackupOutcomeClaimRequest,
+    BackupSettleOriginsRequest,
     BackupSnapshotPageRequest,
     BackupWorkRequest,
     backupConfigFamilies,
     backupGain,
     type BackupCategory,
     type BackupChange,
-    type BackupChannelSummary,
     type BackupConfigObject,
     type BackupContext,
     type BackupItem,
@@ -32,12 +33,13 @@ import {
     type BackupRunStepResult,
     type BackupOutcomeClaimResult,
     type BackupSegment,
+    type BackupSettleOriginsResult,
     type BackupSnapshotPage,
     type BackupStructureObject,
     type BackupWorkResult,
     type BackupXpPage,
 } from "@neonflux/contracts/backup"
-import { STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
+import { cutText, STRUCTURE_CHANNELS } from "@neonflux/contracts/common"
 import { defaultLevelingSettings } from "./levelingDomain.ts"
 import { places } from "@neonflux/contracts/structure"
 import type { DashboardBackupItems, DashboardBackupRestore } from "../dashboard-contracts.js"
@@ -60,6 +62,7 @@ import {
     BACKUP_PLAN_MS,
     BACKUP_RETENTION,
     BACKUP_SETTLE_MS,
+    BACKUP_STAGES_SINCE,
     backupChannelSemantic,
     backupContext,
     backupDiff,
@@ -72,6 +75,7 @@ import {
     backupStructure,
     backupSwitchPath,
     backupTarget,
+    backupUnnamed,
     canonicalBackupJson,
 } from "./backupDomain.ts"
 import { backupConfigRows, backupFamilyRows, backupPagedFamily, backupSnapshotPage } from "./backupProjections.ts"
@@ -86,7 +90,10 @@ import {
     backupExtraDecision,
     backupGrant,
     backupItemRow,
+    backupMadeChannels,
+    backupMapMentions,
     backupMappedConfig,
+    backupNamedByChannel,
     backupNativeDecision,
     backupOrderPositions,
     backupOriginRow,
@@ -102,7 +109,9 @@ import {
     backupRewriteConfig,
     backupSetItem,
     backupSetRetention,
+    backupSettleOrigin,
     backupStructureView,
+    backupSummary,
     publicBackupItem,
     publicBackupOrigin,
     publicBackupPlan,
@@ -124,6 +133,8 @@ const {
     backupDependencyRefusal,
     backupDestinationRefusal,
     backupFamilyRefusal,
+    backupLeaveOut,
+    backupLeftOut,
     backupRetainedPolicies,
     backupValidateConfigReferences,
     backupWarning,
@@ -138,6 +149,9 @@ const terminal = (item: Doc<"backupItems">) =>
 // A restore skips the data of members who deleted theirs after the backup read it, and counts them without naming them
 const backupDeletedMembers = (count: number, tense: "is" | "was") =>
     `${count} ${count === 1 ? `member ${tense}` : `members ${tense === "is" ? "are" : "were"}`} left out, since they deleted their data with !mydata after the backup was made`
+/** What an XP item is called: how many members it holds, and the first and the last of them */
+const xpPageName = (members: BackupXpPage["members"]) =>
+    `${members.length} ${members.length === 1 ? "member" : "members"}, from <@${members[0]!.userId}> to <@${members.at(-1)!.userId}>`
 /** One page of the snapshot an export reads. Each page checks the owner again, as each request of the export does */
 export const snapshotPage = serviceQuery({
     args: { request: v.any() },
@@ -146,7 +160,7 @@ export const snapshotPage = serviceQuery({
             serverId = server(input.serverId),
             context = backupContext(input.context)
         await backupOwner(ctx, serverId, context)
-        return backupSnapshotPage(ctx, serverId, input.selected, input.cursor)
+        return backupSnapshotPage(ctx, serverId, input.selected, input.cursor, input.names)
     },
 })
 export const query = serviceQuery({
@@ -343,6 +357,7 @@ function channelDiff(
     return { changes, gain }
 }
 const deleteWarning = "Deletes the channel with its messages, files, webhooks and invites, which cannot be undone"
+const unsavedStage = "This backup is from before NeonFlux saved stage channels, so a restore leaves them alone"
 /** The plan's items of one category so far, or of one archive ID, read through by_plan_source */
 const planItems = (ctx: BackupRead, planId: Id<"backupPlans">, category: BackupCategory, sourceId?: string) =>
     ctx.db
@@ -355,6 +370,19 @@ const planItems = (ctx: BackupRead, planId: Id<"backupPlans">, category: BackupC
 /** Every channel item so far: archive channels, deletions and the order item. An archive holds at most 500 channels, and so does a server */
 const channelItems = (ctx: BackupRead, planId: Id<"backupPlans">) =>
     planItems(ctx, planId, "structure").take(STRUCTURE_CHANNELS * 2 + 2)
+/**
+ * The archived channels among a plan's channel items as summaries. Up to 500 come at once, so their stored objects are not checked again,
+ * and only the permissions of the channels a category's change could reach, by their IDs on the server, are hashed
+ */
+const archivedChannels = (items: Doc<"backupItems">[], reached: ReadonlySet<string> = new Set()) =>
+    Promise.all(
+        items
+            .filter((x) => !x.extra && x.object)
+            .map((x) => {
+                const object = x.object as BackupStructureObject
+                return backupSummary(object, reached.has(x.mappedId ?? object.sourceId))
+            }),
+    )
 /** The kinds of segment in the order a plan takes them */
 const segmentPhase: Record<BackupSegment["kind"], number> = {
     categories: 0,
@@ -532,19 +560,7 @@ async function backupPlanSegment(
         const earlier = await channelItems(ctx, plan._id),
             // The order and the deletions read which channels the archive holds and their places. Up to 500 channels come at once here, so
             // their permissions, which nothing below reads, are not checked and hashed again
-            archived = earlier.flatMap((x): BackupChannelSummary[] => {
-                if (!x.object) return []
-                const { sourceId, parentId, managed, position } = x.object as BackupStructureObject
-                return [
-                    {
-                        sourceId,
-                        parentId,
-                        overwrites: "",
-                        ...(managed ? { managed } : {}),
-                        ...(position !== undefined ? { position } : {}),
-                    },
-                ]
-            }),
+            archived = await archivedChannels(earlier),
             view = await backupStructureView(ctx, plan, archived, plan.match),
             drafts: Draft[] = []
         if (plan.match && proof) {
@@ -554,13 +570,23 @@ async function backupPlanSegment(
                     x.disposition === "update" && x.changed?.includes("parentId") && x.mappedId ? [x.mappedId] : [],
                 ),
             )
+            const savesStages =
+                header.capturedAt >= BACKUP_STAGES_SINCE ||
+                earlier.some((x) => (x.object as BackupStructureObject | undefined)?.type === "stage")
             // Channels first, then categories, which only go once nothing is left in them
             for (const extra of proof.channels
                 .filter((c) => !view.live.has(c.id) && backupRestorableTypes.includes(c.type))
                 .sort(
                     (a, b) => Number(a.type === "category") - Number(b.type === "category") || a.id.localeCompare(b.id),
                 )) {
-                const decision = await backupExtraDecision(ctx, serverId, proof, extra, leaving),
+                const decision =
+                        extra.type === "stage" && !savesStages
+                            ? {
+                                  disposition: "skip" as const,
+                                  reason: unsavedStage,
+                                  expectedHash: await backupHash(null),
+                              }
+                            : await backupExtraDecision(ctx, serverId, proof, extra, leaving),
                     deletes = decision.disposition === "delete"
                 if (deletes) leaving.add(extra.id)
                 drafts.push({
@@ -669,11 +695,12 @@ async function backupPlanSegment(
         const rowsOf = new Map<BackupConfigObject["family"], Awaited<ReturnType<typeof backupConfigRows>>>()
         const seen = new Set<string>()
         const importCache: BackupImportCache = {}
-        for (const object of [...segment.config].sort(
+        for (const archived of [...segment.config].sort(
             (a, b) =>
                 backupConfigFamilies.indexOf(a.family) - backupConfigFamilies.indexOf(b.family) ||
                 a.sourceId.localeCompare(b.sourceId),
         )) {
+            const { object, name } = backupUnnamed(archived)
             backupConfigRule(object)
             const seenKey = `${object.family}\0${object.sourceId}`
             if (
@@ -705,22 +732,27 @@ async function backupPlanSegment(
                 })
             }
             const mapped = await backupMappedConfig(ctx, plan, object, pendingChannels),
-                effective = mapped ?? object
+                whole = mapped ?? object
             // A setting named by a channel the plan creates is new, since the channel does not exist yet
             const pendingTarget =
-                (object.family === "cleanupPolicy" ||
-                    object.family === "voiceGenerator" ||
-                    object.family === "sticky") &&
+                backupNamedByChannel(object) &&
                 configMappings.some((x) => x.sourceId === object.value.channelId && x.targetId === null)
             const current = pendingTarget
                     ? { row: null, value: null, hash: await backupHash(null) }
-                    : await backupCurrentConfig(ctx, serverId, effective, rows),
+                    : await backupCurrentConfig(ctx, serverId, whole, rows),
+                same = (x: BackupConfigObject) =>
+                    !!current.value &&
+                    !configMappings.some((mapping) => mapping.targetId === null) &&
+                    canonicalBackupJson(backupNormalized(current.value)) === canonicalBackupJson(backupNormalized(x))
+            // A deleted role or channel is left out of a list, unless the server has exactly this setting with it now. Texts name the
+            // channels an earlier restore made again as they are now
+            const kept = same(await backupMapMentions(ctx, plan, backupTarget(whole, current.value)))
+                    ? { item: whole, left: [] }
+                    : backupLeaveOut(whole, proof, pendingChannels),
+                effective = kept.item,
                 target = backupTarget(effective, current.value),
-                identical =
-                    current.value &&
-                    !configMappings.some((x) => x.targetId === null) &&
-                    canonicalBackupJson(backupNormalized(current.value)) ===
-                        canonicalBackupJson(backupNormalized(target))
+                written = await backupMapMentions(ctx, plan, target),
+                identical = same(written)
             const retained = object.family === "cleanup" ? await backupRetainedPolicies(ctx, serverId) : []
             const writes = prepared.flatMap((x) =>
                 x.item.category === "config" && (x.item.disposition === "create" || x.item.disposition === "update")
@@ -768,7 +800,7 @@ async function backupPlanSegment(
                     : ("create" as const)
             const warning =
                 disposition === "create" || disposition === "update"
-                    ? backupWarning(target, current.value, retained, effective, current.row)
+                    ? backupWarning(written, current.value, retained, effective, current.row)
                     : undefined
             if ((disposition === "create" || disposition === "update") && backupTakesPlace(effective, current.row)) {
                 const key = backupCapacityKey(effective)
@@ -785,8 +817,9 @@ async function backupPlanSegment(
                     category: "config",
                     family: object.family,
                     sourceId: object.sourceId,
+                    ...(name !== undefined ? { name } : {}),
                     disposition,
-                    reason: refused,
+                    reason: refused ?? (identical ? null : backupLeftOut(kept.left)),
                     ...(warning ? { warning } : {}),
                     expectedHash: current.hash,
                     desiredHash: await backupHash(target),
@@ -798,7 +831,7 @@ async function backupPlanSegment(
                 disposition === "create" || disposition === "update"
                     ? fieldChanges(
                           current.value && backupNormalized(current.value).value,
-                          backupNormalized(target).value,
+                          backupNormalized(written).value,
                           object.family,
                       )
                     : [],
@@ -847,7 +880,7 @@ async function backupPlanSegment(
                     category: "xp",
                     family: "xp",
                     sourceId: `xp-${segmentNo}`,
-                    name: `${members.length} ${members.length === 1 ? "member" : "members"}, from <@${members[0]!.userId}> to <@${members.at(-1)!.userId}>`,
+                    name: xpPageName(members),
                     disposition: updates ? "update" : creates ? "create" : "skip",
                     reason,
                     expectedHash: await backupHash(members.map((x) => [x.userId, x.expected])),
@@ -895,13 +928,13 @@ async function unfinishedPlans(ctx: BackupRead, serverId: string, now: number) {
         (plan) =>
             !plan.forgotten &&
             (plan.state === "building"
-                ? plan.createdAt > now - BACKUP_RUN_IDLE_MS
+                ? !staleBuilding(plan, now)
                 : plan.confirmedAt !== undefined || now < plan.expiresAt),
     )
 }
-/** A check that stopped coming in, which a new check or a website request may replace */
+/** A check whose last part came in more than 10 minutes ago, which a new check or a website request may replace */
 const staleBuilding = (plan: Doc<"backupPlans"> | null, now: number) =>
-    plan?.state === "building" && plan.createdAt <= now - BACKUP_RUN_IDLE_MS
+    plan?.state === "building" && (plan.progressAt ?? plan.createdAt) <= now - BACKUP_RUN_IDLE_MS
 /** A plan nobody confirmed that a newer check replaces: forgotten now, and retention removes it in pages */
 async function backupDropPlan(ctx: MutationCtx, plan: Doc<"backupPlans">, now: number) {
     if (plan.confirmedAt === undefined && !plan.forgotten)
@@ -939,6 +972,7 @@ async function storeSegment(
         warned: (plan.warned ?? 0) + decided.warned,
         turnsOn: [...(plan.turnsOn ?? []), ...decided.turnsOn],
         built: (plan.built ?? 0) + 1,
+        progressAt: Date.now(),
         segmentItems: [...(plan.segmentItems ?? []), await backupHash(decided.prepared.map((x) => x.item))],
         phase: decided.progress.phase,
         received: decided.progress.received,
@@ -994,6 +1028,12 @@ async function finishPlan(ctx: MutationCtx, plan: Doc<"backupPlans">, now: numbe
         createdAt: now,
         expiresAt: now + BACKUP_PLAN_MS,
         cleanupAt: now + BACKUP_PLAN_MS + BACKUP_RETENTION,
+        // Only the building needed these, and every item of a restore rewrites the plan to count it
+        segmentDigests: undefined,
+        segmentItems: undefined,
+        familyCreates: undefined,
+        automodPatterns: undefined,
+        progressAt: undefined,
     })
     return (await ctx.db.get(plan._id))!
 }
@@ -1012,7 +1052,7 @@ async function startRun(
     const row = await previewRow(ctx, plan.serverId)
     if (holding(row, now, restoring)) {
         if (row!.planId === plan._id) return "running"
-        fail(409, "A restore is running")
+        fail(409, "Another restore is running. Try again when it ends", "REFUSED")
     }
     const fields = {
         state: "running" as const,
@@ -1044,7 +1084,11 @@ async function startRun(
 }
 async function forgetBackupPlan(ctx: MutationCtx, serverId: string, plan: Doc<"backupPlans">) {
     if (await backupPlanUnresolved(ctx, plan._id))
-        fail(409, "Wait until all unconfirmed restore items are settled before forgetting this check")
+        fail(
+            409,
+            "NeonFlux does not know yet whether Fluxer made every channel of this restore, so the check cannot be forgotten. Check those channels first or try again a day after the restore",
+            "REFUSED",
+        )
     // A forgotten plan frees its place at once, and its items lose their archived objects in pages, the first one now
     await ctx.db.patch(plan._id, { forgotten: true })
     await forgetItems(ctx, plan._id, null)
@@ -1071,10 +1115,10 @@ export const manage = serviceMutation({
         const plan = await backupPlanRow(ctx, serverId, op.binding)
         backupPlanOwner(plan, context)
         if (op.type === "confirm") {
-            if (plan.state === "building") fail(409, "The check is still being built")
+            if (plan.state === "building") fail(409, "NeonFlux is still checking this backup", "REFUSED")
             // A check stays confirmable for a day, and a confirmed plan runs again until it is done or forgotten
             if (plan.forgotten || (plan.confirmedAt === undefined && now >= plan.expiresAt))
-                fail(409, "Restore plan expired or forgotten")
+                fail(409, "This check expired or was replaced. Check the backup again", "REFUSED")
             const duplicate = plan.confirmedAt !== undefined
             if (!duplicate) await ctx.db.patch(plan._id, { confirmedAt: now })
             const run = await startRun(
@@ -1281,8 +1325,11 @@ async function claimNative(
         // A category's decision compares the channels that follow it with the archive's, which are the plan's other channel items
         const archive =
                 object.type === "category"
-                    ? (await channelItems(ctx, plan._id)).flatMap((x) =>
-                          !x.extra && x.object ? [backupStructure(x.object)] : [],
+                    ? await archivedChannels(
+                          await channelItems(ctx, plan._id),
+                          new Set(
+                              proof.channels.filter((c) => c.synced && c.parentId === item.mappedId).map((c) => c.id),
+                          ),
                       )
                     : [],
             decision = await backupNativeDecision(
@@ -1332,12 +1379,7 @@ async function claimOrder(
     const channels = (await channelItems(ctx, plan._id)).filter((x) => !x.order)
     if (channels.some((x) => x.state === "planned" || x.state === "reserved" || x.state === "claimed"))
         fail(409, "The channel items of this restore are still running")
-    const view = await backupStructureView(
-            ctx,
-            plan,
-            channels.flatMap((x) => (!x.extra && x.object ? [backupStructure(x.object)] : [])),
-            plan.match,
-        ),
+    const view = await backupStructureView(ctx, plan, await archivedChannels(channels), plan.match),
         manageable = new Set(proof.channels.filter((c) => c.botCanManage).map((c) => c.id))
     // A channel NeonFlux cannot manage keeps its place, and the others move around it
     const moves = backupOrderMoves(
@@ -1411,6 +1453,17 @@ async function orderOutcome(
     }
     await backupSetRetention(ctx, plan)
     return updated(ctx, plan, item)
+}
+/** Ends a step whose setting the feature refused, with a sentence for the owner. The cause goes to the log, since only a host can act on some */
+function refuseWrite(family: string, error: unknown): never {
+    const data = error instanceof ConvexError ? (error.data as { status?: unknown; error?: unknown } | null) : null,
+        said = typeof data?.error === "string" && data.error !== "Invalid request" ? data.error : undefined
+    console.error(`A restore could not save a ${family} setting`, error)
+    fail(
+        typeof data?.status === "number" ? data.status : 409,
+        cutText(said ?? "NeonFlux could not save this setting as the backup holds it", 512),
+        "REFUSED",
+    )
 }
 export const work = serviceMutation({
     args: { request: v.any() },
@@ -1494,6 +1547,7 @@ export const work = serviceMutation({
                 state: op.outcome,
                 mappedId,
                 ...(op.noDispatch ? { noDispatch: true } : {}),
+                ...(op.outcome !== "created" && !op.noDispatch ? { openedAt: now } : {}),
             })
             if (op.outcome === "created") await auditChannel(ctx, plan, item, "Created")
             await backupSetRetention(ctx, plan)
@@ -1518,6 +1572,9 @@ export const work = serviceMutation({
                 fail(409, "Exact native identity observation required")
             if (observation.status === "present" && observation.channel!.sourceId !== item.mappedId)
                 fail(409, "Observation identity mismatch")
+            // Without Administrator the channel may only be hidden from NeonFlux, so nothing is settled
+            if (observation.status === "absent" && !permissionBits.has(BigInt(proof.botPermissions), "Administrator"))
+                return updated(ctx, plan, item)
             const resolution =
                 observation.status === "absent"
                     ? ("absent" as const)
@@ -1539,6 +1596,11 @@ export const work = serviceMutation({
         if (terminal(item)) return updated(ctx, plan, item)
         backupPlanOwner(plan, context, true)
         await backupOwner(ctx, serverId, context, false)
+        // The step that asked the feature was undone as a whole, so the item is still planned and nothing of it was written
+        if (op.type === "refuse") {
+            if (item.category !== "config") fail(400, "Only a setting can be refused")
+            return block(ctx, plan, item, op.reason, "conflict")
+        }
         const proof = native(op.native, serverId, context)
         if (item.disposition === "blocked") return block(ctx, plan, item, item.reason ?? "The preview left this out")
         if (op.type === "apply") {
@@ -1583,8 +1645,8 @@ export const work = serviceMutation({
                     return block(ctx, plan, item, "A new XP season started since the check", "conflict")
                 write = { category: "xp", page }
             } else {
-                const object = await backupMappedConfig(ctx, plan, item.object)
-                if (!object)
+                const mapped = await backupMappedConfig(ctx, plan, item.object)
+                if (!mapped)
                     return block(
                         ctx,
                         plan,
@@ -1593,10 +1655,15 @@ export const work = serviceMutation({
                     )
                 if (!(await backupConfigMappingsCurrent(ctx, plan, item.configMappings ?? [])))
                     return block(ctx, plan, item, "A channel it uses changed since the preview", "conflict")
-                const preview = await backupRewriteConfig(
-                    item.object,
-                    async (id) => item.configMappings?.find((x) => x.sourceId === id)?.targetId ?? id,
-                )
+                // A deleted role or channel is left out of a list, as the check showed. A setting that stays as it is needs none of that
+                const preview = backupLeaveOut(
+                        await backupRewriteConfig(
+                            item.object,
+                            async (id) => item.configMappings?.find((x) => x.sourceId === id)?.targetId ?? id,
+                        ),
+                        proof,
+                    ).item,
+                    object = backupLeaveOut(mapped, proof).item
                 const rows = await backupFamilyRows(ctx, serverId, object),
                     current = await backupCurrentConfig(ctx, serverId, object, rows)
                 if (current.hash !== item.expectedHash)
@@ -1607,7 +1674,7 @@ export const work = serviceMutation({
                         "The server's settings for this changed since the preview",
                         "conflict",
                     )
-                if ((await backupHash(backupTarget(preview, current.value))) !== item.desiredHash)
+                if (writes && (await backupHash(backupTarget(preview, current.value))) !== item.desiredHash)
                     return block(ctx, plan, item, "What it would restore changed since the preview", "conflict")
                 if (writes) {
                     const denied =
@@ -1630,7 +1697,10 @@ export const work = serviceMutation({
                     if (denied) return block(ctx, plan, item, denied)
                 }
                 // What the preview showed it leaves, such as an event whose dates passed as a draft without a date
-                write = { category: "config", object: backupTarget(object, current.value) }
+                write = {
+                    category: "config",
+                    object: await backupMapMentions(ctx, plan, backupTarget(object, current.value)),
+                }
             }
             if (!writes) {
                 await backupSetItem(ctx, item, { state: "skipped", finishedAt: now, noDispatch: true })
@@ -1642,7 +1712,7 @@ export const work = serviceMutation({
                 ownerId: plan.ownerId,
                 key: `backup:${plan._id}:${item.itemNo}`,
                 roles: (proof?.references ?? [])
-                    .filter((x) => x.type === "role")
+                    .filter((x) => x.type === "role" && x.exists)
                     .map((x) => ({
                         ...(x.originServerId !== undefined ? { originServerId: x.originServerId } : {}),
                         roleId: x.id,
@@ -1675,7 +1745,8 @@ export const work = serviceMutation({
                     if (found !== member.expected) left++
                     else if (found !== member.xp) await backupWriteXp(writer, object)
                 }
-            // The feature's own rules ran at the plan and again just above, so what is left to refuse is a race. It undoes the whole step
+            // The feature may still refuse what it accepted when the backup was made. That undoes the whole step, and the bot then sends the
+            // reason back so this one setting is left alone and the restore goes on
             else {
                 const stored = await ctx.db
                     .query("backupChanges")
@@ -1683,10 +1754,14 @@ export const work = serviceMutation({
                         q.eq("serverId", serverId).eq("planId", plan._id).eq("itemNo", item.itemNo),
                     )
                     .unique()
-                await backupWriteConfig(
-                    { ...writer, changes: (stored?.changes ?? []).flatMap((x) => (x.kind === "field" ? [x] : [])) },
-                    write.object,
-                )
+                try {
+                    await backupWriteConfig(
+                        { ...writer, changes: (stored?.changes ?? []).flatMap((x) => (x.kind === "field" ? [x] : [])) },
+                        write.object,
+                    )
+                } catch (error) {
+                    refuseWrite(item.family, error)
+                }
             }
             await backupSetItem(ctx, item, {
                 state: item.disposition === "create" ? "created" : "updated",
@@ -1824,6 +1899,40 @@ export const work = serviceMutation({
     },
 })
 
+/**
+ * Settles the channel creations of earlier restores that got no answer more than a day ago, from the bot's list of the server's channels, so
+ * the check that follows compares the channel they made or creates it
+ */
+export const settleOrigins = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<BackupSettleOriginsResult> => {
+        const input = decode(BackupSettleOriginsRequest, request),
+            serverId = server(input.serverId),
+            context = backupContext(input.context),
+            now = Date.now()
+        await backupOwner(ctx, serverId, context)
+        if (holding(await previewRow(ctx, serverId), now, restoring))
+            fail(409, "Another restore is running. Try again when it ends", "REFUSED")
+        const proof = backupNativeProof(input.native, serverId, context),
+            taken = await backupMadeChannels(ctx, serverId, context.provider),
+            origins: BackupSettleOriginsResult["origins"] = []
+        for (const channel of new Map(input.channels.map((x) => [x.sourceId, x])).values()) {
+            const origin = await backupSettleOrigin(
+                ctx,
+                { serverId, provider: context.provider },
+                channel,
+                proof,
+                taken,
+                now,
+            )
+            if (!origin) continue
+            taken.add(origin.mappedId)
+            origins.push(publicBackupOrigin(origin))
+        }
+        return { origins }
+    },
+})
+
 // The restore job of each server. A preview makes the same plan a chat restore would run, on fresh native evidence, and keeps only the latest
 // unconfirmed plan, with the DM message that carries its archive, so the owner can page it in chat and refresh it from the website. The
 // owner confirms that plan on the website too, and the bot then runs it 20 items a pass
@@ -1863,7 +1972,8 @@ export const previewStart = serviceMutation({
             old = row?.planId ? await ctx.db.get(row.planId) : null,
             now = Date.now()
         // A confirmed plan is running, and a new check must not replace it
-        if (holding(row, now, restoring)) fail(409, "A restore is running")
+        if (holding(row, now, restoring))
+            fail(409, "A restore is running. Check the backup again when it ends", "REFUSED")
         // The answer to a website request counts only while that request is the latest. A check from chat is a newer request
         if (
             input.requestedAt !== undefined &&
@@ -1950,7 +2060,8 @@ export const previewSegment = serviceMutation({
             plan = id ? await ctx.db.get(id) : null
         if (!plan || plan.serverId !== serverId) fail(404, "Restore plan not found")
         backupPlanOwner(plan, context)
-        if (plan.state !== "building" || plan.forgotten) fail(409, "This check is not being built")
+        if (plan.state !== "building" || plan.forgotten)
+            fail(409, "A newer check of a backup replaced this one, so this one stopped", "REFUSED")
         if (input.segmentNo !== plan.built) fail(409, "Restore segment out of order")
         if ((await backupHash(input.segment)) !== plan.segmentDigests![input.segmentNo])
             fail(400, "The restore segment does not match its digest")
@@ -2012,7 +2123,21 @@ export const previewFailed = serviceMutation({
     handler: async (ctx, { request }): Promise<BackupPreviewFailedResult> => {
         const { serverId, requestedAt, failure } = decode(BackupPreviewFailedRequest, request),
             row = await previewRow(ctx, server(serverId)),
-            now = Date.now()
+            now = Date.now(),
+            building = row?.state === "done" && row.planId ? await ctx.db.get(row.planId) : null
+        // The check itself broke off, such as when Fluxer did not answer. The earlier check it was to replace is the latest one again
+        if (row && building?.state === "building" && !building.forgotten && row.createdAt === requestedAt) {
+            const old = building.replaces ? await ctx.db.get(building.replaces) : null
+            await backupDropPlan(ctx, building, now)
+            if (failure === "owner" && old) await backupDropPlan(ctx, old, now)
+            await ctx.db.patch(row._id, {
+                state: "failed",
+                failure,
+                planId:
+                    failure !== "owner" && old && !old.forgotten && old.confirmedAt === undefined ? old._id : undefined,
+            })
+            return { recorded: true }
+        }
         if (!holding(row, now, ["queued"]) || row!.createdAt !== requestedAt) return { recorded: false }
         const plan = failure === "owner" && row!.planId ? await ctx.db.get(row!.planId) : null
         if (plan) await backupDropPlan(ctx, plan, now)
@@ -2125,6 +2250,84 @@ async function ownedJob(ctx: QueryCtx, sessionToken: string, serverId: string) {
     const session = await dashboardSession(ctx, sessionToken, serverId),
         row = await previewRow(ctx, serverId)
     return { session, row: row?.ownerId === session.userId ? row : null }
+}
+/**
+ * Takes a member who deleted their data out of the restore checks a server still stores, which hold the XP of every member of an archive. One
+ * check a run, and since a check's XP pages follow each other in member order, the page that may name the member is found by halving
+ */
+export const forgetMember = internalMutation({
+    args: { serverId: v.string(), userId: v.string(), cursor: v.union(v.string(), v.null()) },
+    handler: async (ctx, { serverId, userId, cursor }) => {
+        const page = await ctx.db
+            .query("backupPlans")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .paginate({ cursor, numItems: 1 })
+        if (!page.isDone)
+            await ctx.scheduler.runAfter(0, internal.backup.forgetMember, {
+                serverId,
+                userId,
+                cursor: page.continueCursor,
+            })
+        const plan = page.page[0]
+        if (!plan) return
+        const itemAt = (itemNo: number) =>
+            ctx.db
+                .query("backupItems")
+                .withIndex("by_plan", (q) => q.eq("planId", plan._id).eq("itemNo", itemNo))
+                .unique()
+        let low = 1,
+            high = plan.itemCount
+        while (low <= high) {
+            const middle = Math.floor((low + high) / 2)
+            // XP comes after everything else. A page without members, whose members had all deleted their data, says nothing about the order
+            let at = middle,
+                item = await itemAt(at),
+                members = item?.category === "xp" ? (item.object as BackupXpPage | undefined)?.members : undefined
+            while (item?.category === "xp" && !members && at < high) {
+                item = await itemAt(++at)
+                members = (item?.object as BackupXpPage | undefined)?.members
+            }
+            if (!item) return
+            if (item.category !== "xp" || (members && members.at(-1)!.userId < userId)) low = at + 1
+            else if (!members || members[0]!.userId > userId) high = middle - 1
+            else {
+                if (members.some((x) => x.userId === userId)) await forgetPlanMember(ctx, item, userId)
+                return
+            }
+        }
+    },
+})
+async function forgetPlanMember(ctx: MutationCtx, item: Doc<"backupItems">, userId: string) {
+    const page = item.object as BackupXpPage,
+        members = page.members.filter((x) => x.userId !== userId)
+    await backupSetItem(
+        ctx,
+        item,
+        members.length
+            ? { object: { ...page, members }, name: xpPageName(members) }
+            : {
+                  object: undefined,
+                  name: "1 member",
+                  ...(item.state === "planned"
+                      ? {
+                            state: "blocked",
+                            reason: backupDeletedMembers(1, "is"),
+                            finishedAt: Date.now(),
+                            noDispatch: true,
+                        }
+                      : {}),
+              },
+    )
+    const stored = await ctx.db
+        .query("backupChanges")
+        .withIndex("by_number", (q) =>
+            q.eq("serverId", item.serverId).eq("planId", item.planId).eq("itemNo", item.itemNo),
+        )
+        .unique()
+    if (!stored) return
+    const changes = stored.changes.filter((x) => x.kind !== "field" || x.path !== `xp.${userId}`)
+    if (changes.length) await ctx.db.patch(stored._id, { changes })
+    else await ctx.db.delete(stored._id)
 }
 /** The latest plan, for the owner who made it: its counts, gain and, once confirmed, how far the restore got, from the plan's own counts */
 export const restoreView = dashboardQuery({

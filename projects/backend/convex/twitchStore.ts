@@ -52,6 +52,7 @@ export async function publicTwitchSubscription(
     return {
         twitchChannelId: row.twitchChannelId,
         channelId: row.channelId,
+        ...(row.roleId ? { roleId: row.roleId } : {}),
         enabled: row.enabled,
         ...(row.problem ? { problem: row.problem } : {}),
         createdAt: row.createdAt,

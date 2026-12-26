@@ -141,7 +141,7 @@ test("A timeline answer with data reads as items, with the request X's document 
         body: {
             data: [
                 post("1850000000000000003", {
-                    text: "A photo https://t.co/abc123",
+                    text: "Salt &amp; pepper, 1 &lt; 2, &amp;lt; https://t.co/abc123",
                     attachments: { media_keys: ["3_1"] },
                 }),
                 post("1850000000000000002", { referenced_posts: [{ type: "quoted", id: "1" }] }),
@@ -159,6 +159,8 @@ test("A timeline answer with data reads as items, with the request X's document 
     assert.equal(result.kind, "items")
     if (result.kind !== "items") return
     assert.deepEqual(result.author, { handle: "Synthetic", name: "Synthetic Name" })
+    // X sends these signs in their HTML form, and the link to the attached photo at the end
+    assert.equal(result.items[0]!.text, "Salt & pepper, 1 < 2, &lt;")
     // Three posts, a quoted post and the expanded author, who counts double
     assert.equal(result.reads, 6)
     assert.deepEqual(
@@ -169,7 +171,6 @@ test("A timeline answer with data reads as items, with the request X's document 
             ["1850000000000000001", false, undefined],
         ],
     )
-    assert.equal(result.items[0]!.text, "A photo")
     assert.equal(result.items[0]!.url, "https://x.com/synthetic/status/1850000000000000003")
     assert.equal(result.items[0]!.publishedAt, Date.parse("2026-10-30T16:16:51.000Z"))
     const url = seen[0]!

@@ -5,8 +5,7 @@ import {
     YOUTUBE_CHANNEL_ID_HINT,
     YOUTUBE_FIND_CHANNEL_ID,
 } from "@neonflux/contracts/youtube"
-import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { followDestination } from "./follow-role.ts"
 
 /** A YouTube channel by its ID, or by the name YouTube gave a channel the server follows */
 export type YoutubeTarget = { youtubeChannelId: string } | { name: string }
@@ -15,11 +14,12 @@ export type YoutubeCommand =
     | { type: "status"; target?: YoutubeTarget }
     | { type: "remove"; target: YoutubeTarget }
     | { type: "test"; target: YoutubeTarget }
-    | { type: "add"; target: YoutubeTarget; channelId: string }
+    | { type: "add"; target: YoutubeTarget; channelId: string; roleId?: string | null }
 
 export const channelIdHint = YOUTUBE_CHANNEL_ID_HINT
 export const youtubeHelp = [
     `!youtube add <channel-ID> #channel: Post a YouTube channel's new uploads there, up to ${YOUTUBE_LIMIT} channels. Run it again to move or restart alerts`,
+    "!youtube add <name> #channel @role: The same, and each alert mentions that role. Write none instead of a role to stop that",
     "!youtube remove <name>: Stop following a channel, named by its YouTube name or ID",
     "!youtube status [name]: Whether alerts are on, or one channel's latest activity",
     "!youtube test <name>: Post a test alert now",
@@ -62,10 +62,12 @@ export function parseYoutubeCommand(args: readonly string[]): YoutubeCommand | {
         args.length < (verb === "add" ? 3 : 2)
     )
         return syntax
-    const channelId = verb === "add" ? commands.parseArgument(args.at(-1), argument.channel) : undefined
-    if (verb === "add" && !channelId)
+    const destination = verb === "add" ? followDestination(args) : undefined
+    if (verb === "add" && !destination)
         return { error: "Name the channel for the alerts, such as !youtube add UC… #videos" }
-    const target = youtubeTarget(args.slice(1, verb === "add" ? -1 : undefined))
+    const target = youtubeTarget(args.slice(1, destination ? -destination.count : undefined))
     if ("error" in target) return target
-    return verb === "add" ? { type: "add", target, channelId: channelId! } : { type: verb, target }
+    if (!destination) return { type: verb as Exclude<typeof verb, "add">, target }
+    const { channelId, roleId } = destination
+    return { type: "add", target, channelId, ...(roleId !== undefined ? { roleId } : {}) }
 }

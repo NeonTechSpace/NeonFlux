@@ -1,6 +1,6 @@
 import type { BackupCategory } from "@neonflux/contracts/backup"
 export const backupHelp = [
-    "!backup export config xp structure: Save the parts you name to an encrypted file, in numbered parts when it is large",
+    "!backup export: Save settings, XP and channels to an encrypted file, in numbered parts when it is large. Name config, xp or structure to save only those",
     "!backup inspect: Check an attached backup, with every part attached to one message",
     "!backup preview [next|match]: With every part of a backup attached, check what a restore would change and make the plan you can confirm for a day. Match also deletes the channels and categories the backup does not hold",
     "!backup plan: The same as preview",
@@ -33,12 +33,12 @@ export function parseBackupCommand(args: readonly string[]): BackupCommand {
         return { type, ...(rest.length ? { next: true } : {}) }
     if (
         type === "export" &&
-        rest.length > 0 &&
         rest.length <= 3 &&
         new Set(rest).size === rest.length &&
         rest.every((v) => ["config", "xp", "structure"].includes(v))
     )
-        return { type, selected: rest as BackupCategory[] }
+        // Without a part named, everything is saved
+        return { type, selected: rest.length ? (rest as BackupCategory[]) : ["config", "xp", "structure"] }
     return {
         error: "Invalid backup command. Use !backup help in a DM. Attach backup files directly instead of sending keys, links or file paths",
     }

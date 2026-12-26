@@ -12,6 +12,9 @@ import {
     youtubeDeliveryContext,
 } from "./youtubeDomain.ts"
 
+/** What a follow of a channel ID shows that YouTube has no public feed for */
+export const YOUTUBE_MISSING =
+    "YouTube knows no channel with this ID. Check it, then remove this one and add the right ID"
 type Read = QueryCtx | MutationCtx
 export const youtubeSubscriptions = (ctx: Read, serverId: string) =>
     ctx.db
@@ -58,13 +61,18 @@ export async function publicYoutubeSubscription(
     return {
         youtubeChannelId: row.youtubeChannelId,
         channelId: row.channelId,
+        ...(row.roleId ? { roleId: row.roleId } : {}),
         enabled: row.enabled,
         ...(row.problem ? { problem: row.problem } : {}),
         createdAt: row.createdAt,
         status: {
             ...(source?.title ? { title: source.title } : {}),
             ...(source?.leaseExpiresAt !== undefined ? { subscribedUntil: source.leaseExpiresAt } : {}),
-            ...(source?.lastError ? { hubError: source.lastError } : {}),
+            ...(source?.missing
+                ? { hubError: YOUTUBE_MISSING, retrying: false }
+                : source?.lastError
+                  ? { hubError: source.lastError }
+                  : {}),
             ...(source?.lastNotificationAt !== undefined ? { lastNotificationAt: source.lastNotificationAt } : {}),
             ...(row.lastPostAt !== undefined ? { lastPostAt: row.lastPostAt } : {}),
             ...(video

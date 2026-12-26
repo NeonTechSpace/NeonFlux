@@ -8,6 +8,7 @@ import {
     BackupPreviewResult,
     BackupQueryResult,
     BackupRunStepResult,
+    BackupSettleOriginsResult,
     BackupSnapshotPage,
     BackupWorkResult,
     type BackupBinding,
@@ -19,17 +20,20 @@ import {
     type BackupPreviewStartRequest,
     type BackupQueryRequest,
     type BackupRunStepRequest,
+    type BackupSettleOriginsRequest,
     type BackupSnapshotPageRequest,
     type BackupWorkRequest,
 } from "@neonflux/contracts/backup"
 import { Clock, Data, Effect, Schema } from "effect"
 import type { BackendConfig } from "./config.ts"
-import { createBackendRequest } from "./backend-http.ts"
+import { createBackendRequest, failureFields, refusedReason } from "./backend-http.ts"
 
 const unique = <A>(v: readonly A[], key: (v: A) => string) => new Set(v.map(key)).size === v.length
 export class BackupStoreError extends Data.TaggedError("BackupStoreError")<{
     readonly operation: string
     readonly status: number | null
+    /** The backend's sentence for the owner, where it gave one */
+    readonly reason?: string
 }> {}
 export function validateBackupManifest(value: unknown): BackupManifest {
     try {
@@ -61,6 +65,8 @@ export interface BackupStore {
     work(input: BackupWorkRequest): Effect.Effect<BackupWorkResult, BackupStoreError>
     previewStart(input: BackupPreviewStartRequest): Effect.Effect<BackupPreviewResult, BackupStoreError>
     previewSegment(input: BackupPreviewSegmentRequest): Effect.Effect<BackupPreviewResult, BackupStoreError>
+    /** Settles channel creations that got no answer more than a day ago, from a list of the server's channels */
+    settleOrigins(input: BackupSettleOriginsRequest): Effect.Effect<BackupSettleOriginsResult, BackupStoreError>
     previewReady(serverId: string): Effect.Effect<BackupPreviewReadyResult, BackupStoreError>
     previewFailed(
         serverId: string,
@@ -89,13 +95,11 @@ export function createBackupStore(config: BackendConfig): BackupStore {
                     ),
                 ),
             ),
-            Effect.mapError(
-                (e) =>
-                    new BackupStoreError({
-                        operation: op,
-                        status: "status" in e && typeof e.status === "number" ? e.status : null,
-                    }),
-            ),
+            Effect.mapError((e) => {
+                const failure = failureFields(e),
+                    reason = refusedReason(failure)
+                return new BackupStoreError({ operation: op, status: failure.status, ...(reason ? { reason } : {}) })
+            }),
         )
     const matchesItem = (v: BackupItem, b: BackupItemBinding) =>
         sameBinding(v, b) && v.itemNo === b.itemNo && v.generation === b.generation
@@ -189,6 +193,17 @@ export function createBackupStore(config: BackendConfig): BackupStore {
                 input,
                 BackupPreviewResult,
                 (v) => v.plan.serverId === input.serverId && v.plan.ownerId === input.context.ownerId,
+            ),
+        settleOrigins: (input) =>
+            call(
+                "settle-origins",
+                input,
+                BackupSettleOriginsResult,
+                (v) =>
+                    unique(v.origins, (o) => o.sourceId) &&
+                    v.origins.every(
+                        (o) => o.serverId === input.serverId && input.channels.some((x) => x.sourceId === o.sourceId),
+                    ),
             ),
         previewReady: (serverId) => call("preview-ready", { serverId }, BackupPreviewReadyResult, () => true),
         previewFailed: (serverId, requestedAt, failure) =>

@@ -397,7 +397,9 @@ async function withNative(
                 const botRole = native.role({
                     id: "51",
                     position: 10,
+                    // Only an Administrator can tell a deleted channel from one that is hidden from it
                     permissions: (
+                        Permissions.Administrator |
                         Permissions.ViewChannel |
                         Permissions.SendMessages |
                         Permissions.AttachFiles |
@@ -1353,7 +1355,20 @@ test("backup actual SDK structure captures explicit supported fields, skips unsu
             assert.equal((yield* captureBackupStructure(bot.client, "1", "10", "90")).objects.length, 101)
             channels = Array.from({ length: 501 }, (_, i) => native(String(300 + i), 0))
             assert(Exit.isFailure(yield* Effect.exit(captureBackupStructure(bot.client, "1", "10", "90"))))
+            // Fluxer leaves a category NeonFlux cannot view out of its list. A channel in it keeps naming it, so a restore does not move it out
             channels = [native("30", 4), native("31", 0, "39")]
+            assert.deepEqual(
+                (yield* captureBackupStructure(bot.client, "1", "10", "90")).objects.map((o) => [
+                    o.sourceId,
+                    o.parentId,
+                ]),
+                [
+                    ["30", null],
+                    ["31", "39"],
+                ],
+            )
+            // A channel inside something that is no category is nothing a server can have
+            channels = [native("30", 0), native("31", 0, "30")]
             assert(Exit.isFailure(yield* Effect.exit(captureBackupStructure(bot.client, "1", "10", "90"))))
             channels = [native("30", 4), native("30", 4)]
             assert(Exit.isFailure(yield* Effect.exit(captureBackupStructure(bot.client, "1", "10", "90"))))
@@ -1372,7 +1387,7 @@ test("backup actual SDK structure captures explicit supported fields, skips unsu
                 many.reduce((n, o) => n + o.overwrites.length, 0),
                 600,
             )
-            assert.equal(route.requests().length, 7)
+            assert.equal(route.requests().length, 8)
             // A channel keeps as many overwrites as one restore check proves beside its category, here every role a server may have and
             // members for the rest, with every permission set, and its item still fits one segment
             const crowded = (count: number) => [
@@ -2144,9 +2159,12 @@ test("backup actual role panel naming 4,020 roles, most of them gone, is checked
                 planned.items.map((item: BackupItem) => [item.family, item.disposition, item.reason]),
                 [
                     ["draft", "create", null],
-                    ["panel", "blocked", "The role <@&5247> is gone, or you or NeonFlux cannot see it"],
+                    ["panel", "create", planned.items[1]!.reason],
                 ],
             )
+            // The choices whose roles are gone are left out and named, and the reason stays readable however many they are
+            assert.match(planned.items[1]!.reason, /<@&5247>.* and \d+ more$/)
+            assert(planned.items[1]!.reason.length < 300)
             const confirmed = yield* Effect.promise(() => f.confirm(planned.plan))
             yield* advanceNative(f, runtime, 60001)
             const config = {
@@ -2160,7 +2178,7 @@ test("backup actual role panel naming 4,020 roles, most of them gone, is checked
                 pass.results.map((result) => [result.item.family, result.recorded, result.item.state]),
                 [
                     ["draft", true, "created"],
-                    ["panel", true, "blocked"],
+                    ["panel", true, "created"],
                 ],
                 JSON.stringify(pass),
             )
@@ -3230,7 +3248,8 @@ test("backup actual private handler rejects absent keys malformed archives and b
                 assert.equal(f.calls.length, before, "Rejected archive cannot call backend query/manage/work")
                 assert(!JSON.stringify(replies.requests().at(-1)!.body).includes("Synthetic private authored content"))
             }
-            assert.equal(replies.requests().length, inputs.length + 1)
+            // Each check says that it started and then why it ended
+            assert.equal(replies.requests().length, inputs.length * 2 + 1)
             assert(replies.requests().every((r: any) => r.files.length === 0))
             assert(!bot.requests().some((r: any) => r.method === "POST" && r.path.startsWith("/guilds/")))
         }),
@@ -3315,9 +3334,13 @@ test("backup actual SDK export uploads encrypted in-memory bytes after fresh pri
             assert.equal(manifest.config.length, 1)
             assert.equal(manifest.config[0]!.family, "draft")
             assert(!Buffer.from(bytes).includes(Buffer.from("Synthetic private authored content")))
-            assert.equal(replies.requests()[0]!.files.length, 1)
-            assert.equal(replies.requests()[0]!.files[0]!.size, bytes.length)
-            assert.equal(replies.requests()[0]!.files[0]!.contentType, "application/octet-stream")
+            // The file follows the note that the backup is being made
+            assert.deepEqual(
+                replies.requests().map((request: any) => request.files.length),
+                [0, 1, 0],
+            )
+            assert.equal(replies.requests()[1]!.files[0]!.size, bytes.length)
+            assert.equal(replies.requests()[1]!.files[0]!.contentType, "application/octet-stream")
             const instance = yield* bot.client.instance.resolve(),
                 filename = "neonflux-backup-exported.nfb",
                 url = `${instance.endpoints.media.replace(/\/$/, "")}/attachments/90/700/${filename}`
@@ -3350,7 +3373,7 @@ test("backup actual SDK export uploads encrypted in-memory bytes after fresh pri
             assert(
                 replies
                     .requests()
-                    .slice(1)
+                    .slice(2)
                     .every((request: any) => request.files.length === 0),
             )
         }),
@@ -3480,6 +3503,63 @@ test("backup retained status reconcile and forget remain private and usable afte
             const origin = (yield* Effect.promise(() => f.origins()))[0]!
             assert.equal(origin.mappedId, "130")
             assert.equal(origin.resolved, "match")
+        }),
+    )
+})
+
+test("backup actual executor leaves a setting its feature refuses alone with the reason and restores what follows", async (t) => {
+    const f = await fixture(t),
+        { readBackupEvidence, readBackupNativeProof } = await import("../../bot/src/backup-permissions.ts"),
+        { processBackupPlanPass } = await import("../../bot/src/backup.ts")
+    // Another server of this host already uses the only source it may follow
+    process.env.NEONFLUX_FEED_SOURCE_LIMIT = "1"
+    t.after(() => delete process.env.NEONFLUX_FEED_SOURCE_LIMIT)
+    await f.backend.run((ctx) =>
+        ctx.db.insert("feedPoller", { generation: 1, sourceCount: 1, xMonth: "2023-11", xReads: 0 }),
+    )
+    const did = "did:plc:syntheticaaaaaaaaaaaaaaa",
+        config: BackupConfigObject[] = [
+            {
+                family: "feeds",
+                sourceId: `bluesky_${did.replaceAll(":", "_")}`,
+                value: { provider: "bluesky", accountId: did, channelId: "30" },
+            },
+        ]
+    await withNative(f, ({ Effect, Redacted }, bot) =>
+        Effect.gen(function* () {
+            const channel = bot.fixtures.channel({ id: "30", guild_id: "1", type: 0, name: "news" })
+            bot.rest.respond("GET /guilds/1/channels", { body: [channel] })
+            bot.rest.respond("GET /channels/30", { body: channel })
+            const proof = yield* readBackupNativeProof(
+                bot.client,
+                "1",
+                yield* readBackupEvidence(bot.client, "1", "10", "90"),
+                config,
+            )
+            const planned = yield* Effect.promise(() =>
+                    f.plan(f.manifest({ config, xp: [{ sourceId: "500", userId: "500", xp: 7 }] }), proof),
+                ),
+                confirmed = yield* Effect.promise(() => f.confirm(planned.plan))
+            const pass = yield* processBackupPlanPass(
+                f.store,
+                {
+                    serverId: "1",
+                    token: Redacted.make("synthetic-backup-sdk-token"),
+                    backend: f.config,
+                    backupKey: keyring(),
+                } as never,
+                bot.client,
+                confirmed,
+                "90",
+            )
+            assert.deepEqual(
+                pass.results.map((result) => [result.item.family, result.recorded, result.item.state]),
+                [
+                    ["feeds", true, "conflict"],
+                    ["xp", true, "created"],
+                ],
+            )
+            assert.match(pass.results[0]!.item.reason!, /as many accounts as it can/)
         }),
     )
 })

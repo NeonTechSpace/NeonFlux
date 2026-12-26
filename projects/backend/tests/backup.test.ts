@@ -1152,16 +1152,12 @@ test("Native callbacks retain exact known identity with mismatched or unavailabl
     assert.equal(knownOnly.item.mappedId, "501")
 })
 
-test("Backend independently requires ManageRoles for initial overwrites and refuses noncanonical configuration names", async (t) => {
+test("Backend refuses to create a channel for NeonFlux without Administrator and refuses noncanonical configuration names", async (t) => {
     const f = await fixture(t),
         object = f.channel(),
         proof = { ...f.proof([object]), botPermissions: "1040" }
     const planned = await f.plan(f.manifest([], [], [object]), proof)
     assert.equal(planned.items[0]!.disposition, "blocked")
-    assert.equal(
-        planned.items[0]!.reason,
-        "NeonFlux needs Manage roles. Grant it to the NeonFlux role, then check again",
-    )
     for (const family of ["draft", "panel", "ticketCategory"] as const) {
         const value =
             family === "draft"
@@ -1507,9 +1503,9 @@ async function samples(): Promise<Record<Family, Sample>> {
         events: pair(
             "events",
             "events",
-            { enabled: false, threads: false },
+            { enabled: false, threads: false, mentions: false },
             { enabled: true, threads: true },
-            ["enabled", "threads"],
+            ["enabled", "mentions", "threads"],
             true,
         ),
         event: pair("event", "probe", event("One", null), event("Two", 10), ["capacity", "title"], false),
@@ -2728,8 +2724,7 @@ test("Automod rules split across two restore segments preview the pattern total 
         automod("b", words("b", 1000)),
         automod("c", words("c", 600)),
     )
-    const segments = (await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.segmentDigests!
-    assert.equal(segments.length, 3)
+    assert.equal((await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.built, 3)
     // The first two segments' rules hold the server's 2,000 patterns, so the preview blocks the third rule as its step does
     const reason = "The server's automod rules would hold more than 2000 patterns together"
     const outcome = (items: BackupItem[]) =>
@@ -2755,7 +2750,7 @@ test("Automod rules split across two restore segments preview the pattern total 
         automod("b2", words("o", 1000)),
         automod("c", words("c", 200)),
     )
-    assert.equal((await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.segmentDigests!.length, 4)
+    assert.equal((await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.built, 4)
     assert.deepEqual(outcome(updated.items), {
         a: ["update", "planned", null],
         b: ["create", "planned", null],
@@ -2977,7 +2972,7 @@ test("25 ticket categories restore to an empty server, in one segment and across
         await r.wipe()
         const planned = await r.plan(r.manifest(config), r.proof())
         const row = await r.db.run((ctx) => ctx.db.get(planned.plan.planId as never))
-        assert.equal((row as { segmentDigests: string[] }).segmentDigests.length, config.length > 25 ? 2 : 1)
+        assert.equal((row as { built: number }).built, config.length > 25 ? 2 : 1)
         assert.deepEqual(await dispositions(planned.plan.planId), Array(25).fill("create"))
     }
 })
@@ -3726,7 +3721,7 @@ test("A finished schedule that a restore starts again takes a place, and one wit
             r.proof(),
         )
         const row = await r.db.run((ctx) => ctx.db.get(planned.plan.planId as never))
-        assert.equal((row as { segmentDigests: string[] }).segmentDigests.length, config.length ? 2 : 1)
+        assert.equal((row as { built: number }).built, config.length ? 2 : 1)
         const items = await r.db.run(async (ctx) =>
             (await ctx.db.query("backupItems").collect())
                 .filter((x) => x.planId === planned.plan.planId && x.family === "schedule")

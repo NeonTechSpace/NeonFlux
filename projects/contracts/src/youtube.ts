@@ -49,6 +49,8 @@ export const YoutubeStatus = Schema.Struct({
     title: optional(stored(256)),
     subscribedUntil: optional(Millis),
     hubError: optional(stored(300)),
+    /** false when NeonFlux does not try again on its own, since YouTube knows no such channel */
+    retrying: optional(Schema.Boolean),
     lastNotificationAt: optional(Millis),
     lastPostAt: optional(Millis),
     latestVideo: optional(YoutubeVideo),
@@ -58,6 +60,8 @@ export type YoutubeStatus = typeof YoutubeStatus.Type
 export const YoutubeSubscription = Schema.Struct({
     youtubeChannelId,
     channelId: Id,
+    /** The role its alerts mention */
+    roleId: optional(Id),
     enabled: Schema.Boolean,
     problem: optional(YoutubeProblem),
     createdAt: Millis,
@@ -70,9 +74,14 @@ export const YoutubeView = Schema.Struct({
     subscriptions: List(YoutubeSubscription, YOUTUBE_LIMIT),
 })
 export type YoutubeView = typeof YoutubeView.Type
-/** Add follows a channel or, for one already followed, changes its destination and turns it back on */
+/** Add follows a channel or, for one already followed, changes its destination and turns it back on. roleId names the role its alerts mention, null mentions none and absent keeps what it has */
 export const YoutubeOperation = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("add"), youtubeChannelId, channelId: Id }),
+    Schema.Struct({
+        type: Schema.Literal("add"),
+        youtubeChannelId,
+        channelId: Id,
+        roleId: optional(Schema.NullOr(Id)),
+    }),
     Schema.Struct({ type: Schema.Literal("remove"), youtubeChannelId }),
 ])
 export type YoutubeOperation = typeof YoutubeOperation.Type

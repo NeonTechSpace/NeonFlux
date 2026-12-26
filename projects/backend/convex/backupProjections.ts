@@ -2,11 +2,12 @@ import {
     BACKUP_RESTORE_LIMITS,
     backupAccessFeatures,
     backupConfigFamilies,
+    backupSettingName,
     type BackupConfigFamily,
     type BackupConfigObject,
     type BackupSnapshotPage,
 } from "@neonflux/contracts/backup"
-import { Int } from "@neonflux/contracts/common"
+import { cutText, Int } from "@neonflux/contracts/common"
 import { Schema } from "effect"
 import type { QueryCtx, MutationCtx } from "./_generated/server.js"
 import type { TableNames } from "./_generated/dataModel.js"
@@ -23,7 +24,10 @@ import { CLEANUP_POLICY_LIMIT } from "@neonflux/contracts/cleanup"
 import { VOICE_GENERATOR_LIMIT } from "@neonflux/contracts/voice"
 import { YOUTUBE_LIMIT } from "@neonflux/contracts/youtube"
 import { TWITCH_LIMIT } from "@neonflux/contracts/twitch"
-import { FEED_LIMIT } from "@neonflux/contracts/feeds"
+import { FEED_LIMIT, feedProviderNames, isGameStore } from "@neonflux/contracts/feeds"
+import { feedSource } from "./feedStore.ts"
+import { twitchSource } from "./twitchStore.ts"
+import { youtubeSource } from "./youtubeStore.ts"
 import { COUNTER_LIMIT } from "@neonflux/contracts/counters"
 import { BOARD_LIMIT } from "@neonflux/contracts/boards"
 
@@ -139,9 +143,31 @@ export function projectBackupConfig(family: BackupConfigFamily, row: unknown): B
     const sourceId = backupConfigIdentity({ family, sourceId: "", value } as BackupConfigObject)
     try {
         return backupConfig({ family, sourceId, value })
-    } catch {
-        fail(409, `Existing configuration is incompatible with backup projection: ${family}`)
+    } catch (error) {
+        console.error(`A stored ${family} setting does not fit a backup`, error)
+        fail(
+            409,
+            `One of the settings for ${backupSettingName(family)} holds something a backup cannot store. Save it again on the website, then try again`,
+            "REFUSED",
+        )
     }
+}
+/** What a followed streamer, video channel or account is called, which an archive keeps beside its ID so a restore can show it */
+async function followName(ctx: Read, item: BackupConfigObject): Promise<string | undefined> {
+    const name =
+        item.family === "twitch"
+            ? await twitchSource(ctx, item.value.twitchChannelId).then((x) => x?.title ?? x?.login)
+            : item.family === "youtube"
+              ? (await youtubeSource(ctx, item.value.youtubeChannelId))?.title
+              : item.family !== "feeds"
+                ? undefined
+                : isGameStore(item.value.provider)
+                  ? `${feedProviderNames[item.value.provider]} ${item.value.accountId.slice(-2).toUpperCase()}`
+                  : await feedSource(ctx, item.value.provider, item.value.accountId).then(
+                        (x) =>
+                            `${x?.name ?? x?.handle ?? item.value.accountId} on ${feedProviderNames[item.value.provider]}`,
+                    )
+    return name ? cutText(name, 100) : undefined
 }
 /** The families a snapshot pages and a restore reads one setting of by its identity, since they have no cap on their rows */
 type PagedFamily = "draft" | "event" | "schedule" | "ticketCategory"
@@ -158,7 +184,8 @@ export async function backupConfigRows(
         .query(spec.table)
         .withIndex(spec.index as never, (q) => q.eq("serverId" as never, serverId as never))
         .take(spec.cap + 1)
-    if (rows.length > spec.cap) fail(413, `Configuration family exceeds snapshot capacity: ${family}`)
+    if (rows.length > spec.cap)
+        fail(413, `The server has more settings for ${backupSettingName(family)} than a backup can hold`, "REFUSED")
     return rows
 }
 /** A milestone route that was cleared keeps its fields, but the server no longer has it */
@@ -257,6 +284,7 @@ export async function backupSnapshotPage(
     serverId: string,
     selected: readonly string[],
     value: string | undefined,
+    names?: true,
 ): Promise<BackupSnapshotPage> {
     const parts = [
             ...(selected.includes("config") ? backupConfigFamilies : []),
@@ -345,9 +373,13 @@ export async function backupSnapshotPage(
             if (config.length) return { capturedAt, config, xp: [], cursor: next(part) }
             continue
         }
-        const config = (await backupConfigRows(ctx, serverId, name))
-            .filter((row) => snapshotted(name, row))
-            .map((row) => projectBackupConfig(name, row))
+        const config: BackupConfigObject[] = []
+        for (const row of await backupConfigRows(ctx, serverId, name)) {
+            if (!snapshotted(name, row)) continue
+            const item = projectBackupConfig(name, row),
+                called = names ? await followName(ctx, item) : undefined
+            config.push(called ? { ...item, name: called } : item)
+        }
         if (config.length) return { capturedAt, config, xp: [], cursor: next(part) }
     }
     return { capturedAt, config: [], xp: [], cursor: null }

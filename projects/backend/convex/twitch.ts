@@ -104,10 +104,12 @@ export async function applyTwitchManagement(
         await unfollowTwitchSource(ctx, op.twitchChannelId, now)
         return { type: "removed", subscription }
     }
+    if (op.roleId === serverId) fail(400, "Choose a role other than everyone", "REFUSED")
     if (!twitchConfig()) fail(503, "Twitch alerts are not configured")
     if (row)
         await ctx.db.patch(row._id, {
             channelId: op.channelId,
+            ...(op.roleId !== undefined ? { roleId: op.roleId ?? undefined } : {}),
             enabled: true,
             problem: undefined,
             updatedAt: now,
@@ -120,6 +122,7 @@ export async function applyTwitchManagement(
             serverId,
             twitchChannelId: op.twitchChannelId,
             channelId: op.channelId,
+            ...(op.roleId ? { roleId: op.roleId } : {}),
             enabled: true,
             createdAt: now,
             updatedAt: now,
@@ -222,7 +225,13 @@ export const work = serviceMutation({
         }
         if (context.channelId !== subscription.channelId) fail(409, "Twitch alert destination changed")
         const source = await twitchSource(ctx, row.twitchChannelId),
-            alert = renderTwitchAlert(source?.login ?? row.twitchChannelId, row, source?.title)
+            alert = renderTwitchAlert(
+                source?.login ?? row.twitchChannelId,
+                row,
+                source?.title,
+                false,
+                subscription.roleId,
+            )
         const consumer: PublishingTwitchConsumer = {
             type: "twitch",
             twitchChannelId: row.twitchChannelId,
