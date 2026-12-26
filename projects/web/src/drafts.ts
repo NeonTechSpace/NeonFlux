@@ -110,6 +110,11 @@ export function useDraftRegistration(scope: DraftScope | undefined, form: string
 export function hasTemporaryDraft() {
     return [...mounted.values()].some((entry) => entry?.temporary)
 }
+/** Whether anything in this tab is unsaved, on any page and server */
+export function hasAnyDraft() {
+    const store = storage()
+    return [...mounted.values()].some(Boolean) || (store !== undefined && entries(store).length > 0)
+}
 
 export function writeDraft(scope: DraftScope, form: string, value: unknown, review?: DraftReview) {
     const store = storage(),

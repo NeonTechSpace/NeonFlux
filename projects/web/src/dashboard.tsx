@@ -37,7 +37,7 @@ import {
     MemberDraftScopeProvider,
     clearAllDrafts,
     clearServerDrafts,
-    hasTemporaryDraft,
+    hasAnyDraft,
     useDraftForms,
     useDraftScope,
     type DraftForm,
@@ -48,7 +48,7 @@ import { clearLiveQueryCache, retryFailedQueries } from "./live-query"
 import { LoadAgainContext } from "./load-problem"
 import { MemberSearchProvider } from "./member-search"
 import { NeonFluxMascot, useAnimatedMount } from "./neonflux-art"
-import { SaveBar, SaveBarProvider } from "./save-bar"
+import { giveUpSaves, SaveBar, SaveBarProvider, savesEnd } from "./save-bar"
 import { SectionSkeleton } from "./section-skeleton"
 import {
     SessionProvider,
@@ -66,6 +66,8 @@ import { AccountContext, AreaNav, FeatureHead, FeatureNav, placeLink, TabStrip, 
 const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
 const SESSION_FRESH_MS = 5 * 60 * 1000
 const TAB_RETURN_REVERIFY_MS = 60 * 1000
+/** How long signing out waits for saves on their way before it asks */
+const SIGN_OUT_WAIT_MS = 5000
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 export {
@@ -341,17 +343,28 @@ function DashboardSession({
 
     const onSignOut = async (everywhere = false) => {
         if (signingOutRef.current || signingOut) return
-        if (
-            hasTemporaryDraft() &&
-            !window.confirm("Signing out clears all drafts, including edits that could not be stored. Continue?")
-        )
-            return
         signingOutRef.current = true
         setSigningOut(true)
         setLogoutError("")
+        // Saves need the sign-in until the bot applied them, so they get a moment first
+        const saves = await savesEnd(client, SIGN_OUT_WAIT_MS)
+        const left =
+            saves === "waiting"
+                ? "Some changes are not saved yet"
+                : saves === "refused"
+                  ? "A change could not be saved"
+                  : hasAnyDraft()
+                    ? "You have unsaved changes"
+                    : undefined
+        if (left && !window.confirm(`${left}. Sign out anyway?`)) {
+            signingOutRef.current = false
+            setSigningOut(false)
+            return
+        }
         try {
             const response = await fetch(signOutAddress(everywhere), { method: "DELETE" })
             if (!response.ok) throw new Error()
+            giveUpSaves(client)
             clearAllDrafts()
             clearCatalogCache()
             clearOverviewModeHints()

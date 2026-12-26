@@ -2086,3 +2086,85 @@ test("A single-server link to another server never loads the configured server's
     assert.ok(ui.getByText(/server in this link is not available/))
     assert.equal(ui.getByRole("link", { name: "Configure Synthetic Alpha" }).getAttribute("href"), "/servers/2/general")
 })
+
+test("Signing out lets saves on their way finish, and asks when some still wait", async (context) => {
+    const active: WebSession = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: Date.now() + 60_000,
+        user: { id: "1", name: "Synthetic user" },
+        mode: "single",
+        servers: servers.slice(0, 1),
+    }
+    let answer: (result: { saved: true; revision: number }) => void = () => {},
+        signOuts = 0
+    const client = {
+        connectionState: () => ({ isWebSocketConnected: true }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        mutation: async () => null,
+        action: () =>
+            new Promise((resolve) => {
+                answer = resolve
+            }),
+        watchQuery: (ref: unknown, args: { serverId: string; family?: string }) => ({
+            localQueryResult: () => result(getFunctionName(ref as never), args),
+            onUpdate: () => () => {},
+        }),
+    } as unknown as ConvexReactClient
+    context.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+        if (init?.method !== "DELETE") return Response.json(active)
+        signOuts++
+        // A refused sign-out keeps the page, which a test cannot leave
+        return new Response(null, { status: 500 })
+    })
+    const asked: string[] = []
+    let agrees = false
+    context.mock.method(window, "confirm", (text: string) => {
+        asked.push(text)
+        return agrees
+    })
+    const ui = render(
+        createElement(Dashboard, {
+            clientFactory: () => client,
+            initialBootstrap: { status: "authenticated", session: active, leaseRemainingMs: 60_000 } as never,
+        }),
+    )
+    await waitFor(() => assert.ok(ui.getByRole("navigation", { name: "Areas" })))
+    await visit(ui, "general")
+    const savePrefix = async (value: string) => {
+        fireEvent.change(prefix(ui), { target: { value } })
+        await click(saveBar(ui).getByRole("button", { name: "Save" }))
+    }
+    const signOut = async () => {
+        if (!ui.queryByRole("button", { name: /^Sign out$/ }))
+            await click(ui.getByRole("button", { name: "Account: Synthetic user" }))
+        await click(ui.getByRole("button", { name: /^Sign out$/ }))
+    }
+    context.mock.timers.enable({ apis: ["setTimeout"] })
+    await savePrefix("?")
+    await signOut()
+    assert.equal(signOuts, 0, "the save goes first")
+    await act(async () => answer({ saved: true, revision: 1 }))
+    await act(async () => context.mock.timers.tick(100))
+    assert.deepEqual([signOuts, asked.length], [1, 0])
+    await savePrefix("$")
+    await signOut()
+    await act(async () => context.mock.timers.tick(5000))
+    await act(async () => context.mock.timers.tick(100))
+    assert.match(asked[0]!, /not saved yet/)
+    assert.equal(signOuts, 1, "nobody is signed out without agreeing")
+    agrees = true
+    await signOut()
+    await act(async () => context.mock.timers.tick(5000))
+    await act(async () => context.mock.timers.tick(100))
+    assert.equal(signOuts, 2)
+    // What was typed and never sent is asked about before the sign-in ends, not after
+    await act(async () => answer({ saved: true, revision: 2 }))
+    agrees = false
+    fireEvent.change(prefix(ui), { target: { value: "%" } })
+    await signOut()
+    await act(async () => context.mock.timers.tick(100))
+    assert.match(asked.at(-1)!, /unsaved changes/)
+    assert.equal(signOuts, 2)
+})
