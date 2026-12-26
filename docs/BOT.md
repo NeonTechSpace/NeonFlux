@@ -1504,7 +1504,7 @@ Every alert becomes its own record, and Fluxer's rate limits pace their delivery
 
 ## Temporary voice rooms
 
-A member who joins a generator voice channel gets a room of their own, and NeonFlux moves them into it. Staff create and configure generators with `!voice generator`, and room owners manage their room with the other `!voice` commands, the [controls card](#room-controls-card) in the room's chat or their [website page](WEB.md#voice-rooms). The dashboard's Temporary voice section configures the same generator settings
+A member who joins a generator voice channel gets a room of their own, and NeonFlux moves them into it after three seconds. Fluxer's app ignores a move while it still connects to the first channel and drops out of voice then, so whoever dropped out right after a move gets eight seconds the next time. Staff create and configure generators with `!voice generator`, and room owners manage their room with the other `!voice` commands, the [controls card](#room-controls-card) in the room's chat or their [website page](WEB.md#voice-rooms). The dashboard's Temporary voice section configures the same generator settings
 
 ```text
 !voice generator add "Join to create" <category-ID>

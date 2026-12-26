@@ -41,7 +41,7 @@ import {
     VoiceDashboardError,
 } from "../src/voice-management.ts"
 import { voiceRoomPage } from "../src/voice-panel.ts"
-import { createRoomChannel, createVoiceRuntime, renderRoomName } from "../src/voice-worker.ts"
+import { createRoomChannel, createVoiceRuntime, renderRoomName, settleMs, slowSettleMs } from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 
 const token = Redacted.make("synthetic-voice-test-token")
@@ -333,6 +333,9 @@ const say = (bot: Bot, userId: string, content: string) =>
     bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content, author: bot.fixtures.user({ id: userId }) }))
 const replies = (native: ReturnType<typeof platform>) =>
     native.messages.requests().map((request) => (request.body as { content: string }).content)
+/** The next move, which waits until the member's app had time to connect to the generator */
+const settledMove = (native: ReturnType<typeof platform>, wait = settleMs) =>
+    TestClock.adjust(wait).pipe(Effect.andThen(native.move.next()))
 const deletes = (native: ReturnType<typeof platform>) =>
     native.remove.requests().map((request) => segment(request.path, 2))
 function run(
@@ -364,7 +367,7 @@ test("joining a generator creates the owner's room, sets a fixed region after cr
         Effect.gen(function* () {
             yield* snapshot(bot)
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
-            const moved = yield* native.move.next()
+            const moved = yield* settledMove(native)
             yield* bot.idle()
             const [roomId] = native.created
             assert.equal(native.created.length, 1)
@@ -396,7 +399,7 @@ test("a voice state that carries the member names the room without reading the m
                 nick: "Nova",
             })
             yield* bot.emit("VOICE_STATE_UPDATE", { ...voice(bot, ownerId, generatorId, "c1"), member })
-            yield* native.move.next()
+            yield* settledMove(native)
             yield* bot.idle()
             assert.equal((native.create.requests()[0]!.body as { name: string }).name, "Nova's room")
             assert.equal(native.member.requests().length, reads)
@@ -410,11 +413,17 @@ test("a member owns one room at a time and a restart recovers ownership from the
             yield* snapshot(bot, [voice(bot, strangerId, "7001", "c0")])
             // The recorded owner rejoins the generator and is moved back into the room loaded at startup
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
-            assert.deepEqual((yield* native.move.next()).body, { channel_id: "7001", connection_id: "c1" })
+            assert.deepEqual((yield* settledMove(native)).body, { channel_id: "7001", connection_id: "c1" })
+            // The answer to the move comes back before anything else happens
+            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, "7001", "c2"))
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, null, "c2"))
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c3"))
-            assert.deepEqual((yield* native.move.next()).body, { channel_id: "7001", connection_id: "c3" })
+            yield* bot.idle()
+            assert.deepEqual((yield* settledMove(native, slowSettleMs)).body, {
+                channel_id: "7001",
+                connection_id: "c3",
+            })
             yield* bot.idle()
             assert.equal(native.create.requests().length, 0)
             assert.equal(memory.calls.filter((call) => call.method === "rooms").length, 0)
@@ -426,6 +435,44 @@ test("a member owns one room at a time and a restart recovers ownership from the
                 [["7001", { name: "Study hall" }]],
             )
             assert.deepEqual(replies(native), ["Room renamed to Study hall"])
+        }),
+    )
+})
+
+test("a member is moved once their app had time to connect, waits longer after a move that threw them out, and is left alone when they went elsewhere", async () => {
+    await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native) =>
+        Effect.gen(function* () {
+            yield* snapshot(bot)
+            const join = (connectionId: string, channelId: string | null = generatorId) =>
+                bot
+                    .emit("VOICE_STATE_UPDATE", voice(bot, ownerId, channelId, connectionId))
+                    .pipe(Effect.andThen(bot.idle()))
+            const moves = () => native.move.requests().length
+            // Fluxer's app ignores a move that comes while it still connects
+            yield* join("c1")
+            yield* TestClock.adjust(settleMs - 1)
+            yield* bot.idle()
+            assert.equal(moves(), 0)
+            assert.deepEqual((yield* settledMove(native, 1)).body, { channel_id: "7001", connection_id: "c1" })
+            yield* join("c1", "7001")
+            // They dropped out five seconds later, so the next move leaves more time
+            yield* TestClock.adjust("5 seconds")
+            yield* join("c1", null)
+            yield* join("c2")
+            yield* TestClock.adjust(settleMs)
+            yield* bot.idle()
+            assert.equal(moves(), 1)
+            assert.deepEqual((yield* settledMove(native, slowSettleMs - settleMs)).body, {
+                channel_id: "7001",
+                connection_id: "c2",
+            })
+            // Whoever picked another channel meanwhile stays there
+            yield* join("c2", "7001")
+            yield* join("c2")
+            yield* join("c2", categoryId)
+            yield* TestClock.adjust("1 minute")
+            yield* bot.idle()
+            assert.equal(moves(), 2)
         }),
     )
 })
@@ -2382,7 +2429,7 @@ test("dashboard generator requests do their native work first, undo a refused ad
             // The running runtime reloads generators the dashboard changed, so joins to them create rooms at once
             yield* snapshot(bot)
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, "5100", "c1"))
-            yield* native.move.next()
+            yield* settledMove(native)
             outcome = "conflict"
             yield* pass()
             assert.deepEqual(deletes(native), [native.created[2]])
@@ -2448,10 +2495,12 @@ test("a member Fluxer refuses to move, such as the server owner, is told where t
             })
             yield* snapshot(bot)
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
-            const notice = yield* native.messages.next()
+            yield* TestClock.adjust(settleMs)
+            while (!native.messages.requests().some((sent) => sent.path === `/channels/${generatorId}/messages`))
+                yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
+            const notice = native.messages.requests().find((sent) => sent.path === `/channels/${generatorId}/messages`)!
             yield* bot.idle()
             const [roomId] = native.created
-            assert.equal(notice.path, `/channels/${generatorId}/messages`)
             assert.equal(
                 (notice.body as { content: string }).content,
                 `<@${ownerId}> NeonFlux could not move you into <#${roomId}> (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after 45 seconds`,

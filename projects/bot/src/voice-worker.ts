@@ -27,6 +27,13 @@ import { postVoicePanel, voiceRoomPage } from "./voice-panel.ts"
 export const voiceGraceMs = 45000
 /** A group room waits this long for its first member, since the group is called in by a mention rather than moved in */
 export const groupRoomGraceMs = 600000
+/**
+ * How long a member stays in a generator before NeonFlux moves them. Fluxer's app ignores a move while it still connects to the first channel,
+ * and drops out of voice five seconds later. Whoever dropped out within lostMoveMs of a move connects slowly, and waits longer the next time
+ */
+export const settleMs = 3000,
+    slowSettleMs = 8000
+const lostMoveMs = 10000
 export const voiceRoomLimit = VOICE_ROOM_LIMIT,
     voiceGeneratorLimit = VOICE_GENERATOR_LIMIT
 const loadRetryMs = 60000
@@ -107,8 +114,9 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
         rooms.set(room.channelId, room)
         if (room.panelMessageId) panels.set(room.panelMessageId, room.channelId)
     }
-    // Each connection with the receipt of the event that set it, and the receipt of each leave since the last snapshot
-    const connections = new Map<string, { userId: string; channelId: string; receipt: number }>(),
+    // Each connection with the receipt of the event that set it and when it came to its channel, 0 for one that was there before, and the
+    // receipt of each leave since the last snapshot
+    const connections = new Map<string, { userId: string; channelId: string; receipt: number; since: number }>(),
         left = new Map<string, number>()
     let snapshotReceipt = 0,
         outageReceipt = 0,
@@ -119,6 +127,9 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
     const firstGrace = new Map<string, number>()
     // How often reading or deleting an empty room failed in a row, so each new try waits longer
     const failedDeletes = new Map<string, number>()
+    // When each member was last moved, and who dropped out right after it
+    const moved = new Map<string, number>(),
+        slow = new Set<string>()
     // When each member was last sent each note in a generator's chat
     const noticed = new Map<string, number>()
     let loaded = false,
@@ -339,32 +350,50 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 text,
             )
         })
+    /** Waits until a member's app had time to connect to the generator, and answers the connection to move, or undefined when they left it */
+    const settled = (userId: string, channelId: string) =>
+        Effect.gen(function* () {
+            while (true) {
+                const own = [...connections].findLast(
+                    ([, connection]) => connection.userId === userId && connection.channelId === channelId,
+                )
+                if (!own) return undefined
+                const wait =
+                    own[1].since + (slow.has(userId) ? slowSettleMs : settleMs) - (yield* Clock.currentTimeMillis)
+                if (wait <= 0) return own[0]
+                yield* Effect.sleep(wait)
+            }
+        })
     // Fluxer refuses to move the server owner and members ranked at or above the bot, whatever its permissions, and into an
     // occupied room whose members all use peer-to-peer voice, so a member who could not be moved is told where their room is
-    const move = (state: VoiceState, channelId: string, generator: VoiceGenerator) =>
-        client!.members
-            .move({ guildId: serverId, userId: state.userId, connectionId: state.connectionId }, channelId, {
-                auditReason: "Temporary voice room",
-            })
-            .pipe(
-                Effect.as(true),
-                Effect.catchCause((cause) =>
-                    Cause.hasInterrupts(cause)
-                        ? Effect.failCause(cause)
-                        : warnFailure("A member could not be moved into their temporary voice room", cause).pipe(
-                              Effect.as(false),
-                          ),
-                ),
-                Effect.flatMap((moved) =>
-                    moved
-                        ? Effect.void
-                        : notice(
-                              generator,
-                              state.userId,
-                              `NeonFlux could not move you into ${format.channelMention(channelId)} (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after ${duration(voiceGraceMs / 1000)}`,
-                          ),
-                ),
-            )
+    const move = (userId: string, channelId: string, generator: VoiceGenerator) =>
+        Effect.gen(function* () {
+            const connectionId = yield* settled(userId, generator.channelId)
+            // They left or went elsewhere by themselves
+            if (connectionId === undefined) return
+            moved.set(userId, yield* Clock.currentTimeMillis)
+            yield* client!.members
+                .move({ guildId: serverId, userId, connectionId }, channelId, { auditReason: "Temporary voice room" })
+                .pipe(
+                    Effect.as(true),
+                    Effect.catchCause((cause) =>
+                        Cause.hasInterrupts(cause)
+                            ? Effect.failCause(cause)
+                            : warnFailure("A member could not be moved into their temporary voice room", cause).pipe(
+                                  Effect.as(false),
+                              ),
+                    ),
+                    Effect.flatMap((moved) =>
+                        moved
+                            ? Effect.void
+                            : notice(
+                                  generator,
+                                  userId,
+                                  `NeonFlux could not move you into ${format.channelMention(channelId)} (Fluxer blocks moving higher-ranked members or into some voice rooms). Join it directly. Empty rooms close after ${duration(voiceGraceMs / 1000)}`,
+                              ),
+                    ),
+                )
+        })
     const joinGenerator = (state: VoiceState) =>
         Effect.gen(function* () {
             const native = client!,
@@ -375,7 +404,10 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
             yield* Effect.gen(function* () {
                 const owned = [...rooms.values()].find((room) => room.ownerId === state.userId)
                 if (owned) {
-                    yield* move(state, owned.channelId, generator)
+                    // Their room does not close while they are on the way back to it
+                    timers.delete(owned.channelId)
+                    yield* move(state.userId, owned.channelId, generator)
+                    yield* reconcile(owned.channelId)
                     return
                 }
                 const full = `This server has reached its limit of ${voiceRoomLimit} temporary voice rooms`
@@ -415,15 +447,17 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     )
                     if (recorded?.type === "refused" && recorded.room) {
                         rooms.set(recorded.room.channelId, recorded.room)
-                        yield* move(state, recorded.room.channelId, generator)
+                        yield* move(state.userId, recorded.room.channelId, generator)
                     } else if (recorded?.type === "refused" && recorded.reason === "room-limit")
                         yield* notice(generator, state.userId, full)
                     return
                 }
                 rooms.set(created.id, recorded.room)
                 yield* reconcile(created.id)
-                yield* move(state, created.id, generator)
-                yield* welcomePanel(recorded.room)
+                yield* Effect.all([move(state.userId, created.id, generator), welcomePanel(recorded.room)], {
+                    concurrency: 2,
+                    discard: true,
+                })
             }).pipe(
                 Effect.ensuring(
                     Effect.sync(() => {
@@ -456,6 +490,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                                 userId: state.userId,
                                 channelId: state.channelId,
                                 receipt: snapshotReceipt,
+                                since: 0,
                             })
                     }
                     synced = true
@@ -482,7 +517,14 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 if (state.guildId !== serverId || receipt < snapshotReceipt) return
                 const previous = connections.get(state.connectionId) ?? cachedPrevious
                 left.delete(state.connectionId)
+                const now = yield* Clock.currentTimeMillis
                 if (state.channelId === null) {
+                    const movedAt = moved.get(state.userId)
+                    if (movedAt !== undefined) {
+                        moved.delete(state.userId)
+                        if (now - movedAt < lostMoveMs) slow.add(state.userId)
+                        else slow.delete(state.userId)
+                    }
                     connections.delete(state.connectionId)
                     left.set(state.connectionId, receipt)
                     if (left.size > leftLimit) {
@@ -491,7 +533,13 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                         forgottenLeave = Math.max(forgottenLeave, at)
                     }
                 } else {
-                    connections.set(state.connectionId, { userId: state.userId, channelId: state.channelId, receipt })
+                    const here = connections.get(state.connectionId)
+                    connections.set(state.connectionId, {
+                        userId: state.userId,
+                        channelId: state.channelId,
+                        receipt,
+                        since: here?.channelId === state.channelId ? here.since : now,
+                    })
                     firstGrace.delete(state.channelId)
                 }
                 if (!loaded && isSynced() && previous?.channelId) yield* ensureLoaded
@@ -530,6 +578,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                         userId: state.userId,
                         channelId: state.channelId!,
                         receipt,
+                        since: 0,
                     })
                 timers.clear()
                 synced = true
