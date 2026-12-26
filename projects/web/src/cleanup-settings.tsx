@@ -66,7 +66,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                 <MemberField
                     label="Responsible admin"
                     required={!defaultOwnerId}
-                    placeholder={defaultOwnerId ? "The server owner" : "Member ID"}
+                    placeholder={defaultOwnerId ? "The server owner" : undefined}
                     value={String(values.ownerId)}
                     disabled={disabled}
                     onChange={(value) => edit("ownerId", value)}
@@ -211,7 +211,7 @@ export function CleanupSettings(props: ConfigSectionProps<"cleanup">) {
                                                 />
                                                 <IdList
                                                     label="Never delete these messages"
-                                                    help={null}
+                                                    people={false}
                                                     value={String(values.messages)}
                                                     onChange={(value) => edit("messages", value)}
                                                     disabled={disabled}

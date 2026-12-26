@@ -529,8 +529,11 @@
     gap: 10px;
     flex: 0 1 380px;
 }
-.cases-find input {
+.cases-find :is(input, .search-picker) {
     min-width: 0;
+}
+.cases-find .search-picker {
+    flex: 1;
 }
 .cases-find button {
     flex: none;

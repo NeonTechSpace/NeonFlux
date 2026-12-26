@@ -76,7 +76,7 @@ A reservation gives one person extra roles when they join or come back, also bef
 ### On the dashboard
 
 1. Open **Welcome**, **Roles**, **Temporary**
-2. Choose the **Role**, enter the **Member ID** and a length such as `7d`
+2. Choose the **Role**, find the **Member** by name and enter a length such as `7d`
 3. Select **Grant the role**. It ends by itself
 
 ### In chat

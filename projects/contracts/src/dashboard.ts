@@ -637,3 +637,39 @@ export const DashboardCatalogAnswerRequest = Schema.Union([
 export type DashboardCatalogAnswerRequest = typeof DashboardCatalogAnswerRequest.Type
 export const DashboardCatalogAnswerResult = Schema.Struct({ recorded: Schema.Boolean })
 export type DashboardCatalogAnswerResult = typeof DashboardCatalogAnswerResult.Type
+
+/** The letters a member search needs, so one key never asks for half the server, and the most members it answers */
+export const MEMBER_SEARCH_LETTERS = 2
+export const MEMBER_SEARCH_RESULTS = 10
+/** Part of a name, or the IDs of up to MEMBER_SEARCH_RESULTS members with a space between them */
+export const MemberSearchText = Text(200)
+/** A member someone looked for on the website, by the name the server shows and the one Fluxer signs them in with */
+export const FoundMember = Schema.Struct({
+    id: Id,
+    name: Text(100),
+    username: Text(100),
+    bot: optional(Schema.Literal(true)),
+})
+export type FoundMember = typeof FoundMember.Type
+export const MemberSearchReadyRequest = Schema.Struct({ serverId: Id })
+export const MemberSearchReadyResult = Schema.Struct({
+    jobs: List(Schema.Struct({ userId: Id, requestedAt: Millis, text: MemberSearchText }), 10),
+})
+export type MemberSearchReadyResult = typeof MemberSearchReadyResult.Type
+/** Why a search has no answer: The person may no longer manage the server, Fluxer builds its member list first, or it could not be read */
+export const MemberSearchFailure = Schema.Literals(["access", "indexing", "error"])
+export type MemberSearchFailure = typeof MemberSearchFailure.Type
+export const MemberSearchAnswer = Schema.Union([
+    Schema.Struct({ ok: Schema.Literal(true), members: List(FoundMember, MEMBER_SEARCH_RESULTS) }),
+    Schema.Struct({ ok: Schema.Literal(false), failure: MemberSearchFailure }),
+])
+export type MemberSearchAnswer = typeof MemberSearchAnswer.Type
+export const MemberSearchAnswerRequest = Schema.Struct({
+    ...origin,
+    serverId: Id,
+    userId: Id,
+    requestedAt: Millis,
+    answer: MemberSearchAnswer,
+})
+export const MemberSearchAnswerResult = Schema.Struct({ recorded: Schema.Boolean })
+export type MemberSearchAnswerResult = typeof MemberSearchAnswerResult.Type

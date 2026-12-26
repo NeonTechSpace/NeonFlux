@@ -661,6 +661,28 @@ export default defineSchema({
         .index("by_server", ["serverId", "createdAt"])
         .index("by_state", ["state", "createdAt"]),
     // One permission check per server that the website asks the bot to run. The bot answers with what it lacks, never with member data
+    // The last member someone looked for on the website and who Fluxer found, one row per person and server, for a few minutes. NeonFlux
+    // keeps no list of members of its own, see memberSearch.ts
+    dashboardMemberJobs: defineTable({
+        serverId: v.string(),
+        userId: v.string(),
+        state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),
+        text: v.string(),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+        cleanupAt: v.number(),
+        // Searches since windowAt, which limits how fast one person can ask
+        windowAt: v.number(),
+        searches: v.number(),
+        failure: v.optional(v.union(v.literal("access"), v.literal("indexing"), v.literal("error"))),
+        members: v.array(
+            v.object({ id: v.string(), name: v.string(), username: v.string(), bot: v.optional(v.literal(true)) }),
+        ),
+    })
+        .index("by_member", ["serverId", "userId"])
+        .index("by_live_work", ["serverId", "state", "expiresAt"])
+        .index("by_state", ["state", "createdAt"])
+        .index("by_cleanup", ["cleanupAt"]),
     dashboardSetupJobs: defineTable({
         serverId: v.string(),
         state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),
@@ -2115,6 +2137,8 @@ export default defineSchema({
         intakeNo: v.number(),
         requesterId: v.string(),
         requesterJoinedAt: v.string(),
+        // Members staff let into a private ticket besides its requester
+        guestIds: v.optional(v.array(v.string())),
         category: ticketCategory,
         answers: v.array(v.string()),
         state: ticketState,
@@ -2137,8 +2161,6 @@ export default defineSchema({
         completedSteps: v.number(),
         closedAt: v.optional(v.number()),
         retiredAt: v.optional(v.number()),
-        // Members staff let into a private ticket besides its requester
-        guestIds: v.optional(v.array(v.string())),
         tombstoneExpiresAt: v.optional(v.number()),
         bodyExpiresAt: v.optional(v.number()),
         erased: v.boolean(),

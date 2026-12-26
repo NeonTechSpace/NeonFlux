@@ -127,6 +127,7 @@ export const ServiceDashboardWork = Schema.Literals([
     "voice",
     "mcp",
     "catalog",
+    "members",
 ])
 export type ServiceDashboardWork = typeof ServiceDashboardWork.Type
 /** Reads the families whose in-memory bot caches need a reload after a direct backend write */
@@ -404,6 +405,8 @@ export const BOT_FUNCTIONS = {
     dashboardMcpReadAnswer: "mutation",
     dashboardCatalogReady: "query",
     dashboardCatalogAnswer: "mutation",
+    memberSearchReady: "query",
+    memberSearchAnswer: "mutation",
     dashboardMessagesReady: "query",
     dashboardMessagesReserve: "mutation",
     dashboardMessagesComplete: "mutation",

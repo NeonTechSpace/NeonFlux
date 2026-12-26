@@ -151,6 +151,7 @@ The requests and answers between them live in the feature's module of the [contr
 | Temporary voice rooms, their controls card and website page | `voice` | `voice` | `voice` |
 | Rules for built-in commands | `command-rules` | `commandRules` | `command-rules` |
 | Looking for group | `lfg` | `lfg` | `lfg` |
+| Finding members by name on the website | `member-search` | `memberSearch` | `dashboard` |
 | Help, setup, health, recovery inbox and permission fixes | `help`, `setup-check`, `permission-fix` | `setupCheck`, `recovery` | `setup` |
 | Twitch live alerts and the EventSub callback | `twitch`, `follow` | `twitch`, `http` | `twitch` |
 | Bluesky and X feeds and Free games | `feed`, `follow` | `feed` | `feeds` |

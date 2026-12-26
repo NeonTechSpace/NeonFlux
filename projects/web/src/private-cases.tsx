@@ -23,6 +23,7 @@ import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
+import { MemberPicker, useMemberSearch } from "./member-search"
 
 const COOLDOWN_NOTICE_MS = 3_500
 const ACTION_SAFETY_TIMEOUT_MS = 15_000
@@ -222,6 +223,7 @@ export function PrivateCasesSection({
         const timer = setTimeout(() => setRecheckNotice(0), COOLDOWN_NOTICE_MS)
         return () => clearTimeout(timer)
     }, [recheckNotice])
+    const memberSearch = useMemberSearch()
     const [member, setMember] = useState("")
     const [actionError, setActionError] = useState(""),
         [submittingAction, setSubmittingAction] = useState(false),
@@ -562,15 +564,25 @@ export function PrivateCasesSection({
                         if (memberValid && !loadingView) top({ type: "history", userId: member })
                     }}
                 >
-                    <input
-                        aria-label="Member ID"
-                        placeholder="Member ID"
-                        title="In Fluxer, open the member's menu and choose Copy user ID"
-                        inputMode="numeric"
-                        maxLength={19}
-                        value={member}
-                        onChange={(event) => setMember(event.target.value.trim())}
-                    />
+                    {memberSearch ? (
+                        <MemberPicker
+                            search={memberSearch}
+                            label="Member"
+                            hideLabel
+                            value={member ? [member] : []}
+                            onChange={([id]) => setMember(id ?? "")}
+                        />
+                    ) : (
+                        <input
+                            aria-label="Member ID"
+                            placeholder="Member ID"
+                            title="In Fluxer, open the member's menu and choose Copy user ID"
+                            inputMode="numeric"
+                            maxLength={19}
+                            value={member}
+                            onChange={(event) => setMember(event.target.value.trim())}
+                        />
+                    )}
                     <button type="submit" className="secondary" disabled={!memberValid || loadingView}>
                         Show history
                     </button>

@@ -175,6 +175,7 @@ These rules hold in every section:
 - **A named admin:** Logs, Cleanup, Events and Suggestions name one member, the server owner unless another is entered. A save is refused unless that member is the owner or an Administrator and can use the channel. The work itself then runs with NeonFlux's own permissions
 - **Saves in steps:** Greetings, tickets, events and schedules can send several changes for one save. When a later one is refused, the earlier ones stay saved
 - **Channel and role lists:** The bot reads them with its own token when a section first needs them, never on a timer. A refresh runs at most every 10 seconds. When the lists cannot load, an exact ID still works
+- **People:** A field for a member finds them by name, nickname or username through the bot, and takes an ID or a mention too. It shows names of people who were saved before, and the ID of someone who left. A list of more than 50 people stays a list of IDs. Member pages take an ID or a mention only
 - **Forums:** A message in a forum post or thread counts as in its parent channel. Suggestions, events and showcases in a forum or media channel each become a post of their own
 
 ## Protect

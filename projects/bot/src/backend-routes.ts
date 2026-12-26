@@ -224,6 +224,8 @@ export const backendRoutes = {
     "/dashboard-mcp/read-answer": "dashboardMcpReadAnswer",
     "/dashboard-catalog/ready": "dashboardCatalogReady",
     "/dashboard-catalog/answer": "dashboardCatalogAnswer",
+    "/member-search/ready": "memberSearchReady",
+    "/member-search/answer": "memberSearchAnswer",
     "/dashboard-messages/ready": "dashboardMessagesReady",
     "/dashboard-messages/reserve": "dashboardMessagesReserve",
     "/dashboard-messages/complete": "dashboardMessagesComplete",

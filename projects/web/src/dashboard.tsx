@@ -46,6 +46,7 @@ import { EditingPresenceProvider } from "./editing-presence"
 import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
 import { clearLiveQueryCache, retryFailedQueries } from "./live-query"
 import { LoadAgainContext } from "./load-problem"
+import { MemberSearchProvider } from "./member-search"
 import { NeonFluxMascot, useAnimatedMount } from "./neonflux-art"
 import { SaveBar, SaveBarProvider } from "./save-bar"
 import { SectionSkeleton } from "./section-skeleton"
@@ -693,6 +694,11 @@ export function ServerDashboard({
         () => ({ refresh: refreshCatalog, busy: catalogBusy, refreshing: catalogRefreshing }),
         [refreshCatalog, catalogBusy, catalogRefreshing],
     )
+    const { sessionToken } = session
+    const memberSearch = useMemo(
+        () => (client && serverId ? { client, sessionToken, serverId } : undefined),
+        [client, sessionToken, serverId],
+    )
     // Coming back from the bot invitation reloads the server list once, and the open server's channels and roles once
     const markInvite = useInviteReturn(() => {
         refreshSession?.()
@@ -1031,113 +1037,121 @@ export function ServerDashboard({
 
     return (
         <CatalogRefreshProvider value={catalogRefresh}>
-            <SaveBarProvider>
-                <div className="shell" data-area={area ?? spot?.area.id ?? "home"}>
-                    <AreaNav current={area ?? spot?.area.id ?? "home"} server={server} drafts={drafts} go={move} />
-                    <TopBar
-                        server={openServer}
-                        connection={connectionStatus}
-                        onSwitchServer={
-                            multi
-                                ? () =>
-                                      go(
-                                          section === "overview"
-                                              ? {}
-                                              : { section, ...(here.target ? { target: here.target } : {}) },
-                                      )
-                                : undefined
-                        }
-                        {...search}
-                    />
-                    <div className={spot ? "workspace has-features" : "workspace"}>
-                        {spot && (
-                            <FeatureNav area={spot.area} section={section} server={server} drafts={drafts} go={move} />
-                        )}
-                        <main className="page" ref={content} tabIndex={-1}>
-                            {spot && section !== "overview" && (
-                                <FeatureHead
+            <MemberSearchProvider value={memberSearch}>
+                <SaveBarProvider>
+                    <div className="shell" data-area={area ?? spot?.area.id ?? "home"}>
+                        <AreaNav current={area ?? spot?.area.id ?? "home"} server={server} drafts={drafts} go={move} />
+                        <TopBar
+                            server={openServer}
+                            connection={connectionStatus}
+                            onSwitchServer={
+                                multi
+                                    ? () =>
+                                          go(
+                                              section === "overview"
+                                                  ? {}
+                                                  : { section, ...(here.target ? { target: here.target } : {}) },
+                                          )
+                                    : undefined
+                            }
+                            {...search}
+                        />
+                        <div className={spot ? "workspace has-features" : "workspace"}>
+                            {spot && (
+                                <FeatureNav
+                                    area={spot.area}
                                     section={section}
                                     server={server}
                                     drafts={drafts}
                                     go={move}
-                                    powerRef={setPowerSlot}
                                 />
                             )}
-                            {catalogError && (
-                                <p className="notice error" role="alert">
-                                    <span>
-                                        {catalog
-                                            ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
-                                            : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        disabled={catalogBusy}
-                                        onClick={refreshCatalog}
-                                    >
-                                        {catalogRefreshing ? "Retrying…" : "Retry choices"}
-                                    </button>
+                            <main className="page" ref={content} tabIndex={-1}>
+                                {spot && section !== "overview" && (
+                                    <FeatureHead
+                                        section={section}
+                                        server={server}
+                                        drafts={drafts}
+                                        go={move}
+                                        powerRef={setPowerSlot}
+                                    />
+                                )}
+                                {catalogError && (
+                                    <p className="notice error" role="alert">
+                                        <span>
+                                            {catalog
+                                                ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
+                                                : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            disabled={catalogBusy}
+                                            onClick={refreshCatalog}
+                                        >
+                                            {catalogRefreshing ? "Retrying…" : "Retry choices"}
+                                        </button>
+                                    </p>
+                                )}
+                                <p className="visually-hidden" role="status">
+                                    {catalogRefreshed ? "Channel and role lists refreshed" : ""}
                                 </p>
-                            )}
-                            <p className="visually-hidden" role="status">
-                                {catalogRefreshed ? "Channel and role lists refreshed" : ""}
-                            </p>
-                            {offlineNotice(
-                                drafts.size > 0
-                                    ? "Offline. Your changes are kept. Saving returns with the connection"
-                                    : "Offline. Saving is paused until the connection returns",
-                            )}
-                            <DraftScopeProvider value={draftScope}>
-                                <PowerSlotContext.Provider value={powerSlot}>
-                                    <NamesContext.Provider value={names}>
-                                        {openedArea ? (
-                                            client && (
-                                                <AreaPage
+                                {offlineNotice(
+                                    drafts.size > 0
+                                        ? "Offline. Your changes are kept. Saving returns with the connection"
+                                        : "Offline. Saving is paused until the connection returns",
+                                )}
+                                <DraftScopeProvider value={draftScope}>
+                                    <PowerSlotContext.Provider value={powerSlot}>
+                                        <NamesContext.Provider value={names}>
+                                            {openedArea ? (
+                                                client && (
+                                                    <AreaPage
+                                                        key={pageKey}
+                                                        area={openedArea}
+                                                        client={client}
+                                                        sessionToken={session.sessionToken}
+                                                        serverId={serverId}
+                                                        server={server}
+                                                        go={move}
+                                                    />
+                                                )
+                                            ) : (
+                                                <SectionView
                                                     key={pageKey}
-                                                    area={openedArea}
-                                                    client={client}
-                                                    sessionToken={session.sessionToken}
-                                                    serverId={serverId}
-                                                    server={server}
-                                                    go={move}
+                                                    section={section}
+                                                    Section={Section}
+                                                    failed={sectionFailed}
+                                                    retry={stableRetrySection}
+                                                    sectionProps={sectionProps}
+                                                    connected={writable}
+                                                    draftTarget={
+                                                        draftTarget?.serverId === serverId &&
+                                                        draftTarget.section === section
+                                                            ? draftTarget.form
+                                                            : undefined
+                                                    }
                                                 />
-                                            )
-                                        ) : (
-                                            <SectionView
-                                                key={pageKey}
-                                                section={section}
-                                                Section={Section}
-                                                failed={sectionFailed}
-                                                retry={stableRetrySection}
-                                                sectionProps={sectionProps}
-                                                connected={writable}
-                                                draftTarget={
-                                                    draftTarget?.serverId === serverId &&
-                                                    draftTarget.section === section
-                                                        ? draftTarget.form
-                                                        : undefined
-                                                }
-                                            />
-                                        )}
-                                    </NamesContext.Provider>
-                                </PowerSlotContext.Provider>
-                            </DraftScopeProvider>
-                        </main>
+                                            )}
+                                        </NamesContext.Provider>
+                                    </PowerSlotContext.Provider>
+                                </DraftScopeProvider>
+                            </main>
+                        </div>
+                        <SaveBar
+                            section={section}
+                            drafts={forms}
+                            blocked={paletteOpen}
+                            openDraft={openDraft}
+                            discardAll={() => {
+                                clearServerDrafts(session.user.id, serverId)
+                                setDraftResetKey((value) => value + 1)
+                            }}
+                        />
                     </div>
-                    <SaveBar
-                        section={section}
-                        drafts={forms}
-                        blocked={paletteOpen}
-                        openDraft={openDraft}
-                        discardAll={() => {
-                            clearServerDrafts(session.user.id, serverId)
-                            setDraftResetKey((value) => value + 1)
-                        }}
-                    />
-                </div>
-            </SaveBarProvider>
-            {commandPalette}
+                </SaveBarProvider>
+                {commandPalette}
+            </MemberSearchProvider>
         </CatalogRefreshProvider>
     )
 }

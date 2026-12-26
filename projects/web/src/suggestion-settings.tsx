@@ -152,11 +152,9 @@ export function SuggestionSettings(props: Props) {
                                 <summary>More options</summary>
                                 <div className="talk-fields">
                                     <MemberField
-                                        label="ID of an admin who can post there"
+                                        label="Admin who can post there"
                                         required={!props.defaultOwnerId && Boolean(values.channelId)}
-                                        placeholder={
-                                            props.defaultOwnerId ? "The server owner" : "ID of the server owner"
-                                        }
+                                        placeholder={props.defaultOwnerId ? "The server owner" : undefined}
                                         value={String(values.ownerId)}
                                         disabled={disabled}
                                         onChange={(value) => edit("ownerId", value)}

@@ -23,6 +23,8 @@ export const dashboardApi = {
     queueRole: api.dashboardRoles.queue,
     catalogView: api.dashboardCatalog.view,
     requestCatalog: api.dashboardCatalog.request,
+    memberSearch: api.memberSearch.view,
+    searchMembers: api.memberSearch.request,
     queueMessage: api.dashboardMessages.queue,
     metadataSnapshot: api.dashboardMetadata.snapshot,
     queueMetadata: api.dashboardMetadata.queue,

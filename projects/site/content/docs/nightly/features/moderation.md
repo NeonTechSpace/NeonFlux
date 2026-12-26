@@ -81,7 +81,7 @@ While moderation is off, short commands do nothing, so another bot can answer th
 
 Cases answer in the channel only when nobody but staff can read it: Hidden from everyone, and shown only to roles with the `cases` staff area or Administrator. NeonFlux itself has to be let in as a member, not through a role. Anywhere else, the answer goes to the sender by DM
 
-On the dashboard, cases are in **Protect**, **Moderation**, **Cases**. The page also shows a member's history by ID, corrects reasons, voids warnings and answers appeals. Only the server owner and one chosen role can open it. The owner chooses the role with `!mod private-role @role` or under **Case files** in **Rules**, and even Administrators need it. Every view is recorded in **Run**, **History**, **Changes**
+On the dashboard, cases are in **Protect**, **Moderation**, **Cases**. The page also finds a member by name and shows their history, corrects reasons, voids warnings and answers appeals. Only the server owner and one chosen role can open it. The owner chooses the role with `!mod private-role @role` or under **Case files** in **Rules**, and even Administrators need it. Every view is recorded in **Run**, **History**, **Changes**
 
 ## Staff log
 

@@ -214,7 +214,6 @@ export function RightsSettings(props: ConfigSectionProps<"rights">) {
                         operation={(values) => ({ type: "clear", userId: idValue(values.userId, "member ID") })}
                         fields={(values, edit, disabled) => (
                             <MemberField
-                                placeholder={`From ${props.prefix ?? "!"}mod rights status`}
                                 value={String(values.userId ?? "")}
                                 disabled={disabled}
                                 onChange={(value) => edit("userId", value)}

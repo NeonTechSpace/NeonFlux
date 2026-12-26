@@ -319,6 +319,7 @@ import { processDashboardMcpPass } from "./dashboard-mcp.ts"
 import type { DashboardMcpStore } from "./dashboard-mcp-store.ts"
 import { processDashboardCatalogPass } from "./dashboard-catalog.ts"
 import type { DashboardCatalogStore } from "./dashboard-catalog-store.ts"
+import { processMemberSearchPass, type MemberSearchStore } from "./member-search.ts"
 import { postInstallNote } from "./install-note.ts"
 import { isMemberDataCommand } from "./member-data-command.ts"
 import { handleMemberDataCommand } from "./member-data.ts"
@@ -396,6 +397,7 @@ export interface BotStores {
     readonly structure?: StructureStore | undefined
     readonly mcp?: DashboardMcpStore | undefined
     readonly catalog?: DashboardCatalogStore | undefined
+    readonly memberSearch?: MemberSearchStore | undefined
 }
 
 // Every gateway event a server runtime handles. Each is routed to exactly one runtime and never broadcast
@@ -1840,6 +1842,9 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         stores.mcp ? processDashboardMcpPass(stores.mcp, config.serverId, client) : undefined,
                         stores.catalog
                             ? processDashboardCatalogPass(stores.catalog, config.serverId, client)
+                            : undefined,
+                        stores.memberSearch
+                            ? processMemberSearchPass(stores.memberSearch, config.serverId, client)
                             : undefined,
                     )).notify
                 if (roles) {

@@ -19,6 +19,9 @@ export function SearchPicker({
     allowManual = false,
     catalog = false,
     hideLabel = false,
+    placeholder,
+    required = false,
+    lookup,
 }: {
     label: string
     /** The label is only read out, where the place of the field already says it */
@@ -31,9 +34,14 @@ export function SearchPicker({
     loading?: boolean | undefined
     allowManual?: boolean | undefined
     catalog?: boolean | undefined
+    placeholder?: string | undefined
+    /** Holds a form back while nothing is chosen. Only for a single choice */
+    required?: boolean | undefined
+    /** The choices come from a search elsewhere, which gets the text and says what the list shows while it is empty */
+    lookup?: { message: string; onQuery: (query: string) => void } | undefined
 }) {
     const id = useId(),
-        [query, setQuery] = useState(""),
+        [query, writeQuery] = useState(""),
         [opened, setOpen] = useState(false),
         [active, setActive] = useState(0)
     const rootRef = useRef<HTMLDivElement | null>(null),
@@ -41,6 +49,10 @@ export function SearchPicker({
         optionRefs = useRef<Array<HTMLButtonElement | null>>([]),
         keyboardNavRef = useRef(false)
     const refresh = useCatalogRefresh()
+    const setQuery = (next: string) => {
+        writeQuery(next)
+        lookup?.onQuery(next)
+    }
     useEffect(() => {
         if (disabled || loading) setOpen(false)
     }, [disabled, loading])
@@ -72,7 +84,9 @@ export function SearchPicker({
     const selectedIds = new Set(value)
     const selection =
         value.length && value.length <= 5 ? ", " + value.map((item) => names.get(item) ?? item).join(", ") : ""
-    const results = fuzzyOptions(options, query).filter((option) => !multiple || !selectedIds.has(option.id))
+    const results = (lookup ? options : fuzzyOptions(options, query)).filter(
+        (option) => !(multiple || lookup) || !selectedIds.has(option.id),
+    )
     const typedId = pickerQuery(query).trim()
     if (allowManual && isId(typedId) && !names.has(typedId) && !value.includes(typedId))
         results.push({ id: typedId, name: `Use ID ${typedId}` })
@@ -123,7 +137,13 @@ export function SearchPicker({
             ref={rootRef}
             className="search-picker"
             onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                setOpen(false)
+                if (!lookup || !query) return
+                // A whole ID counts without being picked from the list. Other text would look like a choice that was never made
+                if (allowManual && isId(typedId) && !value.includes(typedId))
+                    onChange(multiple ? [...value, typedId] : [typedId])
+                setQuery("")
             }}
         >
             <label htmlFor={`${id}-input`} className={hideLabel ? "visually-hidden" : undefined}>
@@ -160,7 +180,10 @@ export function SearchPicker({
                     autoComplete="off"
                     value={open ? query : chosen || query}
                     disabled={disabled || loading}
-                    placeholder={loading ? "Loading choices…" : chosen || (multiple ? "Add…" : "Choose…")}
+                    required={required}
+                    placeholder={
+                        loading ? "Loading choices…" : chosen || (placeholder ?? (multiple ? "Add…" : "Choose…"))
+                    }
                     onFocus={() => setOpen(true)}
                     onClick={() => setOpen(true)}
                     onChange={(event) => {
@@ -258,11 +281,13 @@ export function SearchPicker({
                                 displayedResults.map((option, index) => {
                                     // An ID helps only to tell two choices of one name apart, or when it was what someone looked for
                                     const hint =
-                                        isId(option.id) &&
+                                        option.detail ||
+                                        (isId(option.id) &&
                                         option.name !== option.id &&
+                                        !option.name.startsWith("Use ID") &&
                                         (sharedNames.has(option.name) || /^\d{3,}$/.test(query.trim()))
                                             ? option.id
-                                            : undefined
+                                            : undefined)
                                     return (
                                         <button
                                             ref={(element) => {
@@ -284,14 +309,16 @@ export function SearchPicker({
                                     )
                                 })
                             ) : (
-                                <p className="muted">
-                                    {query.trim()
-                                        ? "No matching choices"
-                                        : !options.length
-                                          ? allowManual
-                                              ? "No choices available. Enter an ID"
-                                              : "No choices available"
-                                          : "All choices selected"}
+                                <p className="muted" role={lookup ? "status" : undefined}>
+                                    {lookup
+                                        ? lookup.message
+                                        : query.trim()
+                                          ? "No matching choices"
+                                          : !options.length
+                                            ? allowManual
+                                                ? "No choices available. Enter an ID"
+                                                : "No choices available"
+                                            : "All choices selected"}
                                 </p>
                             )}
                         </div>

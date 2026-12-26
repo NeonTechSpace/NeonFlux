@@ -8,6 +8,7 @@ import { cleanupBackups } from "./backupRetention.ts"
 import { cleanupCleanupMetadata } from "./cleanupRetention.ts"
 import { cleanupDashboardSessions } from "./dashboard.ts"
 import { cleanupDashboardCatalogs } from "./dashboardCatalog.ts"
+import { cleanupMemberSearches } from "./memberSearch.ts"
 import { cleanupMcpTokens } from "./dashboardMcp.ts"
 import { cleanupEditingPresence } from "./dashboardPresence.ts"
 import { cleanupEvents } from "./eventsCleanup.ts"
@@ -72,6 +73,7 @@ export const RETENTION_PASSES: readonly (readonly [string, RetentionPass])[] = [
     ["auditLog", cleanupAuditLog],
     ["dashboardSessions", cleanupDashboardSessions],
     ["dashboardCatalogJobs", cleanupDashboardCatalogs],
+    ["dashboardMemberJobs", cleanupMemberSearches],
     ["dashboardMcpTokens", cleanupMcpTokens],
     ["editingPresence", cleanupEditingPresence],
 ]

@@ -1,6 +1,8 @@
 export interface PickerOption {
     id: string
     name: string
+    /** What tells it apart from another choice of the same name */
+    detail?: string | undefined
 }
 
 const searchText = (value: string) =>

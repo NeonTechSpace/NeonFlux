@@ -725,7 +725,7 @@ export function EventSettings(props: ConfigSectionProps<"events">) {
                                     <MemberField
                                         label="Responsible admin"
                                         required={!props.defaultOwnerId}
-                                        placeholder={props.defaultOwnerId ? "The server owner" : "Member ID"}
+                                        placeholder={props.defaultOwnerId ? "The server owner" : undefined}
                                         value={String(values.ownerId)}
                                         disabled={disabled}
                                         onChange={(value) => edit("ownerId", value)}

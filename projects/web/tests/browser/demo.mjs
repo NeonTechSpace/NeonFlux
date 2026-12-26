@@ -247,6 +247,30 @@ const reviewed = async (challengeId) => {
     giveRole(challengeId)
     return {}
 }
+/** Answers a member search with made-up people, as the bot does with Fluxer's */
+const people = ["Rin", "Lena", "Marisol", "Mara", "Marko", "Jo", "Kit"].map((name, index) => ({
+    id: String(1500000000000000100n + BigInt(index)),
+    name,
+    username: `${name.toLowerCase()}_${index + 11}`,
+}))
+const findPeople = async () => {
+    const { jobs } = await (await botCall(backend, "/member-search/ready", { serverId })).json()
+    for (const { userId, requestedAt, text } of jobs) {
+        const wanted = text.toLowerCase(),
+            members = people.filter(
+                ({ id, name, username }) =>
+                    [name.toLowerCase(), username].some((value) => value.includes(wanted)) ||
+                    text.split(" ").includes(id),
+            )
+        await botCall(backend, "/member-search/answer", {
+            originServerId: serverId,
+            serverId,
+            userId,
+            requestedAt,
+            answer: { ok: true, members },
+        })
+    }
+}
 const unlimited = { check: () => ({ allowed: true, retryAfterSeconds: 0 }) }
 const verificationAnswer = async (request, body) => {
     const origin = request.headers.origin,
@@ -297,6 +321,7 @@ const answer = async (request, response) => {
             if (!["query", "mutation", "action"].includes(kind)) return send("{}", "application/json", 400)
             try {
                 const value = await backend[kind](makeFunctionReference(name), args)
+                if (name === "memberSearch:request") await findPeople()
                 return send(JSON.stringify({ value: value ?? null }), "application/json")
             } catch (error) {
                 return send(JSON.stringify({ error: String(error?.message ?? error) }), "application/json")

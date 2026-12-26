@@ -7,6 +7,7 @@ import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { idsValue, nameFrom } from "./configuration-values"
 import type { FormValues } from "./settings-form"
+import { MemberPicker, useMemberSearch } from "./member-search"
 import { SearchPicker } from "./search-picker"
 import { selectableRoles } from "./catalog-options"
 
@@ -116,7 +117,7 @@ export function NameField({
     )
 }
 const COPY_ID = "In Fluxer, open the member's menu and choose Copy user ID"
-/** How to get the ID of a member, since the dashboard shows no list of them */
+/** How to get the ID of a member, for a place that cannot search for names */
 export function MemberHelp({ id }: { id: string }) {
     return (
         <span className="field-help" id={id}>
@@ -124,9 +125,12 @@ export function MemberHelp({ id }: { id: string }) {
         </span>
     )
 }
-/** One person by their ID, which is also taken from a pasted mention. It says where the ID comes from, since Fluxer shows none by itself */
+/**
+ * One person, found by name where the dashboard can search. Elsewhere it takes an ID or a pasted mention and says where the ID comes from,
+ * since Fluxer shows none by itself
+ */
 export function MemberField({
-    label = "Member ID",
+    label,
     value,
     onChange,
     disabled,
@@ -141,17 +145,31 @@ export function MemberField({
     helpId?: string | undefined
 }) {
     const own = useId(),
-        help = helpId ?? own
+        help = helpId ?? own,
+        search = useMemberSearch()
+    if (search)
+        return (
+            <MemberPicker
+                search={search}
+                label={label ?? "Member"}
+                value={value ? [value] : []}
+                onChange={([id]) => onChange(id ?? "")}
+                disabled={disabled}
+                required={required}
+                placeholder={placeholder}
+            />
+        )
+    const named = label ?? "Member ID"
     return (
         <label>
-            {label}
+            {named}
             <input
-                aria-label={label}
+                aria-label={named}
                 aria-describedby={help}
                 required={required}
                 inputMode="numeric"
                 maxLength={24}
-                placeholder={placeholder}
+                placeholder={placeholder ?? "Member ID"}
                 value={value}
                 disabled={disabled}
                 onChange={(event) => {
@@ -267,12 +285,24 @@ function TextList({
         </label>
     )
 }
-/** A list of exact user IDs */
-export function IdList({
-    help = COPY_ID,
-    ...props
-}: Field & { max: number; /** null leaves the line on copying a member's ID out */ help?: string | null | undefined }) {
-    return <TextList {...props} help={help ?? undefined} maxLength={19} ids />
+/** More people than this stay a list of IDs, which is quicker to read through and to paste */
+const NAMED_PEOPLE = 50
+/** A list of exact IDs. people says that they are members, who are found by name where the dashboard can search */
+export function IdList({ people = true, ...props }: Field & { max: number; people?: boolean | undefined }) {
+    const search = useMemberSearch(),
+        chosen = JSON.parse(props.value || "[]") as string[]
+    return people && search && chosen.length <= NAMED_PEOPLE ? (
+        <MemberPicker
+            search={search}
+            label={props.label}
+            value={chosen}
+            onChange={(ids) => props.onChange(JSON.stringify(ids))}
+            max={props.max}
+            disabled={props.disabled}
+        />
+    ) : (
+        <TextList {...props} help={people ? COPY_ID : undefined} maxLength={19} ids />
+    )
 }
 export function StringList(
     props: Field & { max: number; maxLength: number; placeholder?: string | undefined; help?: string | undefined },

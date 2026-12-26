@@ -122,6 +122,7 @@ import type * as memberContent from "../memberContent.js";
 import type * as memberData from "../memberData.js";
 import type * as memberList from "../memberList.js";
 import type * as memberListDomain from "../memberListDomain.js";
+import type * as memberSearch from "../memberSearch.js";
 import type * as metadataLogs from "../metadataLogs.js";
 import type * as metadataLogsDomain from "../metadataLogsDomain.js";
 import type * as metadataLogsRetention from "../metadataLogsRetention.js";
@@ -361,6 +362,7 @@ declare const fullApi: ApiFromModules<{
   memberData: typeof memberData;
   memberList: typeof memberList;
   memberListDomain: typeof memberListDomain;
+  memberSearch: typeof memberSearch;
   metadataLogs: typeof metadataLogs;
   metadataLogsDomain: typeof metadataLogsDomain;
   metadataLogsRetention: typeof metadataLogsRetention;

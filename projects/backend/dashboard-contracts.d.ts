@@ -368,6 +368,17 @@ export interface DashboardCatalogView {
     failure?: "unanswered" | "access" | "error"
     catalog: DashboardCatalog | null
 }
+/** The last search of the signed-in person. members is empty until the bot answered and when nobody was found */
+export interface DashboardMemberSearch {
+    text: string
+    requestedAt: number
+    state: "queued" | "done" | "failed"
+    /** unanswered means that the bot did not answer in time */
+    failure?: "unanswered" | "access" | "indexing" | "error"
+    members: Array<{ id: string; name: string; username: string; bot?: true }>
+}
+export type DashboardMemberSearchResult =
+    { status: "queued"; requestedAt: number } | { status: "cooldown"; retryAfterMs: number }
 export type DashboardCatalogRequestResult =
     | { status: "fresh"; requestedAt: number; checkedAt: number }
     /** remainingMs is how long the bot may still take, so a computer with a wrong clock waits as long as others */

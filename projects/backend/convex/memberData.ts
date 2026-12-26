@@ -686,6 +686,8 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     dashboardMcpTokens: STAFF,
     dashboardMcpReadJobs: DASHBOARD_JOB,
     dashboardCatalogJobs: STAFF,
+    dashboardMemberJobs:
+        "The last member someone looked for on the website and the names found, kept for a few minutes",
     analyticsSettings: STAFF_SETTING,
     stickyMessages: STAFF_SETTING,
     sidebarLinks: STAFF_SETTING,
