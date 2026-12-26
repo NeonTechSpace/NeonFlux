@@ -21,6 +21,7 @@ import type { DashboardMcpAnswer, DashboardMcpStore } from "./dashboard-mcp-stor
 import { pauseFix } from "./permission-fix.ts"
 import { clip } from "./reply-style.ts"
 import { readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
+import { dashboardPage } from "./signalled-worker.ts"
 import { sorted } from "./structure.ts"
 
 const READ_REQUIRED = Permissions.ViewChannel | Permissions.ReadMessageHistory
@@ -360,9 +361,15 @@ function answerReadJob(client: Client, serverId: string, job: McpReadReadyJob): 
 export function processDashboardMcpPass(store: DashboardMcpStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const { jobs } = yield* store.ready(serverId)
-        for (const job of jobs) {
-            const answer = yield* answerReadJob(client, serverId, job)
-            yield* store.answer(serverId, job.id, answer).pipe(Effect.ignore)
-        }
+        // An assistant often reads several channels at once and waits for all of them
+        yield* Effect.forEach(
+            jobs,
+            (job) =>
+                answerReadJob(client, serverId, job).pipe(
+                    Effect.flatMap((answer) => store.answer(serverId, job.id, answer).pipe(Effect.ignore)),
+                ),
+            { concurrency: 4, discard: true },
+        )
+        return dashboardPage(jobs)
     })
 }

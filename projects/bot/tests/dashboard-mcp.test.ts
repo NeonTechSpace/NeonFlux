@@ -648,6 +648,41 @@ test("A live read says whether the creator still manages the server without anot
     assert.equal(blocked.answer.creatorManages, true)
 })
 
+test("Channels an assistant reads at once are read side by side, and a full page asks for the next one", async () => {
+    let answered = 0
+    const all = Promise.withResolvers<void>(),
+        client = fakeClient({
+            channels: makeChannels(),
+            actorBitsByChannel: { "101": READ_BITS },
+            botBitsByChannel: { "101": READ_BITS },
+        })
+    const jobs = ["a", "b", "c", "d"].map((id) => ({
+        id,
+        actorId: "20",
+        work: { type: "messages" as const, channelId: "101", limit: 5 },
+        filterMode: "allowlist" as const,
+        channelIds: [],
+        createdAt: 1000,
+        expiresAt: 31000,
+    }))
+    const pass = processDashboardMcpPass(
+        {
+            ready: () => Effect.succeed({ jobs }),
+            // Nobody gets past this until all four have an answer
+            answer: () =>
+                Effect.promise(() => {
+                    if (++answered === jobs.length) all.resolve()
+                    return all.promise
+                }).pipe(Effect.as({ recorded: true })),
+        },
+        "10",
+        client,
+    )
+    const next = await Effect.runPromise(pass.pipe(Effect.timeout("2 seconds")))
+    assert.equal(answered, jobs.length)
+    assert.ok(next)
+})
+
 test("A creator who left the server no longer manages it, while a Fluxer failure says nothing about them", async () => {
     for (const [status, body, creatorManages] of [
         [404, { code: "UNKNOWN_MEMBER", message: "Synthetic missing member" }, false],
