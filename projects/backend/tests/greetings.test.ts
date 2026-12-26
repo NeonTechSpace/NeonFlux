@@ -1095,7 +1095,7 @@ test("Due waiting discovery advances deferral and advertises one bounded future 
     assert.equal((await read(await f.pending())).nextCheckAt, f.now() + 600000)
     assert.equal((await read(await f.http("/greetings/discover", { serverId: "1" }))).examined, 0)
 })
-test("A verified greeting is checked every ten minutes while rules verification is off and every minute once it is on", async (test) => {
+test("A verified greeting is checked every ten minutes, and accepting the rules makes it ready at once", async (test) => {
     const f = fixture(test)
     await f.template()
     await f.configure("welcome", "verified")
@@ -1108,13 +1108,14 @@ test("A verified greeting is checked every ten minutes while rules verification 
     }
     f.advance(60000)
     assert.equal(await discover(), 1)
-    // Turning verification on is noticed at the next check, and the greeting is checked every minute again
-    await f.verification()
+    // A member who takes hours to accept the rules costs no more once verification is on
+    const panel = await f.verification()
     f.advance(600000)
     assert.equal(await discover(), 1)
-    assert.equal((await read(await f.pending())).nextCheckAt, f.now() + 60000)
-    f.advance(60000)
-    assert.equal(await discover(), 1)
+    assert.equal((await read(await f.pending())).nextCheckAt, f.now() + 600000)
+    f.advance(30000)
+    await f.verify(panel, f.member({ joinedAt: new Date(1700000000000).toISOString(), roleIds: ["40"] }))
+    assert.equal((await read(await f.pending())).candidates.length, 1)
 })
 const setDefcon = async (f: ReturnType<typeof fixture>, level: 1 | 2 | 3) =>
     read(

@@ -1,8 +1,10 @@
 import {
+    EVENTS_ANSWER_PAGE,
     EVENTS_CARD_PAGE,
     EVENTS_NOTICE_DATES,
     EVENTS_NOTICE_PAGE,
     EventsWorkRequest,
+    type EventsCardAnswer,
     type EventsCardIndexEntry,
     type EventsNoticeDate,
     type EventsNoticePage,
@@ -13,8 +15,17 @@ import { v } from "convex/values"
 import { serviceMutation } from "./serviceGuard.ts"
 import type { MutationCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
-import { advanceEvent, epochOrder } from "./eventsDomain.ts"
-import { eventRow, eventSettings, lifecycle, occurrenceRow, publicEvent, wakePromotion } from "./eventsStore.ts"
+import { advanceEvent, epochOrder, EVENTS_DAY } from "./eventsDomain.ts"
+import {
+    sentEventCard,
+    eventRow,
+    eventSettings,
+    lifecycle,
+    nextOpenOccurrence,
+    occurrenceRow,
+    publicEvent,
+    wakePromotion,
+} from "./eventsStore.ts"
 import { automationGate, defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail, failedWith, integer } from "./validation.ts"
 import { composerContext, eventEligible } from "./publishingContext.ts"
@@ -38,6 +49,52 @@ async function bound(ctx: MutationCtx, serverId: string, b: EventsPromotionBindi
         fail(409, "Promotion binding changed")
     if (lifecycle({ ...occurrence.date, state: occurrence.state }) !== "open") fail(409, "Promotion closed")
     return { occurrence, head }
+}
+/** The date a card takes reactions for now, or undefined when the message is no card or takes none */
+async function cardOccurrence(ctx: MutationCtx, serverId: string, op: { eventNo: number; messageId: string }) {
+    if (!(await eventSettings(ctx, serverId))?.enabled) return undefined
+    const event = await eventRow(ctx, serverId, op.eventNo)
+    if (event.forgetting || (await sentEventCard(ctx, event))?.messageId !== op.messageId) return undefined
+    return nextOpenOccurrence(ctx, event)
+}
+/** Answers of a date are deleted 30 days after it ends. A day less leaves room for the cleanup */
+const ANSWERS_KEPT_MS = 29 * EVENTS_DAY
+/**
+ * Which of these reactions the bot never saw. A card keeps its reactions when a repeat moves on to its next date, so one that already
+ * answered an earlier date is no answer for this one. Once answers of earlier dates are deleted that cannot be told apart any more, and
+ * only members who changed an answer of this date are named. An answer by command stays, as with a reaction the bot saw
+ */
+async function missedReactions(
+    ctx: MutationCtx,
+    serverId: string,
+    op: { eventNo: number; messageId: string; held: readonly EventsCardAnswer[] },
+    now: number,
+): Promise<EventsWorkResult> {
+    const occurrence = await cardOccurrence(ctx, serverId, op)
+    if (!occurrence) return { type: "card-missed", userIds: [] }
+    const event = await eventRow(ctx, serverId, op.eventNo)
+    const forgotten =
+        (event.activatedAt ?? 0) < now - ANSWERS_KEPT_MS &&
+        (
+            await ctx.db
+                .query("eventOccurrences")
+                .withIndex("by_event", (q) => q.eq("serverId", serverId).eq("eventNo", op.eventNo))
+                .first()
+        )?.occurrenceNo !== occurrence.occurrenceNo
+    const userIds: string[] = []
+    for (const { userId, choice } of op.held) {
+        const rows = await ctx.db
+            .query("eventRsvps")
+            .withIndex("by_member", (q) => q.eq("serverId", serverId).eq("userId", userId).eq("eventNo", op.eventNo))
+            .order("desc")
+            .take(60)
+        const answer = rows.find((row) => row.occurrenceNo === occurrence.occurrenceNo)
+        const missed = answer
+            ? answer.acceptedMessageId === op.messageId && answer.choice !== choice
+            : !forgotten && !rows.some((row) => row.acceptedMessageId === op.messageId && row.choice === choice)
+        if (missed) userIds.push(userId)
+    }
+    return { type: "card-missed", userIds }
 }
 /** Members one notice page looks at most, so changed dates with many members who did not reply Going or Maybe span pages */
 const NOTICE_SCAN = 50
@@ -282,25 +339,34 @@ export const work = serviceMutation({
                 if (row.cardPostNo === undefined || row.forgetting) continue
                 const state = publicEvent(row).state
                 if (state === "draft" || state === "cancelled" || state === "completed") continue
-                const post = await ctx.db
-                    .query("publishingPosts")
-                    .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", row.cardPostNo!))
-                    .unique()
-                if (
-                    post?.messageId &&
-                    post.outcome === "sent" &&
-                    post.consumer?.type === "event" &&
-                    post.consumer.purpose === "card" &&
-                    post.consumer.eventNo === row.eventNo
-                )
+                const card = await sentEventCard(ctx, row)
+                if (card)
                     cards.push({
                         eventNo: row.eventNo,
                         channelId: row.channelId,
-                        cardChannelId: post.channelId,
-                        messageId: post.messageId,
+                        cardChannelId: card.channelId,
+                        messageId: card.messageId,
                     })
             }
             return { type: "card-index", cards, ...(page.isDone ? {} : { cursor: page.continueCursor }) }
+        }
+        if (op.type === "card-missed") return missedReactions(ctx, serverId, op, now)
+        if (op.type === "card-answers") {
+            const occurrence = await cardOccurrence(ctx, serverId, op)
+            if (!occurrence) return { type: "card-answers", answers: [] }
+            const page = await ctx.db
+                .query("eventRsvps")
+                .withIndex("by_occurrence", (q) =>
+                    q.eq("serverId", serverId).eq("eventNo", op.eventNo).eq("occurrenceNo", occurrence.occurrenceNo),
+                )
+                .paginate({ cursor: op.cursor ?? null, numItems: EVENTS_ANSWER_PAGE })
+            return {
+                type: "card-answers",
+                answers: page.page.flatMap(({ userId, choice, acceptedMessageId }) =>
+                    choice !== "none" && acceptedMessageId === op.messageId ? [{ userId, choice }] : [],
+                ),
+                ...(page.isDone ? {} : { cursor: page.continueCursor }),
+            }
         }
         const enabled = (await eventSettings(ctx, serverId))?.enabled
         if (!enabled)

@@ -1,7 +1,7 @@
 import type { MilestonesContext, MilestonesParticipantContext } from "@neonflux/contracts/milestones"
 import { ChannelType, Permissions, commands, snowflakes, type Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect } from "effect"
-import { memberFacts } from "./member-evidence.ts"
+import { memberFacts, memberName } from "./member-evidence.ts"
 import { verifyTicketPrivateAuthor } from "./ticket-permissions.ts"
 import { readSchedulesContext } from "./schedule-permissions.ts"
 import { readComposerAuthority } from "./publishing-permissions.ts"
@@ -81,7 +81,7 @@ export function readMilestoneParticipant(
             channelId,
             botId: authority.botId,
             member: context.member,
-            userName: authority.actor.username,
+            userName: memberName(authority.actor),
             serverName: authority.guild.name,
         }
     })

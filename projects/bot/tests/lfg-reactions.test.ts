@@ -166,9 +166,37 @@ const voiceStore = (rooms: readonly VoiceRoom[]): VoiceStore => ({
 type Bot = Effect.Success<ReturnType<typeof createTestBot>>
 const segment = (path: string, index: number) => path.split("/")[index]!
 
-function platform(bot: Bot, options: { denySeed?: boolean } = {}) {
+type PlatformOptions = {
+    denySeed?: boolean
+    /** Who holds ✅ on every message, beside the bot */
+    reactors?: readonly string[]
+    /** The bot's permissions, Administrator without them */
+    botPermissions?: bigint
+}
+function platform(bot: Bot, options: PlatformOptions = {}) {
     const f = bot.fixtures
-    const botRole = f.role({ position: 20, permissions: Permissions.Administrator.toString() })
+    const botRole = f.role({
+        position: 20,
+        permissions: (options.botPermissions ?? Permissions.Administrator).toString(),
+    })
+    const reactors = options.reactors ?? []
+    bot.rest.respond("GET /channels/:id/messages/:id", (request) => ({
+        body: f.message({
+            id: segment(request.path, 4),
+            channel_id: segment(request.path, 2),
+            author: f.botUser(),
+            reactions: [{ emoji: { id: null, name: lfgJoinEmoji }, count: reactors.length + 1, me: true }],
+        }),
+    }))
+    bot.rest.respond((request) => request.method === "GET" && new URL(request.url).pathname.endsWith("/users"), {
+        body: {
+            items: [f.ids.bot, ...reactors]
+                .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1))
+                .map((id) => f.user({ id, ...(id === f.ids.bot || id === otherBotId ? { bot: true } : {}) })),
+            has_more: false,
+            next_after: null,
+        },
+    })
     const everyoneRole = f.role({
         id: f.ids.guild,
         permissions: (Permissions.ViewChannel | Permissions.ReadMessageHistory).toString(),
@@ -249,7 +277,7 @@ function run(
             emoji?: string,
         ) => Effect.Effect<void, unknown>,
     ) => Effect.Effect<void, unknown, Scope.Scope>,
-    platformOptions: { denySeed?: boolean } = {},
+    platformOptions: PlatformOptions = {},
 ) {
     const f = createFixtures()
     return Effect.runPromise(
@@ -453,7 +481,7 @@ test("unrelated messages and non-✅ emojis make zero backend calls, and cancel/
     )
 })
 
-test("cold-start lazy refresh discovers an existing open group once and skips unrelated messages afterwards", async () => {
+test("a start discovers an existing open group once and skips unrelated messages afterwards", async () => {
     const memory = lfgMemory()
     const existingCardId = "88001"
     memory.groups.set(1, {
@@ -467,9 +495,10 @@ test("cold-start lazy refresh discovers an existing open group once and skips un
         expiresAt: nowMs + 3600000,
         createdAt: nowMs,
     })
-    await run(memory, (_bot, _native, react) =>
+    await run(memory, (bot, _native, react) =>
         Effect.gen(function* () {
-            // First ✅ lazily queries list once and joins group #1
+            // The open groups are read once at the start, and a ✅ joins group #1 without another read
+            yield* bot.idle()
             yield* react(existingCardId, lfgChannelId, aliceId, true)
             assert.deepEqual(memory.queries, ["list"])
             assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, aliceId])
@@ -480,6 +509,63 @@ test("cold-start lazy refresh discovers an existing open group once and skips un
             yield* react("88998", lfgChannelId, bobId, true)
             assert.deepEqual(memory.queries, ["list"])
             assert.equal(memory.operations.length, opsBefore)
+        }),
+    )
+})
+
+test("a member who reacted while the bot was away is let in at the next start, but not where a refused reaction cannot be taken back", async () => {
+    const open = () => {
+        const memory = lfgMemory()
+        memory.groups.set(1, {
+            groupNo: 1,
+            hostId,
+            activity: "Deep Rock",
+            size: 4,
+            channelId: lfgChannelId,
+            messageId: "88001",
+            memberIds: [hostId, bobId],
+            expiresAt: nowMs + 3600000,
+            createdAt: nowMs,
+        })
+        return memory
+    }
+    // Bob joined by command and has no reaction, which changes nothing
+    const reactors = [hostId, aliceId, otherBotId, timedOutId]
+    const memory = open()
+    await run(
+        memory,
+        (bot, native) =>
+            Effect.gen(function* () {
+                yield* bot.idle()
+                assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, bobId, aliceId])
+                assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /3 of 4/)
+                assert.deepEqual(
+                    native.reactionRemovals.requests().map((request) => segment(request.path, 7)),
+                    [timedOutId],
+                )
+            }),
+        { reactors },
+    )
+    const powerless = open()
+    await run(powerless, (bot) => bot.idle(), {
+        reactors,
+        botPermissions: Permissions.ViewChannel | Permissions.ReadMessageHistory | Permissions.SendMessages,
+    })
+    assert.deepEqual(powerless.groups.get(1)!.memberIds, [hostId, bobId])
+})
+
+test("leaving a group by command takes the member's ✅ off the card", async () => {
+    const memory = lfgMemory()
+    await run(memory, (bot, native, react) =>
+        Effect.gen(function* () {
+            yield* say(bot, hostId, '!lfg "Deep Rock" 3')
+            yield* react(memory.groups.get(1)!.messageId!, lfgChannelId, aliceId, true)
+            yield* say(bot, aliceId, "!lfg leave 1")
+            assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId])
+            assert.deepEqual(
+                native.reactionRemovals.requests().map((request) => segment(request.path, 7)),
+                [aliceId],
+            )
         }),
     )
 })

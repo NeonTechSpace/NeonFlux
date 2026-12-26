@@ -34,6 +34,10 @@ export const EVENTS_DAY = 86400000,
     EVENTS_BATCH = 20,
     /** Posted cards per card-index page, which the bot reads to the end */
     EVENTS_CARD_PAGE = 50,
+    /** Members one card-missed request asks about */
+    EVENTS_MISSED_PAGE = 50,
+    /** Answers one card-answers page looks at */
+    EVENTS_ANSWER_PAGE = 200,
     /** Members told per notice page, which is one worker pass, and dates listed in one member's notice */
     EVENTS_NOTICE_PAGE = 10,
     EVENTS_NOTICE_DATES = 5
@@ -367,6 +371,12 @@ export const EventsCardIndexEntry = Schema.Struct({
     messageId: Id,
 })
 export type EventsCardIndexEntry = typeof EventsCardIndexEntry.Type
+/** A member and the one RSVP emoji they hold, or answered with, on an event card */
+export const EventsCardAnswer = Schema.Struct({
+    userId: Id,
+    choice: Schema.Literals(["going", "maybe", "not-going"]),
+})
+export type EventsCardAnswer = typeof EventsCardAnswer.Type
 export const EventsWorkResult = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("jobs"),
@@ -390,6 +400,12 @@ export const EventsWorkResult = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("card-index"),
         cards: List(EventsCardIndexEntry, EVENTS_CARD_PAGE),
+        cursor: optional(Cursor),
+    }),
+    Schema.Struct({ type: Schema.Literal("card-missed"), userIds: List(Id, EVENTS_MISSED_PAGE) }),
+    Schema.Struct({
+        type: Schema.Literal("card-answers"),
+        answers: List(EventsCardAnswer, EVENTS_ANSWER_PAGE),
         cursor: optional(Cursor),
     }),
 ])
@@ -617,6 +633,20 @@ export const EventsWorkRequest = Schema.Struct({
         }),
         /** One page of the posted cards of open events, which tell the bot which reactions are RSVPs */
         Schema.Struct({ type: Schema.Literal("card-index"), cursor: optional(Cursor) }),
+        /** Which of the members holding one emoji of a card changed their reaction while the bot could not see it */
+        Schema.Struct({
+            type: Schema.Literal("card-missed"),
+            eventNo: Int(1),
+            messageId: Id,
+            held: List(EventsCardAnswer, EVENTS_MISSED_PAGE),
+        }),
+        /** One page of the answers members gave by reacting on a card, for the date it takes answers for now */
+        Schema.Struct({
+            type: Schema.Literal("card-answers"),
+            eventNo: Int(1),
+            messageId: Id,
+            cursor: optional(Cursor),
+        }),
     ]),
 })
 export type EventsWorkRequest = typeof EventsWorkRequest.Type

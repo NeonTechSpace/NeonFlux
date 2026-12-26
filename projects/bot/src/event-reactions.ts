@@ -1,9 +1,11 @@
-import type { EventsCardIndexEntry } from "@neonflux/contracts/events"
+import { EVENTS_MISSED_PAGE, type EventsCardAnswer, type EventsCardIndexEntry } from "@neonflux/contracts/events"
 import { reactions, type Client, type MessageReference, type ReactionEmoji } from "@neontechspace/fluxerly/effect"
 import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Clock, Effect } from "effect"
 import { EventsStoreError, type EventsStore } from "./event-store.ts"
 import { ComposerPermissionError, readEventsContext } from "./publishing-permissions.ts"
+import { MISSED_REACTORS, readCardReactors } from "./card-reactors.ts"
+import { contained } from "./contained.ts"
 import { panelIndexTtlMs } from "./role-panel-index.ts"
 import { targetedReactionPresent } from "./role-permissions.ts"
 import { withRoleMember } from "./roles.ts"
@@ -57,14 +59,12 @@ export function forgetEventCards(client: Client, serverId: string) {
     index.loaded = false
     index.generation++
 }
-function findEventCard(store: EventsStore, client: Client, serverId: string, messageId: string, channelId: string) {
+/** Reads every posted card of the server's open events and keeps them, unless one was posted or removed meanwhile */
+function learnEventCards(store: EventsStore, client: Client, serverId: string) {
     return Effect.gen(function* () {
-        const index = cardIndex(client, serverId)
-        const known = index.cards?.get(messageId)
-        if (known) return known.cardChannelId === channelId ? known : undefined
-        const now = yield* Clock.currentTimeMillis
-        if (index.loaded && now - index.learnedAt < panelIndexTtlMs) return undefined
-        const started = index.generation
+        const index = cardIndex(client, serverId),
+            started = index.generation,
+            now = yield* Clock.currentTimeMillis
         const cards = new Map<string, EventsCardIndexEntry>()
         let cursor: string | undefined
         do {
@@ -72,7 +72,7 @@ function findEventCard(store: EventsStore, client: Client, serverId: string, mes
                 serverId,
                 operation: { type: "card-index", ...(cursor ? { cursor } : {}) },
             })
-            if (found.type !== "card-index") return undefined
+            if (found.type !== "card-index") break
             for (const card of found.cards) cards.set(card.messageId, card)
             cursor = found.cursor
         } while (cursor)
@@ -81,6 +81,17 @@ function findEventCard(store: EventsStore, client: Client, serverId: string, mes
             index.loaded = true
             index.learnedAt = now
         }
+        return cards
+    })
+}
+function findEventCard(store: EventsStore, client: Client, serverId: string, messageId: string, channelId: string) {
+    return Effect.gen(function* () {
+        const index = cardIndex(client, serverId)
+        const known = index.cards?.get(messageId)
+        if (known) return known.cardChannelId === channelId ? known : undefined
+        const now = yield* Clock.currentTimeMillis
+        if (index.loaded && now - index.learnedAt < panelIndexTtlMs) return undefined
+        const cards = yield* learnEventCards(store, client, serverId)
         const entry = index.cards?.get(messageId) ?? cards.get(messageId)
         return entry && entry.cardChannelId === channelId ? entry : undefined
     })
@@ -111,6 +122,8 @@ function applyEventCardReaction(
     emojiChoice: EventReactionChoice,
     added: boolean,
     worker?: { notify: () => Effect.Effect<void> },
+    /** The emojis the member holds, when they were just read */
+    known?: readonly EventReactionChoice[],
 ) {
     return withRoleMember(
         client,
@@ -118,14 +131,13 @@ function applyEventCardReaction(
         Effect.gen(function* () {
             if (userId === (yield* readAuthenticatedBotId(client))) return false
             const message = { id: card.messageId, channelId: card.cardChannelId }
-            const present: Record<EventReactionChoice, boolean> = {
-                going: yield* targetedReactionPresent(client, message, eventRsvpEmojis.going, userId),
-                maybe: yield* targetedReactionPresent(client, message, eventRsvpEmojis.maybe, userId),
-                "not-going": yield* targetedReactionPresent(client, message, eventRsvpEmojis["not-going"], userId),
-            }
-            const held = eventRsvpChoices.filter((choice) => present[choice])
+            const held = known ? [...known] : []
+            if (!known)
+                for (const choice of eventRsvpChoices)
+                    if (yield* targetedReactionPresent(client, message, eventRsvpEmojis[choice], userId))
+                        held.push(choice)
             if (added) {
-                if (!present[emojiChoice]) return false
+                if (!held.includes(emojiChoice)) return false
             } else if (held.length > 0) {
                 // Member still holds another RSVP emoji (for example after switching ✅ -> ❌), so nothing clears
                 return false
@@ -238,5 +250,72 @@ export function handleEventCardReaction(
         const card = yield* findEventCard(store, client, serverId, event.id, event.channelId)
         if (!card) return
         yield* applyEventCardReaction(store, serverId, client, card, event.userId, choice, added, worker)
+    })
+}
+
+/**
+ * Follows the reactions on event cards that changed while the bot could not see them, after a start or a lost connection. A member with one
+ * emoji answers with it, and an answer whose reaction is gone is cleared. Someone with several emojis chooses again on their own
+ */
+export function followMissedEventReactions(
+    store: EventsStore,
+    serverId: string,
+    client: Client,
+    worker?: { notify: () => Effect.Effect<void> },
+) {
+    return Effect.gen(function* () {
+        let left = MISSED_REACTORS
+        const follow = (card: EventsCardIndexEntry) =>
+            Effect.gen(function* () {
+                const message = { id: card.messageId, channelId: card.cardChannelId },
+                    reactors = yield* readCardReactors(client, message, Object.values(eventRsvpEmojis)),
+                    reactorsOf = (choice: EventReactionChoice) => reactors.get(eventRsvpEmojis[choice])!
+                const held = new Map<string, EventReactionChoice[]>()
+                for (const choice of eventRsvpChoices)
+                    for (const userId of reactorsOf(choice).users)
+                        held.set(userId, [...(held.get(userId) ?? []), choice])
+                const single = [...held].flatMap(([userId, choices]): EventsCardAnswer[] =>
+                    choices.length === 1 ? [{ userId, choice: choices[0]! }] : [],
+                )
+                const bound = { eventNo: card.eventNo, messageId: card.messageId }
+                for (let at = 0; at < single.length && left > 0; at += EVENTS_MISSED_PAGE) {
+                    const page = single.slice(at, at + EVENTS_MISSED_PAGE),
+                        found = yield* store.work({
+                            serverId,
+                            operation: { type: "card-missed", ...bound, held: page },
+                        })
+                    if (found.type !== "card-missed") return
+                    for (const { userId, choice } of page) {
+                        if (!found.userIds.includes(userId) || left-- <= 0) continue
+                        yield* contained(
+                            applyEventCardReaction(store, serverId, client, card, userId, choice, true, worker, [
+                                choice,
+                            ]),
+                            "A missed event reaction could not be recorded",
+                        )
+                    }
+                }
+                if (!eventRsvpChoices.some((choice) => reactorsOf(choice).complete)) return
+                let cursor: string | undefined
+                do {
+                    const found = yield* store.work({
+                        serverId,
+                        operation: { type: "card-answers", ...bound, ...(cursor ? { cursor } : {}) },
+                    })
+                    if (found.type !== "card-answers") return
+                    for (const { userId, choice } of found.answers) {
+                        if (held.has(userId) || !reactorsOf(choice).complete || left-- <= 0) continue
+                        yield* contained(
+                            applyEventCardReaction(store, serverId, client, card, userId, choice, false, worker),
+                            "A missed event reaction could not be cleared",
+                        )
+                    }
+                    cursor = found.cursor
+                } while (cursor && left > 0)
+            })
+        for (const card of (yield* learnEventCards(store, client, serverId)).values()) {
+            if (left <= 0) return
+            yield* contained(follow(card), "Missed reactions on an event card could not be read")
+        }
     })
 }

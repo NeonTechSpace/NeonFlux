@@ -9,7 +9,8 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { createEchoSuppressor, reactionEchoKey, type EchoSuppressor } from "@neontechspace/fluxerly/panels"
 import { Clock, Effect } from "effect"
-import { warnFailure } from "./contained.ts"
+import { MISSED_REACTORS, readCardReactors } from "./card-reactors.ts"
+import { contained, warnFailure } from "./contained.ts"
 import { isConfined } from "./jail-memory.ts"
 import { lfgMemberActor, startLfgGroup } from "./lfg-management.ts"
 import type { LfgStore } from "./lfg-store.ts"
@@ -199,5 +200,51 @@ export function handleLfgCardReaction(
             }),
             `lfg:${serverId}`,
         )
+    })
+}
+
+/**
+ * Lets members in who reacted with ✅ on a group card while the bot could not see it, after a start or a lost connection. Without Manage
+ * messages the bot cannot take back the reaction of someone who was refused or left by command, so there a reaction says nothing. A ✅ that
+ * was taken off meanwhile changes nothing either, since a member may have joined by command
+ */
+export function followMissedLfgReactions(store: LfgStore, rooms: VoiceRuntime, serverId: string, client: Client) {
+    return Effect.gen(function* () {
+        const listed = yield* store.query({ serverId, operation: { type: "list" } })
+        if (listed.type !== "groups" || !listed.settings.enabled || !listed.groups.length) return
+        syncLfgCards(client, serverId, listed.settings, listed.groups, yield* Clock.currentTimeMillis)
+        const botId = yield* readAuthenticatedBotId(client)
+        let left = MISSED_REACTORS
+        for (const { messageId, channelId, memberIds } of listed.groups) {
+            if (!messageId) continue
+            yield* contained(
+                Effect.gen(function* () {
+                    const message = { id: messageId, channelId },
+                        reactors = yield* readCardReactors(client, message, [lfgJoinEmoji]),
+                        missed = [...reactors.get(lfgJoinEmoji)!.users].filter((userId) => !memberIds.includes(userId))
+                    if (!missed.length) return
+                    const authority = yield* readSafetyAuthority(client, serverId, botId, { channelId }),
+                        bits = client.permissions.calculate({
+                            guild: authority.guild,
+                            member: authority.bot,
+                            roles: authority.roles,
+                            ...channelPermissionInput(authority),
+                        })
+                    if (!permissionBits.has(bits, "ManageMessages")) return
+                    for (const userId of missed) {
+                        if (left-- <= 0) return
+                        yield* handleLfgCardReaction(
+                            store,
+                            rooms,
+                            serverId,
+                            client,
+                            { ...message, guildId: serverId, userId, emoji: { name: lfgJoinEmoji } as ReactionEmoji },
+                            true,
+                        )
+                    }
+                }),
+                "Missed reactions on a group card could not be followed",
+            )
+        }
     })
 }

@@ -2,19 +2,19 @@ import { dashboardPage } from "./signalled-worker.ts"
 import type { MemberContentContext } from "@neonflux/contracts/member-content"
 import { errors, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
+import { memberName } from "./member-evidence.ts"
 import { fixSentence } from "./permission-fix.ts"
 import { performPublishingGrant, permissionRefused } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import type { ShowcaseStore } from "./showcase-store.ts"
-import { clip } from "./reply-style.ts"
 
 /** A fresh read of the member who sent a website request, with the name the bot's posts show */
 export function readMemberContent(client: Client, serverId: string, userId: string) {
     return readSafetyAuthority(client, serverId, userId).pipe(
         Effect.map((authority): MemberContentContext => ({
             userId,
-            userName: clip(authority.actor.nickname ?? authority.actor.username, 100, ""),
+            userName: memberName(authority.actor),
             roleIds: [...authority.actor.roleIds],
             isBot: authority.actor.isBot,
             timeoutUntil: authority.actor.communicationDisabledUntil ?? null,

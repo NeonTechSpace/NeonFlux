@@ -17,6 +17,7 @@ import {
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Context, Effect, Scope } from "effect"
 import { contained, forkContained, warnFailure } from "./contained.ts"
+import { memberName } from "./member-evidence.ts"
 import { VoiceStoreError, type VoiceStore } from "./voice-store.ts"
 import { clip, duration } from "./reply-style.ts"
 import { readAuthenticatedBotId } from "./safety-permissions.ts"
@@ -359,7 +360,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     native,
                     serverId,
                     generator,
-                    renderRoomName(generator.template, member.nickname ?? member.username),
+                    renderRoomName(generator.template, memberName(member)),
                 )
                 const recorded = yield* store
                     .rooms({

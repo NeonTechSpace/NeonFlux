@@ -552,17 +552,24 @@ export const discover = serviceMutation({
         let queued = 0
         for (const row of page.page) {
             if (!(await currentGreeting(ctx, row)).valid) continue
-            await ctx.db.patch(row._id, { nextCheckAt: now + (open ? 60000 : GREETING_HELD) })
-            if (!open) continue
-            const ack = await ctx.db
-                    .query("roleAcknowledgments")
-                    .withIndex("by_server_member", (q) =>
-                        q.eq("serverId", serverId).eq("userId", row.userId).eq("joinedAt", row.joinedAt),
-                    )
-                    .unique(),
-                roleId = open.published.mappings[0]?.roleId
-            if (!ack || !roleId || ack.panelName !== open.panel.name || ack.rulesRevision !== open.published.revision)
-                continue
+            const ack =
+                    open &&
+                    (await ctx.db
+                        .query("roleAcknowledgments")
+                        .withIndex("by_server_member", (q) =>
+                            q.eq("serverId", serverId).eq("userId", row.userId).eq("joinedAt", row.joinedAt),
+                        )
+                        .unique()),
+                roleId = open?.published.mappings[0]?.roleId
+            const accepted =
+                open &&
+                ack &&
+                roleId &&
+                ack.panelName === open.panel.name &&
+                ack.rulesRevision === open.published.revision
+            // Accepting the rules makes the greeting ready at once, so until then nothing new comes of asking every minute
+            await ctx.db.patch(row._id, { nextCheckAt: now + (accepted ? 60000 : GREETING_HELD) })
+            if (!accepted) continue
             const owner = await ctx.db
                 .query("roleOwnership")
                 .withIndex("by_server_member_role", (q) =>

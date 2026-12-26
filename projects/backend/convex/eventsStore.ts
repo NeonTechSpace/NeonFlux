@@ -107,6 +107,39 @@ export function lifecycle(
 /** Where the card and reminders go: The forum post that holds the card, or the destination channel */
 export const eventCardChannel = (row: Pick<Doc<"events">, "postId" | "channelId">) => row.postId ?? row.channelId
 /** An event stops counting toward the 50 once, when it is cancelled or completed */
+/** The sent post of an event's card, whose reactions are RSVPs */
+export async function sentEventCard(
+    ctx: EventsRead,
+    event: Pick<Doc<"events">, "serverId" | "eventNo" | "cardPostNo">,
+) {
+    if (event.cardPostNo === undefined) return undefined
+    const post = await ctx.db
+        .query("publishingPosts")
+        .withIndex("by_server_post", (q) => q.eq("serverId", event.serverId).eq("postNo", event.cardPostNo!))
+        .unique()
+    return post?.messageId &&
+        post.outcome === "sent" &&
+        post.consumer?.type === "event" &&
+        post.consumer.purpose === "card" &&
+        post.consumer.eventNo === event.eventNo
+        ? { messageId: post.messageId, channelId: post.channelId }
+        : undefined
+}
+/** The earliest date of an event that still takes RSVPs, which has not started and is not cancelled */
+export async function nextOpenOccurrence(ctx: EventsRead, event: Doc<"events">) {
+    return (
+        (await ctx.db
+            .query("eventOccurrences")
+            .withIndex("by_event_state", (q) =>
+                q
+                    .eq("serverId", event.serverId)
+                    .eq("eventNo", event.eventNo)
+                    .eq("state", "open")
+                    .gt("date.startsAt", Date.now()),
+            )
+            .first()) ?? undefined
+    )
+}
 export async function releaseEvent(ctx: MutationCtx, row: Doc<"events">) {
     if (row.released) return
     await eventCount(ctx, row.serverId, "definitions", -1)

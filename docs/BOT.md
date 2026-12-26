@@ -791,8 +791,8 @@ Reactions on messages that are not role or verification panels or suggestion car
 | Status and module | `!roles status`, `!roles module on\|off`, `!roles help` |
 
 Retire and delete withdraw the roles a panel granted, within the same command. That covers every revision of the panel,
-because posting a fresh message leaves the grants of the earlier message behind, and a choice on the current panel
-replaces those grants too. The panel stops taking choices as soon as its first revision starts to withdraw. If a role
+because posting a fresh message leaves the grants of the earlier message behind. A reaction on the current message takes
+none of those away, unless the panel allows one choice. Reacting for the role there and taking that off, or `!roles choose`, does. The panel stops taking choices as soon as its first revision starts to withdraw. If a role
 change has an unknown outcome, `!roles reconcile` checks that member once the attempt window closes, also when the member rejoined since, and
 `!roles next <name>` runs the panel's withdrawal again through every revision, so it continues from the revision that
 stopped, and a stopped deletion is finished by sending `!roles delete <name>` again. `!roles jobs` counts the reaction
@@ -975,7 +975,7 @@ Each of `!welcome`, `!welcome dm` and `!goodbye` supports `set`, `configure`, `m
 - A delivery with an unknown outcome is never resent
 - A channel greeting that NeonFlux may not post, or whose channel was deleted, waits and is tried again every minute until its 24 hours have passed. The bot posts one note with the fix, where it posts its note on joining, and another only after a greeting went out in that channel again or after a restart
 - While the [newcomer checklist](#newcomer-checklist) is on, the welcome or DM route it names ends with the checklist and a line naming `!onboarding`. When the greeting is too long for both, only that line is added, and nothing when even that does not fit in 2,000 characters
-- One delivery pass considers at most 20 due greetings and reads at most ten pages of waiting greetings. Greetings beyond that continue a minute later. While DEFCON is below 3 a greeting queued before that waits without Fluxer requests and is checked again every ten minutes, so it is sent up to ten minutes after DEFCON is 3 again, if its 24 hours have not passed. A verified greeting is also checked every ten minutes instead of every minute while rules verification is off, or its panel is disabled, being withdrawn, unpublished or edited but not republished, so it can lag up to ten minutes after verification is usable again
+- One delivery pass considers at most 20 due greetings and reads at most ten pages of waiting greetings. Greetings beyond that continue a minute later. While DEFCON is below 3 a greeting queued before that waits without Fluxer requests and is checked again every ten minutes, so it is sent up to ten minutes after DEFCON is 3 again, if its 24 hours have not passed. A verified greeting goes out when the member passes verification. Until then it is only checked every ten minutes, so it can lag that long when a disabled, unpublished or edited rules panel becomes usable again
 
 ## Tickets
 
@@ -1212,7 +1212,7 @@ before its notice goes out is left out. Cancelling the whole event with `!event 
 has not gone out. `!event status <name>` shows how many members were told and how many could not be reached
 
 Each event has one protected publishing card that follows publishing limits. The card shows the event's earliest date
-that has not ended and how it repeats, and ends with an RSVP line, such as ``React ✅, ❔ or ❌, or send `!event rsvp study going` or `maybe` here``. NeonFlux adds ✅ (Going), ❔ (Maybe) and ❌ (Not going) to each published card so members can RSVP in one click, even in a read-only announcement channel. Switching a reaction updates the RSVP and removes conflicting reactions when NeonFlux holds Manage messages, and removing a reaction clears a reaction-set RSVP without touching command-set RSVPs. A reminder's
+that has not ended and how it repeats, and ends with an RSVP line, such as ``React ✅, ❔ or ❌, or send `!event rsvp study going` or `maybe` here``. NeonFlux adds ✅ (Going), ❔ (Maybe) and ❌ (Not going) to each published card so members can RSVP in one click, even in a read-only announcement channel. Switching a reaction updates the RSVP and removes conflicting reactions when NeonFlux holds Manage messages, and removing a reaction clears a reaction-set RSVP without touching command-set RSVPs. After a start or a lost connection the bot reads each open card once and follows up to 100 members whose reaction changed meanwhile, of one emoji each. On a repeat that runs for more than a month, a reaction without an answer may belong to an earlier date and is left alone. A reminder's
 RSVP line names its date's number. A card whose template leaves no room within the embed limits is posted without the
 line. The line uses the server's prefix when the card is posted or edited, so after a prefix change an existing card
 shows the old prefix until the event changes. `!event show` names the next date that has not ended, or says none are left. Event changes edit
@@ -1468,7 +1468,7 @@ A member who joins a generator voice channel gets a room of their own, and NeonF
 | `!voice generator list`                                        | Staff              | Show each generator's settings and the live room count                                               |
 | `!voice generator set #generator name "name"`                  | Staff              | Rename the generator channel                                                                         |
 | `!voice generator set #generator category <category-ID\|none>` | Staff              | Choose where new rooms are created, or none for top-level rooms                                      |
-| `!voice generator set #generator template "text"`              | Staff              | Name new rooms. `{owner}` becomes the owner's server nickname or username                            |
+| `!voice generator set #generator template "text"`              | Staff              | Name new rooms. `{owner}` becomes the owner's name as the server shows it                            |
 | `!voice generator set #generator limit <1-99\|none>`           | Staff              | Set the default member limit of new rooms                                                            |
 | `!voice generator set #generator region <region-ID\|auto>`     | Staff              | Give new rooms a fixed voice region, or use Fluxer's automatic routing                               |
 | `!voice generator remove #generator`                           | Staff              | Stop using the channel as a generator. The channel stays                                             |
@@ -1552,7 +1552,7 @@ Members post a group for an activity, others join it, and once the group is full
 | Command                                                                       | Who            | Behavior                                                                                                                                                                   |
 | ----------------------------------------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `!lfg <activity> <size> [in <time>] [note]`                                   | Members        | Post a group. The size counts the host, from 2 to the server's largest size. A time such as `in 30m`, `in 2h` or `in 1d`, up to 7 days, shows when the host plans to start |
-| `!lfg join <group>`, `!lfg leave <group>`                                     | Members        | Join or leave a group (members can also add or remove ✅ on the group card). The host cancels instead of leaving                                                           |
+| `!lfg join <group>`, `!lfg leave <group>`                                     | Members        | Join or leave a group (members can also add or remove ✅ on the group card, and one added while the bot was away counts once it is back, where it has Manage messages). The host cancels instead of leaving                                                           |
 | `!lfg start <group>`                                                          | Host, managers | Start a group before it is full                                                                                                                                            |
 | `!lfg cancel <group>`                                                         | Host, managers | Cancel a group                                                                                                                                                             |
 | `!lfg list [next]`                                                            | Members        | Show the open groups, 10 at a time                                                                                                                                         |
@@ -1976,7 +1976,7 @@ Members share what they made and describe themselves on the [website](WEB.md#sho
 
 ### Showcases
 
-A member posts a showcase on the website with a title of up to 100 characters, text of up to 1,000 and up to 3 links. NeonFlux posts it as itself in the showcase channel (text, announcement, forum or media), as an embed with the member's server nickname or username. In a forum or media channel each showcase becomes its own post named after its title. The first HTTPS link to a PNG, JPEG, GIF or WebP image becomes the embed image, and NeonFlux never fetches it or hosts files. Members edit and delete their own showcases on the website: an edit changes the posted message (and renames the forum post when the title changes), and a deletion deletes the message or forum post
+A member posts a showcase on the website with a title of up to 100 characters, text of up to 1,000 and up to 3 links. NeonFlux posts it as itself in the showcase channel (text, announcement, forum or media), as an embed with the member's name as the server shows it. In a forum or media channel each showcase becomes its own post named after its title. The first HTTPS link to a PNG, JPEG, GIF or WebP image becomes the embed image, and NeonFlux never fetches it or hosts files. Members edit and delete their own showcases on the website: an edit changes the posted message (and renames the forum post when the title changes), and a deletion deletes the message or forum post
 
 | Task                                      | Command                                                                                                                                        |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |

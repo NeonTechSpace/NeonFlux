@@ -43,7 +43,7 @@ NeonFlux: @Rin @Sam @Alex @Kai Your group for Deep Rock is ready in Deep Rock
 - `in 30m`, `in 2h` or `in 1d` after the number says when it starts, up to 7 days ahead. Anything after that is a note
 - A name with a number in it needs quotes, as in `!lfg "Portal 2" 2`
 - ✅ on the card joins, and taking it away leaves. `!lfg join 1` and `!lfg leave 1` do the same
-- A reaction changed while NeonFlux is offline does not count. Taking it away and reacting again does, and so does the command
+- Someone who reacts while NeonFlux is offline joins once it is back, if it has Manage messages. Taking ✅ away meanwhile does not leave, but `!lfg leave 1` does
 - The member who posted the group cannot leave it, but can end it with `!lfg cancel 1`
 
 ## When a group starts

@@ -4,6 +4,7 @@ import type { TestContext } from "node:test"
 import { internal } from "../convex/_generated/api.js"
 import { blueskyFeedAnswer, blueskyItemPosted } from "../convex/feedBluesky.ts"
 import {
+    feedDueAt,
     feedExcerpt,
     feedFailureWait,
     feedInterval,
@@ -897,6 +898,12 @@ test("A long post cuts at a sentence, or a word when a sentence runs on, and a s
     assert.ok(!/\p{Cs}$/u.test(feedExcerpt(`${"a".repeat(299)}😀 more text beyond`).replace(/…$/, "")))
 })
 test("The interval widens with the sources, so a whole round fits the ticks that read it", () => {
+    // Sources read at different moments are due together from their next read on, so one tick covers them
+    for (const seconds of [0, 1, 100, 299])
+        assert.equal(feedDueAt(start + seconds * 1000, 5 * MINUTE), start + 5 * MINUTE)
+    assert.equal(feedDueAt(start + 1000, 30 * MINUTE), start + 30 * MINUTE)
+    // A wait that is no whole five minutes stays as it is, so nothing is read more often
+    assert.equal(feedDueAt(start + 1000, 7 * MINUTE), start + 1000 + 7 * MINUTE)
     assert.equal(feedInterval("bluesky", 1), 5 * MINUTE)
     assert.equal(feedInterval("bluesky", FEED_TICK_BATCH * 5), 5 * MINUTE)
     assert.equal(feedInterval("bluesky", FEED_TICK_BATCH * 20), 20 * MINUTE)

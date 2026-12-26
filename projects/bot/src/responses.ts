@@ -14,7 +14,7 @@ import {
 } from "./response-command.ts"
 import { managementErrorMessage, type ResponseStore } from "./responses-store.ts"
 import { readChannelParent } from "./channel-parents.ts"
-import { readNativeMember } from "./member-evidence.ts"
+import { readNativeMember, shownName } from "./member-evidence.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { replyPrefix } from "./general-settings.ts"
 import { replyCard, replyText } from "./reply-style.ts"
@@ -228,7 +228,7 @@ export function handleResponse(
             channelId: message.channelId,
             ...(parentChannelId ? { parentChannelId } : {}),
             userId: message.author.id,
-            userName: message.author.username,
+            userName: shownName(message.author, message.member ?? undefined),
             content: message.content,
             ...(triggers && !triggers.known() ? { triggers: true as const } : {}),
         }

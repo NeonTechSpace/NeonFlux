@@ -1,5 +1,6 @@
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
+import { shownName } from "./member-evidence.ts"
 import type { GreetingsStore } from "./welcome-store.ts"
 import { readWelcomeMember } from "./welcome-permissions.ts"
 
@@ -47,7 +48,7 @@ export function observeGreetingMembership(
                     type: "departed",
                     originServerId: facts.memberOriginServerId,
                     userId,
-                    userName: user.username,
+                    userName: shownName(user),
                     serverName: facts.guild.name,
                     observedAt: facts.observedAt,
                     memberAbsent: true,

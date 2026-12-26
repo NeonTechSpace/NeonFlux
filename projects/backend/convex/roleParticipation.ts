@@ -150,7 +150,8 @@ export const evaluate = serviceMutation({
             consideredRoleIds: string[] = [],
             verifying = false,
             proofDeadline = Infinity,
-            panelKeys: string | undefined
+            panelKeys: string | undefined,
+            keepsEarlier = false
         if (op.type === "join") {
             // A join source is the join itself or a later verification that unlocks the autoroles
             if (identity.createdAt < Date.parse(member.joinedAt))
@@ -292,6 +293,7 @@ export const evaluate = serviceMutation({
                 const present = [...new Set(op.presentEmojis)].filter((x) => !published.pendingClear?.includes(x))
                 desiredRoleIds = published.mappings.filter((x) => present.includes(x.emoji)).map((x) => x.roleId)
                 if (published.exclusive && desiredRoleIds.length > 1) return result("ambiguous")
+                keepsEarlier = !published.exclusive
             } else {
                 if (panel.kind !== "reaction") fail(400, "Invalid role panel choice")
                 if (!policy.settings.panelsEnabled || !panel.enabled || panel.withdrawing)
@@ -377,6 +379,16 @@ export const evaluate = serviceMutation({
         for (const roleId of consideredRoleIds.filter((x) => !desiredRoleIds.includes(x))) {
             const owner = await roleOwner(ctx, identity.serverId, member, roleId)
             if (!owner) continue
+            // A role picked on an earlier message of the panel has no reaction on this one, so its absence says nothing. The member
+            // gives it back by reacting here and taking that off, or with !roles choose
+            if (keepsEarlier) {
+                const refs = await ownerReferences(ctx, owner._id)
+                if (
+                    !refs.some((x) => x.desired && x.consumerKey === key) &&
+                    refs.some((x) => x.desired && x.consumerKey.startsWith(panelKeys!))
+                )
+                    continue
+            }
             await desiredReference(ctx, identity.serverId, owner, key, false, now)
             // A choice speaks for the panel's earlier revisions too, whose grants nothing else could release
             if (panelKeys)

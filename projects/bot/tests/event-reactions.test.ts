@@ -14,7 +14,12 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
-import { eventRsvpEmojis, forgetEventCards, handleEventCardReaction } from "../src/event-reactions.ts"
+import {
+    eventRsvpEmojis,
+    followMissedEventReactions,
+    forgetEventCards,
+    handleEventCardReaction,
+} from "../src/event-reactions.ts"
 import { EventsStoreError, type EventsStore } from "../src/event-store.ts"
 import { processEventPromotion } from "../src/events.ts"
 import { eventDefinition, eventNow, eventOccurrence, eventsBoundary } from "./event-fixture.ts"
@@ -152,6 +157,21 @@ function rsvpMemory(event: EventsDefinition, cards: EventsCardIndexEntry[], opti
                     return Effect.succeed({ type: "card-index", cards: [], cursor: "synthetic_event_page" })
                 return Effect.succeed({ type: "card-index", cards: [...cards] })
             }
+            if (op.type === "card-missed")
+                return Effect.succeed({
+                    type: "card-missed",
+                    userIds: op.held.flatMap(({ userId, choice }) => {
+                        const row = rsvps.get(userId)
+                        return !row || (row.acceptedMessageId === op.messageId && row.choice !== choice) ? [userId] : []
+                    }),
+                })
+            if (op.type === "card-answers")
+                return Effect.succeed({
+                    type: "card-answers",
+                    answers: [...rsvps.values()].flatMap(({ userId, choice, acceptedMessageId }) =>
+                        choice !== "none" && acceptedMessageId === op.messageId ? [{ userId, choice }] : [],
+                    ),
+                })
             if (op.type === "claim") {
                 const occ = occurrence()
                 const waiters = [...rsvps.values()]
@@ -829,6 +849,87 @@ test("missing AddReactions does not fail event card publication, and cancelling 
                 // Clean up helper import usage
                 forgetEventCards(bot.client as unknown as Client, f.ids.guild)
                 assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("after a start, reactions given, switched and taken back meanwhile are followed, and an emoji staff cleared changes no answer", async () => {
+    const f = createFixtures(),
+        channelId = f.nextId(),
+        cardId = f.nextId(),
+        [added, switched, gone, kept, both, cleared] = Array.from({ length: 6 }, () => f.nextId()) as [
+            string,
+            string,
+            string,
+            string,
+            string,
+            string,
+        ]
+    const event = eventDefinition({ channelId, capacity: null }),
+        mem = rsvpMemory(event, [{ eventNo: event.eventNo, channelId, cardChannelId: channelId, messageId: cardId }])
+    const answer = (userId: string, choice: EventsRsvp["choice"], acceptedMessageId = cardId) =>
+        mem.rsvps.set(userId, {
+            eventNo: event.eventNo,
+            occurrenceNo: 1,
+            userId,
+            joinedAt,
+            membershipGeneration: 1,
+            revision: 1,
+            choice,
+            allocation: choice === "going" ? "seat" : "none",
+            acceptedCreatedAt: eventNow,
+            acceptedMessageId,
+        })
+    answer(switched, "going")
+    answer(gone, "maybe")
+    // An answer by command needs no reaction
+    answer(kept, "going", "5")
+    answer(cleared, "not-going")
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(eventNow)
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild }, {}))
+                bot.rest.respond("GET /guilds/:id/members/:id", (request) => ({
+                    body: bot.fixtures.member({
+                        user: bot.fixtures.user({ id: request.path.split("/").at(-1)! }),
+                        roles: [],
+                        joined_at: joinedAt,
+                        communication_disabled_until: null,
+                    }),
+                }))
+                platform(bot, { everyonePermissions: Permissions.ViewChannel | Permissions.ReadMessageHistory })
+                bot.rest.respond(`GET /channels/${channelId}`, {
+                    body: bot.fixtures.channel({ id: channelId, type: ChannelType.Text }),
+                })
+                const native = nativeReactions(bot)
+                for (const userId of [added, both]) native.held[goingEmoji]!.add(userId)
+                for (const userId of [switched, both]) native.held[maybeEmoji]!.add(userId)
+                bot.rest.respond(`GET /channels/${channelId}/messages/${cardId}`, {
+                    body: bot.fixtures.message({
+                        id: cardId,
+                        channel_id: channelId,
+                        author: bot.fixtures.botUser(),
+                        // Staff removed every ❌, the bot's own with them
+                        reactions: [goingEmoji, maybeEmoji].map((name) => ({
+                            emoji: { id: null, name },
+                            count: native.held[name]!.size + 1,
+                            me: true,
+                        })),
+                    }),
+                })
+                yield* bot.ready()
+                const follow = followMissedEventReactions(mem.store, f.ids.guild, bot.client as unknown as Client)
+                yield* follow
+                assert.deepEqual(
+                    [added, switched, gone, kept, both, cleared].map((userId) => mem.rsvps.get(userId)?.choice),
+                    ["going", "maybe", "none", "going", undefined, "not-going"],
+                )
+                // Nothing is left to follow, so another start writes nothing
+                const calls = mem.rsvpCalls.length
+                yield* follow
+                assert.equal(mem.rsvpCalls.length, calls)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

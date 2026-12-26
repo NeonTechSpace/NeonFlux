@@ -54,7 +54,7 @@ These words in curly brackets are filled in when NeonFlux answers:
 
 | Placeholder      | Fills in                                                            |
 | ---------------- | ------------------------------------------------------------------- |
-| `{user.name}`    | The member's name                                                   |
+| `{user.name}`    | The member's name as the server shows it                            |
 | `{user.mention}` | A mention of the member                                             |
 | `{args}`         | What the member wrote after the command. Empty in automatic replies |
 | `{user.id}`      | The member's ID                                                     |

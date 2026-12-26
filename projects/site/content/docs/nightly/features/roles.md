@@ -162,7 +162,7 @@ Two more commands for temporary roles:
 ## Limits
 
 - A panel holds up to 20 emojis, each with its own role, and a posted panel keeps at least one
-- Posting a panel again makes a new message, and the earlier one stops giving roles
+- Posting a panel again makes a new message, and the earlier one stops giving roles. Members keep what they picked there, and give a role back by reacting for it on the new message and taking that off. Where only one role is allowed, a new pick replaces the old one
 - Up to 100 role picker menus with 1,000 roles together, and a role belongs to one menu
 - In the role picker, a block always wins over an allow. With nobody on the allow list, every member who is not blocked may use it
 - Members can send 10 choices and 10 role checks a minute in each server

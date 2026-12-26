@@ -23,6 +23,7 @@ import {
     seedLfgReaction,
     syncLfgCards,
     updateLfgCard,
+    lfgJoinEmoji,
 } from "./lfg-worker.ts"
 import { at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
@@ -498,6 +499,13 @@ export function handleLfgCommand(
             const group = result.group
             yield* updateLfgCard(client, serverId, group, { state: "open" })
             if (command.type === "leave") {
+                // The reaction would go on saying the member is in. Without Manage messages it stays
+                if (group.messageId)
+                    yield* client.messages
+                        .removeUserReaction({ id: group.messageId, channelId: group.channelId }, lfgJoinEmoji, userId, {
+                            timeoutMs: 5000,
+                        })
+                        .pipe(Effect.catch(() => Effect.void))
                 yield* reply(`You left group #${groupNo}`)
                 return
             }

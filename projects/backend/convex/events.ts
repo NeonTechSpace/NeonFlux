@@ -39,6 +39,8 @@ import {
     lifecycle,
     liveOccurrences,
     nextOccurrence,
+    nextOpenOccurrence,
+    sentEventCard,
     eventResume,
     occurrenceRow,
     publicEvent,
@@ -539,21 +541,6 @@ export const query = serviceQuery({
     },
 })
 
-/** The earliest date of an event that still takes RSVPs, which has not started and is not cancelled */
-async function nextOpenOccurrence(ctx: MutationCtx, event: Doc<"events">) {
-    return (
-        (await ctx.db
-            .query("eventOccurrences")
-            .withIndex("by_event_state", (q) =>
-                q
-                    .eq("serverId", event.serverId)
-                    .eq("eventNo", event.eventNo)
-                    .eq("state", "open")
-                    .gt("date.startsAt", Date.now()),
-            )
-            .first()) ?? undefined
-    )
-}
 /** The date that a dateless RSVP from this message already answered for, read from its receipt */
 async function datelessReceipt(
     ctx: MutationCtx,
@@ -583,24 +570,8 @@ export const rsvp = serviceMutation({
             dateless = input.occurrenceNo === undefined
         if (reaction) {
             if (!dateless) fail(400, "Reaction RSVP targets the next open date")
-            const post =
-                event.cardPostNo !== undefined
-                    ? await ctx.db
-                          .query("publishingPosts")
-                          .withIndex("by_server_post", (q) =>
-                              q.eq("serverId", event.serverId).eq("postNo", event.cardPostNo!),
-                          )
-                          .unique()
-                    : null
-            if (
-                !post ||
-                post.outcome !== "sent" ||
-                post.messageId !== identity.messageId ||
-                post.channelId !== reaction.cardChannelId ||
-                post.consumer?.type !== "event" ||
-                post.consumer.purpose !== "card" ||
-                post.consumer.eventNo !== event.eventNo
-            )
+            const card = await sentEventCard(ctx, event)
+            if (!card || card.messageId !== identity.messageId || card.channelId !== reaction.cardChannelId)
                 fail(404, "Event card not found")
         }
         // A replay of a dateless RSVP answers for the date its first handling chose, which its receipt names

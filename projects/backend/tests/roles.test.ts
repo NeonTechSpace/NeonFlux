@@ -975,6 +975,22 @@ test("A fresh message of a posted reaction panel binds a newer revision, and the
     const rulesPanel = await f.ready("rules", [mapping("44")], "verification")
     await assert.rejects(f.publish(rulesPanel))
 })
+test("A role picked on an earlier message of a panel stays until the member gives it back on the fresh one", async (test) => {
+    const f = fixture(test),
+        panel = await f.ready("colors", [mapping("40", "🔵"), mapping("41", "🟢")])
+    await read(await f.settings({ panelsEnabled: true }))
+    const before = await f.applied(await grant(await panelReaction(f, panel, ["🔵"]))),
+        fresh = await f.publish(panel)
+    // The first pick on the fresh message adds a role and takes none
+    const added = await grant(await panelReaction(f, fresh, ["🟢"], before))
+    assert.deepEqual([added.action, added.roleId], ["add", "41"])
+    const both = await f.applied(added, before)
+    assert.equal((await read(await panelReaction(f, fresh, ["🟢"], both))).status, "unchanged")
+    // Reacting for the earlier role and taking that off gives it back
+    assert.equal((await read(await panelReaction(f, fresh, ["🔵", "🟢"], both))).status, "unchanged")
+    const removed = await grant(await panelReaction(f, fresh, ["🟢"], both))
+    assert.deepEqual([removed.action, removed.roleId], ["remove", "40"])
+})
 test("A cleared emoji report for a panel that is off still counts the emoji again and starts no check", async (test) => {
     const f = fixture(test),
         panel = await f.ready("colors", [mapping("40", "🔵")])

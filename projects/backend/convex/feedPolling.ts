@@ -15,6 +15,7 @@ import {
     FEED_TICK_BATCH,
     FEED_TICK_GAP_MS,
     FEED_WINDOW_MS,
+    feedDueAt,
     feedFailureWait,
     feedInterval,
     feedNewer,
@@ -82,7 +83,7 @@ async function followState(ctx: MutationCtx, row: Doc<"feedSources">) {
 }
 const claimed = async (ctx: MutationCtx, row: Doc<"feedSources">, interval: number, now: number) => {
     await ctx.db.patch(row._id, {
-        dueAt: now + interval,
+        dueAt: feedDueAt(now, interval),
         ...(row.idle ? { idle: undefined } : {}),
         ...(row.followScanAfter !== undefined ? { followScanAfter: undefined } : {}),
     })

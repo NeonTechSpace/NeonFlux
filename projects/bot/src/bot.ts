@@ -108,9 +108,10 @@ import { handleSuggestionCommand } from "./suggestion-management.ts"
 import { startSuggestionsWorker } from "./suggestion-worker.ts"
 import { handleSuggestionReaction, handleSuggestionReactionsCleared } from "./suggestion-reactions.ts"
 import { handleSuggestionForumThreadCreate } from "./suggestion-forum.ts"
-import { handleLfgCardReaction } from "./lfg-reactions.ts"
-import { forgetEventCards, handleEventCardReaction } from "./event-reactions.ts"
+import { followMissedLfgReactions, handleLfgCardReaction } from "./lfg-reactions.ts"
+import { followMissedEventReactions, forgetEventCards, handleEventCardReaction } from "./event-reactions.ts"
 import { contained, warnFailure } from "./contained.ts"
+import { startSignalledWorker, type SignalledWorker } from "./signalled-worker.ts"
 import type { CleanupStore } from "./cleanup-store.ts"
 import { parseCleanupCommand } from "./cleanup-command.ts"
 import { handleCleanupCommand } from "./cleanup-management.ts"
@@ -1469,6 +1470,23 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                   "An event reaction RSVP could not be recorded",
               )
             : Effect.void
+    // Reactions on event and group cards that changed while the bot was not connected. Fluxer sends a voice list with each new session, and a
+    // resumed one replays what it missed, so a session not seen before is when to look
+    let missedReactions: SignalledWorker | undefined, reactionSession: number | undefined
+    const followMissedReactions = (client: Client) =>
+        Effect.gen(function* () {
+            const { lfg } = stores
+            if (events)
+                yield* contained(
+                    followMissedEventReactions(events, config.serverId, client, eventWorker),
+                    "Missed event reactions could not be followed",
+                )
+            if (lfg && voiceRooms)
+                yield* contained(
+                    followMissedLfgReactions(lfg, voiceRooms, config.serverId, client),
+                    "Missed looking for group reactions could not be followed",
+                )
+        })
     let levelCredits: Effect.Success<ReturnType<typeof startLevelCreditWorker>> | undefined
     let levelRewards: Effect.Success<ReturnType<typeof startLevelRoleWorker>> | undefined
     let voiceXp: Effect.Success<ReturnType<typeof startVoiceXp>> | undefined
@@ -1763,6 +1781,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         config.serverId,
                         client,
                     )).notify
+                if (events || stores.lfg) {
+                    missedReactions = yield* startSignalledWorker(followMissedReactions(client), Effect.void)
+                    if (reactionSession !== undefined) yield* missedReactions.wake
+                }
                 if (stores.lfg) wakers.lfg = (yield* startLfgWorker(stores.lfg, config.serverId, client)).notify
                 if (stores.youtube && publishing)
                     wakers.youtube = (yield* startYoutubeWorker(
@@ -3551,6 +3573,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                     Effect.gen(function* () {
                         if (voiceXp) yield* voiceXp.changed
                         if (voiceRooms) yield* voiceRooms.snapshot(event, context.sessionEpoch, context.receipt)
+                        if (reactionSession !== context.sessionEpoch) {
+                            reactionSession = context.sessionEpoch
+                            if (missedReactions) yield* missedReactions.wake
+                        }
                         if (admitMetadata) yield* admitMetadata.voiceSnapshot(event, client, context.receipt)
                     }),
             },

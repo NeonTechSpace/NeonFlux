@@ -43,7 +43,7 @@ Alex: !event rsvp study maybe
 - `!event rsvp study going` does the same in the event's channel. With the number of a date, as in `!event rsvp study 12 going`, it answers for that date. `!event dates study` shows the numbers
 - An answer given with a command stays until the member changes it with a command or a new reaction
 - Reactions also work in a channel where members can read but not write
-- A reaction changed while NeonFlux is offline does not count. Taking it away and reacting again does, and so does the command
+- A reaction changed while NeonFlux is offline counts once it is back. Someone holding two of them has to choose again
 - Every member sees the dates in their own time
 
 Answers close when a date starts or the event is cancelled. Members who leave the server lose their seat

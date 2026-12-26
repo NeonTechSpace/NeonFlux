@@ -28,6 +28,7 @@ export const FEED_WINDOW_MS = 86400000,
     /** Failures in a row before a read problem counts as one, since one failed read costs nothing but the next interval */
     FEED_ERROR_FAILURES = 3
 const BLUESKY_POLL_MS = 5 * 60000,
+    FEED_GRID_MS = 5 * 60000,
     FEED_SOURCES_DEFAULT = 1000
 export const feedOperation = (value: unknown): FeedOperation => decode(FeedOperation, value)
 export function feedDeliveryContext(value: unknown, now = Date.now()): FeedDeliveryContext {
@@ -46,6 +47,12 @@ export const feedInterval = (provider: FeedProvider, sources: number) =>
         isGameStore(provider) ? 15 * 60000 : provider === "x" ? xPollMs() : BLUESKY_POLL_MS,
         Math.ceil(Math.max(sources, 1) / FEED_TICK_BATCH) * FEED_TICK_GAP_MS,
     )
+/**
+ * When a source read now is due again. Every tick costs three calls whatever it reads, so waits of whole five minutes end on the same
+ * minute of the clock for every source, and one tick reads them together
+ */
+export const feedDueAt = (now: number, interval: number) =>
+    interval % FEED_GRID_MS ? now + interval : Math.floor((now + interval) / FEED_GRID_MS) * FEED_GRID_MS
 export const feedFailureWait = (interval: number, failures: number) =>
     Math.min(interval * 2 ** Math.min(failures, 16), Math.max(FEED_FAILURE_WAIT_MAX_MS, interval))
 /** Whether a post ID is newer than another. Bluesky's record keys share one length and sort as text, and X's IDs are decimal numbers */

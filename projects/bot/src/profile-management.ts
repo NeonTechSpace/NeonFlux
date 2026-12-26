@@ -5,11 +5,12 @@ import { Clock, Effect } from "effect"
 import { readChannelParent } from "./channel-parents.ts"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
+import { memberName } from "./member-evidence.ts"
 import { dashboardUrl } from "./install-note.ts"
 import { profileHelp, type ProfileCommand } from "./profile-command.ts"
 import { ProfileStoreError, type ProfileStore } from "./profile-store.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { clip, code, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { code, duration, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import {
     memberAccessCard,
@@ -114,7 +115,7 @@ export function handleProfileCommand(
                 caller: { userId: callerId, roleIds: [...authority.actor.roleIds] },
                 target: {
                     userId: targetId,
-                    userName: clip(target.nickname ?? target.username, 100, ""),
+                    userName: memberName(target),
                     roleIds: [...target.roleIds],
                     joinedAt: target.joinedAt,
                 },

@@ -1,5 +1,13 @@
 import type { ChannelMemberContext } from "@neonflux/contracts/shared"
-import { errors, notFoundToUndefined, type Client, type GuildMember } from "@neontechspace/fluxerly/effect"
+import {
+    display,
+    errors,
+    notFoundToUndefined,
+    type Client,
+    type GuildMember,
+    type User,
+} from "@neontechspace/fluxerly/effect"
+import { clip } from "./reply-style.ts"
 import { Cause, Clock, Data, Effect, Exit, Semaphore, Stream } from "effect"
 
 export class MemberEvidenceError extends Data.TaggedError("MemberEvidenceError")<{ readonly stage: "identity" }> {}
@@ -115,6 +123,13 @@ export function readNativeMembers(client: Client, serverId: string, userIds: Ite
         return found
     })
 }
+
+/** The name Fluxer shows for a member in the server: Their nickname, else the display name of their account, else the username */
+export const shownName = (
+    user: Pick<User, "username"> & Partial<Pick<User, "displayName">>,
+    member?: Pick<GuildMember, "nickname">,
+) => clip(display.name(user, member).trim() || user.username, 100, "")
+export const memberName = (member: GuildMember) => shownName(member.user ?? member, member)
 
 export function memberFacts(
     member: GuildMember,

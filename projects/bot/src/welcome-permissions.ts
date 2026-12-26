@@ -10,7 +10,7 @@ import {
 import type { GreetingsMemberContext } from "@neonflux/contracts/greetings"
 import { Clock, Data, Effect } from "effect"
 import { memberTimeout, readAuthenticatedBotId, serverReads } from "./safety-permissions.ts"
-import { readNativeMember } from "./member-evidence.ts"
+import { memberName, readNativeMember } from "./member-evidence.ts"
 
 type ReadOperation = "self" | "guild" | "bot" | "member" | "roles" | "channel"
 const readKinds = [
@@ -125,7 +125,7 @@ export function readWelcomeMember(
         const context: GreetingsMemberContext = {
             originServerId: member.guildId,
             userId,
-            userName: member.username,
+            userName: memberName(member),
             serverName: guild.name,
             joinedAt: member.joinedAt,
             isBot: false,

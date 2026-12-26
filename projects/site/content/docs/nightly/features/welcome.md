@@ -40,7 +40,7 @@ These words in curly brackets are filled in for each member:
 
 | Placeholder      | Fills in                                                   |
 | ---------------- | ---------------------------------------------------------- |
-| `{user.name}`    | The member's name                                          |
+| `{user.name}`    | The member's name as the server shows it                   |
 | `{user.mention}` | A mention of the member, which notifies only that member   |
 | `{server.name}`  | The server's name                                          |
 | `{user.id}`      | The member's ID                                            |

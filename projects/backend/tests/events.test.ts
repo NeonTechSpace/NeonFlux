@@ -2473,6 +2473,81 @@ test("Card index lists published open event cards and reaction RSVPs switch, pro
     assert.deepEqual(afterCancel, { type: "card-index", cards: [] })
 })
 
+test("Reactions a card got while the bot was away are named once, and one that answered an earlier date is not", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    const eventNo = await f.create("weekly", f.now() + 2 * 3600000, null)
+    const { dates, ...single } = f.calendar(f.now() + 2 * 3600000)
+    await f.change(
+        {
+            type: "calendar",
+            calendar: {
+                ...single,
+                recurrence: { type: "weekly", interval: 1, count: 10 },
+                dates: Array.from({ length: 10 }, (_, week) => {
+                    const startsAt = dates[0]!.startsAt + week * 7 * EVENTS_DAY
+                    return {
+                        localMinute: new Date(startsAt).toISOString().slice(0, 16),
+                        startsAt,
+                        endsAt: startsAt + 3600000,
+                        offsetMinutes: 0,
+                    }
+                }),
+            },
+        },
+        eventNo,
+    )
+    await f.publish(eventNo)
+    const card = (await read(await f.work({ type: "card-index" }))).cards[0],
+        bound = { eventNo, messageId: card.messageId as string }
+    const react = async (userId: string, choice: string) =>
+        read(
+            await f.http("/events/rsvp", {
+                ...bound,
+                serverId: "1",
+                createdAt: f.now(),
+                context: f.context(userId),
+                choice,
+                reaction: { cardChannelId: card.cardChannelId },
+            }),
+        )
+    const missed = async (...held: [userId: string, choice: string][]) =>
+        (
+            await read(
+                await f.work({
+                    type: "card-missed",
+                    ...bound,
+                    held: held.map(([userId, choice]) => ({ userId, choice })),
+                }),
+            )
+        ).userIds
+    const answers = async () => (await read(await f.work({ type: "card-answers", ...bound }))).answers
+    await react("20", "going")
+    await f.rsvp("maybe", "21", eventNo)
+    // 20 kept the answer, 21 answered by command, 22 is new and 20 may also have switched
+    assert.deepEqual(await missed(["20", "going"], ["21", "going"], ["22", "going"]), ["22"])
+    assert.deepEqual(await missed(["20", "maybe"]), ["20"])
+    assert.deepEqual(await answers(), [{ userId: "20", choice: "going" }])
+    assert.deepEqual(
+        await read(
+            await f.work({ type: "card-missed", eventNo, messageId: "999", held: [{ userId: "22", choice: "going" }] }),
+        ),
+        { type: "card-missed", userIds: [] },
+    )
+    // On the next date the old reaction is still on the card and answers nothing, while a new one does
+    f.advance(EVENTS_DAY)
+    assert.deepEqual(await answers(), [])
+    assert.deepEqual(await missed(["20", "going"], ["22", "going"]), ["22"])
+    // Once the answers of earlier dates are deleted, a reaction without an answer may be old
+    for (let day = 0; day < 40; day++) {
+        f.advance(EVENTS_DAY)
+        await f.cleanup()
+    }
+    assert.deepEqual(await missed(["20", "going"], ["22", "going"]), [])
+    await react("20", "going")
+    assert.deepEqual(await missed(["20", "maybe"]), ["20"])
+})
+
 test("Chat destination moves a draft event to another channel and rejects published events", async (t) => {
     const f = fixture(t)
     await read(await f.enable())

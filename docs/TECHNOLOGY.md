@@ -88,6 +88,7 @@ The calls below come with activity on a server that has seen a message of the me
 | Billed Convex calls of one tick            | 3: The action, its claim and its record            |
 | One Bluesky account                        | 288 ticks, so 864 calls and 288 reads              |
 | One X account                              | 48 ticks, so 144 calls and 48 reads                |
+| Up to 50 accounts and game stores          | 288 ticks, so 864 calls, since they are read together every five minutes |
 | Worst case for any number of accounts      | 1,440 ticks, so 4,320 calls and 72,000 reads       |
 | Each post found, or each account looked up | 1 more call, plus the worker requests that send it |
 
