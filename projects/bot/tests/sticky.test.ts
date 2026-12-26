@@ -8,7 +8,7 @@ import { Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { StickyStoreError, type StickyStore } from "../src/sticky-store.ts"
-import { createStickyRuntime } from "../src/sticky-worker.ts"
+import { belowPost, createStickyRuntime } from "../src/sticky-worker.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
 import { mockBackend } from "./backend-fake.ts"
 
@@ -197,7 +197,7 @@ test("a member message reposts the sticky, records the new copy and deletes only
                 memory.calls.map((call) => call.method),
                 ["list"],
             )
-            // Messages in other channels and the bot's own messages never repost
+            // Messages in other channels and of bots never repost
             yield* say(bot, memberId, "elsewhere", "5002")
             yield* say(bot, memberId, "from the bot", channelId, true)
             yield* bot.idle()
@@ -221,6 +221,32 @@ test("a member message reposts the sticky, records the new copy and deletes only
             })
             assert.deepEqual(native.deleted(), ["900"])
             assert.equal(memory.rows.get(channelId)!.messageId, "1001")
+        }),
+    )
+})
+
+test("the sticky moves once below several posts of NeonFlux, and a member's message never waits for them", async () => {
+    await run([sticky()], (bot, native) =>
+        Effect.gen(function* () {
+            const { guild } = bot.fixtures.ids,
+                // The repost answers outside of the test's clock
+                answered = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)))
+            yield* belowPost(guild, channelId)
+            yield* TestClock.adjust("10 seconds")
+            yield* belowPost(guild, channelId)
+            yield* belowPost(guild, "5002")
+            yield* TestClock.adjust("19999 millis")
+            yield* answered
+            assert.deepEqual(native.copies(), [])
+            yield* TestClock.adjust("1 millis")
+            yield* answered
+            assert.deepEqual(native.copies(), ["Read the pinned rules"])
+            yield* TestClock.adjust("1 minute")
+            yield* belowPost(guild, channelId)
+            yield* say(bot, memberId, "hello")
+            yield* bot.idle()
+            yield* answered
+            assert.equal(native.copies().length, 2)
         }),
     )
 })

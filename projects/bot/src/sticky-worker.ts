@@ -18,10 +18,13 @@ const keptCopies = 10
 export type StickyRuntime = ReturnType<typeof createStickyRuntime>
 /** Each running server's sticky runtime, so dashboard changes applied by the bot reach it */
 export const stickyRuntimes = new Map<string, StickyRuntime>()
+/** Moves a channel's sticky message below what NeonFlux just posted there. Its own messages reach no handler that could notice them */
+export const belowPost = (serverId: string, channelId: string) =>
+    Effect.suspend(() => stickyRuntimes.get(serverId)?.posted(channelId) ?? Effect.void)
 
 /**
  * Sticky messages for one server. The list is read once at startup and kept in memory, and the bot's own chat and
- * dashboard changes update it, so ordinary messages cost no backend call. A member message in a sticky channel reposts
+ * dashboard changes update it, so ordinary messages cost no backend call. A message in a sticky channel reposts
  * the sticky at once when its interval has passed since the last repost, and otherwise once when it ends. Reposts of
  * one channel run one at a time, and the backend keeps exactly one of two racing copies. Only copies this bot posted are deleted
  */
@@ -30,7 +33,7 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
         locks = new Map<string, Semaphore.Semaphore>()
     // A channel's pending repost timer. A save or dashboard change posts at once and drops it, so it never posts early
     const lastPostAt = new Map<string, number>(),
-        scheduled = new Map<string, symbol>()
+        scheduled = new Map<string, { readonly own: boolean }>()
     let loaded = false,
         lastLoadAt = Number.NEGATIVE_INFINITY
     let client: Client | undefined, scope: Scope.Scope | undefined, services: Context.Context<never> | undefined
@@ -216,6 +219,32 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
             }),
         )
 
+    const later = (channelId: string, own: boolean) =>
+        Effect.gen(function* () {
+            if (!loaded && (yield* Clock.currentTimeMillis) - lastLoadAt >= loadRetryMs)
+                yield* fork(load, "Sticky messages could not be loaded. They pause until the backend answers")
+            const sticky = stickies.get(channelId),
+                waiting = scheduled.get(channelId)
+            // A member's message never waits for what NeonFlux posted before it
+            if (!sticky || sticky.problem || (waiting && (own || !waiting.own))) return
+            const timer = { own },
+                now = yield* Clock.currentTimeMillis,
+                from = own ? now : (lastPostAt.get(channelId) ?? Number.NEGATIVE_INFINITY)
+            scheduled.set(channelId, timer)
+            yield* fork(
+                Effect.sleep(Math.max(0, from + sticky.intervalSeconds * 1000 - now)).pipe(
+                    Effect.andThen(
+                        Effect.suspend(() => {
+                            if (scheduled.get(channelId) !== timer) return Effect.void
+                            scheduled.delete(channelId)
+                            return Effect.asVoid(repost(channelId))
+                        }),
+                    ),
+                ),
+                "A sticky message could not be reposted",
+            )
+        })
+
     const runtime = {
         serverId,
         start: (native: Client) =>
@@ -232,33 +261,9 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                 yield* contained(load, "Sticky messages could not be loaded. They pause until the backend answers")
             }),
         /** A member's message in a channel. Reposts wait for the interval, so a busy channel gets at most one per interval */
-        message: (channelId: string) =>
-            Effect.gen(function* () {
-                if (!loaded && (yield* Clock.currentTimeMillis) - lastLoadAt >= loadRetryMs)
-                    yield* fork(load, "Sticky messages could not be loaded. They pause until the backend answers")
-                const sticky = stickies.get(channelId)
-                if (!sticky || sticky.problem || scheduled.has(channelId)) return
-                const timer = Symbol()
-                scheduled.set(channelId, timer)
-                const wait = Math.max(
-                    0,
-                    (lastPostAt.get(channelId) ?? Number.NEGATIVE_INFINITY) +
-                        sticky.intervalSeconds * 1000 -
-                        (yield* Clock.currentTimeMillis),
-                )
-                yield* fork(
-                    Effect.sleep(wait).pipe(
-                        Effect.andThen(
-                            Effect.suspend(() => {
-                                if (scheduled.get(channelId) !== timer) return Effect.void
-                                scheduled.delete(channelId)
-                                return Effect.asVoid(repost(channelId))
-                            }),
-                        ),
-                    ),
-                    "A sticky message could not be reposted",
-                )
-            }),
+        message: (channelId: string) => later(channelId, false),
+        /** A post NeonFlux made itself, such as a role panel. It always waits the whole interval, so several posts in a row lead to one repost */
+        posted: (channelId: string) => later(channelId, true),
         /** A saved sticky is posted at once, so a new text shows without waiting for the next message. Answers what became of that post */
         saved: (sticky: StickyMessage) =>
             Effect.suspend(() => {

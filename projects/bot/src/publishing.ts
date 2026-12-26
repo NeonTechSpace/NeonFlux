@@ -52,6 +52,7 @@ import { handleScheduleCommand } from "./schedule-management.ts"
 import { readSchedulesContext } from "./schedule-permissions.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { serverOption } from "./server-scope.ts"
+import { belowPost } from "./sticky-worker.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { at, code, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { channelFix } from "./dashboard-fix.ts"
@@ -382,6 +383,7 @@ export function performPublishingGrant(
                 verifiedChannel: post ? post.thread : authority.channel!,
             })
             verifiedMessageId = returned.id
+            if (grant.action === "send" && !post) yield* belowPost(serverId, grant.channelId)
             if (post) createdThreadId = post.thread.id
             const comparable = publishingMessageContent(returned)
             if (!comparable || !equalPublishingContent(comparable, grant.canonicalContent))

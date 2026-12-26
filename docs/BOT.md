@@ -1669,7 +1669,7 @@ A sticky message keeps one bot message at the bottom of a channel. After members
 | `!sticky help`                        | Show syntax                                                                      |
 
 - A server has at most five sticky channels. The channel must be a text or announcement channel where NeonFlux has View channel and Send messages. Text has 1 to 2000 characters, and mentions in it notify no one
-- A member message reposts the sticky at once when its interval has passed since the last repost. Later messages within the interval lead to one more repost when the interval ends, so a busy channel gets at most one repost per interval. Messages from bots and webhooks, and messages in the channel's threads, cause none
+- A member message reposts the sticky at once when its interval has passed since the last repost. Later messages within the interval lead to one more repost when the interval ends, so a busy channel gets at most one repost per interval. What NeonFlux posts there itself, such as a role panel, moves the sticky below it once the interval has passed. Messages from other bots and webhooks, and messages in the channel's threads, cause no repost
 - NeonFlux deletes only copies it posted. A copy already deleted by someone else counts as deleted
 - When Fluxer refuses a repost because NeonFlux lacks a permission, or says the channel does not exist, which is also its answer for a hidden one, the sticky stops. One note in the server says so, and `!sticky list`, the dashboard and the recovery inbox show the reason. Saving it again starts it
 - A copy NeonFlux could not delete, for example after a temporary access refusal or network failure, is kept in memory

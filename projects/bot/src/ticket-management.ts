@@ -37,6 +37,7 @@ import { serverReplyStyle } from "./general-settings.ts"
 import { ago, code, onOff, renderCard, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { serverCommands, serverLabel, serverOption, type DeploymentScope } from "./server-scope.ts"
+import { belowPost } from "./sticky-worker.ts"
 import { ticketDestinationCommand, ticketDmOnlyCommand, ticketHelp, type TicketCommand } from "./ticket-command.ts"
 import {
     readTicketAuthority,
@@ -373,6 +374,7 @@ export const postTicketPanel = (
     description: string,
 ) =>
     client.messages.send(channelId, ticketPanel(serverId, name, description), { timeoutMs: 5000 }).pipe(
+        Effect.tap(() => belowPost(serverId, channelId)),
         Effect.tap((posted) =>
             client.messages.addReaction(posted, TICKET_PANEL_EMOJI, { timeoutMs: 5000 }).pipe(Effect.ignore),
         ),
