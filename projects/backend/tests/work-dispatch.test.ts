@@ -55,7 +55,7 @@ async function dueWork(ctx: Ctx, serverId: string) {
     await insertDocument(ctx, "dashboardConfigurationJobs", serverId, { state: "queued", ...live })
     await insertDocument(ctx, "dashboardRoleJobs", serverId, { state: "configured", ...live })
     await insertDocument(ctx, "roleSettings", serverId, {
-        config: { ...defaultRolesSettings(), verificationEnabled: true, advancedVerificationEnabled: true },
+        config: { ...defaultRolesSettings(), verificationEnabled: true },
     })
     await insertDocument(ctx, "verificationLinks", serverId, { status: "solved", createdAt: now - 5000 })
     await insertDocument(ctx, "eventSettings", serverId, { enabled: true })

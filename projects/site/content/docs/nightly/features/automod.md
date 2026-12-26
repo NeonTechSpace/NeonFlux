@@ -97,7 +97,7 @@ For example, `!security honeypot add #do-not-write`, `!security honeypot module 
 
 - The signs of a fake account are an account younger than 24 hours, Fluxer's own spammer mark, a name like a member banned or jailed in the last 7 days, and hidden letters or bait in the name. A missing profile picture can count too. Bots are not checked
 - Invites that the check paused stay paused until someone turns them on again in Fluxer. Pausing needs Manage community for NeonFlux
-- A jail by this check lasts until staff release the member, since it takes no length
+- A timeout or jail by the check for suspicious accounts lasts one hour, unless `!security alt duration <length>` changes it, from a minute to a week
 - Staff are never caught, and up to 20 roles can be left out of the limits right after joining
 
 ## How it works
@@ -105,6 +105,7 @@ For example, `!security honeypot add #do-not-write`, `!security honeypot module 
 - A message gets at most one automatic action, also when several rules and join checks match. The rule with the highest priority goes first, then the name in alphabetical order
 - Every catch opens a [case](./moderation.md). While automod only watches, its reason ends in `(dry run)`
 - When NeonFlux lacks the permission or ranks below the author, it opens a case that says so and does nothing else
+- Messages a member sent right before a timeout took hold open cases that only write them down, and the member gets one DM
 - Edited messages are checked again for words, links, files and mentions, and do not count toward an amount over time
 - Forwarded messages are read like the message itself, and a rule for a channel covers its threads
 - Warnings by automod count toward the [warning limit](./moderation.md#warning-limit)

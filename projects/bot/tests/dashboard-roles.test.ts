@@ -161,6 +161,72 @@ test("Native dashboard publication preserves Manage community authority and seed
         })
 })
 
+test("A role message for a channel NeonFlux cannot write in fails with the missing permission", async (t) => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-dashboard-native-token" }),
+                    f = bot.fixtures
+                platform(bot, {
+                    actorOwner: true,
+                    botPermissions:
+                        Permissions.ViewChannel |
+                        Permissions.AddReactions |
+                        Permissions.ReadMessageHistory |
+                        Permissions.ManageRoles,
+                })
+                const now = yield* Clock.currentTimeMillis
+                const job: DashboardRoleJob = {
+                    id: "synthetic_dashboard_job",
+                    actorId: f.ids.user,
+                    section: "reaction",
+                    expectedRevision: 0,
+                    state: "configured",
+                    createdAt: now,
+                    expiresAt: now + 120000,
+                    operation: {
+                        type: "panel-create",
+                        name: "colors",
+                        kind: "reaction",
+                        mappings: [],
+                        exclusive: false,
+                    },
+                    publication: { channelId: f.ids.channel, content: { content: "Choose a color" } },
+                }
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: f.user({ id: f.ids.user }) })
+                const failed = yield* Deferred.make<unknown>()
+                let served = 0
+                mockBackend(t, async (call) => {
+                    if (call.path === "/dashboard-roles/ready") return { jobs: served++ ? [] : [job] }
+                    if (call.path === "/dashboard-roles/fail") {
+                        await Effect.runPromise(Deferred.succeed(failed, (call.body as { reason?: string }).reason))
+                        return null
+                    }
+                    throw new Error(`Unexpected dashboard route ${call.path}`)
+                })
+                const config = {
+                    token,
+                    serverId: f.ids.guild,
+                    backend: {
+                        url: "https://synthetic-dashboard.convex.cloud",
+                        secret: Redacted.make("synthetic-dashboard-service-secret"),
+                    },
+                }
+                const worker = yield* startDashboardRolesWorker(
+                    config,
+                    bot.client,
+                    createDashboardPanelPublisher(config, bot.client, publishingBoundary({}).store),
+                )
+                yield* worker.notify(["roles"])
+                assert.equal(
+                    yield* Deferred.await(failed),
+                    `Grant Send messages to the NeonFlux role and allow it in <#${f.ids.channel}>`,
+                )
+            }),
+        ),
+    )
+})
+
 test("A panel the website changed under its posted message updates its reactions once the change is saved", async (t) => {
     await Effect.runPromise(
         Effect.scoped(

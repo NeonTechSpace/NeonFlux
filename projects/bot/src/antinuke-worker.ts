@@ -24,6 +24,7 @@ import { createAntiNukeState, type AntiNukeFired } from "./antinuke-detector.ts"
 import type { AntiNukeStore } from "./antinuke-store.ts"
 import { auditRoleChange } from "./audit-changes.ts"
 import { contained, warnFailure } from "./contained.ts"
+import { isConfined } from "./jail-memory.ts"
 import { lockdownRuntimes } from "./lockdown-worker.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { rightRoleIds, rightsRuntimes } from "./rights-memory.ts"
@@ -453,6 +454,8 @@ export function readIncidentOutcome(client: Client, serverId: string, incident: 
  */
 export function restoreIncidentRoles(client: Client, serverId: string, incident: AntiNukeIncident) {
     return Effect.gen(function* () {
+        // A jail takes every role back that is given meanwhile, so the incident keeps them until the release
+        if (isConfined(serverId, incident.actorId)) return { kind: "jailed" as const }
         const botId = yield* readAuthenticatedBotId(client)
         const { guild, bot, roles, target } = yield* readSafetyAuthority(client, serverId, botId, {
             targetId: incident.actorId,

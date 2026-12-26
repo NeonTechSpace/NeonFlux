@@ -2263,6 +2263,16 @@ test("a refused ticket panel post says nothing was posted, and an unknown result
                 )
                 yield* bot.ready()
                 const last = () => (sends.requests().at(-1)!.body as Body).content
+                const hidden = f.nextId()
+                bot.rest.respond(`GET /channels/${hidden}`, {
+                    status: 404,
+                    body: { code: "UNKNOWN_CHANNEL", message: "Synthetic hidden channel" },
+                })
+                yield* emit(bot, `!ticket panel support <#${hidden}>`, p.dmId)
+                assert.equal(
+                    last(),
+                    `NeonFlux cannot see <#${hidden}>. If the channel still exists, allow View channel for the NeonFlux role in it`,
+                )
                 yield* emit(bot, `!ticket panel support <#${f.ids.channel}>`, p.dmId)
                 assert.equal(
                     last(),

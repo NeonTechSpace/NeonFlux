@@ -57,6 +57,8 @@ export const SuggestionsDefinition = Schema.Struct({
     cardGeneration: Int(1),
     cardState: SuggestionsCardState,
     cardStale: Schema.Boolean,
+    /** The posted card or the forum post that held it was deleted, so nothing updates until staff replace it */
+    cardGone: optional(Schema.Literal(true)),
     createdAt: Int(),
     updatedAt: Int(),
     reason: optional(boundedText(500)),
@@ -297,7 +299,12 @@ export const SuggestionsWorkRequest = Schema.Struct({
             binding: SuggestionsCardBinding,
             context: SuggestionsCardContext,
         }),
-        Schema.Struct({ type: Schema.Literal("defer"), binding: SuggestionsCardBinding }),
+        /** gone says Fluxer no longer has the card's message or forum post, so trying again cannot succeed */
+        Schema.Struct({
+            type: Schema.Literal("defer"),
+            binding: SuggestionsCardBinding,
+            gone: optional(Schema.Literal(true)),
+        }),
         /** Whether suggestions are on and which channel holds them, so new forum posts cost no backend read elsewhere */
         Schema.Struct({ type: Schema.Literal("destination") }),
         /** One page of the posted cards of open suggestions, which tell the bot which reactions are votes */

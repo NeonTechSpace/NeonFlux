@@ -1,3 +1,5 @@
+import { useNamed } from "./mentions"
+
 /** Every state a change the bot applies can be in. Pending states wait for the bot, and the others are final */
 type JobState = "queued" | "configured" | "reserved" | "applied" | "sent" | "failed" | "conflict" | "uncertain"
 type Wording = { label: string; next?: string; tone: "pending" | "done" | "problem" }
@@ -52,11 +54,12 @@ export function JobStatus({
     error?: string | undefined
     kind?: "change" | "message"
 }) {
-    const wording = jobWording(state, kind)
+    const wording = jobWording(state, kind),
+        named = useNamed()
     return (
         <>
             <span className={`job-state ${wording.tone}`}>{wording.label}</span>
-            {error && <span className="error-text job-error">{error}</span>}
+            {error && <span className="error-text job-error">{named(error)}</span>}
             {wording.next && <span className="field-help">{wording.next}</span>}
         </>
     )

@@ -180,6 +180,51 @@ test("admitted future-rescan suggestion work sends with fresh bot destination pr
     )
 })
 
+test("an edit whose card was deleted tells the backend to stop, and one Fluxer refuses does not", async () => {
+    for (const [status, code, gone] of [
+        [404, "UNKNOWN_MESSAGE", true],
+        [403, "MISSING_PERMISSIONS", false],
+    ] as const)
+        await controlled(
+            Effect.gen(function* () {
+                yield* TestClock.adjust(`${now} millis`)
+                const bot = yield* createTestBot({ token: "synthetic-suggestion-token" }),
+                    p = native(bot),
+                    publishing = publishingBoundary(),
+                    row = card(bot, { desiredRevision: 2 }),
+                    g = grant(bot, row, {
+                        action: "edit",
+                        generation: 2,
+                        sourceId: "suggestion_1_1_2_2",
+                        messageId: bot.fixtures.nextId(),
+                        expectedContent: { content: "Card" },
+                    }),
+                    operations: string[] = []
+                addGrant(publishing, g)
+                bot.rest.respond("GET /channels/:id/messages/:id", { status, body: { code } })
+                const result = yield* processSuggestionCard(
+                    storeWith(({ operation }) => {
+                        operations.push(
+                            `${operation.type}${operation.type === "defer" && operation.gone ? " gone" : ""}`,
+                        )
+                        return Effect.succeed(
+                            operation.type === "reserve"
+                                ? { type: "reserved", grant: g }
+                                : { type: "progress", recorded: true },
+                        )
+                    }),
+                    publishing.store,
+                    bot.fixtures.ids.guild,
+                    bot.client,
+                    row,
+                )
+                assert.equal(result?.outcome, "failed")
+                assert.deepEqual(operations, gone ? ["reserve", "defer gone"] : ["reserve"])
+                assert.equal(p.edit.requests().length, 0)
+            }),
+        )
+})
+
 test("reserve response uses post-response time bounds and rejects substituted bindings", async () => {
     await controlled(
         Effect.gen(function* () {

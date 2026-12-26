@@ -10,7 +10,9 @@ import {
     MCP_TOKEN_PREFIX,
     mcpChannelAllowed,
 } from "@neonflux/contracts/mcp"
+import { DashboardConfigurationOperationMap, DashboardMetadataOperation } from "@neonflux/contracts/dashboard"
 import type { StructureEntry } from "@neonflux/contracts/structure"
+import { Schema } from "effect"
 import { describeMcpFamily, MCP_DESCRIBABLE_FAMILIES } from "../../web/src/server/mcp-guide.ts"
 import { configurationOperation } from "../convex/configurationDomain.ts"
 import { metadataConfigurationOperation } from "../convex/metadataLogsStore.ts"
@@ -19,7 +21,7 @@ import { structureDraft } from "../convex/structureDomain.ts"
 import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
-import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
+import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest, withTestEnv } from "./test-env.ts"
 
 const modules = Object.fromEntries(
     [
@@ -301,7 +303,13 @@ test("A live read or a change that checked the creator saves the next check, and
     assert.equal(await refusal(backend, bearerToken), false)
 })
 
-test("MCP guide examples pass backend operation validation and calendars stay in the future", async () => {
+test("MCP guide examples pass backend operation validation and calendars stay in the future", async (t) => {
+    // Asking Cloudflare is refused where the host did not set it up
+    withTestEnv(t, {
+        NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
+        TURNSTILE_SECRET_KEY: "synthetic-widget-secret",
+        TURNSTILE_HOSTNAMES: undefined,
+    })
     const { backend, sessionToken } = await setupSession()
     const { token: bearerToken } = await backend.action(api.dashboardMcp.create, {
         sessionToken,
@@ -351,6 +359,106 @@ test("MCP guide examples pass backend operation validation and calendars stay in
         })
         assert.equal(result.conflict, true)
     }
+})
+
+test("The guide names every operation and field an assistant can send", () => {
+    // Names a schema holds, except the ones of single operations that it spells as a choice of literals
+    const names = (value: unknown, found = new Set<string>()): Set<string> => {
+        if (Array.isArray(value)) for (const entry of value) names(entry, found)
+        else if (value !== null && typeof value === "object")
+            for (const [key, entry] of Object.entries(value)) {
+                if (key === "properties") {
+                    const { type, ...fields } = entry as Record<string, { enum?: unknown[]; const?: unknown }>
+                    for (const literal of type?.enum ?? []) found.add(String(literal))
+                    for (const field of Object.keys(fields)) found.add(field)
+                }
+                names(entry, found)
+            }
+        return found
+    }
+    const text = (family: string) => JSON.stringify(describeMcpFamily(family))
+    for (const [family, schema] of [
+        ...Object.entries(DashboardConfigurationOperationMap),
+        ["logs", DashboardMetadataOperation] as const,
+    ]) {
+        const guide = text(family),
+            // Every family that takes an embed points to the one that shows all of its fields
+            described = guide.includes('{ family: \\"messages\\" }') ? guide + text("messages") : guide
+        const missing = [...names(Schema.toJsonSchemaDocument(schema))].filter(
+            (name) => !new RegExp(`\\b${name.replace(/[^\w-]/g, "")}\\b`).test(described),
+        )
+        assert.deepEqual(missing, [], family)
+    }
+})
+
+test("An operation that does not fit names the field and the guide to compare it with", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const { token: bearerToken } = await backend.action(api.dashboardMcp.create, {
+        sessionToken,
+        serverId: "10",
+        name: "Fields",
+        scope: "read-write",
+        ttlDays: 7,
+    })
+    const refused = async (run: () => Promise<unknown>) => {
+        let message = ""
+        await assert.rejects(run, (error) => {
+            assert.ok(error instanceof ConvexError)
+            const data = typeof error.data === "string" ? JSON.parse(error.data) : error.data
+            assert.equal(data.status, 400)
+            message = data.error
+            return true
+        })
+        return message
+    }
+    const config = (family: string, operation: unknown) =>
+        refused(() =>
+            backend.mutation(api.dashboardMcp.queueConfig, {
+                bearerToken,
+                family,
+                requestId: crypto.randomUUID(),
+                expectedConfigRevision: 0,
+                operation,
+            }),
+        )
+    const generator = { type: "generator-add", categoryId: null, template: "{owner}", userLimit: null, region: null }
+    assert.equal(
+        await config("voice", { ...generator, existingChannelId: "123" }),
+        'Invalid operation. Missing key at channelName. Compare it with neonflux_describe_family({ family: "voice" })',
+    )
+    assert.equal(
+        await config("moderation", { type: "settings", patch: { staffRoleIds: ["1"] } }),
+        'Invalid operation. Expected object at patch.staffRoleIds. Compare it with neonflux_describe_family({ family: "moderation" })',
+    )
+    // The many commands a rule may name would bury the field, so a long list is cut
+    const command = await config("commandrules", { type: "set", command: "ticket", channelIds: [], roleIds: [] })
+    assert.match(command, /^Invalid operation\. Expected "ping" .+… at command\. Compare it with/)
+    assert.ok(command.length < 500)
+    // A family that explains the problem itself keeps its own sentence
+    assert.match(
+        await config("milestones", {
+            type: "configure",
+            kind: "birthday",
+            expectedRevision: 0,
+            channelId: "1",
+            zone: "Berlin",
+            time: "09:00",
+            fold: "earlier",
+            template: { name: "x", revision: 1 },
+        }),
+        /^Use a timezone like Europe\/Berlin/,
+    )
+    assert.equal(
+        await refused(() =>
+            backend.mutation(api.dashboardMcp.queueLogs, {
+                bearerToken,
+                requestId: crypto.randomUUID(),
+                expectedConfigRevision: 0,
+                operation: { type: "module", enabled: true },
+            }),
+        ),
+        'Invalid operation. Missing key at expectedRevision. Compare it with neonflux_describe_family({ family: "logs" })',
+    )
 })
 
 test("MCP writes require a matching bot confirmation and an active grant at commit", async () => {

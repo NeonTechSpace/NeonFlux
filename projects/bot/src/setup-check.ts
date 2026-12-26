@@ -413,11 +413,11 @@ const staffPermissions: Record<StaffClass, bigint> = {
     automod: 0n,
     appeals: 0n,
 }
-// Features that give a role to a member on their own action or join, which lifts Fluxer's verification level for that member
+// Features that give a role to a member on their own action or join, which lifts Fluxer's verification level for that member. With
+// rules verification on they wait for its web check instead
 const roleGrantingFeatures = [
     "autorole",
     "reaction",
-    "verification",
     "rolepicker",
 ] as const satisfies readonly DashboardOverviewSection[]
 const granted = (bits: bigint) =>
@@ -522,7 +522,7 @@ function readSafetyAudit(
             }
             if (exposed.length) problems.push({ kind: "antinuke-rank", roles: exposed })
         }
-        const bypassing = roleGrantingFeatures.filter(on)
+        const bypassing = on("verification") ? [] : roleGrantingFeatures.filter(on)
         if ((guild.verificationLevel ?? 0) > 0 && bypassing.length)
             problems.push({ kind: "verification-bypass", features: bypassing })
         if (status.securityLogChannelIds?.length) {
@@ -622,7 +622,7 @@ function safetyText(problem: Safety) {
         return `Security logs go to ${format.channelMention(problem.channel.id)}, which non-staff members can view. Restrict View channel on that channel to staff roles only or route security logs to a private staff channel`
     return (
         `Fluxer skips its verification level for members with any role, so ${sentenceList(problem.features.map((id) => features[id].name))} let${problem.features.length > 1 ? "" : "s"} members past it. ` +
-        "If you rely on it, turn these off or use rules verification with advanced verification on"
+        "If you rely on it, turn these off or set up rules verification with `!verify set`"
     )
 }
 /** One problem as a sentence that names its fix */

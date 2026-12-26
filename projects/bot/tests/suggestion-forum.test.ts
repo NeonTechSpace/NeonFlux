@@ -7,7 +7,7 @@ import type {
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { PublishingOutcomeRequest } from "@neonflux/contracts/publishing"
-import { ChannelType, type ThreadCreateEvent } from "@neontechspace/fluxerly/effect"
+import { ChannelType, Permissions, type ThreadCreateEvent } from "@neontechspace/fluxerly/effect"
 import { createTestBot, type TestResponder } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Exit, Logger, References, type Scope } from "effect"
 import { TestClock } from "effect/testing"
@@ -101,6 +101,52 @@ const message = (bot: Bot, channelId: string, body: unknown, id = bot.fixtures.n
         embeds: value.embeds?.map((e) => ({ type: "rich", color: 0, ...e })) ?? [],
     })
 }
+
+test("a card whose forum post was deleted stops, and one NeonFlux cannot see waits", async () => {
+    for (const visible of [true, false])
+        await controlled(
+            Effect.gen(function* () {
+                yield* TestClock.adjust(`${now} millis`)
+                const bot = yield* createTestBot({ token: "synthetic-forum-token" }),
+                    f = bot.fixtures
+                // Fluxer reports a post in a forum the bot cannot read as missing too
+                platform(bot, visible ? {} : { botPermissions: Permissions.SendMessages | Permissions.EmbedLinks })
+                const forum = f.forumChannel({ available_tags: [tag(f.nextId(), "Under review")] }),
+                    row = card(forum.id, { threadId: f.nextId(), postNo: 1, attemptId: "synthetic_forum_attempt" }),
+                    operations: unknown[] = []
+                bot.rest.respond(`GET /channels/${forum.id}`, { body: forum })
+                bot.rest.respond(`GET /channels/${row.threadId}`, { status: 404, body: { code: "UNKNOWN_CHANNEL" } })
+                const done = yield* Effect.exit(
+                    processSuggestionCard(
+                        {
+                            ...storeWith(grant(bot, row)),
+                            work: ({ operation }) => {
+                                operations.push(operation)
+                                return Effect.succeed({ type: "progress", recorded: true })
+                            },
+                        },
+                        publishingBoundary().store,
+                        f.ids.guild,
+                        bot.client,
+                        row,
+                    ),
+                )
+                assert.equal(Exit.isSuccess(done), visible)
+                assert.deepEqual(
+                    operations,
+                    visible
+                        ? [
+                              {
+                                  type: "defer",
+                                  binding: { suggestionNo: 1, cardGeneration: 1, desiredRevision: 1 },
+                                  gone: true,
+                              },
+                          ]
+                        : [],
+                )
+            }),
+        )
+})
 
 test("a forum card adds its missing status tag and starts as a post tagged with its state", async () => {
     await controlled(

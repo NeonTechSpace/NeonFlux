@@ -461,6 +461,7 @@ export async function backupRewriteConfig(
             "honeypotChannelIds",
             "messageChannelIds",
             "forumIds",
+            "ignoredChannelIds",
         ])
     async function walk(value: unknown): Promise<void> {
         if (Array.isArray(value)) {

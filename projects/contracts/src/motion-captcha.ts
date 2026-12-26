@@ -14,8 +14,8 @@ export const MOTION_CAPTCHA_RGB = [
     [170, 146, 195],
 ] as const
 export const MOTION_CAPTCHA_CANVAS = 320
-/** A dot is two grid units wide, at least three device pixels so it stays visible and at most ten so zoomed ones do not fill the view */
-export const motionDotPixels = (scale: number) => Math.max(3, Math.min(10, Math.floor(2 * scale)))
+/** A dot is two grid units wide, at least three device pixels so it stays visible and at most eight so zoomed ones do not fill the view */
+export const motionDotPixels = (scale: number) => Math.max(3, Math.min(8, Math.floor(2 * scale)))
 /** The whirl waits here, so its place at the start is no secret */
 export const SPARK_START = { x: 128, y: 128 },
     WHIRL_RADIUS = 30

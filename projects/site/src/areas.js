@@ -32,7 +32,7 @@ export const AREAS = [
         line: "Greet people, check them in and hand out roles",
         guides: [
             ["welcome", "Welcome", "Greetings, goodbyes and a newcomer checklist"],
-            ["verification", "Verification", "Members accept the rules, or pass a web check, before they get in"],
+            ["verification", "Verification", "Members accept the rules and pass a web check before they get in"],
             ["roles", "Roles", "By reaction, on a web page, on joining or for a while"],
         ],
     },

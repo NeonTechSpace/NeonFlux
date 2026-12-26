@@ -459,6 +459,7 @@ export const query = serviceQuery({
                     occurrenceNo: row.occurrenceNo,
                     startsAt: occurrence!.date.startsAt,
                     choice,
+                    ...(row.allocation === "waitlist" ? { waiting: true as const } : {}),
                 })
             }
             entries.sort((a, b) => a.startsAt - b.startsAt || a.eventNo - b.eventNo || a.occurrenceNo - b.occurrenceNo)

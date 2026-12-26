@@ -236,14 +236,6 @@ select[data-empty] {
 .entry-choice > label:has(:checked) {
     border-color: var(--area);
 }
-/* Belongs to the web check above it, not beside the two ways in */
-.entry-choice.entry-choice > .entry-extra {
-    grid-column: 1 / -1;
-    padding: 4px 4px 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-}
 .entry-choice > label:has(:disabled) {
     cursor: not-allowed;
 }
@@ -823,7 +815,7 @@ select[data-empty] {
     -webkit-touch-callout: none;
     cursor: grab;
 }
-/* The spark is the cursor while it is held */
+/* The spark is the cursor once it follows the hand. Until then, also while the server is asked, the hand stays in view */
 .spark-field[data-riding] .motion-canvas {
     cursor: none;
 }

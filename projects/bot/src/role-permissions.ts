@@ -39,6 +39,8 @@ export function readRoleAuthority(
     options: {
         targetId?: string
         roleIds?: readonly string[]
+        /** Roles of roleIds a list already holds. One that was deleted since is let through, so the list can still change */
+        listed?: readonly string[]
         configuration?: boolean
         channelId?: string
         allowBotTarget?: boolean
@@ -98,7 +100,11 @@ export function readRoleAuthority(
                     .map((role) => role.roleId)
                 if (!botAuthorized && (!options.readOnly || !!options.roleIds?.length))
                     throw new RolePermissionError({ stage: "permissions" })
-                const refused = options.roleIds?.find((id) => !eligibleRoleIds.includes(id))
+                const refused = options.roleIds?.find(
+                    (id) =>
+                        !eligibleRoleIds.includes(id) &&
+                        !(options.listed?.includes(id) && !roles.some((role) => role.id === id)),
+                )
                 if (refused !== undefined) {
                     if (roles.find((role) => role.id === refused)?.managed)
                         throw new RolePermissionError({ stage: "role", roleId: refused, reason: "managed" })

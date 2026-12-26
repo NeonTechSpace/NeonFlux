@@ -793,6 +793,82 @@ test("Emergency disable remains available while changing DEFCON requires actual 
     const result = await f.execute(recovery.jobId!, { actor: { ...manager, isAdministrator: true } })
     assert.equal(result.job.state, "applied")
 })
+test("A change the bot carries out is refused with a sentence the website can show", async () => {
+    const f = await fixture()
+    const refusal = async <F extends DashboardConfigurationFamily>(
+        family: F,
+        operation: DashboardConfigurationOperationMap[F],
+        extra: Record<string, unknown>,
+    ) => {
+        const { jobId } = await f.queue(family, operation),
+            response = await botCall(f.t, "/dashboard-configuration/execute", {
+                serverId: "10",
+                originServerId: "10",
+                jobId,
+                actorId: "20",
+                managerAuthorized: true,
+                observedAt: now,
+                actor: manager,
+                ...extra,
+            })
+        // The bot gives up the job, so the next request finds the queue free
+        await botCall(f.t, "/dashboard-configuration/fail", { serverId: "10", jobId })
+        return { status: response.status, ...((await response.json()) as { error: string; code?: string }) }
+    }
+    const forum = { type: "forum-add", channelId: "31" } as const,
+        proof = { references: f.references(["31"]) }
+    await f.apply("helpdesk", forum, proof)
+    assert.deepEqual(await refusal("helpdesk", forum, proof), {
+        status: 409,
+        error: "This forum already uses the help desk",
+        code: "REFUSED",
+    })
+    // An AI assistant meets the limits that a website form prevents, and a feature nobody has set up
+    assert.deepEqual(
+        await refusal(
+            "temproles",
+            { type: "role", roleId: "41", defaultSeconds: 7200, maxSeconds: 3600 },
+            { references: f.references([], ["41"]) },
+        ),
+        { status: 400, error: "The default duration is longer than the maximum", code: "REFUSED" },
+    )
+    assert.deepEqual(
+        await refusal(
+            "youtube",
+            { type: "add", youtubeChannelId: "UC0000000000000000000001", channelId: "31" },
+            { references: f.references(["31"]) },
+        ),
+        { status: 503, error: "YouTube alerts are not configured", code: "REFUSED" },
+    )
+    assert.deepEqual(
+        await refusal(
+            "moderation",
+            { type: "private-role", roleId: "41" },
+            {
+                references: f.references([], ["41"]),
+                actor: { ...manager, isAdministrator: true },
+            },
+        ),
+        {
+            status: 403,
+            error: "Only the server owner can choose which role may open cases",
+            code: "REFUSED",
+        },
+    )
+    await f.apply(
+        "moderation",
+        { type: "settings", patch: { defcon: 1 } },
+        { actor: { ...manager, isAdministrator: true } },
+    )
+    assert.deepEqual(
+        await refusal("helpdesk", { type: "forum-add", channelId: "32" }, { references: f.references(["32"]) }),
+        {
+            status: 403,
+            error: "This setting cannot be changed while DEFCON 1 is active",
+            code: "REFUSED",
+        },
+    )
+})
 test("A dashboard level-up channel must be proven in this server like other channels", async () => {
     const f = await fixture()
     const operation: DashboardConfigurationOperationMap["leveling"] = {

@@ -195,16 +195,17 @@ export const backupSwitchPath = (path: string, family?: string) =>
  */
 export function backupNormalized(item: BackupConfigObject): BackupConfigObject {
     switch (item.family) {
-        case "roles":
+        case "roles": {
+            const { advancedVerificationEnabled: _retired, ...value } = item.value
             return {
                 ...item,
                 value: {
-                    ...item.value,
-                    advancedVerificationEnabled: item.value.advancedVerificationEnabled ?? false,
-                    turnstileEnabled: item.value.turnstileEnabled ?? true,
+                    ...value,
+                    turnstileEnabled: item.value.turnstileEnabled ?? false,
                     reservations: item.value.reservations ?? [],
                 },
             }
+        }
         case "moderation": {
             const probation = probationSettings(item.value)
             return {

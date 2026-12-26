@@ -193,7 +193,10 @@ test("schedule configuration stays staff-only and selective forgetting needs exa
                     })
                 yield* bot.ready()
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!publish schedule show news" }))
-                yield* p.replies.next()
+                assert.equal(
+                    text(yield* p.replies.next()),
+                    "Only the server owner or an Administrator can manage scheduled messages in chat",
+                )
                 yield* bot.idle()
                 assert.equal(
                     remote.calls.some((c) => c.method === "query"),

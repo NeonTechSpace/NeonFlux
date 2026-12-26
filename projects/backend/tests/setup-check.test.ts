@@ -187,7 +187,7 @@ test("rules verification with the website check is ready without Turnstile keys,
                 serverId: "10",
                 dashboardRevision: 0,
                 nextPanelRevision: 2,
-                config: { ...defaultRolesSettings(), verificationEnabled: true, advancedVerificationEnabled: true },
+                config: { ...defaultRolesSettings(), verificationEnabled: true },
             })
         })
     const state = async () => {
@@ -201,12 +201,13 @@ test("rules verification with the website check is ready without Turnstile keys,
     setTestEnv({ TURNSTILE_SECRET_KEY: "synthetic-widget-secret" })
     assert.equal(await state(), "on")
     setTestEnv({ TURNSTILE_HOSTNAMES: "other.example.test" })
-    assert.equal(await state(), "setup")
+    // Cloudflare starts off, so keys that cannot work matter only once it is chosen
+    assert.equal(await state(), "on")
     await t.run(async (ctx) => {
         const row = (await ctx.db.get(settings))!
-        await ctx.db.patch(settings, { config: { ...row.config, turnstileEnabled: false } })
+        await ctx.db.patch(settings, { config: { ...row.config, turnstileEnabled: true } })
     })
-    assert.equal(await state(), "on")
+    assert.equal(await state(), "setup")
     setTestEnv({ TURNSTILE_HOSTNAMES: undefined, TURNSTILE_SECRET_KEY: undefined, NEONFLUX_WEBSITE_URL: undefined })
 })
 test("the bot reads every role a feature assigns, with temporary role defaults first and one role of every grant", async () => {

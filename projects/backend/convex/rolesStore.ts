@@ -23,10 +23,13 @@ export async function panelProtectsMessage(ctx: RolesRead, serverId: string, cha
         .first())
 }
 export async function readRolesSettings(ctx: RolesRead, serverId: string) {
-    return ctx.db
+    const row = await ctx.db
         .query("roleSettings")
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
+    if (!row) return null
+    const { advancedVerificationEnabled: _retired, ...config } = row.config
+    return { ...row, config }
 }
 export async function rolesState(ctx: MutationCtx, serverId: string) {
     const old = await readRolesSettings(ctx, serverId)
@@ -196,13 +199,12 @@ export async function rolesAcknowledgment(
         .unique()
     const published = panel?.published,
         roleId = published?.mappings[0]?.roleId
-    const settings = await readRolesSettings(ctx, serverId)
     const current = Boolean(
         acknowledgment &&
         published &&
         acknowledgment.panelName === panel?.name &&
         acknowledgment.rulesRevision === published.revision &&
-        (!settings?.config.advancedVerificationEnabled || acknowledgment.advancedVerified === true),
+        acknowledgment.advancedVerified === true,
     )
     const owner = roleId
         ? await ctx.db

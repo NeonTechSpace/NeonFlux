@@ -11,7 +11,7 @@ No prior Docker, Portainer, Convex, Railway or Cloudflare background is assumed:
 | Fluxer application and bot token | The bot's account in Fluxer and the private password that signs the bot in | Yes | Created in Fluxer developer settings |
 | Convex backend | Database and server-side functions storing settings, moderation cases, schedules and queues with live updates. No NeonFlux backend container exists: NeonFlux pushes `projects/backend/convex/` to Convex with `pnpm run deploy:prod` | Yes | Self-hosted Convex (`ghcr.io/get-convex/convex-backend:latest` and `ghcr.io/get-convex/convex-dashboard:latest`) or Convex Cloud |
 | Bot (`@neonflux/bot`) | Always-on process connected to Fluxer that answers commands and applies dashboard changes | Yes | `ghcr.io/neontechspace/neonflux-bot:nightly` (non-root UID 1000, read-only rootfs with `tmpfs: [/tmp]`, `/var/cache/neonflux`, no HTTP port) or Node.js 26 |
-| Dashboard (`@neonflux/web`) | Browser settings UI, member role picker and advanced verification page | Optional (chat commands work without it) | `ghcr.io/neontechspace/neonflux-dashboard:nightly` (port `3000`, `HOST=0.0.0.0`, `PORT=3000`, read-only rootfs with `tmpfs: [/tmp]`), Cloudflare Workers or Node.js 26 behind HTTPS |
+| Dashboard (`@neonflux/web`) | Browser settings UI, member role picker and the web check of verification | Optional (chat commands work without it, except verification) | `ghcr.io/neontechspace/neonflux-dashboard:nightly` (port `3000`, `HOST=0.0.0.0`, `PORT=3000`, read-only rootfs with `tmpfs: [/tmp]`), Cloudflare Workers or Node.js 26 behind HTTPS |
 | Public site (`@neonflux/site`) | Static marketing homepage and documentation pages | No | Not needed to run a bot |
 
 ## Which route to pick
@@ -107,7 +107,7 @@ See [the Managed cloud guide](../projects/site/content/docs/nightly/self-hosting
 
 1. **Convex Cloud (`dashboard.convex.dev`):** Create a deployment, copy the `.convex.cloud` Deployment URL (never `.convex.site`), set `NEONFLUX_BOT_API_SECRET` and `NEONFLUX_SERVER_ID` (or `NEONFLUX_SERVER_MODE=multi`, plus dashboard variables if used) in **Settings -> Environment Variables**, put the Deploy Key in `projects/backend/.env.local` as `CONVEX_DEPLOY_KEY` only, and run `pnpm install --frozen-lockfile && pnpm run deploy:prod` (or `pnpm run deploy:dev` for a development deploy key) from `projects/`
 2. **Railway (Bot):** Click **New Project -> Deploy a Docker Image**, enter `ghcr.io/neontechspace/neonflux-bot:nightly`, choose a region close to Convex Cloud (for example US East Virginia), leave public domains disabled and add `FLUXER_BOT_TOKEN`, `CONVEX_URL` (`.convex.cloud`) and `NEONFLUX_BOT_API_SECRET` in **Variables** (never `NEONFLUX_SERVER_ID` or `NEONFLUX_SERVER_MODE`)
-3. **Cloudflare Workers (Optional dashboard):** Register `https://<dashboard-domain>/auth/fluxer/callback` in Fluxer OAuth, build from `projects/` with `pnpm --filter @neonflux/web run build:cloudflare` and deploy with `pnpm --dir web dlx wrangler deploy` (or configure Cloudflare Workers Git integration with root `projects`, build command `pnpm --filter @neonflux/web run build:cloudflare` and deploy command `pnpm --dir web dlx wrangler deploy`), set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optional `TURNSTILE_SITE_KEY` (advanced verification works without it), and add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*`
+3. **Cloudflare Workers (Optional dashboard):** Register `https://<dashboard-domain>/auth/fluxer/callback` in Fluxer OAuth, build from `projects/` with `pnpm --filter @neonflux/web run build:cloudflare` and deploy with `pnpm --dir web dlx wrangler deploy` (or configure Cloudflare Workers Git integration with root `projects`, build command `pnpm --filter @neonflux/web run build:cloudflare` and deploy command `pnpm --dir web dlx wrangler deploy`), set `CONVEX_URL`, `FLUXER_CLIENT_SECRET`, `WEB_SESSION_SECRET`, `TRUST_PROXY=cloudflare`, `NEONFLUX_WEBSITE_URL` and optional `TURNSTILE_SITE_KEY` (verification works without it), and add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*`
 
 > **Warning:** Never run `convex env set --from-file` on `projects/backend/.env.local`, because the whole file would become application environment variables. The Convex CLI leaves out its own deploy and admin keys, but nothing else
 
@@ -169,7 +169,7 @@ docker build -f projects/web/Dockerfile -t neonflux-dashboard projects
 
 - **Update order:** Deploy the Convex backend first, then update and restart the bot and dashboard so schema and contract versions stay aligned
 - **Convex cost cap:** Set `NEONFLUX_MONTHLY_CALL_BUDGET` in Convex Cloud so the built-in bill guard warns at 65% and pauses optional work at 90% before hard limits stop moderation
-- **Cloudflare edge rate limiting:** Add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*` so rate limits apply across Worker isolates. The visual check of advanced verification asks `/api/verification` up to 150 times a minute for each member who plays, so the rule has to leave room for that
+- **Cloudflare edge rate limiting:** Add a Cloudflare WAF rate-limiting rule on `/auth/*` and `/api/*` so rate limits apply across Worker isolates. The visual check of verification asks `/api/verification` up to 150 times a minute for each member who plays, so the rule has to leave room for that
 - **Single vs multi mode:** Single mode serves `NEONFLUX_SERVER_ID` and keeps data forever. Multi mode serves every server the bot joins and purges departed servers after 30 days
 - **Self-hosted Convex backups:** Back up the `convex-data` Docker volume (`/convex/data`) regularly and keep the Convex admin UI on port `6791` private on `127.0.0.1`
 - **CI and contributor scaling:** `pnpm run check` scales worker concurrency automatically for host core count, with optional `NEONFLUX_TEST_CONCURRENCY`, `NEONFLUX_LINT_THREADS` and `NEONFLUX_TSC_THREADS` overrides
@@ -177,7 +177,7 @@ docker build -f projects/web/Dockerfile -t neonflux-dashboard projects
 
 ### Deep-dive documentation
 
-- [Configure the backend](BACKEND.md): Full Convex schema, retention, optional services (YouTube, Twitch, X and Turnstile, without which advanced verification uses its visual check alone) and bill guard details
+- [Configure the backend](BACKEND.md): Full Convex schema, retention, optional services (YouTube, Twitch, X and Turnstile, without which verification uses its visual check alone) and bill guard details
 - [Run and develop the bot](BOT.md): Complete command reference, startup diagnostics and feature limits
 - [Run the dashboard](WEB.md): Dashboard architecture, session lifecycle, Cloudflare Workers and reverse-proxy details
 - [Technology choices](TECHNOLOGY.md): Version ownership, daily Convex call counts and workspace tooling constraints

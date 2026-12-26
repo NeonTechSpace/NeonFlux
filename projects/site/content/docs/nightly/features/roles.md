@@ -100,6 +100,7 @@ A panel can also carry an embed, written as a [saved message](./messages.md):
 - Autorole leaves bots out until `!autorole humans off`, or until **Skip bots** is cleared on the dashboard. With [verification](./verification.md) set up, it waits until the member accepted the rules
 - Giving and ending a temporary role needs Manage roles, and a rank above the role. A member who leaves and comes back before the end gets it back
 - NeonFlux gives only roles with ordinary permissions, never a staff role, one that Fluxer manages or the everyone role, and it does not create roles
+- When one of several roles was deleted or ranks above NeonFlux, members still get the others
 - It takes a role away only if it gave it during the member's current stay and nothing else in NeonFlux still gives it
 - In an exclusive panel or a menu with only one choice, a new choice replaces the old one only when NeonFlux gave the old one
 - A member who is timed out, quarantined, [jailed](./jail.md) or has not accepted the rules gets no role. A temporary role waits for that, and the others need another try

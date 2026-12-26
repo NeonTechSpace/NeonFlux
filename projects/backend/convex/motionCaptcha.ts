@@ -52,7 +52,9 @@ export const MOTION_CAPTCHA_ZOOM_STEPS = [
     }
 })
 const GUARD_CELL = 4,
-    GUARD_CELLS = MOTION_CAPTCHA_GRID / GUARD_CELL
+    GUARD_CELLS = MOTION_CAPTCHA_GRID / GUARD_CELL,
+    /** Further than the whirl reaches, so it covers no water */
+    GUARD_AWAY = 2 * WHIRL_RADIUS
 /**
  * The windows the flash guard counts dots in, on a grid of four units. Each is large enough to hold any window of its zoom step wherever that
  * lies, so its count is an upper bound. A step whose window lies inside a lower step's with no larger budget is covered by that one
@@ -245,25 +247,14 @@ export function whirlAt(way: WhirlWay, ms: number) {
 /** The light after some time inside or outside the whirl */
 const glow = (light: number, inside: boolean, ms: number) => light + ms / 1000 / (inside ? SPARK_FILL : -SPARK_DRAIN)
 
-/** For every guarded zoom step, the most dots the two busiest frames hold together in one window */
-export function motionFlashPeaks(
+/** For every guarded zoom step, the most dots one window holds in any of the frames */
+export function motionWindowPeaks(
     frames: readonly (readonly { x: number; y: number }[])[],
     guard = MOTION_CAPTCHA_FLASH_GUARD,
 ): number[] {
     const line = GUARD_CELLS + 1,
         table = new Int32Array(line * line),
-        steps = guard.map(({ width, height }) => {
-            const across = GUARD_CELLS - width + 1,
-                down = GUARD_CELLS - height + 1
-            return {
-                width,
-                height,
-                across,
-                down,
-                first: new Uint16Array(across * down),
-                second: new Uint16Array(across * down),
-            }
-        })
+        peaks = guard.map(() => 0)
     for (const frame of frames) {
         table.fill(0)
         for (const { x, y } of frame)
@@ -273,28 +264,17 @@ export function motionFlashPeaks(
                 row += table[y * line + x]!
                 table[y * line + x] = table[(y - 1) * line + x]! + row
             }
-        for (const { width, height, across, down, first, second } of steps)
-            for (let y = 0, at = 0; y < down; y++) {
-                const top = y * line,
-                    bottom = top + height * line
-                for (let x = 0; x < across; x++, at++) {
-                    const sum =
-                        table[bottom + x + width]! - table[top + x + width]! - table[bottom + x]! + table[top + x]!
-                    if (sum <= second[at]!) continue
-                    if (sum > first[at]!) {
-                        second[at] = first[at]!
-                        first[at] = sum
-                    } else second[at] = sum
+        guard.forEach(({ width, height }, index) => {
+            let peak = peaks[index]!
+            for (let top = 0; top <= (GUARD_CELLS - height) * line; top += line)
+                for (let x = top, bottom = top + height * line; x <= top + GUARD_CELLS - width; x++) {
+                    const low = bottom + x - top
+                    peak = Math.max(peak, table[low + width]! - table[x + width]! - table[low]! + table[x]!)
                 }
-            }
+            peaks[index] = peak
+        })
     }
-    return steps.map(({ first, second }) => first.reduce((peak, value, at) => Math.max(peak, value + second[at]!), 0))
-}
-function passesFlashGuard(frames: readonly (readonly { x: number; y: number }[])[], share = 1) {
-    // Two whole frames never reach the budgets of the low zoom steps, so only the others are counted
-    const most = 2 * frames.reduce((sum, frame) => Math.max(sum, frame.length), 0),
-        guard = MOTION_CAPTCHA_FLASH_GUARD.filter((step) => step.budget * share < most)
-    return motionFlashPeaks(frames, guard).every((peak, index) => peak <= guard[index]!.budget * share)
+    return peaks
 }
 
 // Matches the canvas with scale in device pixels per grid unit: Each square around a dot snaps its top-left corner with
@@ -321,18 +301,30 @@ export function rasterizeMotionFrame(
 }
 
 /**
- * The field that waits with the whirl in its middle, as the first draw that passes the flash guard with a tenth to spare, so its rides
- * pass too. The seed always finds the same one
+ * Whether two frames stay inside every flash budget wherever the whirl goes and whenever a ride begins. A window of a frame never holds
+ * more than all the water of that frame, also the water under the whirl, and every dot of the whirl
  */
-export function waitingField(seed: string): { draw: number; frames: MotionPoint[][] } {
-    for (let draw = 0; draw < 32; draw++) {
-        const field = motionField(seed, draw),
-            frames = Array.from({ length: MOTION_CAPTCHA_LOOP }, (_, beat) => fieldFrame(field, beat, SPARK_START))
-        if (passesFlashGuard(frames, 0.9)) return { draw, frames }
-    }
+export function calmField(field: MotionField): boolean {
+    const water = { ...field, whirl: [] },
+        peaks = motionWindowPeaks(
+            Array.from({ length: MOTION_CAPTCHA_LOOP }, (_, beat) => fieldFrame(water, beat, { x: -GUARD_AWAY, y: 0 })),
+        )
+    return peaks.every((peak, at) => 2 * (peak + field.whirl.length) <= MOTION_CAPTCHA_FLASH_GUARD[at]!.budget)
+}
+/**
+ * The first draw of a seed that no ride can make flash too much. It belongs into an action: Convex stops a mutation after one second,
+ * and what takes 40 ms on a developer's computer takes half of that there
+ */
+export function calmDraw(seed: string): number {
+    for (let draw = 0; draw < 32; draw++) if (calmField(motionField(seed, draw))) return draw
     throw new Error("Motion field exceeds the flash guard")
 }
-export const motionChallenge = (seed: string) => ({ motion: encoded(waitingField(seed).frames) })
+/** The field that waits, with the whirl in its middle. Its picture belongs into an action too */
+export const waitingFrames = (seed: string, draw: number) => {
+    const field = motionField(seed, draw)
+    return Array.from({ length: MOTION_CAPTCHA_LOOP }, (_, beat) => fieldFrame(field, beat, SPARK_START))
+}
+export const motionChallenge = (seed: string, draw: number) => ({ motion: encoded(waitingFrames(seed, draw)) })
 
 /** A ride as the backend keeps it: Which field and way it uses, when it began and where its last check left the spark */
 export type SparkRide = {
@@ -359,14 +351,10 @@ export function leavesTheStart(way: WhirlWay) {
     }
     return true
 }
-export function beginRide(seed: string, attempt: number, from: number, now: number): SparkRide {
-    const { draw } = waitingField(seed),
-        field = motionField(seed, draw)
-    for (let index = 0; index < 32; index++) {
-        const way = whirlWay(seed, attempt, index)
-        if (!leavesTheStart(way)) continue
-        const frames = Array.from({ length: RIDE_FRAMES }, (_, at) => rideFrame(field, way, from, at))
-        if (passesFlashGuard(frames))
+/** Begins a try in the field `draw`. Any ride through it is calm, so nothing is drawn here */
+export function beginRide(seed: string, draw: number, attempt: number, from: number, now: number): SparkRide {
+    for (let index = 0; index < 32; index++)
+        if (leavesTheStart(whirlWay(seed, attempt, index)))
             return {
                 from,
                 field: draw,
@@ -377,8 +365,7 @@ export function beginRide(seed: string, attempt: number, from: number, now: numb
                 y: SPARK_START.y,
                 light: SPARK_FIRST_LIGHT,
             }
-    }
-    throw new Error("Motion ride exceeds the flash guard")
+    throw new Error("Motion ride never leaves the middle")
 }
 /** The frames from the first one the page misses up to a moment past the last check. Later ones are not handed out yet */
 export function rideMotion(seed: string, attempt: number, ride: SparkRide, first: number): string {

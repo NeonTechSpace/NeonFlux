@@ -599,7 +599,6 @@ export function evaluateRoleRequest(
     expectedJoinedAt?: string,
     reactionJob?: RolesReactionJobBinding,
     initial?: Effect.Success<ReturnType<typeof roleMemberContext>>,
-    background = false,
 ) {
     return Effect.gen(function* () {
         const applied = yield* applyRoleRequest(
@@ -615,9 +614,8 @@ export function evaluateRoleRequest(
             reactionJob,
             initial,
         )
-        // Verification unlocks the autoroles that a gated join could not grant, and a redelivered verification retries them. An event or
-        // command leaves them to the server's background role work, so it never waits for them. They are bound to the membership that
-        // verified, as the verification read it
+        // Verification unlocks the autoroles that a gated join could not grant, and a redelivered verification retries them. They are bound
+        // to the membership that verified, as the verification read it
         const joinedAt = expectedJoinedAt ?? applied.joinedAt
         if (
             operation.type === "verify" &&
@@ -625,14 +623,6 @@ export function evaluateRoleRequest(
                 (applied.result.duplicate && applied.result.acknowledgment.acknowledged))
         ) {
             const sourceId = roleEventSource("autorole", source.sourceId)
-            if (background) {
-                yield* backgroundRoleWork(
-                    client,
-                    serverId,
-                    joinRolesWork(store, serverId, client, sourceId, userId, userId, false, joinedAt),
-                )
-                return { ...applied, autoroleFailed: false as const }
-            }
             const autorole = yield* Effect.exit(
                 applyRoleRequest(
                     store,
@@ -717,7 +707,7 @@ export const handleRoleReaction = (...args: Parameters<typeof roleReaction>) =>
 
 /**
  * A member's live reaction on a panel, as their own role request beside the event handlers. handled runs first and answers true when it
- * took the reaction, such as advanced verification sending its link. The request is bound to the membership the reaction came from
+ * took the reaction, such as verification sending its link. The request is bound to the membership the reaction came from
  */
 export function liveRoleReaction(
     store: RolesStore,
@@ -812,6 +802,8 @@ function roleReaction(
             const snapshot = panel?.published
             if (!panel || !snapshot || snapshot.revision !== panel.revision || !panel.enabled || panel.withdrawing)
                 return !job
+            // Access comes from the web check, and requestVerificationLink answered this reaction with its link
+            if (!job && panel.kind === "verification") return true
             if (refusedGeneration !== undefined && (snapshot.clearGeneration ?? 0) === refusedGeneration)
                 return yield* Effect.fail(new RoleHandlingError({ stage: "snapshot" }))
             // An emoji whose meaning changed counts only once the bot cleared its reactions. A panel left with emojis to
@@ -858,8 +850,6 @@ function roleReaction(
                           panelVerified: true,
                           clearGeneration: snapshot.clearGeneration ?? 0,
                       }
-            if (!job && panel.kind === "verification" && !presentEmojis.includes(snapshot.mappings[0]?.emoji ?? ""))
-                return true
             const applied = yield* evaluateRoleRequest(
                 store,
                 serverId,
@@ -872,7 +862,6 @@ function roleReaction(
                 context.joinedAt,
                 job?.binding,
                 fresh,
-                true,
             ).pipe(
                 Effect.catch((error) =>
                     error instanceof RolesStoreError && error.status === 409 && error.code === "PANEL_CHANGED"
@@ -917,7 +906,7 @@ export function handleRoleJoin(
                 now = yield* Clock.currentTimeMillis
             if (!Number.isFinite(createdAt) || createdAt > now + 60000 || createdAt < now - 900000) return
             const policy = joinWork() ? undefined : yield* store.policy({ serverId })
-            if (policy && !policy.settings.autoroleEnabled && !policy.settings.verificationEnabled) return
+            if (policy && !policy.settings.autoroleEnabled) return
             const target = yield* client.members.fetch({ guildId: serverId, userId }, { timeoutMs: 5000 })
             if (target.joinedAt !== eventJoinedAt) return
             if (target.isBot && policy?.settings.humansOnly) return
@@ -927,51 +916,6 @@ export function handleRoleJoin(
             if (fresh.context.joinedAt !== eventJoinedAt) return
             const current = yield* store.memberQuery({ serverId, context: fresh.context })
             if (target.isBot && current.settings.humansOnly) return
-            const verification = current.panels.find(
-                (p) => p.kind === "verification" && p.enabled && p.published?.revision === p.revision,
-            )
-            if (
-                !target.isBot &&
-                current.settings.verificationEnabled &&
-                !current.settings.advancedVerificationEnabled &&
-                verification?.published
-            ) {
-                const snapshot = yield* verifyRolePanel(client, serverId, userId, verification)
-                if (
-                    snapshot.mappings[0] &&
-                    (yield* targetedReactionPresent(
-                        client,
-                        { id: snapshot.messageId, channelId: snapshot.channelId },
-                        snapshot.mappings[0].emoji,
-                        userId,
-                    ))
-                ) {
-                    yield* evaluateRoleRequest(
-                        store,
-                        serverId,
-                        client,
-                        {
-                            sourceId: roleEventSource("joinverify", userId, fresh.context.joinedAt, snapshot.messageId),
-                            createdAt,
-                        },
-                        userId,
-                        {
-                            type: "verify",
-                            name: verification.name,
-                            revision: verification.revision,
-                            messageId: snapshot.messageId,
-                            panelVerified: true,
-                            reactionPresent: true,
-                        },
-                        userId,
-                        false,
-                        eventJoinedAt,
-                        undefined,
-                        undefined,
-                        true,
-                    )
-                }
-            }
             // The pass runs as the server's background role work, so the joins after this one reach their protection at once
             if (current.settings.autoroleEnabled)
                 yield* backgroundRoleWork(

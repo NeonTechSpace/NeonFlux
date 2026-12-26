@@ -31,7 +31,7 @@ export function turnstileSetup(): "off" | "ready" | "broken" {
 }
 /** Whether a server's website check asks Cloudflare too. A secret with wrong hostnames still counts, so a mistake there never drops the check */
 export const asksTurnstile = (settings: { turnstileEnabled?: boolean | undefined }) =>
-    settings.turnstileEnabled !== false && turnstileSetup() !== "off"
+    settings.turnstileEnabled === true && turnstileSetup() !== "off"
 
 /** Asking Cloudflare can be chosen only where it works */
 export function requireTurnstileSetup(patch: { turnstileEnabled?: boolean | undefined }) {

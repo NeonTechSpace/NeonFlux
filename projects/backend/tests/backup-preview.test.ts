@@ -7,16 +7,17 @@ import type {
     BackupManifest,
     BackupNativeProof,
     BackupPlan,
+    BackupSegment,
     BackupStructureObject,
 } from "@neonflux/contracts/backup"
 import { api, internal } from "../convex/_generated/api.js"
 import { BACKUP_PLAN_MS, BACKUP_RETENTION, BACKUP_SETTLE_MS, backupHash } from "../convex/backupDomain.ts"
-import { BACKUP_RUN_IDLE_MS, backupManifestHeader, backupSegments } from "@neonflux/contracts/backup"
+import { BACKUP_RUN_IDLE_MS, backupManifestHeader } from "@neonflux/contracts/backup"
 import { BACKUP_PREVIEW_INTERVAL_MS, BACKUP_PREVIEW_MS } from "../convex/backup.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { state as moderationState } from "../convex/moderationStore.ts"
 import { tokenHash } from "../convex/dashboard.ts"
-import { allPermissions, binding, fixture, installBackupEnv, read, summarize } from "./backup-fixture.ts"
+import { allPermissions, binding, fixture, installBackupEnv, read } from "./backup-fixture.ts"
 
 installBackupEnv()
 
@@ -1028,14 +1029,10 @@ test("a valid worst-case segment request is above the old route limit and below 
         })),
     })
     const live = Array.from({ length: 100 }, (_, n) => present(n))
-    // The archive's 100 channels make one segment within 512 KiB
+    // The largest segment the backend accepts holds 100 channels within 512 KiB, more than the bot packs into one
     const archived = live.map((x) => ({ ...x, overwrites: x.overwrites.slice(0, 5), tags: [], topic: "a".repeat(600) }))
     const archive = b.manifest([], [], archived),
-        segments = backupSegments(archive, summarize)
-    assert.deepEqual(
-        segments.map((x) => x.kind),
-        ["channels", "structure"],
-    )
+        segments: BackupSegment[] = [{ kind: "channels", structure: archived }, { kind: "structure" }]
     const started = (
         await read(
             await b.http("/backup/preview-start", {

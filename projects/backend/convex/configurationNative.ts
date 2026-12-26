@@ -393,7 +393,8 @@ export async function configurationNativeOperation(
         fail(403, "Fresh manager authority required")
     if (target.requiresOwnerAdmin && !administrator(who)) fail(403, "Owner or Administrator permission required")
     // Only the server owner chooses who may view private cases
-    if (family === "moderation" && op.type === "private-role" && !who.isOwner) fail(403, "Owner permission required")
+    if (family === "moderation" && op.type === "private-role" && !who.isOwner)
+        fail(403, "Only the server owner can choose which role may open cases", "REFUSED")
     // The same owner-only changes as in chat, from the bot's fresh read of the member who asked
     if (family === "rights" && rightsOwnerOnly(rightsOperation(raw)) && !who.isOwner)
         fail(

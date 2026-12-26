@@ -194,10 +194,15 @@ export const manage = serviceMutation({
                 Math.max(attempt.createdAt, Date.now() - 60000),
                 Date.now() + 1000,
             )
+            // An attempt that failed before it was dispatched can no longer reach Fluxer, so nothing is left to wait for
+            const settledAt =
+                attempt.outcome === "failed" && attempt.dispatchedAt === undefined
+                    ? 0
+                    : attempt.dispatchExpiresAt + attempt.nativeDeadlineMs + 5000
             if (
                 attempt.outcome === "pending" ||
-                Date.now() < attempt.dispatchExpiresAt + attempt.nativeDeadlineMs + 5000 ||
-                observedAt < attempt.dispatchExpiresAt + attempt.nativeDeadlineMs + 5000 ||
+                Date.now() < settledAt ||
+                observedAt < settledAt ||
                 (await ctx.db
                     .query("publishingAttempts")
                     .withIndex("by_suggestion_unresolved", (q) =>

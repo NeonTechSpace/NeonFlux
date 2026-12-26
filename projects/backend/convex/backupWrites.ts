@@ -241,7 +241,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
             // The role lists and reservations take a new revision of the role ledger, so they are sent only when they differ. Values the archive
             // leaves out are written as what absent means, since the operation merges into what the server has
             const { config } = await rolesState(ctx, serverId),
-                { autoroleIds, reservations, ...flags } = item.value
+                { autoroleIds, reservations, advancedVerificationEnabled: _retired, ...flags } = item.value
             await applyRoleManagement(
                 ctx,
                 { serverId, jobId: `${w.key}:roles` },
@@ -249,8 +249,7 @@ export async function backupWriteConfig(w: BackupWriter, item: BackupConfigObjec
                     type: "settings",
                     patch: {
                         ...flags,
-                        advancedVerificationEnabled: flags.advancedVerificationEnabled ?? false,
-                        turnstileEnabled: flags.turnstileEnabled ?? true,
+                        turnstileEnabled: flags.turnstileEnabled ?? false,
                         ...(canonicalBackupJson(config.autoroleIds) !== canonicalBackupJson(autoroleIds)
                             ? { autoroleIds }
                             : {}),

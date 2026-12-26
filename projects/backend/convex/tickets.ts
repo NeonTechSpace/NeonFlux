@@ -576,7 +576,7 @@ export const intake = serviceMutation({
         if (op.visibility !== draft.category.visibility)
             fail(
                 409,
-                `This request opens a ${draft.category.visibility} conversation. Send submit ${draft.intakeNo} ${draft.category.visibility}`,
+                `This request opens a ${draft.category.visibility} conversation. Send !ticket submit ${draft.intakeNo} ${draft.category.visibility}`,
                 "REFUSED",
             )
         if (draft.answers.some((a) => !hasText(a)))

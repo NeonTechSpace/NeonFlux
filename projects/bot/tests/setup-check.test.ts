@@ -25,7 +25,7 @@ import {
     type SetupStore,
 } from "../src/setup-check.ts"
 import { platform, token } from "./moderation-fixture.ts"
-import { mockBackend } from "./backend-fake.ts"
+import { fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 
 // Twenty entries, so !recovery has two pages: A feature that needs setup, a permission problem and unconfirmed posts, newest first
 const at = Date.parse("2026-10-01T12:30:00Z")
@@ -276,6 +276,53 @@ test("health sums up the connection, missing permissions and safety, and lists e
     )
 })
 
+// Every command passes the backend's DEFCON gate first, so a backend that is down refuses them all before they run
+test("health still answers when the whole backend goes down, and no other command runs without its gate", async () => {
+    const f = createFixtures()
+    let down = false
+    const client = fakeClient((call) => {
+        if (down) throw new Error("Synthetic outage")
+        if (call.path === "/publishing/observe" || call.path === "/roles/observe") return { uncertainAttempts: 0 }
+        if (call.path === "/roles/reaction-jobs") return { type: "jobs", jobs: [] }
+        return Response.json({ error: "Not needed here" }, { status: 503 })
+    }, quietSignal)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({
+                        token,
+                        serverId: f.ids.guild,
+                        backend: {
+                            url: "https://synthetic.invalid",
+                            secret: Redacted.make("synthetic-secret"),
+                            client,
+                        },
+                    }),
+                )
+                const p = platform(bot, { botPermissions: limited })
+                yield* bot.ready()
+                down = true
+                for (const content of ["!health", "!setup"])
+                    yield* bot
+                        .emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
+                        .pipe(Effect.andThen(bot.idle()))
+                assert.deepEqual(
+                    p.replies.requests().map((row) => shown(row.body as Body)),
+                    [
+                        [
+                            "Health check",
+                            "Connection: NeonFlux can't reach its storage right now. Tell the bot operator",
+                            "Permissions: Replies OK. Feature permissions not checked without storage",
+                            "Safety: Not checked without storage",
+                        ].join("\n"),
+                    ],
+                )
+                assert.equal(bot.failures().length, 1)
+            }),
+        ),
+    )
+})
 test("health in its worst case stays a short summary, and its permission list pages at 10", async () => {
     // Every feature is on and NeonFlux may only reply
     const store = sectionsStore(allSections.map((id) => ({ id, state: "on" as const })))
@@ -413,7 +460,7 @@ test("health audits dangerous roles of the everyone role or many members, staff 
                         "The everyone role gives Use @everyone/@here and @roles to every member. Remove it from that role",
                         `<@&${p.targetRole.id}> gives Ban members and Manage webhooks to 25 members. Keep them on a role only trusted staff hold`,
                         `The moderation staff role <@&${p.targetRole.id}> lacks Kick members, Manage channels, Manage messages and Time out members, which its !mod commands need. Grant them to the role`,
-                        "Fluxer skips its verification level for members with any role, so Autorole and Reaction roles let members past it. If you rely on it, turn these off or use rules verification with advanced verification on",
+                        "Fluxer skips its verification level for members with any role, so Autorole and Reaction roles let members past it. If you rely on it, turn these off or set up rules verification with `!verify set`",
                     ].join("\n"),
                 ])
                 // Twelve more staff roles that lack their permissions page the warnings at 10

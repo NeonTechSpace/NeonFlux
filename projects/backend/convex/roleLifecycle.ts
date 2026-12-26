@@ -96,7 +96,7 @@ export const dispatch = serviceMutation({
                       .unique()
                 : null
             panelChanged(panel)
-            const currentPolicy = await grantEligibility(
+            await grantEligibility(
                 ctx,
                 serverId,
                 member,
@@ -106,10 +106,9 @@ export const dispatch = serviceMutation({
             )
             if (
                 panel?.kind === "verification" &&
-                currentPolicy.settings.advancedVerificationEnabled &&
                 !(await rolesAcknowledgment(ctx, serverId, member.userId, member.joinedAt, member.roleIds)).acknowledged
             )
-                fail(403, "Advanced verification proof required before role dispatch")
+                fail(403, "Verification proof required before role dispatch")
             if (!refs.some((x) => x.desired && x.consumerKey === attempt.consumerKey))
                 fail(409, "Role reference withdrawn")
         } else {

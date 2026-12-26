@@ -76,7 +76,7 @@ test("gateway advanced verification leaves unrelated reaction-role events intact
                     mapping.roleId = native.second.id
                 remote.current.panelsEnabled = true
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 native.send.remove()
                 const sent = bot.rest.respond("POST /channels/:id/messages", (request) => {
                     const body = request.body as { content: string }
@@ -145,7 +145,7 @@ test("a failed autorole after web verification keeps the proof retryable", async
                     native = nativeRoles(bot),
                     rules = savedPanel(bot, native, remote, "verification")
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 remote.current.autoroleEnabled = true
                 remote.current.autoroleIds = [native.second.id]
                 const store = {
@@ -202,7 +202,7 @@ test("accepted custom proof uses existing native role dispatch and preserves unr
                     native = nativeRoles(bot),
                     rules = savedPanel(bot, native, remote, "verification")
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 const member = yield* bot.client.members.fetch({
                     guildId: bot.fixtures.ids.guild,
                     userId: native.targetId,
@@ -252,7 +252,7 @@ test("a proof for a member who left or rejoined is settled as failed without a c
                     native = nativeRoles(bot),
                     rules = savedPanel(bot, native, remote, "verification")
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 const config = { token, serverId: bot.fixtures.ids.guild },
                     base = {
                         challengeId: "synthetic-request-id",
@@ -291,7 +291,7 @@ test("a missing read other than the human's membership keeps the proof for a ret
                     native = nativeRoles(bot),
                     rules = savedPanel(bot, native, remote, "verification")
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 const member = yield* bot.client.members.fetch({
                     guildId: bot.fixtures.ids.guild,
                     userId: native.targetId,
@@ -334,7 +334,7 @@ test("missing website configuration and forged private recipient stop native ver
                     native = nativeRoles(bot),
                     panel = savedPanel(bot, native, remote, "verification")
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
                     body: {
                         items: [{ id: native.targetId, username: "Synthetic reactor" }],
@@ -395,7 +395,7 @@ test("!verify with advanced verification answers the member in the channel for e
                 const native = nativeRoles(bot),
                     panel = savedPanel(bot, native, remote, "verification")
                 remote.current.verificationEnabled = true
-                remote.current.advancedVerificationEnabled = true
+                remote.current.verificationEnabled = true
                 native.send.remove()
                 const sent = bot.rest.respond("POST /channels/:id/messages", (request) => {
                     const message = f.message({

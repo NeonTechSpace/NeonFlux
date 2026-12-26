@@ -17,6 +17,7 @@ import {
     backupGain,
     type BackupCategory,
     type BackupChange,
+    type BackupChannelSummary,
     type BackupConfigObject,
     type BackupContext,
     type BackupItem,
@@ -449,11 +450,12 @@ async function backupPlanSegment(
             seen.add(object.sourceId)
         }
         received.structure += segment.structure.length
-        // A category's decision reads the channels that follow it, which come in later segments, so the categories carry their summaries
+        // A category's decision reads the channels that follow it, which come in later segments, so the categories carry their summaries. A
+        // channel's own decision reads no other channel
         const view = await backupStructureView(
                 ctx,
                 plan,
-                segment.kind === "categories" ? [...segment.structure, ...segment.channels] : segment.structure,
+                segment.kind === "categories" ? [...segment.structure, ...segment.channels] : [],
                 plan.match,
                 earlier.filter((x) => x.disposition === "create").map((x) => x.sourceId),
             ),
@@ -528,7 +530,21 @@ async function backupPlanSegment(
         if (!header.selected.includes("structure") || (plan.phase ?? 0) >= segmentPhase.structure)
             fail(400, "Invalid restore segment")
         const earlier = await channelItems(ctx, plan._id),
-            archived = earlier.flatMap((x) => (x.object ? [backupStructure(x.object)] : [])),
+            // The order and the deletions read which channels the archive holds and their places. Up to 500 channels come at once here, so
+            // their permissions, which nothing below reads, are not checked and hashed again
+            archived = earlier.flatMap((x): BackupChannelSummary[] => {
+                if (!x.object) return []
+                const { sourceId, parentId, managed, position } = x.object as BackupStructureObject
+                return [
+                    {
+                        sourceId,
+                        parentId,
+                        overwrites: "",
+                        ...(managed ? { managed } : {}),
+                        ...(position !== undefined ? { position } : {}),
+                    },
+                ]
+            }),
             view = await backupStructureView(ctx, plan, archived, plan.match),
             drafts: Draft[] = []
         if (plan.match && proof) {

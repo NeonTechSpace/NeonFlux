@@ -833,10 +833,10 @@ test("Match mode plans its deletions with the rest of the archive, which has no 
         extra = f.channel("300"),
         proof = f.proof([], [], [f.seen(archive)], [f.listing(archive), f.listing(extra)])
     const manifest = f.manifest([], profiles, [archive])
-    // The channel and five pages of XP, and match adds the deletion of the channel the archive does not hold
-    assert.equal((await f.plan(manifest, proof)).plan.itemCount, 6)
+    // The channel and thirteen pages of XP, and match adds the deletion of the channel the archive does not hold
+    assert.equal((await f.plan(manifest, proof)).plan.itemCount, 14)
     const matched = await f.plan(manifest, proof, true)
-    assert.deepEqual([matched.plan.itemCount, matched.plan.counts.delete], [7, 1])
+    assert.deepEqual([matched.plan.itemCount, matched.plan.counts.delete], [15, 1])
 })
 
 // A category that is private on the server and public in the archive, with channels that follow it

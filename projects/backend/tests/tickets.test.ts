@@ -1582,7 +1582,7 @@ test("Submitting with the other audience word is refused for the word, not blame
     assert.deepEqual([wrong.status, answer.code], [409, "REFUSED"])
     assert.match(
         answer.error!,
-        new RegExp(`opens a (private|public) conversation. Send submit ${d.intakeNo} (private|public)$`),
+        new RegExp(`opens a (private|public) conversation. Send !ticket submit ${d.intakeNo} (private|public)$`),
     )
 })
 

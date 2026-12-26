@@ -1972,6 +1972,8 @@ test("Search finds a section by what people call it, without unrelated matches",
         ["token", "mcp", "AI access"],
         ["birthday", "milestones", "Birthdays and anniversaries"],
         ["!automod", "moderation", "Moderation"],
+        ["!ban", "moderation", "Moderation"],
+        ["!lockdown", "lockdown", "Lockdown"],
     ] as const) {
         assert.equal(searchSections(query)[0], id)
         fireEvent.keyDown(window, { key: "k", ctrlKey: true })

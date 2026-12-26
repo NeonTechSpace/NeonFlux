@@ -11,6 +11,7 @@ import { readPublishingAuthority } from "./publishing-permissions.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { causeFix } from "./permission-fix.ts"
+import { channelFix } from "./dashboard-fix.ts"
 
 // The bot reads only the grant. A reserved attempt is never sent again
 const reserveResult = DashboardPublishingReserveResult.mapFields(Struct.pick(["grant"]))
@@ -85,10 +86,21 @@ export function processDashboardMessagesPass(config: BotConfig, client: Client, 
                 Effect.catchCause((cause) =>
                     Cause.hasInterrupts(cause)
                         ? Effect.failCause(cause)
-                        : request("/dashboard-messages/fail", {
-                              serverId,
-                              jobId: job.id,
-                              ...causeFix(cause, job.channelId),
+                        : Effect.gen(function* () {
+                              const reason =
+                                  causeFix(cause, job.channelId).reason ??
+                                  (yield* channelFix(client, serverId, job.actorId, job.channelId, {
+                                      permissions:
+                                          Permissions.ViewChannel |
+                                          Permissions.SendMessages |
+                                          (job.content.embed ? Permissions.EmbedLinks : 0n),
+                                      member: "actor",
+                                  }))
+                              yield* request("/dashboard-messages/fail", {
+                                  serverId,
+                                  jobId: job.id,
+                                  ...(reason ? { reason } : {}),
+                              })
                           }).pipe(Effect.catch(() => Effect.void)),
                 ),
             )

@@ -39,6 +39,10 @@ export function fixSentence({
     return grant && above ? `${grant} and move it above ${above}` : grant || `Move the NeonFlux role above ${above}`
 }
 
+/** The fix for a channel Fluxer says does not exist, which is also its answer for one NeonFlux may not see */
+export const hiddenChannel = (channelId: string) =>
+    `NeonFlux cannot see ${format.channelMention(channelId)}. If the channel still exists, allow View channel for the NeonFlux role in it`
+
 /** How many milliseconds Fluxer makes NeonFlux wait after too many requests, for an error such a pause caused */
 export const pauseOf = (error: unknown) =>
     errors.isRateLimited(error)

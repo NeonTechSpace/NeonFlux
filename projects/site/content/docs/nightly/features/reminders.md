@@ -31,7 +31,7 @@ NeonFlux (DM): Reminder from Pixel Camp: take out the bins
 
 ## Set, list and cancel
 
-- `!remind 30m check the oven` counts from now. A time is written like `30m`, `12h`, `7d` or `1d12h`, from a minute to a year
+- `!remind 30m check the oven` counts from now. A time is written like `30m`, `12h`, `7d` or `1d12h`, from a minute to 365 days
 - `!remind list` sends the member their own list by DM
 - `!remind cancel 1` cancels reminder 1. Every member's numbers start at 1
 

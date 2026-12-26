@@ -8,6 +8,7 @@ import { useStoredDraft } from "./drafts"
 import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import { jobWording } from "./job-status"
+import { useNamed } from "./mentions"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
 import { FluxerMessagePreview } from "./fluxer-preview"
@@ -46,12 +47,12 @@ export function MessagesSection(props: SectionProps) {
     )
 }
 /** What to do about a message that did not arrive for sure */
-function trouble(job: DashboardMessageJob) {
+function trouble(job: DashboardMessageJob, named: (text: string) => string) {
     const { next, tone } = jobWording(job.state, "message")
     if (tone !== "problem") return undefined
     return (
         <>
-            {job.error && <span className="error-text">{job.error}. </span>}
+            {job.error && <span className="error-text">{named(job.error)}. </span>}
             {next}
         </>
     )
@@ -82,6 +83,7 @@ export function Messages({
     /** The request list failed to load, which the section reports itself */
     jobsUnavailable?: boolean
 }) {
+    const named = useNamed()
     const status: ConnectionStatus = connectionStatus ?? (connected ? "live" : "offline")
     const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
     const compose = useStoredDraft("compose", emptyCompose),
@@ -283,7 +285,7 @@ export function Messages({
                                         {excerpt(job.content)}
                                     </Named>
                                 }
-                                about={trouble(job)}
+                                about={trouble(job, named)}
                                 mark={
                                     <Mark tone={tones[jobWording(job.state, "message").tone]}>
                                         {jobWording(job.state, "message").label}

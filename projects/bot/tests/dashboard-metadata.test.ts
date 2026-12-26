@@ -12,7 +12,7 @@ import { mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 
 test("Dashboard metadata uses actual Manage community authority separately from its real destination owner", async (t) => {
-    for (const scenario of ["enabled", "disabled", "revoked", "missing-embed", "malformed-account"] as const)
+    for (const scenario of ["enabled", "disabled", "revoked", "missing-embed", "refused", "malformed-account"] as const)
         await t.test(scenario, async (st) => {
             await Effect.runPromise(
                 Effect.scoped(
@@ -30,7 +30,9 @@ test("Dashboard metadata uses actual Manage community authority separately from 
                                 Permissions.SendMessages |
                                 Permissions.EmbedLinks |
                                 Permissions.ReadMessageHistory,
-                            ...(scenario === "missing-embed" ? { channelDeny: Permissions.EmbedLinks } : {}),
+                            ...(scenario === "missing-embed" || scenario === "refused"
+                                ? { channelDeny: Permissions.EmbedLinks }
+                                : {}),
                         })
                         p.guildRoute.remove()
                         bot.rest.respond("GET /guilds/:id", { body: f.guild({ owner_id: p.targetId }) })
@@ -109,6 +111,9 @@ test("Dashboard metadata uses actual Manage community authority separately from 
                             const request = call.body as DashboardMetadataExecuteRequest
                             executions.push(request)
                             if (request.recipientOwner) assert.equal(request.recipientOwner.actor.userId, p.targetId)
+                            // The real backend answers a destination the bot cannot use with a plain 403
+                            if (scenario === "refused")
+                                return Response.json({ error: "Destination unavailable" }, { status: 403 })
                             const accepted =
                                 request.managerAuthorized &&
                                 (scenario === "disabled" || request.recipientOwner?.botAuthorized)
@@ -131,6 +136,13 @@ test("Dashboard metadata uses actual Manage community authority separately from 
                         if (scenario === "malformed-account") {
                             assert.equal(executions.length, 0)
                             assert.equal(failures.length, 1)
+                            return
+                        }
+                        if (scenario === "refused") {
+                            assert.equal(
+                                (failures[0] as { reason?: string }).reason,
+                                `Grant Embed links to the NeonFlux role and allow it in <#${f.ids.channel}>`,
+                            )
                             return
                         }
                         assert.equal(executions.length, 1)

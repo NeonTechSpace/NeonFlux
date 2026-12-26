@@ -236,7 +236,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             !rules.withdrawing &&
             rules.published?.revision === rules.revision &&
             // Without Turnstile keys the website check works alone. Only keys that cannot work keep members out
-            (!roles.advancedVerificationEnabled || roles.turnstileEnabled === false || turnstileSetup() !== "broken"),
+            (!roles.turnstileEnabled || turnstileSetup() !== "broken"),
         )
     // Temporary roles have no switch. They are on while a grant or a role default exists
     const temporary = exists(tempGrant) || tempSettings.roles.length > 0

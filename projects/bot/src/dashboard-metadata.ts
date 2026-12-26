@@ -9,15 +9,20 @@ import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import type { BotConfig } from "./config.ts"
-import { createBackendRequest } from "./backend-http.ts"
+import { createBackendRequest, refusedReason } from "./backend-http.ts"
 import { readMetadataLogContext } from "./metadata-log-permissions.ts"
 import { nativeHumanAccount, readNativeAccount, readSafetyAuthority } from "./safety-permissions.ts"
 import { metadataRechecks } from "./metadata-log-events.ts"
 import { causeFix } from "./permission-fix.ts"
+import { channelFix } from "./dashboard-fix.ts"
 
 export class DashboardMetadataError extends Data.TaggedError("DashboardMetadataError")<{
     readonly stage: "identity" | "result"
 }> {}
+
+/** What NeonFlux needs in a log channel */
+const LOG_PERMISSIONS =
+    Permissions.ViewChannel | Permissions.SendMessages | Permissions.EmbedLinks | Permissions.ReadMessageHistory
 
 export function processDashboardMetadataPass(config: BotConfig, client: Client) {
     return Effect.gen(function* () {
@@ -94,10 +99,33 @@ export function processDashboardMetadataPass(config: BotConfig, client: Client) 
                 Effect.catchCause((cause) =>
                     Cause.hasInterrupts(cause)
                         ? Effect.failCause(cause)
-                        : request("/dashboard-metadata/fail", {
-                              serverId,
-                              jobId: job.id,
-                              ...causeFix(cause, "channelId" in job.operation ? job.operation.channelId : undefined),
+                        : Effect.gen(function* () {
+                              const op = job.operation
+                              let { reason }: { reason?: string | undefined } = causeFix(
+                                  cause,
+                                  "channelId" in op ? op.channelId : undefined,
+                                  (error) => refusedReason(error as { code?: string; reason?: string }),
+                              )
+                              const routes = op.type === "routes-batch" ? op.routes.filter((r) => r.enabled) : [op],
+                                  seen = new Set<string>()
+                              for (const route of routes) {
+                                  if (reason || !("channelId" in route) || !route.channelId) continue
+                                  if (seen.has(route.channelId)) continue
+                                  seen.add(route.channelId)
+                                  const ownerId = "ownerId" in route ? route.ownerId : undefined
+                                  reason = yield* channelFix(
+                                      client,
+                                      serverId,
+                                      ownerId ?? job.actorId,
+                                      route.channelId,
+                                      { permissions: LOG_PERMISSIONS, ...(ownerId ? { member: "admin" } : {}) },
+                                  )
+                              }
+                              yield* request("/dashboard-metadata/fail", {
+                                  serverId,
+                                  jobId: job.id,
+                                  ...(reason ? { reason } : {}),
+                              })
                           }).pipe(Effect.catch(() => Effect.void)),
                 ),
             )

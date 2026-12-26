@@ -88,7 +88,7 @@ import { applyReminderSettings } from "./remindersStore.ts"
 import { applyGiveawayManagement } from "./giveaways.ts"
 import { applyBoardManagement } from "./boards.ts"
 import type { ConfigurationChange } from "./configurationChange.ts"
-import { canonicalJson, decode, fail, object, integer } from "./validation.ts"
+import { canonicalJson, decode, fail, failedWith, object, integer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 import type { CleanupContext } from "@neonflux/contracts/cleanup"
 
@@ -581,17 +581,29 @@ async function apply(
             createdAt: job.createdAt,
             source: { kind: "job" as const, jobId: job._id },
         }
-    return applyOperation(
-        ctx,
-        job.serverId,
-        job.family,
-        operation,
-        identity,
-        change,
-        context,
-        input.actor.roleIds,
-        job.expectedConfigRevision,
-    )
+    try {
+        return await applyOperation(
+            ctx,
+            job.serverId,
+            job.family,
+            operation,
+            identity,
+            change,
+            context,
+            input.actor.roleIds,
+            job.expectedConfigRevision,
+        )
+    } catch (error) {
+        // What collides with the saved settings, such as a name in use or a full list, says so itself. The website shows that
+        // sentence when it saves directly, and the bot passes on only a REFUSED one
+        for (const status of [400, 404, 409, 413, 429, 503, 507])
+            if (failedWith(error, status)) {
+                const { error: sentence, code } = error.data as { error?: unknown; code?: unknown }
+                if (typeof sentence === "string" && sentence !== "Invalid request" && code === undefined)
+                    fail(status, sentence, "REFUSED")
+            }
+        throw error
+    }
 }
 /** A queued job's session while its permission grant holds. Otherwise the job fails and there is none */
 async function holdGrant(ctx: MutationCtx, job: Doc<"dashboardConfigurationJobs">, managerAuthorized: boolean) {
@@ -645,7 +657,7 @@ async function refuseUnderDefcon(
         .withIndex("by_server", (q) => q.eq("serverId", serverId))
         .unique()
     if (moderation?.config.defcon === 1 && !configurationCritical(family, operation))
-        fail(403, "This setting cannot be changed while DEFCON 1 is active")
+        fail(403, "This setting cannot be changed while DEFCON 1 is active", "REFUSED")
 }
 /**
  * The bot claims a queued job before its native work, acquiring a lease and claim token so a retried pass cannot double-run

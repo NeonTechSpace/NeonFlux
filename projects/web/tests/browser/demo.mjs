@@ -163,7 +163,7 @@ const rulesPanel = () =>
             .query("roleSettings")
             .withIndex("by_server", (q) => q.eq("serverId", serverId))
             .unique()
-        const on = { verificationEnabled: true, advancedVerificationEnabled: true }
+        const on = { verificationEnabled: true }
         if (settings) await ctx.db.patch(settings._id, { config: { ...settings.config, ...on } })
         else
             await ctx.db.insert("roleSettings", {

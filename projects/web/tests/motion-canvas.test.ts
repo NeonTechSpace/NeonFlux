@@ -238,7 +238,7 @@ test("Dots are whole device pixels at every zoom, reported by the browser or by 
     for (const [ratio, by, size, dot] of [
         [2, "zoom", 640, 5],
         [1.5, "resize", 480, 3],
-        [5, "zoom", 1600, 10],
+        [5, "zoom", 1600, 8],
     ] as const) {
         await act(async () => at.scaled(ratio, by))
         assert.equal(canvas.width, size)

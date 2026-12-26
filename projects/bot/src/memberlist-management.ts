@@ -144,7 +144,7 @@ function applyMemberList(client: Client, serverId: string, authority: SafetyAuth
         return true
     })
 }
-class MemberListError extends Data.TaggedError("MemberListError")<{ readonly reason: string }> {}
+export class MemberListError extends Data.TaggedError("MemberListError")<{ readonly reason: string }> {}
 
 function describe(error: unknown) {
     if (error instanceof MemberListError) return error.reason

@@ -83,6 +83,41 @@ test("A level-up channel in a leveling backup is a checked channel reference tha
     )
 })
 
+test("A restore maps every channel a setting names, and takes a voice channel wherever a setting names a channel", async (t) => {
+    const channels = (item: BackupConfigObject) =>
+        backupImports
+            .backupConfigReferences(item)
+            .flatMap((ref) => (ref.type === "role" || ref.type === "member" ? [] : [ref.id]))
+    for (const [family, sample] of Object.entries(await samples()))
+        for (const item of [sample.before, sample.after])
+            assert.deepEqual(
+                channels(await backupRewriteConfig(item, async (id) => `9${id}`)),
+                channels(item).map((id) => `9${id}`),
+                family,
+            )
+
+    const f = await fixture(t),
+        voice = f.channel("101", "voice"),
+        counter: BackupConfigObject = {
+            family: "counter",
+            sourceId: "101",
+            value: { channelId: "101", kind: "members", template: "Members: {count}" },
+        }
+    const recreated = await f.plan(f.manifest([counter], [], [voice]), f.proof([voice]))
+    assert.deepEqual(
+        recreated.items.map((x) => [x.family, x.disposition, x.reason]),
+        [
+            ["structure", "create", null],
+            ["counter", "create", null],
+        ],
+    )
+    const present = await f.plan(
+        f.manifest([counter]),
+        f.proof([], [{ ...f.ref("101", "category"), type: "voice" as const }]),
+    )
+    assert.deepEqual([present.items[0]!.disposition, present.items[0]!.reason], ["create", null])
+})
+
 test("Backup authenticates every route and requires current exact Owner, provider and private DM", async (t) => {
     const f = await fixture(t)
     await status(
@@ -1673,9 +1708,9 @@ async function samples(): Promise<Record<Family, Sample>> {
                 threshold: 5,
                 selfReactions: true,
                 bots: false,
-                ignoredChannelIds: [],
+                ignoredChannelIds: ["30"],
             },
-            ["channelId", "selfReactions", "threshold"],
+            ["channelId", "ignoredChannelIds", "selfReactions", "threshold"],
             false,
         ),
         feeds: pair(
@@ -2679,7 +2714,7 @@ test("Automod rules that would pass the server's pattern total are blocked by na
 test("Automod rules split across two restore segments preview the pattern total their steps will find", async (t) => {
     const r = await restoration(t),
         all = await samples()
-    // Patterns of 200 characters, so two rules of 1,000 fill most of a segment's 512 KiB and the third rule comes in the next segment
+    // Patterns of 200 characters, so a rule of 1,000 fills a segment on its own and the next rule comes in the next segment
     const words = (prefix: string, count: number) =>
         Array.from({ length: count }, (_, i) => `${prefix}${i}`.padEnd(200, "z"))
     const automod = (name: string, patterns: string[]): BackupConfigObject =>
@@ -2694,8 +2729,8 @@ test("Automod rules split across two restore segments preview the pattern total 
         automod("c", words("c", 600)),
     )
     const segments = (await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.segmentDigests!
-    assert.equal(segments.length, 2)
-    // The first segment's rules hold the server's 2,000 patterns, so the preview blocks the third rule as its step does
+    assert.equal(segments.length, 3)
+    // The first two segments' rules hold the server's 2,000 patterns, so the preview blocks the third rule as its step does
     const reason = "The server's automod rules would hold more than 2000 patterns together"
     const outcome = (items: BackupItem[]) =>
         Object.fromEntries(items.map((x) => [x.sourceId, [x.disposition, x.state, x.reason]]))
@@ -2720,7 +2755,7 @@ test("Automod rules split across two restore segments preview the pattern total 
         automod("b2", words("o", 1000)),
         automod("c", words("c", 200)),
     )
-    assert.equal((await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.segmentDigests!.length, 2)
+    assert.equal((await r.db.run((ctx) => ctx.db.query("backupPlans").first()))!.segmentDigests!.length, 4)
     assert.deepEqual(outcome(updated.items), {
         a: ["update", "planned", null],
         b: ["create", "planned", null],
@@ -2739,37 +2774,36 @@ test("A role setting restored from an archive that leaves out its optional value
     const r = await restoration(t),
         all = await samples()
     const roles = all.roles.before as Extract<BackupConfigObject, { family: "roles" }>
-    const { reservations: _reservations, advancedVerificationEnabled: _advanced, ...plain } = roles.value
+    const { reservations: _reservations, turnstileEnabled: _turnstile, ...plain } = roles.value
     const archived: BackupConfigObject = { ...roles, value: plain }
-    // An installation without Turnstile keys restores the website check and the choice about Cloudflare, which has no effect there
-    withTestEnv(t, { TURNSTILE_SECRET_KEY: undefined, TURNSTILE_HOSTNAMES: undefined })
-    // The server later got reservations and advanced verification without Cloudflare
+    withTestEnv(t, {
+        NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
+        TURNSTILE_SECRET_KEY: "synthetic-widget-secret",
+        TURNSTILE_HOSTNAMES: undefined,
+    })
+    // The server later got reservations and Cloudflare in its web check
     await r.restore({
         ...roles,
         value: {
             ...plain,
-            advancedVerificationEnabled: true,
-            turnstileEnabled: false,
+            turnstileEnabled: true,
             reservations: [{ userId: "20", roleIds: ["40"] }],
         },
     })
     const planned = await r.plan(r.manifest([archived]), r.proof())
     assert.deepEqual(
         [planned.items[0]!.disposition, [...planned.items[0]!.changed!].sort()],
-        ["update", ["advancedVerificationEnabled", "reservations", "turnstileEnabled"]],
+        ["update", ["reservations", "turnstileEnabled"]],
     )
     await r.confirm(planned.plan)
     assert.equal((await read(await r.apply(planned.items[0]!, r.proof()))).item.state, "updated")
     const settings = (await r.db.run((ctx) => ctx.db.query("roleSettings").first()))!.config
-    assert.deepEqual(
-        [settings.advancedVerificationEnabled, settings.turnstileEnabled, settings.reservations],
-        [false, true, []],
-    )
-    // The same archive now reads as identical, and so does one that spells the defaults out
+    assert.deepEqual([settings.turnstileEnabled, settings.reservations], [false, []])
+    // The same archive now reads as identical, and so does an old one that spells the defaults and the former choice out
     assert.equal((await r.plan(r.manifest([archived]), r.proof())).items[0]!.disposition, "skip")
     const spelled: BackupConfigObject = {
         ...roles,
-        value: { ...plain, advancedVerificationEnabled: false, turnstileEnabled: true, reservations: [] },
+        value: { ...plain, advancedVerificationEnabled: true, turnstileEnabled: false, reservations: [] },
     }
     assert.equal((await r.plan(r.manifest([spelled]), r.proof())).items[0]!.disposition, "skip")
 })
@@ -2925,8 +2959,8 @@ test("25 ticket categories restore to an empty server, in one segment and across
         value: { ...(all.ticketCategory.before.value as object), name } as never,
     })
     const categories = Array.from({ length: 25 }, (_, i) => category(`c${String(i).padStart(2, "0")}`))
-    // Drafts come before ticket categories, so 490 of them leave room for only ten categories in the first segment of 500
-    const drafts = Array.from({ length: 490 }, (_, i): BackupConfigObject => ({
+    // Drafts come before ticket categories, so 15 of them leave room for only ten categories in the first segment of 25
+    const drafts = Array.from({ length: 15 }, (_, i): BackupConfigObject => ({
         family: "draft",
         sourceId: `draft_d${i}`,
         value: { kind: "draft", name: `d${i}`, content: { content: "x" } },
@@ -2943,7 +2977,7 @@ test("25 ticket categories restore to an empty server, in one segment and across
         await r.wipe()
         const planned = await r.plan(r.manifest(config), r.proof())
         const row = await r.db.run((ctx) => ctx.db.get(planned.plan.planId as never))
-        assert.equal((row as { segmentDigests: string[] }).segmentDigests.length, config.length > 500 ? 2 : 1)
+        assert.equal((row as { segmentDigests: string[] }).segmentDigests.length, config.length > 25 ? 2 : 1)
         assert.deepEqual(await dispositions(planned.plan.planId), Array(25).fill("create"))
     }
 })
@@ -3680,7 +3714,7 @@ test("A finished schedule that a restore starts again takes a place, and one wit
     assert.equal(await counted(), 50)
     // With one place free the first starts again in it, and the second has none left, in one segment and across two
     await places(1)
-    const drafts = Array.from({ length: 499 }, (_, i): BackupConfigObject => ({
+    const drafts = Array.from({ length: 24 }, (_, i): BackupConfigObject => ({
         family: "draft",
         sourceId: `draft_d${i}`,
         value: { kind: "draft", name: `d${i}`, content: { content: "x" } },

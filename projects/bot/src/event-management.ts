@@ -31,7 +31,7 @@ import { moderationActor } from "./moderation.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { ago, at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
-import { readCommandChannel } from "./channel-parents.ts"
+import { readChannelParent } from "./channel-parents.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { memberTimeout } from "./safety-permissions.ts"
 
@@ -105,8 +105,8 @@ export function handleEventCommand(
             return
         }
         const { client, message } = context
-        // A command in any post of a forum destination counts as in the forum
-        const here = yield* readCommandChannel(client, message.channelId)
+        // A command in a thread, such as an event's discussion or a post of a forum destination, counts as in the channel that holds it
+        const here = (yield* readChannelParent(client, message.channelId)) ?? message.channelId
         const fresh = () =>
             readEventsContext(client, config.serverId, message.author.id, here, {
                 staff: !eventPublic(command),
@@ -209,7 +209,7 @@ export function handleEventCommand(
                     result.entries
                         .map(
                             (e) =>
-                                `**${e.name}** ${neutralMentions(e.title)} #${e.occurrenceNo}, ${at(e.startsAt)}, ${e.choice === "going" ? "Going" : "Maybe"}`,
+                                `**${e.name}** ${neutralMentions(e.title)} #${e.occurrenceNo}, ${at(e.startsAt)}, ${e.choice === "going" ? "Going" : "Maybe"}${e.waiting ? ", on the waiting list" : ""}`,
                         )
                         .join("\n") || "You have no Going or Maybe RSVPs for events here",
                 ...(result.more ? { note: "Showing the 20 soonest" } : {}),

@@ -65,6 +65,12 @@ async function server(
     t: TestContext,
     body: (kit: Awaited<ReturnType<typeof kitOf>>) => Effect.Effect<void, unknown, Scope.Scope>,
 ) {
+    // A verification link is cleaned up a day later, and that timer must not keep the test process open
+    const { setTimeout } = globalThis
+    t.mock.method(globalThis, "setTimeout", (callback: () => void, delay?: number) => {
+        const timer = setTimeout(callback, delay)
+        return (delay ?? 0) > 60000 ? timer.unref() : timer
+    })
     const f = await adapterFixture(t, modules, { NEONFLUX_SERVER_ID: ids.server }, false)
     await Effect.runPromise(
         Effect.scoped(
@@ -105,16 +111,20 @@ async function server(
                     // Fluxer reports a role change as a member update, which keeps the bot's copy of the member current
                     syncGateway: true,
                 })
+                let signal = 0,
+                    push: (version: number) => void = () => {}
                 const bot = yield* createTestBot({
                     ...createBotOptions({
                         token: Redacted.make("synthetic-chat-setup-token"),
                         serverId: ids.server,
+                        websiteUrl: "https://dashboard.example.test",
                         backend: {
                             ...f.config,
                             client: {
                                 ...f.config.client,
                                 subscribe: (_name: string, _args: unknown, onValue: (value: unknown) => void) => {
-                                    onValue({ version: 0 })
+                                    push = (version) => onValue({ version })
+                                    push(signal)
                                     return () => {}
                                 },
                             },
@@ -123,7 +133,7 @@ async function server(
                     world,
                 })
                 yield* bot.ready()
-                yield* body(kitOf(f, world, bot))
+                yield* body(kitOf(f, world, bot, () => push(++signal)))
                 assert.deepEqual(bot.failures(), [])
             }),
         ).pipe(Effect.provide(Layer.succeed(Logger.CurrentLoggers, new Set()))) as Effect.Effect<void>,
@@ -135,6 +145,7 @@ function kitOf(
     f: Awaited<ReturnType<typeof adapterFixture>>,
     world: ReturnType<typeof createTestWorld>,
     bot: Effect.Success<ReturnType<typeof createTestBot>>,
+    pushWork: () => void,
 ) {
     const mentioned = (text: string) =>
         text
@@ -197,7 +208,32 @@ function kitOf(
             timeoutMs: 15000,
         })
     }
-    return { f, world, bot, say, one, posted, heldRoles, react }
+    /** Jo reacts to the rules and passes the check behind the link the bot sends, which the website would record */
+    const acceptRules = (message: Parameters<typeof bot.react>[0]) =>
+        Effect.gen(function* () {
+            yield* react(message, "✅")
+            const link = [...world.messages.values()].findLast((sent) => /\/verify\?token=/.test(sent.content ?? ""))
+            assert.ok(link, "The bot sends Jo a link")
+            yield* Effect.promise(() =>
+                f.backend.run(async (ctx) => {
+                    const [row, ...others] = (await ctx.db.query("verificationLinks").collect()).filter(
+                        (entry) => entry.status === "issued",
+                    )
+                    assert.ok(row && !others.length)
+                    assert.equal(row.userId, ids.member)
+                    await ctx.db.patch(row._id, {
+                        status: "solved",
+                        startedAt: f.now(),
+                        solvedAt: f.now(),
+                        solveExpiresAt: f.now() + 90000,
+                    })
+                }),
+            )
+            pushWork()
+            // The bot's worker finishes a passed check on its own, some time after the signal
+            while (!f.calls.some((call) => call.path === "/verification/delivery")) yield* Effect.sleep(10)
+        })
+    return { f, world, bot, say, one, posted, heldRoles, react, acceptRules }
 }
 
 /** The commands in the numbered chat steps under a heading of a public docs page, in order */
@@ -217,7 +253,7 @@ function docSteps(page: string, heading: string) {
 test("an empty server follows the public steps for greetings, role panels, rules and suggestions", async (t) => {
     await server(t, (kit) =>
         Effect.gen(function* () {
-            const { say, one, posted, react, world, heldRoles } = kit
+            const { say, one, posted, react, acceptRules, world, heldRoles } = kit
             for (const step of docSteps("welcome", "Set it up")) {
                 const replies = yield* say(step)
                 assert.ok(replies.length, step)
@@ -251,7 +287,7 @@ test("an empty server follows the public steps for greetings, role panels, rules
             // Rules verification
             const rules = yield* one(docSteps("verification", "Set it up")[0]!)
             assert.equal(rules.title, "Rules verification is on")
-            yield* react(posted("rules")[0]!, "✅")
+            yield* acceptRules(posted("rules")[0]!)
             assert.ok(heldRoles(ids.member).includes(roles.Member))
 
             // Suggestions, then an idea without quotes
@@ -395,7 +431,7 @@ test("the moderation words act, refuse and stay quiet by persona, and a reply na
 test("sending a setup command again changes what it made, and nothing else is overwritten or posted twice", async (t) => {
     await server(t, (kit) =>
         Effect.gen(function* () {
-            const { f, one, say, posted, react, heldRoles, world } = kit
+            const { f, one, say, posted, acceptRules, heldRoles, world } = kit
             const templates = () =>
                 Effect.promise(() => f.backend.run((ctx) => ctx.db.query("publishingDrafts").collect())).pipe(
                     Effect.map((rows) =>
@@ -421,7 +457,7 @@ test("sending a setup command again changes what it made, and nothing else is ov
 
             // Members accept the exact rules they saw, so a panel is replaced only on purpose, and they accept again on the new message
             yield* one('!verify set #rules @Member ✅ "Read the rules and react"')
-            yield* react(posted("rules")[0]!, "✅")
+            yield* acceptRules(posted("rules")[0]!)
             assert.deepEqual(heldRoles(ids.member), [roles.Member])
             assert.match(
                 (yield* one('!verify set #rules @Member ✅ "Read the rules and react"')).text,

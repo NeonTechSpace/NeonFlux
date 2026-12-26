@@ -2,18 +2,20 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
     beginRide,
+    calmDraw,
+    calmField,
     createMotionCaptcha,
     fieldFrame,
     leavesTheStart,
     motionChallenge,
     motionField,
-    motionFlashPeaks,
     motionRandom,
+    motionWindowPeaks,
     rasterizeMotionFrame,
     rideMotion,
     rideOn,
     rideWorthChecking,
-    waitingField,
+    waitingFrames,
     whirlAt,
     whirlWay,
     MOTION_CAPTCHA_DOTS,
@@ -44,7 +46,8 @@ import {
 } from "@neonflux/contracts/motion-captcha"
 
 const seed = "0123456789abcdef0123456789abcdef"
-const begun = beginRide(seed, 1, 0, 0)
+const draw = calmDraw(seed),
+    begun = beginRide(seed, draw, 1, 0, 0)
 /** Rides from one moment to another at a distance from the whirl's middle, which it takes up at the pace of a hand */
 const along = (ride: SparkRide, until: number, far = 0): SparkSample[] => {
     const way = whirlWay(seed, 1, ride.way),
@@ -153,15 +156,15 @@ test("the private seed alone regenerates the field, and a ride goes on from it w
     const captcha = createMotionCaptcha(motionRandom(seed))
     assert.deepEqual(Object.keys(captcha), ["motionSeed"])
     assert.match(captcha.motionSeed, /^[0-9a-f]{32}$/)
-    assert.deepEqual(motionChallenge(seed), motionChallenge(seed))
-    const loop = decodeMotionFrames(motionChallenge(seed).motion)
+    assert.deepEqual(motionChallenge(seed, draw), motionChallenge(seed, draw))
+    const loop = decodeMotionFrames(motionChallenge(seed, draw).motion)
     assert.equal(loop.length, MOTION_CAPTCHA_LOOP)
     const from = 37,
-        ride = beginRide(seed, 1, from, 0),
+        ride = beginRide(seed, draw, 1, from, 0),
         frames = decodeMotionFrames(rideMotion(seed, 1, ride, 0))
     assert.deepEqual(frames[0], loop[from])
     // The loop closes: Its first frame follows its last as closely as any other
-    const field = motionField(seed, waitingField(seed).draw)
+    const field = motionField(seed, draw)
     assert.deepEqual(
         fieldFrame(field, MOTION_CAPTCHA_LOOP, SPARK_START).map(({ x, y }) => [Math.round(x), Math.round(y)]),
         fieldFrame(field, 0, SPARK_START).map(({ x, y }) => [Math.round(x), Math.round(y)]),
@@ -238,12 +241,23 @@ test("frame and path contracts reject malformed values and round trip public poi
         assert.equal(isSparkPath(bad), false)
 })
 test("photosensitivity guard covers every zoom step, the whole ride and two spark footprints", () => {
-    const { draw, frames } = waitingField(seed),
-        field = motionField(seed, draw),
-        way = whirlWay(seed, 1, begun.way),
-        ride = Array.from({ length: way.x.length }, (_, at) => fieldFrame(field, at, { x: way.x[at]!, y: way.y[at]! }))
-    for (const shown of [frames, ride])
-        assert.ok(motionFlashPeaks(shown).every((peak, at) => peak <= MOTION_CAPTCHA_FLASH_GUARD[at]!.budget))
+    // Any two frames of a ride stay in the budgets, wherever it goes and whichever frame it goes on from
+    const calm = (frames: Parameters<typeof motionWindowPeaks>[0]) =>
+        motionWindowPeaks(frames).every((peak, at) => 2 * peak <= MOTION_CAPTCHA_FLASH_GUARD[at]!.budget)
+    for (let at = 0; at < 6; at++) {
+        const text = (at * 7919 + 1).toString(16).padStart(32, "d"),
+            chosen = calmDraw(text),
+            field = motionField(text, chosen),
+            way = whirlWay(text, 1, beginRide(text, chosen, 1, at * 20, 0).way)
+        assert.ok(calm(waitingFrames(text, chosen)))
+        assert.ok(
+            calm(
+                Array.from({ length: way.x.length }, (_, index) =>
+                    fieldFrame(field, at * 20 + index, { x: way.x[index]!, y: way.y[index]! }),
+                ),
+            ),
+        )
+    }
     for (const step of MOTION_CAPTCHA_ZOOM_STEPS) {
         const guard = MOTION_CAPTCHA_FLASH_GUARD.find(
             (g) => g.columns >= step.columns && g.rows >= step.rows && g.budget <= step.budget,
@@ -263,8 +277,30 @@ test("photosensitivity guard covers every zoom step, the whole ride and two spar
         value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4
     for (const [r, g, b] of [...MOTION_CAPTCHA_RGB, [190, 148, 255], [245, 194, 94], [230, 211, 255]] as const)
         assert.ok(linear(r) / (linear(r) + linear(g) + linear(b)) < 0.8)
-    const clustered = Array.from({ length: 2 }, () => Array.from({ length: 400 }, () => ({ x: 128, y: 128 })))
-    assert.ok(motionFlashPeaks(clustered).some((peak, at) => peak > MOTION_CAPTCHA_FLASH_GUARD[at]!.budget))
+    const dot = { x: 128, y: 128, color: 0, swing: 0, turn: 1, phase: 0 },
+        crowd = Array.from({ length: 400 }, () => dot)
+    assert.equal(calmField({ water: crowd, whirl: [], spin: 2 }), false)
+    assert.equal(calmField({ water: [], whirl: crowd, spin: 2 }), false)
+    assert.equal(calmField({ water: [dot], whirl: [dot], spin: 2 }), true)
     assert.equal(rasterizeMotionFrame([{ x: 100, y: 100, color: 0 }], 1.25).pixels.filter(Boolean).length, 9)
-    assert.deepEqual([1.25, 2.5, 3.75, 5, 6.25].map(motionDotPixels), [3, 5, 7, 10, 10])
+    assert.deepEqual([1.25, 2.5, 3.75, 5, 6.25].map(motionDotPixels), [3, 5, 7, 8, 8])
+})
+test("a check does far less than Convex's second of work allows", () => {
+    // Convex took about 12 times as long as a developer's computer. Drawing the whole ride when it began took 160 ms here, and there
+    // nobody could begin one
+    const times = (work: () => unknown) => {
+        const runs = Array.from({ length: 9 }, () => {
+            const from = performance.now()
+            work()
+            return performance.now() - from
+        })
+        return runs.sort((a, b) => a - b)[4]!
+    }
+    const begin = times(() => rideMotion(seed, 1, beginRide(seed, draw, 1, 0, 0), 0)),
+        goOn = times(() => {
+            const { ride } = rideOn(seed, 1, begun, along(begun, 400), 400)
+            rideMotion(seed, 1, ride, 46)
+        })
+    assert.ok(begin < 60, `Beginning a ride took ${begin} ms`)
+    assert.ok(goOn < 60, `Going on took ${goOn} ms`)
 })

@@ -113,7 +113,7 @@ The [web check of verification](../features/verification.md) works without this.
 pnpm --dir backend exec convex env set TURNSTILE_SECRET_KEY
 ```
 
-From then on, the web check asks Cloudflare in every server. One server leaves it out with `!verify cloudflare off`, or with **Ask Cloudflare too** in **Welcome**, **Verification** on the dashboard. Both keys have to be there and belong together: With the secret key alone, members cannot start the check
+Then turn it on with `!verify cloudflare on`, or with **Ask Cloudflare too** in **Welcome**, **Verification** on the dashboard. Each server chooses for itself, and it starts off. Both keys have to be there and belong together: With the secret key alone, members cannot start the check
 
 A token counts only from the name in `NEONFLUX_WEBSITE_URL`. `TURNSTILE_HOSTNAMES` in the database replaces that name with a list, separated by commas, in small letters and without `https://`, port or path. It has to include the dashboard's own name
 

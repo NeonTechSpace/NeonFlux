@@ -1189,7 +1189,8 @@ function makeBackupPlan(
             archive: { channelId: dm, messageId: message.id },
             match,
         })
-        let plan = started.plan
+        let plan = started.plan,
+            checked: BackupContext | undefined
         for (const [segmentNo, segment] of segments.entries()) {
             // Channels and the deletions of a match restore read the server's channel list, and settings read what they name
             const native =
@@ -1206,11 +1207,17 @@ function makeBackupPlan(
                                 : segment.structure,
                           mappings,
                           [],
-                          segment.kind !== "config",
+                          // Only the categories, the deletions and the order are decided from the whole list
+                          segment.kind === "categories" || segment.kind === "structure",
                           // A check takes its channels from the one listing it reads, while a restore reads each channel fresh
                           segment.kind !== "config",
                       )
-            const context = yield* readBackupContext(client, config.serverId, owner, dm)
+            // Pages of XP follow each other without native reads, so they share one Owner and DM check while it is fresh
+            const context: BackupContext =
+                native === null && checked && (yield* Clock.currentTimeMillis) - checked.observedAt <= PASS_READ_MS
+                    ? checked
+                    : yield* readBackupContext(client, config.serverId, owner, dm)
+            checked = context
             plan = (yield* store.previewSegment({
                 serverId: config.serverId,
                 context,

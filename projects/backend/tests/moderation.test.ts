@@ -2800,18 +2800,21 @@ test("New-member probation blocks links, invites, attachments and forwards, resp
     assert.equal(linkHit.case?.incident, "probation")
     assert.match(linkHit.case?.reason ?? "", /link/i)
     // Invite link blocked
+    f.advance(10000)
     const inviteHit = await read<ModerationEvaluateResult>(
         await f.evaluate("join fluxer.gg/raid123", { joinedAt: recentJoin }),
     )
     assert.equal(inviteHit.grant?.action, "timeout")
     assert.match(inviteHit.case?.reason ?? "", /invite/i)
     // Attachment blocked
+    f.advance(10000)
     const attHit = await read<ModerationEvaluateResult>(
         await f.evaluate("look", { joinedAt: recentJoin, attachments: [{ filename: "pic.png" }] }),
     )
     assert.equal(attHit.grant?.action, "timeout")
     assert.match(attHit.case?.reason ?? "", /attachment/i)
     // Forwarded message blocked
+    f.advance(10000)
     const fwdHit = await read<ModerationEvaluateResult>(
         await f.evaluate("", { joinedAt: recentJoin, hasForward: true }),
     )
@@ -2925,6 +2928,80 @@ test("Alt-guard join actions enforce quarantine and jail with safe fallbacks, an
         await f.post("/moderation/manage", f.manageRequest({ type: "settings", patch: { altGuardEnabled: true } })),
         403,
     )
+})
+
+test("Messages sent before an automatic timeout took hold are only logged, and a later timeout still works", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("spam", { action: "timeout", threshold: 3, windowSeconds: 10, durationSeconds: 600 }),
+    })
+    // A burst reaches the backend faster than the bot's copy of the member shows the timeout, so every message says none runs
+    const spam = async () => read<ModerationEvaluateResult>(await f.evaluate("spam"))
+    await spam()
+    await spam()
+    const first = await spam()
+    assert.equal(first.grant?.action, "timeout")
+    const waiting = await spam()
+    assert.equal(waiting.grant?.action, "log")
+    assert.equal(waiting.blocked, true)
+    const until = new Date(f.now() + 600000).toISOString()
+    assert.equal((await f.outcome(first.case!, "succeeded", { timeoutUntil: until })).status, 200)
+    f.advance(400)
+    assert.equal((await spam()).grant?.action, "log")
+    // The timeout in Fluxer ends a moment before a new one would, which must not open another one either
+    const seen = await read<ModerationEvaluateResult>(
+        await f.evaluate("spam", { context: { ...context, currentTimeoutUntil: until } }),
+    )
+    assert.equal(seen.grant?.action, "log")
+    // Staff ended the timeout in Fluxer, so the member can write and is timed out again
+    f.advance(60000)
+    await spam()
+    await spam()
+    assert.equal((await spam()).grant?.action, "timeout")
+})
+
+test("A flagged account is held also when its join completes a burst or is on the watchlist", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({
+        securityEnabled: true,
+        securityMode: "enforce",
+        joinEnabled: true,
+        joinThreshold: 2,
+        joinWindowSeconds: 60,
+        joinPauseInvites: true,
+        watchlistEnabled: true,
+        altGuardEnabled: true,
+        altAction: "quarantine",
+        altQuarantineSeconds: 1800,
+    })
+    const flagged = { altReasons: ["Account younger than 24h"], pauseInvitesAuthorized: true }
+    assert.equal((await read(await f.join("301", flagged))).case?.incident, "alt-guard")
+    const burst = await read(await f.join("302", flagged))
+    assert.equal(burst.case?.incident, "join-burst")
+    assert.equal(burst.grant?.action, "quarantine")
+    assert.equal(burst.grant?.durationSeconds, 1800)
+    assert.equal(burst.case?.reason, "Join burst detected. Alt guard: Account younger than 24h")
+    assert.equal(burst.pauseInvites, true)
+    const next = await read(await f.join("303", flagged))
+    assert.equal(next.case?.incident, "alt-guard")
+    assert.equal(next.pauseInvites, undefined)
+
+    f.advance(120000)
+    await f.manage({ type: "watchlist-add", userId: "304", reason: "Known scammer" })
+    const watched = await read(await f.join("304", flagged))
+    assert.equal(watched.case?.incident, "watchlist")
+    assert.equal(watched.grant?.action, "quarantine")
+    assert.equal(watched.burstActive, true)
+})
+
+test("A trap channel that only watches says dry run, as every other check does", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ securityEnabled: true, honeypotEnabled: true, honeypotChannelIds: ["30"] })
+    const hit = await read<ModerationEvaluateResult>(await f.evaluate("cheap stuff"))
+    assert.equal(hit.grant?.action, "log")
+    assert.equal(hit.case?.reason, "Honeypot triggered (dry run)")
 })
 
 test("Watchlist entries stamp a 365-day expiry, expose it on reads, stop matching once expired and clean up on retention", async (ctx) => {

@@ -8,7 +8,8 @@ import {
     DashboardConfigurationReadyResult,
 } from "@neonflux/contracts/dashboard"
 import type * as D from "@neonflux/contracts/dashboard"
-import { hierarchy, Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import { isGameStore } from "@neonflux/contracts/feeds"
+import { ChannelType, hierarchy, Permissions, type Client, type GuildChannel } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import type { BotConfig } from "./config.ts"
@@ -16,15 +17,17 @@ import { BackendRequestError, createBackendRequest, refusedReason } from "./back
 import {
     readChannels,
     readSafetyAuthority,
+    SafetyPermissionError,
     shareServerReads,
     readNativeAccount,
     nativeBotAccount,
     nativeHumanAccount,
 } from "./safety-permissions.ts"
 import { readCleanupContext } from "./cleanup-permissions.ts"
-import { readRoleAuthority } from "./role-permissions.ts"
-import { readTicketAuthority } from "./ticket-permissions.ts"
+import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
+import { readTicketAuthority, TicketPermissionError } from "./ticket-permissions.ts"
 import {
+    forumType,
     postChannel,
     readEventsContext,
     readPublishingAuthority,
@@ -36,6 +39,7 @@ import { readWelcomeDestination } from "./welcome-permissions.ts"
 import { roleSnapshots } from "./roles.ts"
 import { createRolesStore } from "./roles-store.ts"
 import { moderationActor } from "./moderation.ts"
+import { CivilCalendarError, calendarFailure } from "./civil-calendar.ts"
 import { createEventCalendar } from "./event-calendar.ts"
 import { createScheduleCalendar } from "./schedule-calendar.ts"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -44,17 +48,18 @@ import { applyNativeNickname, createGeneralSettingsStore } from "./general-setti
 import { finishVoiceDashboardJob, prepareVoiceDashboardJob, VoiceDashboardError } from "./voice-management.ts"
 import { rolePickerDisplay } from "./rolepicker-store.ts"
 import { prepareSidebarDashboardJob, sidebarJobFix } from "./sidebar-management.ts"
-import { prepareMemberListDashboardJob } from "./memberlist-management.ts"
+import { MemberListError, prepareMemberListDashboardJob } from "./memberlist-management.ts"
 import { prepareAlertsDashboardJob } from "./alerts-management.ts"
 import { AntiNukeHandlingError, prepareAntiNukeDashboardJob } from "./antinuke-management.ts"
 import { createAntiNukeStore } from "./antinuke-store.ts"
-import { LockdownHandlingError, prepareLockdownDashboardJob } from "./lockdown-management.ts"
+import { LockdownHandlingError, lockdownStaffOnly, prepareLockdownDashboardJob } from "./lockdown-management.ts"
 import { JailDashboardError, prepareJailDashboardJob } from "./jail-management.ts"
 import { TICKET_PANEL_EMOJI, ticketPanelContent } from "./ticket-management.ts"
 import { ticketPanelIndexes } from "./ticket-panels.ts"
 import { createTemporaryRoleStore } from "./temprole-store.ts"
 import { settleTemporaryRole } from "./temprole-worker.ts"
-import { causeFix } from "./permission-fix.ts"
+import { causeFix, fixSentence } from "./permission-fix.ts"
+import { channelFix, type ChannelNeeds } from "./dashboard-fix.ts"
 import { reportChannelProblem } from "./reports.ts"
 import { readChannelParent } from "./channel-parents.ts"
 import { ensureSuggestionTags, readSuggestionForum, SuggestionTagError } from "./suggestion-forum.ts"
@@ -101,9 +106,46 @@ function resolveCalendar(
     if (calendar) {
         const first = calendar.dates[0]!
         if (("startsAt" in first ? first.startsAt : first.dueAt) <= now)
-            throw new Error("Dashboard calendar must start in the future")
+            throw new CivilCalendarError("Choose a start in the future")
     }
     return calendar
+}
+
+const TEXT_CHANNEL = "Choose a text or announcement channel of this server"
+/**
+ * Why a feature cannot use a channel of this kind, in the words of its chat command. The website lists only channels that fit, while an
+ * AI assistant can name any
+ */
+function unfitChannel(job: D.DashboardConfigurationReadyJob, channel: GuildChannel) {
+    const { id, type } = channel,
+        text = postChannel(channel, false)
+    switch (job.family) {
+        case "commandrules":
+            return type === ChannelType.Category ? "A category does not count, so name the channels in it" : undefined
+        case "helpdesk":
+            if (job.operation.type === "forum-add")
+                return forumType(type) ? undefined : "Choose a forum or media channel of this server"
+            return text ? undefined : "Choose a text or announcement channel for the warnings"
+        case "sticky":
+        case "boards":
+        case "giveaways":
+            return text ? undefined : TEXT_CHANNEL
+        case "lfg":
+            return text || job.operation.patch.channelId !== id ? undefined : TEXT_CHANNEL
+        case "showcase":
+            return postChannel(channel, "forum")
+                ? undefined
+                : "Choose a text, announcement, forum or media channel of this server"
+        case "youtube":
+        case "twitch":
+        case "feeds":
+            if (job.family === "feeds" && isGameStore(job.operation.provider)) return text ? undefined : TEXT_CHANNEL
+            return text || type === ChannelType.Forum
+                ? undefined
+                : "Choose a text, announcement or forum channel of this server"
+        default:
+            return undefined
+    }
 }
 
 function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigurationReadyJob) {
@@ -210,6 +252,8 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
                 (channelId === levelUpId && !postChannel(channel, false))
             )
                 return yield* Effect.fail(new DashboardConfigurationError({ stage: "reference" }))
+            const unfit = unfitChannel(job, channel)
+            if (unfit) return yield* Effect.fail(new DashboardActionProblemError({ problem: unfit }))
             // The same rule as !report channel, since a report's card names who sent it
             if (channelId === reportId) {
                 const problem = reportChannelProblem(
@@ -338,7 +382,9 @@ function nativeProof(config: BotConfig, client: Client, job: D.DashboardConfigur
                 exists: authority.roles.some((role) => role.id === roleId && role.guildId === serverId),
             })
         const observedAt = yield* Clock.currentTimeMillis
-        const calendar = resolveCalendar(job, observedAt)
+        const calendar = yield* calendarFailure(() => resolveCalendar(job, observedAt)).pipe(
+            Effect.mapError(({ message }) => new DashboardActionProblemError({ problem: message })),
+        )
         let eventDate: EventsResolvedDate | undefined
         if (job.family === "events" && job.operation.type === "move" && target.eventMove) {
             const resolved = createEventCalendar(
@@ -399,9 +445,69 @@ const tagFix = (cause: Cause.Cause<unknown>, family: D.DashboardConfigurationFam
               ? error.problem
               : error instanceof SuggestionTagError
                 ? error.fix.replace(/<#\d+>/g, "the forum")
-                : ((family === "sidebar" ? sidebarJobFix(error) : undefined) ??
-                  refusedReason(error as { code?: string; reason?: string })),
+                : error instanceof RolePermissionError
+                  ? rolePermissionFix(error)
+                  : error instanceof MemberListError
+                    ? error.reason
+                    : error instanceof TicketPermissionError && error.missing?.length
+                      ? fixSentence({ permissions: error.missing, channelId: error.channelId })
+                      : error instanceof SafetyPermissionError && error.operation === "target" && error.memberAbsent
+                        ? "That member is not in this server. Check the member ID"
+                        : ((family === "sidebar" ? sidebarJobFix(error) : undefined) ??
+                          (error instanceof BackendRequestError ? backendFix(error, family) : undefined)),
     )
+/** A refusal of the backend carries its own sentence, or a code or status that stands for one */
+const backendFix = (error: BackendRequestError, family: D.DashboardConfigurationFamily) =>
+    refusedReason(error) ??
+    (error.code === "ROLE_NOT_ELIGIBLE"
+        ? "Choose a role below the NeonFlux role and your own highest role, with only ordinary member permissions and not a staff role"
+        : family === "lockdown" && error.status === 403
+          ? lockdownStaffOnly
+          : undefined)
+
+const POSTING = Permissions.ViewChannel | Permissions.SendMessages
+/** What a family needs in the channel its form names. The others only have to see their channels */
+function channelNeeds(job: D.DashboardConfigurationReadyJob): ChannelNeeds | undefined {
+    const embed = job.native.hasEmbed ? Permissions.EmbedLinks : 0n,
+        named = job.native.ownerId ? ({ member: "admin" } as const) : {}
+    switch (job.family) {
+        case "greetings":
+            return { permissions: POSTING | embed }
+        case "publishing":
+            return { permissions: POSTING | embed, member: "actor" }
+        case "cleanup":
+            return {
+                permissions: Permissions.ViewChannel | Permissions.ReadMessageHistory | Permissions.ManageMessages,
+                ...named,
+            }
+        case "events":
+        case "suggestions":
+            return { permissions: POSTING | Permissions.ReadMessageHistory | embed, forum: true, ...named }
+        case "schedules":
+        case "milestones":
+            return { permissions: POSTING | Permissions.ReadMessageHistory | embed, ...named }
+        default:
+            return undefined
+    }
+}
+/** The reason a failed job reports: What the failure itself says, or otherwise what is wrong with the channels the form names */
+function jobFix(client: Client, serverId: string, job: D.DashboardConfigurationReadyJob, cause: Cause.Cause<unknown>) {
+    return Effect.gen(function* () {
+        const known = tagFix(cause, job.family)
+        if (known.reason) return known
+        const { channelId, channelIds = [] } = job.native
+        if (channelId) {
+            const userId = job.native.ownerId ?? job.actorId
+            const reason = yield* channelFix(client, serverId, userId, channelId, channelNeeds(job))
+            if (reason) return { reason }
+        }
+        for (const id of channelIds.slice(0, 5)) {
+            const reason = yield* channelFix(client, serverId, job.actorId, id)
+            if (reason) return { reason }
+        }
+        return {}
+    })
+}
 export function processDashboardConfigurationPass(config: BotConfig, client: Client, publishing?: PublishingStore) {
     return Effect.gen(function* () {
         const backend = config.backend
@@ -691,11 +797,12 @@ export function processDashboardConfigurationPass(config: BotConfig, client: Cli
                     if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
                     const undo = pendingUndo
                     pendingUndo = undefined
-                    const failJob = request("/dashboard-configuration/fail", {
-                        serverId,
-                        jobId: job.id,
-                        ...tagFix(cause, job.family),
-                    }).pipe(Effect.ignore)
+                    const failJob = jobFix(client, serverId, job, cause).pipe(
+                        Effect.flatMap((fix) =>
+                            request("/dashboard-configuration/fail", { serverId, jobId: job.id, ...fix }),
+                        ),
+                        Effect.ignore,
+                    )
                     if (!undo) return failJob
                     return failJob.pipe(
                         Effect.andThen(request("/dashboard-configuration/claim", { serverId, jobId: job.id })),

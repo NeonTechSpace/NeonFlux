@@ -444,6 +444,27 @@ test("staff post and save answers, and the help desk settings accept only forums
     )
 })
 
+test("a channel NeonFlux cannot see is named with the permission to allow", async () => {
+    await run(settings(), (bot, memory) =>
+        Effect.gen(function* () {
+            const native = platform(bot)
+            bot.rest.respond("GET /channels/8998", {
+                status: 404,
+                body: { code: "UNKNOWN_CHANNEL", message: "Unknown Channel" },
+            })
+            yield* bot.ready()
+            for (const command of ["guard <#8998>", "forum add <#8998>"]) {
+                yield* say(bot, serverOwnerId, `!helpdesk ${command}`, staffChannelId)
+                assert.equal(
+                    native.sent(staffChannelId).at(-1)!.content,
+                    "NeonFlux cannot see <#8998>. If the channel still exists, allow View channel for the NeonFlux role in it",
+                )
+            }
+            assert.equal(memory.calls.filter((call) => call.method === "manage").length, 0)
+        }),
+    )
+})
+
 test("a help desk forum that was deleted can still be removed in chat", async () => {
     await run(settings({ forumIds: [forumId, "8999"] }), (bot, memory) =>
         Effect.gen(function* () {

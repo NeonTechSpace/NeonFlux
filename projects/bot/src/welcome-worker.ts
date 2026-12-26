@@ -1,14 +1,69 @@
-import type { Client } from "@neontechspace/fluxerly/effect"
+import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit, Fiber } from "effect"
 import type { GreetingsStore } from "./welcome-store.ts"
 import { greetingsBinding, processGreetingsCandidate } from "./welcome.ts"
-import { warnFailure } from "./contained.ts"
+import { contained, warnFailure } from "./contained.ts"
+import { channelFix } from "./dashboard-fix.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { postServerNote } from "./install-note.ts"
+import { readAuthenticatedBotId } from "./safety-permissions.ts"
+import { WelcomePermissionError } from "./welcome-permissions.ts"
 import { startKeyedWorker } from "./signalled-worker.ts"
 
 export const greetingsCandidateBudget = 20
 /** Pages of waiting rows one pass reads at most, so pages without due candidates cannot extend a pass */
 export const greetingsPagesPerPass = 10
-export function processGreetingsPass(store: GreetingsStore, serverId: string, client: Client, userId?: string) {
+
+/** Whether a greeting waits because of its channel, which only staff can change */
+function channelRefused(cause: Cause.Cause<unknown>) {
+    const error = Cause.squash(cause)
+    return (
+        error instanceof WelcomePermissionError &&
+        (error.stage === "destination" ||
+            (error.operation === "channel" && (error.kind === "notFound" || error.status === 403)))
+    )
+}
+/**
+ * Names the fix to the server once, since nothing else shows staff that their greetings stopped. noted holds the channels a note was
+ * posted for, until a greeting goes out there again
+ */
+function noteChannel(
+    client: Client,
+    serverId: string,
+    candidate: Parameters<typeof processGreetingsCandidate>[3],
+    channelId: string,
+    noted: Set<string>,
+) {
+    return contained(
+        Effect.gen(function* () {
+            const fix = yield* channelFix(client, serverId, yield* readAuthenticatedBotId(client), channelId, {
+                permissions:
+                    Permissions.ViewChannel |
+                    Permissions.SendMessages |
+                    (candidate.hasEmbed ? Permissions.EmbedLinks : 0n),
+            })
+            if (!fix) return
+            noted.add(channelId)
+            const name = candidate.route === "goodbye" ? "goodbye" : "welcome"
+            yield* postServerNote(
+                client,
+                serverId,
+                withPrefix(
+                    `NeonFlux cannot post the ${name} message. ${fix}, or choose another channel with \`!${name} set #channel <text>\``,
+                    replyPrefix(serverId, serverId),
+                ),
+            )
+        }),
+        "A note about a greeting channel could not be posted",
+    )
+}
+export function processGreetingsPass(
+    store: GreetingsStore,
+    serverId: string,
+    client: Client,
+    userId?: string,
+    noted = new Set<string>(),
+) {
     return Effect.gen(function* () {
         let cursor: string | undefined
         let scanAt: number | undefined
@@ -45,6 +100,10 @@ export function processGreetingsPass(store: GreetingsStore, serverId: string, cl
                 const result = yield* Effect.exit(processGreetingsCandidate(store, serverId, client, candidate))
                 if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause))
                     return yield* Effect.failCause(result.cause)
+                const channelId = candidate.channelId
+                if (channelId && Exit.isSuccess(result) && result.value === "sent") noted.delete(channelId)
+                if (channelId && Exit.isFailure(result) && !noted.has(channelId) && channelRefused(result.cause))
+                    yield* noteChannel(client, serverId, candidate, channelId, noted)
                 if (Exit.isFailure(result)) {
                     // Only unclaimed candidates can defer. An already reserved delivery cannot replay.
                     yield* store
@@ -83,6 +142,7 @@ export function processGreetingsPass(store: GreetingsStore, serverId: string, cl
 export function startGreetingsWorker(store: GreetingsStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const scope = yield* Effect.scope
+        const noted = new Set<string>()
         let timer: Fiber.Fiber<void, never> | undefined
         let scheduledAt: number | undefined
         let discoveryCursor: string | undefined
@@ -121,6 +181,7 @@ export function startGreetingsWorker(store: GreetingsStore, serverId: string, cl
                         serverId,
                         client,
                         key === "server" ? undefined : key,
+                        noted,
                     )
                     return cursor
                         ? {

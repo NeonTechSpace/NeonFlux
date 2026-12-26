@@ -319,13 +319,19 @@ export const work = serviceMutation({
             const limit = op.limit ?? 20
             const afterEvent = cursor?.eventNo ?? 0,
                 afterOccurrence = cursor?.occurrenceNo ?? 0
+            // Only dates whose waitlist can move are read. A repeat stores up to 26 dates, and walking all of them would use up a pass of
+            // the bot before it reaches the one with a free seat
             const sameEvent =
                 cursor === undefined
                     ? []
                     : await ctx.db
                           .query("eventOccurrences")
-                          .withIndex("by_number", (q) =>
-                              q.eq("serverId", serverId).eq("eventNo", afterEvent).gt("occurrenceNo", afterOccurrence),
+                          .withIndex("by_work", (q) =>
+                              q
+                                  .eq("serverId", serverId)
+                                  .eq("workActive", true)
+                                  .eq("eventNo", afterEvent)
+                                  .gt("occurrenceNo", afterOccurrence),
                           )
                           .take(limit + 1)
             const laterEvents =
@@ -333,13 +339,14 @@ export const work = serviceMutation({
                     ? []
                     : await ctx.db
                           .query("eventOccurrences")
-                          .withIndex("by_number", (q) => q.eq("serverId", serverId).gt("eventNo", afterEvent))
+                          .withIndex("by_work", (q) =>
+                              q.eq("serverId", serverId).eq("workActive", true).gt("eventNo", afterEvent),
+                          )
                           .take(limit + 1 - sameEvent.length)
             const rows = [...sameEvent, ...laterEvents],
                 page = rows.slice(0, limit)
             const jobs = []
             for (const row of page) {
-                if (!row.workActive) continue
                 if (lifecycle({ ...row.date, state: row.state }) !== "open") {
                     await ctx.db.patch(row._id, {
                         workActive: false,

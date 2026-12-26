@@ -522,6 +522,13 @@ test("fresh admin and bot destination permissions fail closed before publishing 
                         })
                     }
                     yield* emit(bot, `!publish send news <#${f.ids.channel}>`)
+                    const answer = (native.send.requests().at(-1)!.body as { content: string }).content
+                    const named = {
+                        actor: "Only the server owner or an Administrator can publish messages in chat",
+                        send: `Grant Send messages to the NeonFlux role and allow it in <#${f.ids.channel}>`,
+                        embed: `Grant Embed links to the NeonFlux role and allow it in <#${f.ids.channel}>`,
+                    }
+                    if (scenario in named) assert.equal(answer, named[scenario as keyof typeof named])
                     assert.equal(remote.calls.filter((c) => c.method === "manage").length, before, scenario)
                     assert.equal(native.edit.requests().length, 0)
                 }),

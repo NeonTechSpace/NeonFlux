@@ -99,7 +99,7 @@ async function fixture(test: TestContext) {
         await ctx.db.insert("roleSettings", {
             dashboardRevision: 0,
             serverId: "1",
-            config: { ...defaultRolesSettings(), verificationEnabled: true, advancedVerificationEnabled: true },
+            config: { ...defaultRolesSettings(), verificationEnabled: true, turnstileEnabled: true },
             nextPanelRevision: 2,
         })
         const mappings = [{ emoji: "✅", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }]
@@ -352,7 +352,7 @@ test("public advanced verification binds fresh ordinary-member OAuth, private fi
     ])
     assert.equal(decodeMotionFrames(started.motion!).length, MOTION_CAPTCHA_LOOP)
     const stored = (await f.privateRow())!,
-        regenerated = motionChallenge(stored.motionSeed!)
+        regenerated = motionChallenge(stored.motionSeed!, stored.motionDraw!)
     assert.match(stored.motionSeed!, /^[0-9a-f]{32}$/)
     assert.ok(JSON.stringify(stored).length < 2048)
     assert.equal(started.motion, regenerated.motion)
@@ -366,6 +366,7 @@ test("public advanced verification binds fresh ordinary-member OAuth, private fi
     assert.equal(solved.motion, undefined)
     const cleared = (await f.privateRow())!
     assert.equal(cleared.motionSeed, undefined)
+    assert.equal(cleared.motionDraw, undefined)
     assert.equal(await f.kept(), null)
     assert.equal((await f.begin(challengeId)).view?.status, "solved")
     const binding = { serverId: "1", challengeId, context: f.context, panelVerified: true }
@@ -791,7 +792,7 @@ test("rejoin epoch and disabled verification invalidate an in-flight proof, unre
     )
     await f.t.run(async (ctx) => {
         const settings = (await ctx.db.query("roleSettings").first())!
-        await ctx.db.patch(settings._id, { config: { ...settings.config, advancedVerificationEnabled: false } })
+        await ctx.db.patch(settings._id, { config: { ...settings.config, verificationEnabled: false } })
     })
     await assert.rejects(f.t.action(api.verification.inspect, { sessionToken: f.sessionToken, linkToken: f.linkToken }))
     assert.equal((await f.http("/verification/claim", { ...binding, context: f.context })).status, 403)
@@ -1130,7 +1131,7 @@ test("public start rejects wrong account, stale session and policy before consum
                         await ctx.db.patch(row._id, { expiresAt: f.now() })
                     } else {
                         const row = (await ctx.db.query("roleSettings").first())!
-                        await ctx.db.patch(row._id, { config: { ...row.config, advancedVerificationEnabled: false } })
+                        await ctx.db.patch(row._id, { config: { ...row.config, verificationEnabled: false } })
                     }
                 })
             if (invalidation === "link") assert.equal((await f.start()).status, "expired")
@@ -1181,7 +1182,7 @@ test("pending Turnstile success cannot override changed account, session, policy
                         )
                     } else if (invalidation === "settings") {
                         const row = (await ctx.db.query("roleSettings").first())!
-                        await ctx.db.patch(row._id, { config: { ...row.config, advancedVerificationEnabled: false } })
+                        await ctx.db.patch(row._id, { config: { ...row.config, verificationEnabled: false } })
                     } else {
                         const row = (await ctx.db.query("rolePanels").first())!
                         await ctx.db.patch(row._id, { revision: 2 })

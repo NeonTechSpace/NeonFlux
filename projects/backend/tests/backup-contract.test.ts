@@ -696,8 +696,8 @@ test("backup XP of 501 profiles exports in pages and plans without changing anyt
     assert.equal(exported.xp.length, 501)
     assert.equal((await f.backend.run((ctx) => ctx.db.query("levelingProfiles").collect())).length, 501)
     const planned = await f.plan(f.manifest({ xp: exported.xp }))
-    // Six pages of members, each identical to the server
-    assert.deepEqual([planned.plan.itemCount, planned.plan.counts.skip], [6, 6])
+    // Thirteen pages of members, each identical to the server
+    assert.deepEqual([planned.plan.itemCount, planned.plan.counts.skip], [13, 13])
     assert.deepEqual(await f.origins(), [])
 })
 
@@ -2761,7 +2761,7 @@ test("backup snapshot family sentinel and plan item cap refuse oversized complet
             xp: i,
         })),
         archive = f.manifest({ xp })
-    assert.equal((await f.plan(archive)).plan.itemCount, 6)
+    assert.equal((await f.plan(archive)).plan.itemCount, 13)
 })
 
 test("backup ten unfinished plans refuse capacity until bounded seven day retention releases settled details", async (t) => {

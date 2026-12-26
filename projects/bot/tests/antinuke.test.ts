@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { defaultAntiNukeSettings, type AntiNukeIncident, type AntiNukeSettings } from "@neonflux/contracts/anti-nuke"
+import { defaultJailSettings } from "@neonflux/contracts/jail"
 import { Permissions, snowflakes } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted, type Scope } from "effect"
@@ -15,6 +16,7 @@ import {
     restoreReply,
 } from "../src/antinuke-management.ts"
 import type { AntiNukeStore } from "../src/antinuke-store.ts"
+import { forgetJail, rememberJail } from "../src/jail-memory.ts"
 import type { LockdownStore } from "../src/lockdown-store.ts"
 import { antiNukeRuleText, createAntiNuke, readIncidentOutcome, restoreIncidentRoles } from "../src/antinuke-worker.ts"
 import { antiNukeFedAction } from "../src/moderation.ts"
@@ -726,6 +728,57 @@ test("A website restore is bound to its incident, forgets the account, and keeps
             const before = finished(store).length
             assert.equal(yield* prepare({ type: "settle", incidentNo: 3 }), undefined)
             assert.equal(finished(store).length, before)
+        }),
+    )
+})
+
+test("A restore for a jailed member keeps the roles for later, since the jail would take them away again", () => {
+    const incident: AntiNukeIncident = {
+        incidentNo: 1,
+        actorId: "0",
+        actorKind: "staff",
+        rule: "channels",
+        counts: { "channel-delete": 5 },
+        firstAt: now,
+        lastAt: now,
+        mode: "enforce",
+        response: "strip",
+        outcome: "succeeded",
+        removedRoleIds: ["1"],
+        lockdown: "none",
+        createdAt: now,
+    }
+    return start({ mode: "enforce" }, ({ bot, p, store, setRoles }) =>
+        Effect.gen(function* () {
+            const serverId = bot.fixtures.ids.guild
+            const held = { ...incident, actorId: p.targetId, removedRoleIds: [bot.fixtures.nextId()] }
+            store.store.incidents = () => Effect.succeed({ incidents: [held], more: false })
+            rememberJail(serverId, defaultJailSettings(), [p.targetId], [p.targetId])
+            yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: `!antinuke restore <@${p.targetId}>` }))
+            yield* bot.idle()
+            assert.match(
+                String((p.replies.requests().at(-1)!.body as { content: string }).content),
+                /is jailed.*!unjail/,
+            )
+            const refused = yield* Effect.flip(
+                prepareAntiNukeDashboardJob(
+                    bot.client as never,
+                    serverId,
+                    { family: "antinuke", operation: { type: "restore", incidentNo: 1 } } as never,
+                    store.store,
+                    {
+                        userId: f0,
+                        roleIds: [],
+                        isOwner: true,
+                        isAdministrator: false,
+                        nativePermissionAuthorized: true,
+                    },
+                ),
+            )
+            assert.ok(refused instanceof AntiNukeHandlingError)
+            assert.equal(setRoles.requests().length, 0)
+            assert.equal(store.calls.filter((call) => call.method === "manage").length, 0)
+            forgetJail(serverId)
         }),
     )
 })

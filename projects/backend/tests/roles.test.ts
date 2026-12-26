@@ -13,6 +13,7 @@ import { cleanupRoles } from "../convex/roleLifecycle.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
 import { ROLES_DAY } from "../convex/rolesDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
+import { passedWebCheck } from "./web-check.ts"
 import { botCall } from "./bot-service.ts"
 import { scopedTest, setTestEnv } from "./test-env.ts"
 
@@ -90,8 +91,17 @@ function fixture(test: TestContext) {
         operation,
         ...extra,
     })
-    const evaluate = (operation: RolesEvaluateOperation, member = context, extra = {}) =>
-        http("/roles/evaluate", evaluation(operation, member, extra))
+    /** Accepting the rules comes with a passed web check, except from a page of reactions the bot reads again */
+    const evaluate = async (operation: RolesEvaluateOperation, member = context, extra = {}) =>
+        http(
+            "/roles/evaluate",
+            evaluation(operation, member, {
+                ...(operation.type === "verify" && !("reactionJob" in extra)
+                    ? await passedWebCheck(t, "1", member, operation.name, now)
+                    : {}),
+                ...extra,
+            }),
+        )
     const memberQuery = (member = context) => http("/roles/member-query", { serverId: "1", context: member })
     const settings = (patch: unknown) => manage({ type: "settings", patch, roles: snapshots })
     const create = async (name = "colors", maps = [mapping()], kind = "reaction", exclusive = false) => {
@@ -281,6 +291,72 @@ test("User ID reservations join default roles, persist across rejoin and never g
         (await read(await f.query({ type: "settings" }))).settings.reservations,
         saved.settings.reservations,
     )
+})
+
+test("An autorole that was deleted or moved above the bot never keeps a new member from the others", async (test) => {
+    const f = fixture(test)
+    await read(await f.settings({ autoroleIds: ["40", "41", "42"], autoroleEnabled: true }))
+    const joined = {
+            ...context,
+            roles: snapshots
+                .filter((role) => role.roleId !== "40")
+                .map((role) => (role.roleId === "41" ? { ...role, botCanManage: false } : role)),
+        },
+        source = f.evaluation({ type: "join" }, joined),
+        first = await grant(await f.http("/roles/evaluate", source))
+    assert.equal(first.roleId, "42")
+    // The refusal after the last role is what the bot's log names
+    const refused = await f.http("/roles/evaluate", {
+        ...source,
+        context: await f.applied(first, joined),
+        continuationAttemptId: first.attemptId,
+    })
+    assert.equal((await refused.json()).code, "ROLE_NOT_ELIGIBLE")
+})
+
+test("A listed role that was deleted since never keeps autorole or a panel from being changed", async (test) => {
+    const f = fixture(test),
+        // 40 and 41 are deleted after the lists were made, and 42 moves above the bot
+        roles = snapshots.filter((role) => role.roleId !== "40" && role.roleId !== "41"),
+        change = (patch: unknown, seen = roles) => f.manage({ type: "settings", patch, roles: seen })
+    await read(await f.settings({ autoroleIds: ["40", "41", "42"], reservations: [{ userId: "20", roleIds: ["41"] }] }))
+    await read(await change({ autoroleIds: ["41", "42"] }))
+    await read(await change({ autoroleIds: ["41", "42", "43"] }))
+    await read(await change({ autoroleEnabled: true }))
+    // A deleted role is still no new choice, and a listed one the bot may not give is still named
+    await status(await change({ autoroleIds: ["41", "42", "40"] }), 403)
+    const raised = roles.map((role) => (role.roleId === "42" ? { ...role, botCanManage: false } : role))
+    await status(await change({ autoroleIds: ["42"] }, raised), 403)
+    const panel = await f.create("colors", [mapping("40", "✅"), mapping("41", "🔵"), mapping("44", "🟢")]),
+        update = (mappings: RolesMapping[], expectedRevision: number) =>
+            f.manage({ type: "panel-update", name: "colors", expectedRevision, patch: { mappings }, roles }),
+        kept = await read(await update([mapping("41", "🔵"), mapping("44", "🟢")], panel.revision))
+    await status(await update([mapping("40", "✅"), mapping("44", "🟢")], kept.panel.revision), 403)
+})
+
+test("A choice whose role is gone or whose rule is not met never keeps a member from the panel's other choices", async (test) => {
+    const f = fixture(test),
+        choices = [mapping("40", "✅"), { ...mapping("41", "🔵"), prerequisiteRoleIds: ["43"] }, mapping("42", "🟢")],
+        panel = await f.ready("colors", choices),
+        react = (presentEmojis: string[], member: typeof context) =>
+            f.evaluate(
+                {
+                    type: "reaction",
+                    name: panel.name,
+                    revision: panel.published!.revision,
+                    messageId: panel.published!.messageId,
+                    presentEmojis,
+                    panelVerified: true,
+                    clearGeneration: 0,
+                },
+                member,
+            )
+    await read(await f.settings({ panelsEnabled: true }))
+    const gone = { ...context, roles: snapshots.filter((role) => role.roleId !== "40") }
+    assert.equal((await grant(await react(["✅", "🟢"], gone))).roleId, "42")
+    assert.equal((await grant(await react(["🔵", "🟢"], { ...context, userId: "21" }))).roleId, "42")
+    const unmet = await react(["🔵"], { ...context, userId: "22" })
+    assert.equal((await unmet.json()).code, "REFUSED")
 })
 
 test("Reservations share disabled, human, verification, timeout and exact membership gates", async (test) => {
@@ -1540,27 +1616,22 @@ test("An undispatched source is never evaluated again for a later membership epo
     assert.equal(replay.duplicate, true)
     assert.equal(replay.grant, undefined)
 })
-test("Verification command must be post-join while the exact current panel reaction remains reusable", async (test) => {
+test("A reaction on the rules alone gives nothing, and one with a passed web check gives the role", async (test) => {
     const f = fixture(test),
         rules = await f.ready("rules", [mapping("41")], "verification")
     await read(await f.settings({ verificationEnabled: true }))
     const member = { ...context, joinedAt: new Date(f.now() - 1000).toISOString(), roleIds: ["41"] }
-    const request = f.evaluation({ type: "verify", name: "rules", revision: 1 }, member)
-    request.createdAt = f.now() - 2000
-    await status(await f.http("/roles/evaluate", request), 400)
-    const reaction = await read(
-        await f.evaluate(
-            {
-                type: "verify",
-                name: "rules",
-                revision: 1,
-                messageId: rules.published!.messageId,
-                panelVerified: true,
-                reactionPresent: true,
-            },
-            member,
-        ),
-    )
+    const accept: RolesEvaluateOperation = {
+        type: "verify",
+        name: "rules",
+        revision: 1,
+        messageId: rules.published!.messageId,
+        panelVerified: true,
+        reactionPresent: true,
+    }
+    await status(await f.http("/roles/evaluate", f.evaluation(accept, member)), 403)
+    assert.equal((await read(await f.memberQuery(member))).acknowledgment.acknowledged, false)
+    const reaction = await read(await f.evaluate(accept, member))
     assert.equal(reaction.acknowledgment.acknowledged, true)
     assert.equal(reaction.acknowledgment.accessConfirmed, true)
 })
@@ -2570,23 +2641,23 @@ test("Native timeout and backend quarantine block public deselection and its dis
     assert.equal((await read(await f.dispatch(recovery, timed))).claimed, true)
 })
 
-test("Turning advanced verification or Cloudflare off stays reachable at DEFCON 1 while turning them on is blocked", async (test) => {
+test("Turning verification or Cloudflare off stays reachable at DEFCON 1 while turning them on is blocked", async (test) => {
     const f = fixture(test)
     setTestEnv({
         NEONFLUX_WEBSITE_URL: "https://dashboard.example.test",
         TURNSTILE_SECRET_KEY: "synthetic-widget-secret",
         TURNSTILE_HOSTNAMES: undefined,
     })
-    await read(await f.settings({ advancedVerificationEnabled: true }))
+    await read(await f.settings({ verificationEnabled: true }))
     await read(await f.http("/moderation/manage", f.manageRequest({ type: "settings", patch: { defcon: 1 } })))
-    const off = await read(await f.settings({ advancedVerificationEnabled: false }))
-    assert.equal(off.settings.advancedVerificationEnabled, false)
-    await status(await f.settings({ advancedVerificationEnabled: true }), 403)
+    const off = await read(await f.settings({ verificationEnabled: false }))
+    assert.equal(off.settings.verificationEnabled, false)
+    await status(await f.settings({ verificationEnabled: true }), 403)
     assert.equal((await read(await f.settings({ turnstileEnabled: false }))).settings.turnstileEnabled, false)
     await status(await f.settings({ turnstileEnabled: true }), 403)
 })
 
-test("Advanced verification needs no Turnstile keys, and Cloudflare can be turned on only where it works", async (t) => {
+test("Verification needs no Turnstile keys, and Cloudflare can be turned on only where it works", async (t) => {
     const f = fixture(t),
         shown = async () => read(await f.query({ type: "settings" }))
     setTestEnv({
@@ -2594,7 +2665,7 @@ test("Advanced verification needs no Turnstile keys, and Cloudflare can be turne
         TURNSTILE_SECRET_KEY: undefined,
         TURNSTILE_HOSTNAMES: undefined,
     })
-    await status(await f.settings({ advancedVerificationEnabled: true }), 200)
+    await status(await f.settings({ verificationEnabled: true }), 200)
     const missing = await f.settings({ turnstileEnabled: true })
     assert.equal(missing.status, 400)
     assert.equal((await missing.json()).code, "REFUSED")
@@ -2646,4 +2717,32 @@ test("Changing humansOnly and panelsEnabled records scope field revisions, and d
     const chatWithdraw = audits.find((a) => a.setting === "withdraw ranks")
     assert.equal(dashWithdraw?.source, "dashboard")
     assert.equal(chatWithdraw?.source, "chat")
+})
+
+test("A server that chose the reaction alone before gets the web check, and the old choice leaves its settings", async (test) => {
+    const f = fixture(test),
+        rules = await f.ready("rules", [mapping("41")], "verification")
+    await read(await f.settings({ verificationEnabled: true }))
+    await f.t.run(async (ctx) => {
+        const row = (await ctx.db.query("roleSettings").first())!
+        await ctx.db.patch(row._id, { config: { ...row.config, advancedVerificationEnabled: false } })
+        await ctx.db.insert("roleAcknowledgments", {
+            serverId: "1",
+            userId: context.userId,
+            joinedAt: context.joinedAt,
+            panelName: rules.name,
+            rulesRevision: 1,
+            acknowledgedAt: f.now(),
+            advancedVerified: false,
+        })
+    })
+    const member = { ...context, roleIds: ["41"] },
+        before = await read(await f.memberQuery(member))
+    assert.equal(before.acknowledgment.acknowledged, false)
+    assert.equal("advancedVerificationEnabled" in before.settings, false)
+    const after = await read(await f.evaluate({ type: "verify", name: rules.name, revision: 1 }, member))
+    assert.equal(after.acknowledgment.acknowledged, true)
+    await read(await f.settings({ humansOnly: false }))
+    const stored = (await f.t.run((ctx) => ctx.db.query("roleSettings").first()))!
+    assert.equal("advancedVerificationEnabled" in stored.config, false)
 })

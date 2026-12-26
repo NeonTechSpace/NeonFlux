@@ -19,6 +19,7 @@ export const rolesMapping = v.object({
 export const rolesSettings = v.object({
     panelsEnabled: v.boolean(),
     verificationEnabled: v.boolean(),
+    /** Only rows from before every check was a web check hold it. readRolesSettings leaves it out */
     advancedVerificationEnabled: v.optional(v.boolean()),
     turnstileEnabled: v.optional(v.boolean()),
     autoroleEnabled: v.boolean(),

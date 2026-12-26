@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Clock, Deferred, Effect } from "effect"
 import { TestClock } from "effect/testing"
@@ -158,7 +159,8 @@ test("one candidate pass has a finite read budget and progresses past fresh elig
                 const result = yield* processGreetingsPass(remote.store, f.ids.guild, bot.client)
                 assert.equal(result.considered, greetingsCandidateBudget)
                 assert.equal(deferred, greetingsCandidateBudget)
-                assert.equal(channel.requests().length, greetingsCandidateBudget)
+                // One more read finds the reason the server is told
+                assert.equal(channel.requests().length, greetingsCandidateBudget + 1)
                 assert.equal(p.replies.requests().length, 0)
                 assert.equal(
                     remote.calls.some((c) => c.method === "reserve" || c.method === "dispatch"),
@@ -166,6 +168,58 @@ test("one candidate pass has a finite read budget and progresses past fresh elig
                 )
             }),
         ),
+    )
+})
+
+test("a greeting channel that refuses posts is named to the server once, with its fix", async () => {
+    const f = createFixtures(),
+        remote = greetingsBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                    p = platform(bot, { botPermissions: Permissions.ViewChannel | Permissions.SendMessages }),
+                    system = bot.fixtures.channel({ id: bot.fixtures.nextId(), name: "general" }),
+                    welcome = bot.fixtures.channel({
+                        permission_overwrites: [
+                            { id: f.ids.bot, type: 1, allow: "0", deny: Permissions.SendMessages.toString() },
+                        ],
+                    })
+                p.channel.remove()
+                bot.rest.respond("GET /channels/:id", { body: welcome })
+                bot.rest.respond("GET /guilds/:id/channels", { body: [system, welcome] })
+                yield* bot.ready()
+                remote.store.pending = () =>
+                    Effect.succeed({
+                        scanAt: 0,
+                        nextClaimAt: 0,
+                        candidates: [
+                            {
+                                deliveryId: "synthetic_locked",
+                                route: "welcome",
+                                routeRevision: 1,
+                                userId: p.targetId,
+                                joinedAt: new Date(0).toISOString(),
+                                memberGeneration: 1,
+                                channelId: welcome.id,
+                                hasEmbed: false,
+                            },
+                        ],
+                    })
+                const noted = new Set<string>()
+                yield* processGreetingsPass(remote.store, f.ids.guild, bot.client, undefined, noted)
+                yield* processGreetingsPass(remote.store, f.ids.guild, bot.client, undefined, noted)
+                assert.deepEqual(
+                    p.replies.requests().map((row) => [row.path, (row.body as { content: string }).content]),
+                    [
+                        [
+                            `/channels/${system.id}/messages`,
+                            `NeonFlux cannot post the welcome message. Grant Send messages to the NeonFlux role and allow it in <#${welcome.id}>, or choose another channel with \`!welcome set #channel <text>\``,
+                        ],
+                    ],
+                )
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
     )
 })
 

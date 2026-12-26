@@ -18,7 +18,11 @@ import {
 } from "./suggestion-command.ts"
 import { refusedReason } from "./backend-http.ts"
 import { SuggestionsStoreError, type SuggestionsStore } from "./suggestion-store.ts"
-import { readSuggestionParticipant, readSuggestionDestination } from "./suggestion-permissions.ts"
+import {
+    readSuggestionCardContext,
+    readSuggestionParticipant,
+    readSuggestionDestination,
+} from "./suggestion-permissions.ts"
 import { SuggestionsHandlingError } from "./suggestions.ts"
 import { forgetSuggestionCards, recountSuggestion, type SuggestionRecountPosition } from "./suggestion-reactions.ts"
 import { ensureSuggestionTags, readSuggestionForum, rememberSuggestionDestination } from "./suggestion-forum.ts"
@@ -38,11 +42,13 @@ const cardStatus = (s: SuggestionsDefinition, prefix: string) => {
     const where = format.channelMention(s.threadId ?? s.channelId)
     return s.forgetting
         ? "Being removed"
-        : s.cardState === "blocked"
-          ? `Could not be posted in ${where}. NeonFlux needs View channel, Send messages, Embed links and Read message history there and tries again on its own. ${code(`${prefix}suggest publication ${s.suggestionNo}`)} shows the post`
-          : s.cardState === "current" && !s.cardStale
-            ? `Up to date in ${where}`
-            : `Updating in ${where}`
+        : s.cardGone
+          ? `Deleted${s.postNo === undefined ? "" : `. Post it again with ${code(`${prefix}suggest replace ${s.suggestionNo} confirm`)}`}`
+          : s.cardState === "blocked"
+            ? `Could not be posted in ${where}. NeonFlux needs View channel, Send messages, Embed links and Read message history there and tries again on its own. ${code(`${prefix}suggest publication ${s.suggestionNo}`)} shows the post`
+            : s.cardState === "current" && !s.cardStale
+              ? `Up to date in ${where}`
+              : `Updating in ${where}`
 }
 export const suggestionCard = (s: SuggestionsDefinition, prefix: string): Card => ({
     title: `Suggestion #${s.suggestionNo}`,
@@ -64,17 +70,19 @@ export const suggestionCard = (s: SuggestionsDefinition, prefix: string): Card =
     ],
 })
 const postStatus = (post: PublishingPost, s: SuggestionsDefinition, prefix: string) =>
-    post.outcome === "sent"
-        ? `Posted in ${format.channelMention(post.channelId)}`
-        : post.outcome === "pending"
-          ? `Sending to ${format.channelMention(post.channelId)}`
-          : post.outcome === "failed"
-            ? `Could not be posted in ${format.channelMention(post.channelId)}. Run ${code(`${prefix}recovery`)} for the fix`
-            : `Not confirmed yet, and NeonFlux does not resend it on its own. ${
-                  post.messageId
-                      ? `Run ${code(`${prefix}suggest reconcile ${s.suggestionNo} confirm`)}, or ${code(`${prefix}suggest replace ${s.suggestionNo} confirm`)} if the message is gone`
-                      : `The message is unknown, so check ${format.channelMention(post.channelId)}`
-              }`
+    s.cardGone
+        ? "Its message is gone"
+        : post.outcome === "sent"
+          ? `Posted in ${format.channelMention(post.channelId)}`
+          : post.outcome === "pending"
+            ? `Sending to ${format.channelMention(post.channelId)}`
+            : post.outcome === "failed"
+              ? `Could not be posted in ${format.channelMention(post.channelId)}. Run ${code(`${prefix}recovery`)} for the fix`
+              : `Not confirmed yet, and NeonFlux does not resend it on its own. ${
+                    post.messageId
+                        ? `Run ${code(`${prefix}suggest reconcile ${s.suggestionNo} confirm`)}, or ${code(`${prefix}suggest replace ${s.suggestionNo} confirm`)} if the message is gone`
+                        : `The message is unknown, so check ${format.channelMention(post.channelId)}`
+                }`
 export function handleSuggestionCommand(
     store: SuggestionsStore,
     config: BotConfig,
@@ -366,15 +374,31 @@ export function handleSuggestionCommand(
                 found.type !== "publication" ||
                 !found.post?.messageId ||
                 found.suggestion.channelId !== here ||
-                (found.post.channelId !== here && (yield* readChannelParent(client, found.post.channelId)) !== here) ||
                 found.post.consumer?.type !== "suggestion-card" ||
                 found.post.consumer.suggestionNo !== command.suggestionNo ||
                 found.post.consumer.cardGeneration !== found.suggestion.cardGeneration
             )
                 return yield* Effect.fail(new SuggestionsHandlingError({ stage: "identity" }))
             const post = found.post
+            // The backend names the suggestion's own post, which moderators can delete with the card in it
+            const parent =
+                post.channelId === here
+                    ? here
+                    : yield* readChannelParent(client, post.channelId).pipe(
+                          Effect.catch((e) =>
+                              Effect.gen(function* () {
+                                  if (!errors.isNotFound(e, "channel") || found.suggestion.threadId !== post.channelId)
+                                      return yield* Effect.fail(e)
+                                  // Fluxer reports a hidden post as missing too, so NeonFlux has to be able to read the forum
+                                  yield* readSuggestionCardContext(client, serverId, here)
+                                  return "deleted" as const
+                              }),
+                          ),
+                      )
+            if (parent !== here && parent !== "deleted")
+                return yield* Effect.fail(new SuggestionsHandlingError({ stage: "identity" }))
             const authority = yield* readSafetyAuthority(client, serverId, message.author.id, {
-                channelId: post.channelId,
+                channelId: parent === "deleted" ? here : post.channelId,
             })
             if (!authority.channel || authority.botId !== post.botId)
                 return yield* Effect.fail(new SuggestionsHandlingError({ stage: "identity" }))
@@ -386,15 +410,18 @@ export function handleSuggestionCommand(
                 attemptId: post.attempt.attemptId,
                 expectedGeneration: post.generation,
             }
-            const native = yield* client.messages
-                .fetch({ channelId: post.channelId, id: post.messageId! }, { timeoutMs: 5000 })
-                .pipe(
-                    Effect.catch((e) =>
-                        (command.type === "replace" || command.type === "reconcile") && errors.isNotFound(e)
-                            ? Effect.succeed(undefined)
-                            : Effect.fail(e),
-                    ),
-                )
+            const native =
+                parent === "deleted"
+                    ? undefined
+                    : yield* client.messages
+                          .fetch({ channelId: post.channelId, id: post.messageId! }, { timeoutMs: 5000 })
+                          .pipe(
+                              Effect.catch((e) =>
+                                  (command.type === "replace" || command.type === "reconcile") && errors.isNotFound(e)
+                                      ? Effect.succeed(undefined)
+                                      : Effect.fail(e),
+                              ),
+                          )
             if (command.type === "replace") {
                 if (native) {
                     yield* reply(

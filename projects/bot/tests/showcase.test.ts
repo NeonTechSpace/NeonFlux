@@ -645,8 +645,8 @@ test("!showcase channel accepts forum and media channels and refuses threads and
 })
 
 test("A forum showcase edit renames the post thread best-effort after updating the starter message", async (t) => {
-    for (const renameFails of [false, true] as const)
-        await t.test(renameFails ? "rename refused still completes" : "rename succeeds", async () => {
+    for (const scenario of ["rename succeeds", "rename refused still completes", "its post was deleted"] as const)
+        await t.test(scenario, async () => {
             await Effect.runPromise(
                 Effect.scoped(
                     Effect.gen(function* () {
@@ -657,7 +657,7 @@ test("A forum showcase edit renames the post thread best-effort after updating t
                             messageId = f.nextId(),
                             now = yield* Clock.currentTimeMillis
                         const edits = bot.rest.respond(`PATCH /channels/${threadId}`, () =>
-                            renameFails
+                            scenario === "rename refused still completes"
                                 ? { status: 403, body: { code: "MISSING_PERMISSIONS" } }
                                 : { body: f.thread({ id: threadId, name: "New title" }) },
                         )
@@ -699,13 +699,28 @@ test("A forum showcase edit renames the post thread best-effort after updating t
                             () => ({ grant, forumPostTitle: "New title" }),
                         )
                         yield* processShowcasePass(b.store, publishingBoundary().store, f.ids.guild, bot.client, () =>
-                            Effect.succeed({ outcome: "sent" as const, acknowledged: true, messageId }),
+                            Effect.succeed(
+                                scenario === "its post was deleted"
+                                    ? { outcome: "failed" as const, acknowledged: true, missing: true as const }
+                                    : { outcome: "sent" as const, acknowledged: true, messageId },
+                            ),
                         )
                         assert.deepEqual(
                             edits.requests().map((request) => request.body),
-                            [{ name: "New title" }],
+                            scenario === "its post was deleted" ? [] : [{ name: "New title" }],
                         )
-                        assert.deepEqual(b.completed, [{ serverId: f.ids.guild, jobId: "synthetic_showcase_job" }])
+                        assert.deepEqual(b.completed, [
+                            {
+                                serverId: f.ids.guild,
+                                jobId: "synthetic_showcase_job",
+                                // The member hears what happened, not that NeonFlux lacks permissions
+                                ...(scenario === "its post was deleted"
+                                    ? {
+                                          fix: "Its post in the channel was deleted. Delete the showcase and post it again",
+                                      }
+                                    : {}),
+                            },
+                        ])
                     }),
                 ),
             )

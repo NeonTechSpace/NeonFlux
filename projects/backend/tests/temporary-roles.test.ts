@@ -6,6 +6,7 @@ import type { ModerationActor, RolesMemberContext } from "@neonflux/contracts/sh
 import type { TemporaryRoleGrant } from "@neonflux/contracts/temporary-roles"
 import { wakeTemporaryGrants } from "../convex/temporaryRolesStore.ts"
 import { convexBackend } from "./convex-backend.ts"
+import { passedWebCheck } from "./web-check.ts"
 import { botCall } from "./bot-service.ts"
 import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
 
@@ -454,8 +455,7 @@ test("A rejoined member who must accept the rules first waits, outside the recov
     // Accepting the rules checks the waiting grant at once
     now += MINUTE
     const accepted = await f.call("/roles/evaluate", {
-        sourceId: "1500",
-        createdAt: now,
+        ...(await passedWebCheck(f.t, "10", member, "rules", now)),
         context: member,
         operation: { type: "verify", name: "rules", revision: 1 },
     })

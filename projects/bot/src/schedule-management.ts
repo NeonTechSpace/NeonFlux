@@ -5,7 +5,7 @@ import type {
     SchedulesManageOperation,
     SchedulesQueryRequest,
 } from "@neonflux/contracts/schedules"
-import { format, type BotEventContext } from "@neontechspace/fluxerly/effect"
+import { format, Permissions, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { scheduleHelp, type ScheduleCommand, type ScheduleSource } from "./schedule-command.ts"
@@ -14,7 +14,8 @@ import { CivilCalendarError, calendarFailure, skippedDate } from "./civil-calend
 import { readSchedulesContext } from "./schedule-permissions.ts"
 import { SchedulesStoreError, schedulesErrorMessage, type SchedulesStore } from "./schedule-store.ts"
 import { publishingErrorMessage, PublishingStoreError, type PublishingStore } from "./publishing-store.ts"
-import { readPublishingAuthority, verifyPublishingMessage } from "./publishing-permissions.ts"
+import { ComposerPermissionError, readPublishingAuthority, verifyPublishingMessage } from "./publishing-permissions.ts"
+import { channelFix } from "./dashboard-fix.ts"
 import { publishingMessageContent } from "./publishing-content.ts"
 import { checkedPost, unknownMessage } from "./publishing.ts"
 import { SchedulesHandlingError } from "./schedules.ts"
@@ -93,6 +94,8 @@ export function handleScheduleCommand(
     const prefix = replyPrefix(config.serverId, context.message.guildId)
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
+    // The channel a command chooses, so a refusal names what is wrong with it
+    let chosen: string | undefined
     return Effect.gen(function* () {
         const { client, message } = context
         if (message.guildId !== config.serverId) return
@@ -286,7 +289,7 @@ export function handleScheduleCommand(
                 channelId: command.channelId,
                 calendar: plan!,
             }
-            destination = command.channelId
+            destination = chosen = command.channelId
         } else {
             const current = yield* show(command.name),
                 target = { scheduleNo: current.scheduleNo, expectedRevision: current.revision }
@@ -295,7 +298,7 @@ export function handleScheduleCommand(
                 operation = { type: "content", ...target, source: yield* source(command.source) }
             else if (command.type === "destination") {
                 operation = { type: "destination", ...target, channelId: command.channelId }
-                destination = command.channelId
+                destination = chosen = command.channelId
             } else if (command.type === "forget")
                 operation = {
                     type: "forget",
@@ -399,15 +402,27 @@ export function handleScheduleCommand(
             )
     }).pipe(
         Effect.catch((error) =>
-            reply(
-                error instanceof SchedulesStoreError
-                    ? withPrefix(schedulesErrorMessage(error), prefix)
-                    : error instanceof PublishingStoreError
-                      ? publishingErrorMessage(error)
-                      : error instanceof CivilCalendarError
-                        ? error.message
-                        : "NeonFlux could not check your access, the channel or the post. Check the schedule before you try again",
-            ),
+            Effect.gen(function* () {
+                const fix =
+                    error instanceof ComposerPermissionError && error.stage === "administrator"
+                        ? "Only the server owner or an Administrator can manage scheduled messages in chat"
+                        : chosen && !(error instanceof SchedulesStoreError || error instanceof PublishingStoreError)
+                          ? yield* channelFix(context.client, config.serverId, context.message.author.id, chosen, {
+                                permissions: Permissions.ViewChannel,
+                                member: "actor",
+                            })
+                          : undefined
+                yield* reply(
+                    error instanceof SchedulesStoreError
+                        ? withPrefix(schedulesErrorMessage(error), prefix)
+                        : error instanceof PublishingStoreError
+                          ? publishingErrorMessage(error)
+                          : error instanceof CivilCalendarError
+                            ? error.message
+                            : (fix ??
+                              "NeonFlux could not check your access, the channel or the post. Check the schedule before you try again"),
+                )
+            }),
         ),
     )
 }

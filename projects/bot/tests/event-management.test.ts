@@ -112,6 +112,34 @@ test("guild public event commands name the event, use fresh native membership an
         ),
     )
 })
+test("a command in an event's discussion thread counts as in the event's channel", async () => {
+    const f = createFixtures(),
+        remote = eventsBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { events: remote.store }),
+                    ),
+                    p = platform(bot),
+                    thread = bot.fixtures.thread({ parent_id: f.ids.channel })
+                bot.rest.respond(`GET /channels/${thread.id}`, { body: thread })
+                yield* bot.ready()
+                yield* bot.emit(
+                    "MESSAGE_CREATE",
+                    bot.fixtures.message({ channel_id: thread.id, content: "!event rsvp study maybe" }),
+                )
+                yield* bot.idle()
+                const sent = remote.calls.find((c) => c.method === "rsvp")?.input as EventsRsvpRequest | undefined
+                assert.equal(sent?.context.channelId, f.ids.channel)
+                const reply = p.replies.requests()[0]!
+                assert.equal(reply.path, `/channels/${thread.id}/messages`)
+                assert.match((reply.body as { content: string }).content, /You might go$/)
+            }),
+        ),
+    )
+})
+
 test("a dateless RSVP names the date the backend chose, and mine lists the member's answers here soonest first", async () => {
     const f = createFixtures(),
         base = eventsBoundary(),
@@ -158,6 +186,7 @@ test("a dateless RSVP names the date the backend chose, and mine lists the membe
                             occurrenceNo: 3,
                             startsAt: start,
                             choice: "going",
+                            waiting: true,
                         },
                         {
                             eventNo: 2,
@@ -173,7 +202,7 @@ test("a dateless RSVP names the date the backend chose, and mine lists the membe
                 assert.equal(
                     (yield* card(bot, p, "!event mine")).description,
                     // Each line names the event, and a title's mentions are broken up so they render as plain text
-                    `**study** Study #3, <t:${start / 1000}:f>, Going\n**games** Game night with <\u200b@&40> and @\u200beveryone #4, <t:${start / 1000 + 86400}:f>, Maybe\nShowing the 20 soonest`,
+                    `**study** Study #3, <t:${start / 1000}:f>, Going, on the waiting list\n**games** Game night with <\u200b@&40> and @\u200beveryone #4, <t:${start / 1000 + 86400}:f>, Maybe\nShowing the 20 soonest`,
                 )
                 const asked = base.calls.filter((c) => c.method === "query").map((c) => c.input as EventsQueryRequest)
                 assert(asked.some((q) => q.operation.type === "mine" && q.context.member?.userId === f.ids.user))
@@ -182,12 +211,21 @@ test("a dateless RSVP names the date the backend chose, and mine lists the membe
                 mine = { type: "mine", entries: [study], more: false, nextCursor: { eventNo: 1, occurrenceNo: 3 } }
                 later = {
                     type: "mine",
-                    entries: [{ ...study, eventNo: 2, name: "early", occurrenceNo: 9, startsAt: start - 3600000 }],
+                    entries: [
+                        {
+                            eventNo: 2,
+                            name: "early",
+                            title: "Study",
+                            occurrenceNo: 9,
+                            startsAt: start - 3600000,
+                            choice: "going",
+                        },
+                    ],
                     more: false,
                 }
                 assert.equal(
                     (yield* card(bot, p, "!event mine")).description,
-                    `**early** Study #9, <t:${start / 1000 - 3600}:f>, Going\n**study** Study #3, <t:${start / 1000}:f>, Going`,
+                    `**early** Study #9, <t:${start / 1000 - 3600}:f>, Going\n**study** Study #3, <t:${start / 1000}:f>, Going, on the waiting list`,
                 )
                 assert.equal(bot.failures().length, 0)
             }),

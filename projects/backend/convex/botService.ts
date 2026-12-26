@@ -191,7 +191,12 @@ function observed(ctx: MutationCtx, now: number) {
         const at = row ? rowDueAt(table, row, now) : undefined
         if (at !== undefined) dueAt = Math.min(dueAt ?? at, at)
     }
-    const tableOf = (id: string) => WORK_TABLE_LIST.find((table) => ctx.db.normalizeId(table, id) !== null)
+    // Each lookup is a call to the database, so a patch asks only about the tables whose scheduling it could change
+    const tableOf = (id: string, patch?: Record<string, unknown>) =>
+        WORK_TABLE_LIST.find(
+            (table) =>
+                (!patch || patchDueAt(table, patch, now) !== "unchanged") && ctx.db.normalizeId(table, id) !== null,
+        )
     const db = new Proxy(ctx.db, {
         get: (target, property) => {
             if (property === "insert")
@@ -207,7 +212,14 @@ function observed(ctx: MutationCtx, now: number) {
                     const [table, id, payload] =
                         args.length === 3
                             ? [args[0] as TableNames, args[1] as string, args[2] as Record<string, unknown>]
-                            : [tableOf(args[0] as string), args[0] as string, args[1] as Record<string, unknown>]
+                            : [
+                                  tableOf(
+                                      args[0] as string,
+                                      property === "patch" ? (args[1] as Record<string, unknown>) : undefined,
+                                  ),
+                                  args[0] as string,
+                                  args[1] as Record<string, unknown>,
+                              ]
                     if (!table || !WORK_TABLES.has(table)) return
                     if (property === "replace") {
                         note(table, payload)

@@ -152,159 +152,7 @@ test("native reaction additions and removals read current targeted presence and 
     )
 })
 
-test("rejoining with a retained current rules reaction acknowledges the new exact epoch before autorole", async () => {
-    const f = createFixtures(),
-        remote = rolesBoundary(),
-        moderation = boundary()
-    await Effect.runPromise(
-        Effect.scoped(
-            Effect.gen(function* () {
-                const bot = yield* createTestBot(
-                    createBotOptions(
-                        { token, serverId: f.ids.guild },
-                        { moderation: moderation.store, roles: remote.store },
-                    ),
-                )
-                const p = nativeRoles(bot),
-                    panel = savedPanel(bot, p, remote, "verification")
-                remote.current.verificationEnabled = true
-                remote.current.autoroleEnabled = true
-                remote.current.autoroleIds = [p.second.id]
-                const joinedAt = new Date(yield* Clock.currentTimeMillis).toISOString().replace(/Z$/, "4567Z")
-                p.target.remove()
-                bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${p.targetId}`, () => ({
-                    body: f.member({
-                        user: f.user({ id: p.targetId }),
-                        joined_at: joinedAt,
-                        roles: [...p.roleIds],
-                        communication_disabled_until: null,
-                    }),
-                }))
-                bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
-                    body: {
-                        items: [{ id: p.targetId, username: "Returning member" }],
-                        has_more: false,
-                        next_after: null,
-                    },
-                })
-                yield* bot.ready()
-                yield* bot.emit("GUILD_MEMBER_ADD", {
-                    ...f.member({ user: f.user({ id: p.targetId }), joined_at: joinedAt }),
-                    guild_id: f.ids.guild,
-                })
-                yield* bot.idle()
-                const evaluated = remote.calls
-                    .filter((c) => c.method === "evaluate")
-                    .map((c) => c.input as RolesEvaluateRequest)
-                assert.equal(evaluated[0]?.operation.type, "verify")
-                assert.equal(evaluated.findIndex((c) => c.operation.type === "join") > 0, true)
-                assert.equal(
-                    evaluated.every((c) => c.context.joinedAt === joinedAt),
-                    true,
-                )
-                assert.equal(
-                    (evaluated[0]?.operation as Extract<RolesEvaluateOperation, { type: "verify" }>).messageId,
-                    panel.published!.messageId,
-                )
-                assert.equal(p.roleIds.has(p.role.id), true)
-                assert.equal(p.roleIds.has(p.second.id), true)
-                assert.equal(p.roleIds.has(p.targetRole.id), true)
-                assert.equal(bot.failures().length, 0)
-            }),
-        ),
-    )
-})
-
 // The line of background role work is held until the test releases it. The node timeout only guards a hang
-test(
-    "The autoroles a verification unlocks wait as background role work, so the join's event and the events after it never wait for them",
-    { timeout: 60000 },
-    async () => {
-        const f = createFixtures(),
-            remote = rolesBoundary(),
-            moderation = boundary()
-        await Effect.runPromise(
-            Effect.scoped(
-                Effect.gen(function* () {
-                    const bot = yield* createTestBot(
-                        createBotOptions(
-                            { token, serverId: f.ids.guild },
-                            { moderation: moderation.store, roles: remote.store },
-                        ),
-                    )
-                    const p = nativeRoles(bot),
-                        gate = yield* Deferred.make<void>(),
-                        answered = yield* Deferred.make<void>()
-                    savedPanel(bot, p, remote, "verification")
-                    remote.current.verificationEnabled = true
-                    remote.current.autoroleEnabled = true
-                    remote.current.autoroleIds = [p.second.id]
-                    // As the backend does, a verification with nothing left to give answers acknowledged
-                    const evaluate = remote.store.evaluate
-                    remote.store.evaluate = (input) =>
-                        evaluate(input).pipe(
-                            Effect.map((result) =>
-                                input.operation.type === "verify" &&
-                                result.status === "unchanged" &&
-                                result.acknowledgment.acknowledged
-                                    ? { ...result, status: "acknowledged" as const }
-                                    : result,
-                            ),
-                        )
-                    const joinedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
-                    p.target.remove()
-                    bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${p.targetId}`, () => ({
-                        body: f.member({
-                            user: f.user({ id: p.targetId }),
-                            joined_at: joinedAt,
-                            roles: [...p.roleIds],
-                            communication_disabled_until: null,
-                        }),
-                    }))
-                    bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
-                        body: {
-                            items: [{ id: p.targetId, username: "Returning member" }],
-                            has_more: false,
-                            next_after: null,
-                        },
-                    })
-                    p.send.remove()
-                    bot.rest.respond("POST /channels/:id/messages", (request) => {
-                        Deferred.doneUnsafe(answered, Effect.void)
-                        return { body: f.message({ channel_id: request.path.split("/")[2], author: f.botUser() }) }
-                    })
-                    yield* bot.ready()
-                    yield* backgroundRoleWork(bot.client, f.ids.guild, Deferred.await(gate))
-                    yield* bot.emit("GUILD_MEMBER_ADD", {
-                        ...f.member({ user: f.user({ id: p.targetId }), joined_at: joinedAt }),
-                        guild_id: f.ids.guild,
-                    })
-                    // The server's events run one at a time, so this command's answer comes after the join's event finished
-                    yield* bot.emit("MESSAGE_CREATE", f.message({ content: "!autorole status" }))
-                    yield* Deferred.await(answered)
-                    assert.equal(p.roleIds.has(p.role.id), true)
-                    assert.equal(p.roleIds.has(p.second.id), false)
-                    yield* Deferred.succeed(gate, undefined)
-                    yield* bot.idle()
-                    assert.equal(p.roleIds.has(p.second.id), true)
-                    // The verification's autoroles and the join's own pass each ran under a source of their own
-                    const sources = new Set(
-                        remote.calls
-                            .filter(
-                                (c) =>
-                                    c.method === "evaluate" &&
-                                    (c.input as RolesEvaluateRequest).operation.type === "join",
-                            )
-                            .map((c) => (c.input as RolesEvaluateRequest).sourceId.split("_")[0]),
-                    )
-                    assert.deepEqual(sources, new Set(["autorole", "join"]))
-                    assert.equal(bot.failures().length, 0, JSON.stringify(bot.failures()))
-                }),
-            ),
-        )
-    },
-)
-
 test("Autorole reservation commands configure absent user IDs without fetching targets and keep native roles additive", async () => {
     const f = createFixtures(),
         remote = rolesBoundary(),
@@ -667,7 +515,7 @@ test(
     },
 )
 
-test("native role commands compose current panels, explicit choices and reusable verification without replacing roles", async () => {
+test("native role commands compose current panels, explicit choices and the rules panel without replacing roles", async () => {
     const f = createFixtures(),
         publishing = publishingBoundary(),
         remote = rolesBoundary(publishing.store),
@@ -677,7 +525,7 @@ test("native role commands compose current panels, explicit choices and reusable
             Effect.gen(function* () {
                 const bot = yield* createTestBot(
                     createBotOptions(
-                        { token, serverId: f.ids.guild },
+                        { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.synthetic.invalid" },
                         { moderation: moderation.store, publishing: publishing.store, roles: remote.store },
                     ),
                 )
@@ -719,12 +567,10 @@ test("native role commands compose current panels, explicit choices and reusable
                 assert.equal(p.roleIds.has(p.role.id), true)
                 yield* emit(bot, "!roles choose colors none", p.targetId)
                 assert.equal(p.roleIds.has(p.role.id), false)
-                yield* emit(bot, "!verify", p.targetId)
-                assert.equal(p.roleIds.has(p.second.id), true)
                 assert.equal(p.roleIds.has(p.targetRole.id), true)
-                assert.equal(p.add.requests().length, 2)
+                assert.equal(p.add.requests().length, 1)
                 assert.equal(p.remove.requests().length, 1)
-                assert.equal(remote.calls.filter((c) => c.method === "outcome").length, 3)
+                assert.equal(remote.calls.filter((c) => c.method === "outcome").length, 2)
                 for (const request of p.send.requests())
                     assert.deepEqual((request.body as { allowed_mentions: unknown }).allowed_mentions, {
                         parse: [],
@@ -772,8 +618,6 @@ test("chat verification finds its panel by kind and leaves a reaction panel name
                 remote.current.verificationEnabled = true
                 const operations = () =>
                     remote.calls.flatMap((call) => (call.method === "manage" ? [call.input as RolesManageRequest] : []))
-                yield* emit(bot, "!verify", p.targetId)
-                assert.equal(p.roleIds.has(p.role.id), true)
                 yield* emit(bot, `!verify configure <@&${p.targetRole.id}> ✅`)
                 assert.deepEqual(
                     operations().map((input) => [
@@ -1562,7 +1406,7 @@ test(
 
 // The line of background role work is held until the test releases it. The node timeout only guards a hang
 test(
-    "!verify gives the autoroles that rules verification held back as background role work, and the join that waited for it warns about nothing",
+    "Autoroles wait for the rules, also for a member whose reaction is still on them, and the join warns about nothing",
     { timeout: 60000 },
     async () => {
         const f = createFixtures(),
@@ -1578,30 +1422,20 @@ test(
                             { moderation: moderation.store, roles: remote.store },
                         ),
                     )
-                    const p = nativeRoles(bot),
-                        gate = yield* Deferred.make<void>(),
-                        answered = yield* Deferred.make<void>()
+                    const p = nativeRoles(bot)
                     savedPanel(bot, p, remote, "verification")
                     remote.current.verificationEnabled = true
                     remote.current.autoroleEnabled = true
                     remote.current.autoroleIds = [p.second.id]
-                    // As the backend does, autorole gives nothing before the member accepted the rules, and a verification with
-                    // nothing left to give answers acknowledged
-                    const evaluate = remote.store.evaluate
+                    // As the backend does, autorole gives nothing before the member accepted the rules
+                    const asked: string[] = []
                     remote.store.evaluate = (input) =>
-                        input.operation.type === "join" && !remote.acknowledgment.acknowledged
-                            ? Effect.fail(
-                                  new RolesStoreError({ operation: "evaluate", status: 403, code: "MEMBER_NOT_READY" }),
-                              )
-                            : evaluate(input).pipe(
-                                  Effect.map((result) =>
-                                      input.operation.type === "verify" &&
-                                      result.status === "unchanged" &&
-                                      result.acknowledgment.acknowledged
-                                          ? { ...result, status: "acknowledged" as const }
-                                          : result,
-                                  ),
-                              )
+                        Effect.suspend(() => {
+                            asked.push(input.operation.type)
+                            return Effect.fail(
+                                new RolesStoreError({ operation: "evaluate", status: 403, code: "MEMBER_NOT_READY" }),
+                            )
+                        })
                     const joinedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
                     p.target.remove()
                     bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${p.targetId}`, () => ({
@@ -1612,16 +1446,13 @@ test(
                             communication_disabled_until: null,
                         }),
                     }))
-                    // The member has not reacted to the rules panel
+                    // The member reacted to the rules in an earlier membership, which counts only with a new web check
                     bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
-                        body: { items: [], has_more: false, next_after: null },
-                    })
-                    const replies: string[] = []
-                    p.send.remove()
-                    bot.rest.respond("POST /channels/:id/messages", (request) => {
-                        replies.push((request.body as Body).content ?? "")
-                        Deferred.doneUnsafe(answered, Effect.void)
-                        return { body: f.message({ channel_id: request.path.split("/")[2], author: f.botUser() }) }
+                        body: {
+                            items: [{ id: p.targetId, username: "Returning member" }],
+                            has_more: false,
+                            next_after: null,
+                        },
                     })
                     yield* bot.ready()
                     yield* bot.emit("GUILD_MEMBER_ADD", {
@@ -1629,27 +1460,9 @@ test(
                         guild_id: f.ids.guild,
                     })
                     yield* bot.idle()
+                    assert.equal(p.roleIds.has(p.role.id), false)
                     assert.equal(p.roleIds.has(p.second.id), false)
-                    // With the line held, !verify answers and gives the rules role, and its autoroles wait for the line
-                    yield* backgroundRoleWork(bot.client, f.ids.guild, Deferred.await(gate))
-                    yield* bot.emit(
-                        "MESSAGE_CREATE",
-                        f.message({ content: "!verify", author: f.user({ id: p.targetId }) }),
-                    )
-                    yield* Deferred.await(answered)
-                    assert.deepEqual(replies, ["Your roles are updated. Rules accepted"])
-                    assert.equal(p.roleIds.has(p.role.id), true)
-                    assert.equal(p.roleIds.has(p.second.id), false)
-                    yield* Deferred.succeed(gate, undefined)
-                    yield* bot.idle()
-                    assert.equal(p.roleIds.has(p.second.id), true)
-                    // They are bound to the membership that verified
-                    const sources = remote.calls.flatMap((c) =>
-                        c.method === "evaluate" && (c.input as RolesEvaluateRequest).operation.type === "join"
-                            ? [(c.input as RolesEvaluateRequest).context.joinedAt]
-                            : [],
-                    )
-                    assert.deepEqual(new Set(sources), new Set([joinedAt]))
+                    assert.deepEqual(asked, ["join"])
                     assert.deepEqual(
                         logged.filter((line) => line.includes("autoroles could not")),
                         [],
@@ -3710,7 +3523,7 @@ test("exclusive switching observes old removal before reserving the replacement 
     )
 })
 
-test("verification acknowledgement does not report access completion after an uncertain native grant", async () => {
+test("verification acknowledgement does not report access completion while the role change is unconfirmed", async () => {
     const f = createFixtures(),
         remote = rolesBoundary(),
         moderation = boundary()
@@ -3726,24 +3539,10 @@ test("verification acknowledgement does not report access completion after an un
                 const p = nativeRoles(bot)
                 savedPanel(bot, p, remote, "verification")
                 remote.current.verificationEnabled = true
-                p.add.remove()
-                const add = bot.rest.respond("PUT /guilds/:id/members/:id/roles/:id", {
-                    status: 403,
-                    body: { message: "Synthetic rejection" },
-                })
+                Object.assign(remote.acknowledgment, { acknowledged: true, accessConfirmed: false })
                 yield* bot.ready()
-                yield* emit(bot, "!verify", p.targetId)
                 yield* emit(bot, "!verify status", p.targetId)
-                assert.equal(add.requests().length, 1)
-                assert.equal(p.roleIds.has(p.role.id), false)
                 const replies = p.send.requests().map((r) => r.body as Body)
-                assert.ok(
-                    replies.some(
-                        (s) =>
-                            s.content ===
-                            "Your role change is not confirmed yet. Check your roles before you try again. Rules accepted",
-                    ),
-                )
                 assert.deepEqual(replies.at(-1)!.embeds![0]!.fields, [
                     { name: "Rules accepted", value: "Yes" },
                     { name: "Access role", value: "You don't have it" },
@@ -4465,46 +4264,6 @@ test("NeonFlux's own reactions on a role panel read nothing and log no warning, 
     )
 })
 
-test("verify advanced toggles web verification and roles status reports it", async () => {
-    assert.deepEqual(parseRoleCommand("verify", ["advanced", "on"]), { type: "advanced", enabled: true })
-    assert.deepEqual(parseRoleCommand("verify", ["advanced", "off"]), { type: "advanced", enabled: false })
-    assert.ok("error" in parseRoleCommand("verify", ["advanced", "maybe"]))
-    const remote = rolesBoundary()
-    await Effect.runPromise(
-        Effect.scoped(
-            Effect.gen(function* () {
-                const f = createFixtures()
-                const bot = yield* createTestBot(
-                    createBotOptions(
-                        { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.synthetic.invalid" },
-                        { roles: remote.store },
-                    ),
-                )
-                const p = nativeRoles(bot)
-                yield* bot.ready()
-                const replies = () => p.send.requests().map((r) => r.body as Body)
-                yield* emit(bot, "!verify advanced on")
-                assert.equal(replies().at(-1)!.content, "Advanced verification on")
-                assert.deepEqual(remote.calls.find((c) => c.method === "manage")?.input, {
-                    ...(remote.calls.find((c) => c.method === "manage")!.input as RolesManageRequest),
-                    operation: { type: "settings", patch: { advancedVerificationEnabled: true } },
-                })
-                yield* emit(bot, "!roles status")
-                assert.ok(
-                    replies()
-                        .at(-1)!
-                        .embeds![0]!.fields!.some(
-                            (field) => field.name === "Advanced verification" && field.value === "On",
-                        ),
-                )
-                yield* emit(bot, "!verify advanced off")
-                assert.equal(replies().at(-1)!.content, "Advanced verification off")
-                assert.equal(bot.failures().length, 0)
-            }),
-        ),
-    )
-})
-
 test("verify cloudflare switches Turnstile, and roles status names it only where the host set it up", async () => {
     assert.deepEqual(parseRoleCommand("verify", ["cloudflare", "off"]), { type: "cloudflare", enabled: false })
     assert.ok("error" in parseRoleCommand("verify", ["cloudflare"]))
@@ -4534,30 +4293,30 @@ test("verify cloudflare switches Turnstile, and roles status names it only where
                     replies()
                         .at(-1)!
                         .embeds![0]!.fields!.find((field) => field.name === "Cloudflare check")?.value
-                yield* emit(bot, "!verify advanced on")
-                yield* emit(bot, "!roles status")
-                assert.equal(shown(), "On")
-                yield* emit(bot, "!verify cloudflare off")
-                assert.equal(replies().at(-1)!.content, "Web verification uses only the visual check")
-                assert.deepEqual(
-                    (remote.calls.findLast((c) => c.method === "manage")!.input as RolesManageRequest).operation,
-                    { type: "settings", patch: { turnstileEnabled: false } },
-                )
+                // It starts off
                 yield* emit(bot, "!roles status")
                 assert.equal(shown(), "Off")
+                yield* emit(bot, "!verify cloudflare on")
+                assert.equal(replies().at(-1)!.content, "The web check asks Cloudflare too")
+                assert.deepEqual(
+                    (remote.calls.findLast((c) => c.method === "manage")!.input as RolesManageRequest).operation,
+                    { type: "settings", patch: { turnstileEnabled: true } },
+                )
+                yield* emit(bot, "!roles status")
+                assert.equal(shown(), "On")
                 keys = false
                 yield* emit(bot, "!roles status")
                 assert.equal(shown(), undefined)
                 keys = true
-                yield* emit(bot, "!verify cloudflare on")
-                assert.equal(replies().at(-1)!.content, "Web verification asks Cloudflare too")
+                yield* emit(bot, "!verify cloudflare off")
+                assert.equal(replies().at(-1)!.content, "The web check no longer asks Cloudflare")
                 assert.equal(bot.failures().length, 0)
             }),
         ),
     )
 })
 
-test("verify advanced on requires NEONFLUX_WEBSITE_URL and !verify reports missing web verification when enabled without it", async () => {
+test("Rules verification cannot be posted or turned on without a website, and !verify says so", async () => {
     const remote = rolesBoundary()
     await Effect.runPromise(
         Effect.scoped(
@@ -4569,20 +4328,19 @@ test("verify advanced on requires NEONFLUX_WEBSITE_URL and !verify reports missi
                 const p = nativeRoles(bot)
                 yield* bot.ready()
                 const replies = () => p.send.requests().map((r) => r.body as Body)
-                yield* emit(bot, "!verify advanced on")
-                assert.equal(
-                    replies().at(-1)!.content,
-                    "Web verification is not set up on this NeonFlux yet. The bot operator needs to configure the website address",
-                )
+                const missing =
+                    "Rules verification needs the website, which is not set up on this NeonFlux yet. The bot operator needs to configure its address"
+                for (const command of [
+                    "!verify module on",
+                    '!verify set <#30> <@&40> ✅ "Read the rules"',
+                    "!verify",
+                ]) {
+                    yield* emit(bot, command)
+                    assert.equal(replies().at(-1)!.content, missing, command)
+                }
                 assert.equal(remote.calls.filter((c) => c.method === "manage").length, 0)
-                // Turning advanced verification off stays allowed without a website URL
-                yield* emit(bot, "!verify advanced off")
-                assert.equal(replies().at(-1)!.content, "Advanced verification off")
-                // When advanced verification is on in backend settings without a verification store, !verify explains clearly
-                remote.current.advancedVerificationEnabled = true
-                remote.current.verificationEnabled = true
-                yield* emit(bot, "!verify")
-                assert.equal(replies().at(-1)!.content, "Web verification is not set up on this NeonFlux")
+                yield* emit(bot, "!verify module off")
+                assert.equal(replies().at(-1)!.content, "Rules verification off")
                 assert.equal(bot.failures().length, 0)
             }),
         ),

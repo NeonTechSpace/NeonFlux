@@ -21,11 +21,15 @@ function civil(value: unknown) {
     if (new Date(ms).toISOString().slice(0, 16) !== value) fail(400, "Invalid civil date")
     return { text: value, ms }
 }
+// A repeat reads its zone for each of its dates, and building a formatter costs more than using it
+const formatters = new Map<string, Intl.DateTimeFormat>()
 function formatter(zone: unknown) {
     if (typeof zone !== "string" || zone.length > 128 || !/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/.test(zone))
         fail(400, "IANA timezone required")
+    const known = formatters.get(zone)
+    if (known) return known
     try {
-        return new Intl.DateTimeFormat("en-GB", {
+        const made = new Intl.DateTimeFormat("en-GB", {
             timeZone: zone,
             calendar: "iso8601",
             numberingSystem: "latn",
@@ -37,6 +41,9 @@ function formatter(zone: unknown) {
             second: "2-digit",
             hourCycle: "h23",
         })
+        if (formatters.size >= 100) formatters.clear()
+        formatters.set(zone, made)
+        return made
     } catch {
         fail(400, "Invalid IANA timezone")
     }
@@ -70,11 +77,15 @@ export function civilDayEnded(dueAt: number, zone: string, now: number) {
 export function resolveCivil(localMinute: string, zone: string, fold: CivilFoldPolicy) {
     const intended = civil(localMinute),
         format = formatter(zone),
-        offsets = new Set<number>()
-    for (let hours = -48; hours <= 48; hours += 3) {
-        const instant = intended.ms + hours * 3600000
-        offsets.add((localAt(format, instant) - instant) / 60000)
-    }
+        offsets = new Set<number>(),
+        read = (hours: number) => {
+            const instant = intended.ms + hours * 3600000
+            offsets.add((localAt(format, instant) - instant) / 60000)
+        }
+    // A zone changes its clock weeks apart, so one offset two days before, at and two days after means no change is near. Only a date
+    // near a change is read every three hours
+    for (const hours of [-48, 0, 48]) read(hours)
+    if (offsets.size > 1) for (let hours = -48; hours <= 48; hours += 3) read(hours)
     const candidates = [...offsets]
         .map((offset) => intended.ms - offset * 60000)
         .filter((instant) => localAt(format, instant) === intended.ms)

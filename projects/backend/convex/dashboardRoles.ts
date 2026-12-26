@@ -57,7 +57,7 @@ export function publicDashboardRoleJob(row: Doc<"dashboardRoleJobs">): Dashboard
 const sectionSettings: Record<"reaction" | "autorole" | "verification", string[]> = {
     reaction: ["panelsEnabled"],
     autorole: ["autoroleEnabled", "humansOnly", "autoroleIds", "reservations"],
-    verification: ["verificationEnabled", "advancedVerificationEnabled", "turnstileEnabled"],
+    verification: ["verificationEnabled", "turnstileEnabled"],
 }
 const isWithdrawalOperation = (op: DashboardRoleOperation) =>
     op.type === "panel-retire" || op.type === "panel-delete" || op.type === "autorole-retire"

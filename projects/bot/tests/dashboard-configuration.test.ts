@@ -53,8 +53,10 @@ async function run(
     input: (
         ids: { user: string; channel: string; role: string; listed: string[] },
         owner: string,
+        above: string,
     ) => { operation: D.DashboardConfigurationOperation; native?: D.DashboardConfigurationNativeTarget },
-    scenario: "valid" | "revoked" | "malformed" | "foreign" | "paused" | "missing-embed" | "public" = "valid",
+    scenario:
+        "valid" | "revoked" | "malformed" | "foreign" | "paused" | "missing-embed" | "public" | "hidden" = "valid",
     channelType?: number,
     listedChannels = 0,
 ) {
@@ -67,7 +69,9 @@ async function run(
                 yield* TestClock.setTime(now)
                 const bot = yield* createTestBot({ token: Redacted.value(token) }),
                     f = bot.fixtures
+                const above = f.nextId()
                 const p = platform(bot, {
+                    moreRoles: [{ id: above, position: 30 }],
                     actorOwner: false,
                     actorPermissions:
                         scenario === "revoked"
@@ -99,6 +103,11 @@ async function run(
                 })
                 if (scenario === "foreign")
                     bot.rest.respond(`GET /channels/${f.ids.channel}`, { body: f.channel({ guild_id: f.nextId() }) })
+                if (scenario === "hidden") {
+                    const gone = { status: 404, body: { code: "UNKNOWN_CHANNEL", message: "Unknown Channel" } }
+                    bot.rest.respond(`GET /channels/${f.ids.channel}`, gone)
+                    bot.rest.respond(`GET /guilds/${f.ids.guild}/channels`, { body: [] })
+                }
                 if (scenario === "paused")
                     bot.rest.respond(`GET /channels/${f.ids.channel}`, {
                         status: 429,
@@ -114,7 +123,7 @@ async function run(
                         listRequests += 1
                         return { body: listed.map((id) => f.channel({ id })) }
                     })
-                const selected = input({ ...f.ids, role: p.targetRole.id, listed }, p.targetId)
+                const selected = input({ ...f.ids, role: p.targetRole.id, listed }, p.targetId, above)
                 const job: D.DashboardConfigurationReadyJob = {
                     ...selected.operation,
                     native: selected.native ?? {},
@@ -345,6 +354,71 @@ test("A dashboard change that meets a pause Fluxer asked for says to wait, whate
     )
 })
 
+test("A refused dashboard change names the role, the channel or the permission that stands in the way", async (t) => {
+    const reason = (result: Awaited<ReturnType<typeof run>>) => {
+        assert.equal(result.executions.length, 0)
+        assert.equal(result.failures.length, 1)
+        return (result.failures[0] as { reason?: string }).reason ?? ""
+    }
+    await t.test("role above NeonFlux", async (st) => {
+        let role = ""
+        const result = await run(st, (ids, _owner, above) => {
+            role = above
+            return {
+                operation: {
+                    family: "rolepicker",
+                    operation: { type: "menu-set", name: "colors", mode: "multi", roleIds: [above] },
+                },
+                native: { roleIds: [above] },
+            }
+        })
+        assert.equal(reason(result), `Move the NeonFlux role above <@&${role}>`)
+    })
+    await t.test("greeting channel without Embed links", async (st) => {
+        const result = await run(
+            st,
+            (ids) => ({
+                operation: {
+                    family: "greetings",
+                    operation: { type: "module", route: "welcome", enabled: true },
+                },
+                native: { channelId: ids.channel, hasEmbed: true },
+            }),
+            "missing-embed",
+        )
+        assert.match(reason(result), /^Grant Embed links to the NeonFlux role and allow it in <#\d+>$/)
+    })
+    await t.test("greeting in a voice channel", async (st) => {
+        const result = await run(
+            st,
+            (ids) => ({
+                operation: {
+                    family: "greetings",
+                    operation: { type: "module", route: "welcome", enabled: true },
+                },
+                native: { channelId: ids.channel, hasEmbed: false },
+            }),
+            "valid",
+            2,
+        )
+        assert.match(reason(result), /^<#\d+> does not work for this\. Choose a text or announcement channel$/)
+    })
+    await t.test("channel NeonFlux cannot see", async (st) => {
+        const result = await run(
+            st,
+            (ids) => ({
+                operation: {
+                    family: "commandrules",
+                    operation: { type: "set", command: "leaderboard", channelIds: [ids.channel], roleIds: [] },
+                },
+                native: { channelIds: [ids.channel] },
+            }),
+            "hidden",
+        )
+        assert.match(reason(result), /^NeonFlux cannot see <#\d+>\. If the channel still exists, allow View channel/)
+    })
+})
+
 test("A dashboard report channel must be a text channel that not everyone can read", async (t) => {
     for (const [name, scenario, type, problem] of [
         ["private", "valid", 0, undefined],
@@ -378,6 +452,64 @@ test("A dashboard report channel must be a text channel that not everyone can re
         "public",
     )
     assert.equal(logs.executions.length, 1)
+})
+
+test("A dashboard change refuses a channel of a kind its feature cannot use, in the words chat uses", async (t) => {
+    type Case = readonly [
+        name: string,
+        operation: (channelId: string) => D.DashboardConfigurationOperation,
+        type: number,
+        problem: string | undefined,
+    ]
+    const rule: Case[1] = (id) => ({
+        family: "commandrules",
+        operation: { type: "set", command: "rank", channelIds: [id], roleIds: [] },
+    })
+    const forum: Case[1] = (channelId) => ({ family: "helpdesk", operation: { type: "forum-add", channelId } })
+    const cases: readonly Case[] = [
+        ["command rule on a category", rule, 4, "A category does not count, so name the channels in it"],
+        ["command rule on a voice channel", rule, 2, undefined],
+        ["help desk in a text channel", forum, 0, "Choose a forum or media channel of this server"],
+        ["help desk in a forum", forum, 15, undefined],
+        [
+            "sticky message in a forum",
+            (channelId) => ({ family: "sticky", operation: { type: "set", channelId, content: "Hi" } }),
+            15,
+            "Choose a text or announcement channel of this server",
+        ],
+        [
+            "group cards in a forum",
+            (channelId) => ({ family: "lfg", operation: { type: "settings", patch: { channelId } } }),
+            15,
+            "Choose a text or announcement channel of this server",
+        ],
+        [
+            "group rooms from a voice channel",
+            (generatorChannelId) => ({
+                family: "lfg",
+                operation: { type: "settings", patch: { generatorChannelId } },
+            }),
+            2,
+            undefined,
+        ],
+        [
+            "showcases in a forum",
+            (channelId) => ({ family: "showcase", operation: { type: "settings", channelId } }),
+            15,
+            undefined,
+        ],
+    ]
+    for (const [name, operation, type, problem] of cases)
+        await t.test(name, async (st) => {
+            const result = await run(
+                st,
+                (ids) => ({ operation: operation(ids.channel), native: { channelIds: [ids.channel] } }),
+                "valid",
+                type,
+            )
+            assert.equal(result.executions.length, problem ? 0 : 1)
+            assert.equal((result.failures[0] as { reason?: string } | undefined)?.reason, problem)
+        })
 })
 
 test("Dashboard civil calendars resolve actual DST folds and reject gaps and caller-authored dates", async (t) => {
@@ -432,6 +564,27 @@ test("Dashboard civil calendars resolve actual DST folds and reject gaps and cal
         }))
         assert.equal(result.executions.length, 0)
         assert.equal(result.failures.length, 1)
+        assert.match((result.failures[0] as { reason: string }).reason, /does not exist in Europe\/Berlin/)
+    })
+    await t.test("past start", async (st) => {
+        const result = await run(st, () => ({
+            operation: {
+                family: "events",
+                operation: {
+                    type: "calendar",
+                    eventNo: 1,
+                    expectedRevision: 1,
+                    calendar: {
+                        localMinute: "2020-01-01T10:00",
+                        zone: "UTC",
+                        fold: "earlier",
+                        recurrence: { type: "none" },
+                        durationMinutes: 60,
+                    },
+                },
+            },
+        }))
+        assert.equal((result.failures[0] as { reason: string }).reason, "Choose a start in the future")
     })
     await t.test("caller-authored resolved dates", async (st) => {
         await assert.rejects(

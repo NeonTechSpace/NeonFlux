@@ -24,6 +24,7 @@ export function readMemberContent(client: Client, serverId: string, userId: stri
 }
 // What the member's request names when the bot could not post or delete in the showcase channel
 const postingFix = fixSentence({ permissions: ["ViewChannel", "SendMessages", "EmbedLinks"] })
+const deletedPostFix = "Its post in the channel was deleted. Delete the showcase and post it again"
 
 type RemoveShowcaseOutcome = { readonly removed: true } | { readonly removed: false; readonly fix?: string }
 
@@ -104,7 +105,11 @@ export function processShowcasePass(
                         yield* client.threads
                             .edit(started.grant.channelId, { name: started.forumPostTitle }, { timeoutMs: 5000 })
                             .pipe(Effect.catch(() => Effect.void))
-                    const fix = result.outcome === "failed" && result.refused ? postingFix : undefined
+                    const fix = result.missing
+                        ? deletedPostFix
+                        : result.outcome === "failed" && result.refused
+                          ? postingFix
+                          : undefined
                     yield* store.complete({ serverId, jobId: job.id, ...(fix ? { fix } : {}) })
                 } else if (started.remove) {
                     const outcome = yield* removeShowcasePost(client, started.remove)

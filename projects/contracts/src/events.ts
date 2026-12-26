@@ -288,6 +288,8 @@ export const EventsQueryResult = Schema.Union([
                 occurrenceNo: Int(1),
                 startsAt: Int(),
                 choice: Schema.Literals(["going", "maybe"]),
+                /** Going without a seat yet */
+                waiting: optional(Schema.Literal(true)),
             }),
             20,
         ),

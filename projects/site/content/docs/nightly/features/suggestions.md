@@ -62,6 +62,7 @@ Members open a new post, and NeonFlux replies there with the card. They can also
 
 - NeonFlux needs Manage channels to add its five tags: Under review, Planned, Completed, Declined and Withdrawn. Without it, they can be added by hand. A forum holds at most 20 tags, and these five must not be limited to moderators
 - To answer members' own posts, NeonFlux needs Send messages in threads and Manage threads
+- When a post is deleted, its suggestion stays without a card until `!suggest replace 12` creates a new post
 - To allow only the command, take Send messages in the forum away from members and leave Send messages in threads
 - The idea is the title and first message together, up to 2,000 characters. Posts by bots and webhooks are left alone
 
@@ -85,7 +86,7 @@ All of these work only in the channel for suggestions, except `configure`, `enab
 | `!suggest publication <number>`                                                | Admins   | Shows whether a card was posted                                             |
 | `!suggest recount <number> [next]`                                             | Admins   | Counts the reactions on a card again                                        |
 | `!suggest reconcile <number> [confirm]`                                        | Admins   | Checks a card NeonFlux could not confirm                                    |
-| `!suggest replace <number> [confirm]`                                          | Admins   | Posts a card again after its message was deleted                            |
+| `!suggest replace <number> [confirm]`                                          | Admins   | Posts a card again after its message or forum post was deleted              |
 | `!suggest forget <number> [confirm]`                                           | Admins   | Deletes the stored data of a closed suggestion. The card stays              |
 
 On the dashboard, Manage community is enough to choose the channel. States, deleting and clearing the channel need the owner or an Administrator there too

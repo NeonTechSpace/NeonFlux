@@ -58,6 +58,7 @@ NeonFlux gives the role when the member reaches the level. It needs Manage roles
 
 - Members keep the roles of earlier levels. `!level rewards replace` leaves them only the highest one, and `!level rewards stack` goes back. Existing members are updated too
 - NeonFlux takes away only roles it gave itself
+- When the role of a level is deleted, that level gives nothing until it gets another role
 - Turning levels off leaves the roles in place
 - A member who leaves and comes back keeps the XP. The role returns with the next message, or with `!level reconcile @member`
 

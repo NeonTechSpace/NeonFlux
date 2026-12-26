@@ -39,6 +39,40 @@ function contentMatches(rule: AutomodRule, content: string) {
         ? domains(content).some((host) => !domainMatches([host], rule.patterns))
         : domainMatches(domains(content), rule.patterns)
 }
+/** How long a timeout may take to take hold in Fluxer, which is the bot's deadline for that request */
+const TIMEOUT_TAKES_HOLD_MS = 5000
+/**
+ * Whether a message was sent before NeonFlux's own timeout of its author took hold. The rest of a burst is still on its way then, and
+ * timing the author out again for each message would fail or repeat the member's notice
+ */
+async function sentBeforeTimeout(
+    ctx: MutationCtx,
+    serverId: string,
+    userId: string,
+    sentAt: number,
+    durationSeconds: number,
+) {
+    const held = await ctx.db
+        .query("securityRecoveries")
+        .withIndex("by_server_target_type", (q) =>
+            q.eq("serverId", serverId).eq("targetId", userId).eq("type", "timeout"),
+        )
+        .order("desc")
+        .first()
+    if (!held || held.status === "uncertain") return false
+    const row = await ctx.db
+        .query("moderationCases")
+        .withIndex("by_server_case", (q) => q.eq("serverId", serverId).eq("caseNo", held.caseNo))
+        .unique()
+    const length = row?.grant?.durationSeconds ?? 0
+    return (
+        length >= durationSeconds &&
+        // One not confirmed yet counts from its reservation, so a lost confirmation never keeps the member from being timed out later
+        sentAt <
+            (held.knownDeadline === undefined ? held.createdAt : held.knownDeadline - length * 1000) +
+                TIMEOUT_TAKES_HOLD_MS
+    )
+}
 /** The name of the first enabled content rule that matches text NeonFlux would post for a member, or null. Exempt roles apply, and a channel limits rules to those covering it. A thread counts as in its parent channel too */
 export async function blockingContentRule(
     ctx: QueryCtx | MutationCtx,
@@ -421,8 +455,8 @@ export const evaluate = serviceMutation({
               : selected!.durationSeconds
         const strongerTimeout =
             ["timeout", "quarantine"].includes(desired) &&
-            context.currentTimeoutUntil &&
-            Date.parse(context.currentTimeoutUntil) >= now + durationSeconds * 1000
+            ((context.currentTimeoutUntil && Date.parse(context.currentTimeoutUntil) >= now + durationSeconds * 1000) ||
+                (await sentBeforeTimeout(ctx, serverId, userId, timestamp, durationSeconds)))
         // What NeonFlux cannot act on, by the checks reserveAction would refuse, is logged instead so the finding stays
         const cannotAct =
             desired !== "log" &&
@@ -446,7 +480,7 @@ export const evaluate = serviceMutation({
                 ...(action === "delete" ? { messageIds: [messageId] } : {}),
                 ...(["timeout", "quarantine"].includes(action) ? { durationSeconds } : {}),
                 reason: honeypot
-                    ? `Honeypot triggered${unable}`
+                    ? `Honeypot triggered${dryRun}${unable}`
                     : probationHit
                       ? `New-member probation blocked ${probationTriggers.join(", ")}${dryRun}${unable}`
                       : author
@@ -531,7 +565,13 @@ export const join = serviceMutation({
         if (burstCase && !watched && !altFlagged) return { duplicate: false, settings, burstActive: true }
         let result: Awaited<ReturnType<typeof reserveAction>>,
             held = false
-        if (watched || (burst && !burstCase)) {
+        const finding = watched
+            ? ({ incident: "watchlist", reason: "Watchlist member joined" } as const)
+            : burst && !burstCase
+              ? ({ incident: "join-burst", reason: "Join burst detected" } as const)
+              : undefined
+        // A flagged account is held also when its join is the one that completes a burst or is on the watchlist, in that same case
+        if (finding && !altFlagged) {
             result = await reserveAction(ctx, {
                 serverId,
                 sourceId: `join:${userId}:${joinedAt}`,
@@ -539,11 +579,11 @@ export const join = serviceMutation({
                 input: {
                     type: "log",
                     targetId: userId,
-                    reason: watched ? "Watchlist member joined" : "Join burst detected",
+                    reason: finding.reason,
                 },
                 context,
                 origin: "security",
-                incident: watched ? "watchlist" : "join-burst",
+                incident: finding.incident,
                 now,
             })
         } else {
@@ -580,7 +620,7 @@ export const join = serviceMutation({
             const dryRun = enforce ? "" : " (dry run)"
             const unable = enforce && cannotAct ? " (NeonFlux could not act)" : ""
             const suffix = `${dryRun}${unable}`
-            const base = `Alt guard: ${altReasons.join(", ")}`
+            const base = `${finding ? `${finding.reason}. ` : ""}Alt guard: ${altReasons.join(", ")}`
             const maxBase = 512 - suffix.length
             const reason = `${base.length > maxBase ? `${base.slice(0, Math.max(0, maxBase - 1))}…` : base}${suffix}`
             result = await reserveAction(ctx, {
@@ -595,7 +635,7 @@ export const join = serviceMutation({
                 },
                 context,
                 origin: "security",
-                incident: "alt-guard",
+                incident: finding?.incident ?? "alt-guard",
                 now,
             })
         }

@@ -48,6 +48,7 @@ A preset turns on several features at once, see [Presets](#presets)
 
 - **In one channel:** The NeonFlux role needs View channel, Send messages, Embed links and Read message history there
 - **In every channel:** Somebody may have changed the prefix. `@NeonFlux help` answers with any prefix, and so does `!prefix`
+- **Only `!health` answers:** NeonFlux cannot reach its data at the moment. Its host checks the database, Convex
 - **Not even to those:** The bot is offline or set to another server. Its host finds the reason in [the bot's log](../self-hosting/bot.md#what-the-startup-log-says)
 - **With a refusal:** The command needs a right the sender lacks, see [Who can use what](#who-can-use-what)
 
@@ -58,6 +59,8 @@ A preset turns on several features at once, see [Presets](#presets)
 3. Move the NeonFlux role above every role it gives out. A bot can only give roles that rank below its own
 
 `!health` alone sums it up in three lines: Connection, Permissions and Safety. `!health safety` lists risky role settings, such as a dangerous permission that every member holds, each with its fix
+
+`!health` looks at permissions for the whole server, not at what a single channel denies
 
 ## The prefix
 

@@ -64,7 +64,8 @@ function snapshots(roles: readonly RolesRoleSnapshot[]): RolesRoleSnapshot[] {
 }
 export const roleSnapshots = (value: unknown): RolesRoleSnapshot[] =>
     snapshots(decode(List(RolesRoleSnapshot, 1000), value, "Invalid role snapshot"))
-export function safeRole(
+/** Whether NeonFlux may give the role now: It exists, ranks below the bot, holds ordinary permissions and is no staff role */
+export function isSafeRole(
     serverId: string,
     roleId: string,
     roles: RolesRoleSnapshot[],
@@ -72,15 +73,16 @@ export function safeRole(
     configuration: boolean,
 ) {
     const role = roles.find((x) => x.roleId === roleId)
-    if (
-        roleId === serverId ||
-        staffRoleIds.includes(roleId) ||
-        !role ||
-        !role.botCanManage ||
-        (configuration && !role.actorCanManage) ||
-        (BigInt(role.permissions) & ~SAFE_ROLE_PERMISSIONS) !== 0n
+    return (
+        roleId !== serverId &&
+        !staffRoleIds.includes(roleId) &&
+        !!role?.botCanManage &&
+        (!configuration || role.actorCanManage) &&
+        (BigInt(role.permissions) & ~SAFE_ROLE_PERMISSIONS) === 0n
     )
-        fail(403, "Role is not eligible for self service", "ROLE_NOT_ELIGIBLE")
+}
+export function safeRole(...args: Parameters<typeof isSafeRole>) {
+    if (!isSafeRole(...args)) fail(403, "Role is not eligible for self service", "ROLE_NOT_ELIGIBLE")
 }
 export function memberContext(value: unknown): RolesMemberContext {
     const input = decode(RolesMemberContext, value)
@@ -122,13 +124,8 @@ export const rolesCritical = (op: { type: string; patch?: Record<string, unknown
     (op.type === "settings" &&
         Object.entries(op.patch ?? {}).every(
             ([key, value]) =>
-                [
-                    "panelsEnabled",
-                    "verificationEnabled",
-                    "autoroleEnabled",
-                    "advancedVerificationEnabled",
-                    "turnstileEnabled",
-                ].includes(key) && value === false,
+                ["panelsEnabled", "verificationEnabled", "autoroleEnabled", "turnstileEnabled"].includes(key) &&
+                value === false,
         ))
 export function eligible(mapping: RolesMapping, roleIds: string[]) {
     return (

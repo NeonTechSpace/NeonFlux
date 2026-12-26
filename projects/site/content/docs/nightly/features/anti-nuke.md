@@ -48,7 +48,7 @@ On the dashboard, incidents are in **Protect**, **Moderation**, **Cases** under 
 
 ## Give roles back
 
-`!antinuke restore @member` gives back what the newest incident took and the member still lacks. The dashboard has **Give roles back** on the incident. A role that now ranks above NeonFlux stays out until NeonFlux is moved, and the reply names it
+`!antinuke restore @member` gives back what the newest incident took and the member still lacks. The dashboard has **Give roles back** on the incident. A role that now ranks above NeonFlux stays out until NeonFlux is moved, and the reply names it. A [jailed](./jail.md) member has to be released first, since the jail takes roles away again
 
 ## Trust a bot or a person
 

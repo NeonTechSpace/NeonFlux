@@ -335,7 +335,7 @@ test("Mine lists the member's Going and Maybe dates of events in this channel th
     const f = fixture(t)
     await read(await f.enable())
     const start = f.now()
-    const gather = await f.create("gather", start + 2 * 3600000, null),
+    const gather = await f.create("gather", start + 2 * 3600000, 1),
         soon = await f.create("soon", start + 3600000, null),
         later = await f.create("later", start + 5 * 3600000, null),
         declined = await f.create("declined", start + 4 * 3600000, null),
@@ -355,6 +355,8 @@ test("Mine lists the member's Going and Maybe dates of events in this channel th
         ).grant
     assert((await read(await f.dispatch(card, elsewhere))).claimed)
     await read(await f.outcome(card))
+    // Another member holds the only seat of the gathering, so this answer waits for one
+    await f.rsvp("going", "22", gather)
     await f.rsvp("going", "20", gather)
     await f.rsvp("going", "20", soon)
     await f.rsvp("maybe", "20", later)
@@ -382,6 +384,7 @@ test("Mine lists the member's Going and Maybe dates of events in this channel th
                 occurrenceNo: (await f.dates(gather))[0].occurrenceNo,
                 startsAt: start + 2 * 3600000,
                 choice: "going",
+                waiting: true,
             },
             {
                 eventNo: later,
@@ -1162,7 +1165,7 @@ test("Promotion sweeps advance beyond twenty known ineligible waiters across min
     assert.equal((await f.head()).binding.userId, "21")
 })
 
-test("Work discovery continues through bounded inactive and non-due rows across more than twenty occurrences", async (t) => {
+test("Work discovery skips dates without waitlist work and continues past non-due ones across more than twenty occurrences", async (t) => {
     const f = fixture(t)
     await read(await f.enable())
     for (let index = 1; index <= 23; index++) {
@@ -1178,12 +1181,8 @@ test("Work discovery continues through bounded inactive and non-due rows across 
     const emptyPage = await read(await f.work({ type: "list", limit: 1 }))
     assert.deepEqual(emptyPage.jobs, [])
     assert.equal(emptyPage.nextCursor.eventNo, 1)
-    const inactivePage = await read(await f.work({ type: "list", cursor: emptyPage.nextCursor, limit: 1 }))
-    assert.deepEqual(inactivePage.jobs, [])
-    assert.equal(inactivePage.nextCursor.eventNo, 1)
-    assert(inactivePage.nextCursor.occurrenceNo > emptyPage.nextCursor.occurrenceNo)
     const jobs: number[] = []
-    let cursor = inactivePage.nextCursor
+    let cursor = emptyPage.nextCursor
     for (let page = 0; page < 8; page++) {
         const result = await read(await f.work({ type: "list", cursor, limit: 3 }))
         assert(result.jobs.length <= 3)
@@ -1212,6 +1211,36 @@ test("Work discovery continues through bounded inactive and non-due rows across 
         { type: "list", cursor: { eventNo: 1, occurrenceNo: 1, extra: true } },
     ])
         await status(await f.work(operation), 400)
+})
+
+test("A freed seat of a repeating event is the first work listed, however many dates and events hold none", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    // Every other date of both repeats has nobody waiting
+    for (const name of ["other", "weekly"]) {
+        const eventNo = await f.create(name)
+        await f.change({ type: "calendar", calendar: f.calendar(f.now() + 2 * 3600000, 26) }, eventNo)
+        await f.publish(eventNo)
+    }
+    const last = (await f.dates(2)).at(-1).occurrenceNo,
+        rsvp = async (choice: string, userId: string) =>
+            read(
+                await f.http("/events/rsvp", {
+                    ...f.source(),
+                    context: f.context(userId),
+                    eventNo: 2,
+                    occurrenceNo: last,
+                    choice,
+                }),
+            )
+    for (const userId of ["20", "21"]) await rsvp("going", userId)
+    await rsvp("none", "20")
+    // The bot asks for one job at a time and gives up a pass after ten pages
+    const page = await read(await f.work({ type: "list", limit: 1 }))
+    assert.deepEqual(
+        [page.jobs.map((job: { occurrenceNo: number }) => job.occurrenceNo), page.nextCursor],
+        [[last], undefined],
+    )
 })
 
 test("Fresh timeout, verification and backend quarantine fences deny participation without consuming seats or work", async (t) => {

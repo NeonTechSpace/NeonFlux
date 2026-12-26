@@ -4,7 +4,8 @@ import { ConvexError } from "convex/values"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import { DraftScopeProvider, clearAllDrafts, readDraft } from "../src/drafts.ts"
-import { SettingsForm } from "../src/settings-form.tsx"
+import { JobStatus } from "../src/job-status.tsx"
+import { NamesContext, SettingsForm } from "../src/settings-form.tsx"
 import type { SettingsFormProps } from "../src/settings-form.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -141,6 +142,31 @@ test("A queued role change waits for real applied confirmation and failure prese
     )
     assert.equal((failed.getByLabelText("Prefix") as HTMLInputElement).value, "%")
     assert.match(failed.getByRole("alert").textContent!, /Native permission unavailable/)
+    assert.equal(failed.queryByText("Waiting for the bot to apply this change"), null)
+})
+test("The reason of a refused change shows channels and roles by name", async () => {
+    const names = new Map([
+            ["41", "@Admin"],
+            ["31", "#news"],
+        ]),
+        error = "Move the NeonFlux role above <@&41> and allow it in <#31> and <#32>",
+        shown = "Move the NeonFlux role above @Admin and allow it in #news and #unknown-channel",
+        initial = props({ jobs: [], save: async () => ({ queued: true, jobId: "job1", revision: 0 }) }),
+        page = (jobs: SettingsFormProps["jobs"]) =>
+            createElement(
+                NamesContext.Provider,
+                { value: names },
+                createElement(SettingsForm, { ...initial, ...(jobs ? { jobs } : {}) }),
+                createElement(JobStatus, { state: "failed", error }),
+            ),
+        ui = render(page([]))
+    fireEvent.change(ui.getByLabelText("Prefix"), { target: { value: "%" } })
+    await act(async () => {
+        fireEvent.submit(ui.getByRole("button", { name: "Save changes" }).closest("form")!)
+    })
+    ui.rerender(page([{ id: "job1", state: "failed", error }]))
+    assert.ok(ui.getByRole("alert").textContent!.includes(shown))
+    assert.ok(ui.getByText(shown))
 })
 test("A failed job whose settings were saved clears the draft and says the save stands", async () => {
     const initial = props({ jobs: [], save: async () => ({ queued: true, jobId: "job1", revision: 0 }) }),

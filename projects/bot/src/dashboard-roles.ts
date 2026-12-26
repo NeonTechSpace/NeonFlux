@@ -12,6 +12,7 @@ import type { BotConfig } from "./config.ts"
 import { createBackendRequest, refusedReason } from "./backend-http.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
 import { causeFix } from "./permission-fix.ts"
+import { channelFix } from "./dashboard-fix.ts"
 import { backgroundRoleWork, roleSnapshots, syncPanelReactions } from "./roles.ts"
 import { createRolesStore, rolesErrorMessage, RolesStoreError } from "./roles-store.ts"
 import { withdrawAutoroleRevisions, withdrawPanelRevisions } from "./role-management.ts"
@@ -236,16 +237,33 @@ function processDashboardRolesPass(
                 Effect.catchCause((cause) =>
                     Cause.hasInterrupts(cause)
                         ? Effect.failCause(cause)
-                        : request("/dashboard-roles/fail", {
-                              serverId,
-                              jobId: job.id,
-                              ...causeFix(cause, job.publication?.channelId, (error) =>
+                        : Effect.gen(function* () {
+                              const { channelId, content } = job.publication ?? {}
+                              const known = causeFix(cause, channelId, (error) =>
                                   error instanceof DashboardRoleError && error.stage === "owner-admin"
                                       ? "Only the server owner or an Administrator can retire or delete role panels and autorole"
                                       : error instanceof RolePermissionError
                                         ? rolePermissionFix(error)
                                         : refusedReason(error as { code?: string; reason?: string }),
-                              ),
+                              )
+                              // What a posted panel needs, the same as the publisher asks for
+                              const reason =
+                                  known.reason ??
+                                  (channelId
+                                      ? yield* channelFix(client, serverId, job.actorId, channelId, {
+                                            permissions:
+                                                Permissions.ViewChannel |
+                                                Permissions.SendMessages |
+                                                Permissions.AddReactions |
+                                                Permissions.ReadMessageHistory |
+                                                (content?.embed ? Permissions.EmbedLinks : 0n),
+                                        })
+                                      : undefined)
+                              yield* request("/dashboard-roles/fail", {
+                                  serverId,
+                                  jobId: job.id,
+                                  ...(reason ? { reason } : {}),
+                              })
                           }).pipe(Effect.catch(() => Effect.void)),
                 ),
             )

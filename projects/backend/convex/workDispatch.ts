@@ -238,11 +238,7 @@ const WORK_SOURCES: readonly Source[] = [
             undated: true,
             gate: async (settings, serverId) => {
                 const config = (await settings.roles(serverId))?.config
-                return (
-                    !!config?.verificationEnabled &&
-                    !!config.advancedVerificationEnabled &&
-                    (await settings.defcon(serverId)) === 3
-                )
+                return !!config?.verificationEnabled && (await settings.defcon(serverId)) === 3
             },
         }),
     ),

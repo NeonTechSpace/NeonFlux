@@ -1,5 +1,6 @@
 import { turnstileSetup } from "./turnstile.ts"
 import { ConvexError, v } from "convex/values"
+import { Cause, Exit, Schema } from "effect"
 import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
@@ -27,6 +28,7 @@ import {
     type McpTokenScope,
     type McpTokenSummary,
 } from "@neonflux/contracts/mcp"
+import { DashboardConfigurationOperationMap, DashboardMetadataOperation } from "@neonflux/contracts/dashboard"
 import type {
     DashboardConfigurationFamily,
     DashboardConfigurationJob,
@@ -95,7 +97,7 @@ import {
     viewStructureForActor,
 } from "./structure.ts"
 import { ringWork } from "./workSignal.ts"
-import { canonicalJson, decode, fail, integer, requireId } from "./validation.ts"
+import { canonicalJson, decode, fail, failedWith, integer, requireId } from "./validation.ts"
 
 const TOKEN_PATTERN = new RegExp(`^${MCP_TOKEN_PREFIX}[a-f0-9]{64}$`)
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -776,6 +778,38 @@ export const updateGeneral = mutation({
     },
 })
 
+const PROBLEM_LENGTH = 200
+/**
+ * An assistant writes operations by hand, so one that does not fit names the first field that is wrong. The website builds its operations
+ * and needs no such answer. A refusal that explains itself stays as it is
+ */
+async function explainOperation<A>(
+    family: string,
+    schema: Schema.ConstraintDecoder<unknown>,
+    operation: unknown,
+    run: () => A | Promise<A>,
+): Promise<A> {
+    try {
+        return await run()
+    } catch (error) {
+        if (!failedWith(error, 400) || (error.data as { error?: unknown }).error !== "Invalid request") throw error
+        const result = Schema.decodeUnknownExit(schema)(operation, { onExcessProperty: "error" })
+        if (Exit.isSuccess(result)) throw error
+        const [problem = "", at] = String((Cause.squash(result.cause) as Error).message).split("\n  at ")
+        const path = at?.match(/"[^"]*"|\d+/g)?.map((key) => key.replaceAll('"', "")),
+            // A rule across several fields has no text of its own
+            text = problem.includes("<filter>")
+                ? path
+                    ? "The value is not allowed"
+                    : "Its fields do not fit together"
+                : problem
+        fail(
+            400,
+            `Invalid operation. ${text.length > PROBLEM_LENGTH ? `${text.slice(0, PROBLEM_LENGTH)}…` : text}${path?.length ? ` at ${path.join(".")}` : ""}. Compare it with neonflux_describe_family({ family: "${family}" })`,
+        )
+    }
+}
+
 export const queueConfig = mutation({
     args: {
         bearerToken: v.string(),
@@ -790,7 +824,9 @@ export const queueConfig = mutation({
     ): Promise<DashboardConfigurationQueueResult> => {
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         const family = requireAllowedFamily(rawFamily)
-        const operation = configurationOperation(family, rawOperation)
+        const operation = await explainOperation(family, DashboardConfigurationOperationMap[family], rawOperation, () =>
+            configurationOperation(family, rawOperation),
+        )
         integer(expectedConfigRevision, 0, Number.MAX_SAFE_INTEGER)
         if (!UUID_PATTERN.test(requestId)) fail(400, "Invalid requestId (expected lowercase UUID v4)")
         const now = Date.now()
@@ -932,15 +968,17 @@ export const queueLogs = mutation({
     ): Promise<DashboardMetadataQueueResult> => {
         const token = await resolveMcpToken(ctx, bearerToken, "read-write")
         await touchLastUsed(ctx, token, Date.now())
-        return queueMetadataJobForMcp(ctx, {
-            serverId: token.serverId,
-            actorId: token.createdByUserId,
-            mcpTokenId: token._id,
-            tokenExpiresAt: token.expiresAt,
-            requestId,
-            expectedConfigRevision,
-            operation,
-        })
+        return explainOperation("logs", DashboardMetadataOperation, operation, () =>
+            queueMetadataJobForMcp(ctx, {
+                serverId: token.serverId,
+                actorId: token.createdByUserId,
+                mcpTokenId: token._id,
+                tokenExpiresAt: token.expiresAt,
+                requestId,
+                expectedConfigRevision,
+                operation,
+            }),
+        )
     },
 })
 

@@ -76,6 +76,7 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                             nativeDeadlineMs: 5000,
                         }
                         const routes: string[] = []
+                        let failed: unknown
                         mockBackend(st, (call) => {
                             const { path } = call,
                                 body = call.body as Record<string, unknown>
@@ -97,7 +98,10 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                             }
                             if (path === "/dashboard-messages/complete")
                                 return { job: { ...job, state: "sent", messageId } }
-                            if (path === "/dashboard-messages/fail") return null
+                            if (path === "/dashboard-messages/fail") {
+                                failed = body.reason
+                                return null
+                            }
                             throw new Error("Unexpected dashboard message fixture route")
                         })
                         p.replies.remove()
@@ -185,6 +189,14 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                                     true,
                                 )
                             } else assert.equal(routes.at(-1), "/dashboard-messages/fail")
+                            // The page shows this sentence, and trying again never helps against a missing permission
+                            if (scenario === "bot-no-send")
+                                assert.equal(
+                                    failed,
+                                    `Grant Send messages to the NeonFlux role and allow it in <#${f.ids.channel}>`,
+                                )
+                            if (scenario === "no-embed")
+                                assert.equal(failed, `You need Embed links in <#${f.ids.channel}>`)
                         }
                     }),
                 ),

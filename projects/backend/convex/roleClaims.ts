@@ -110,7 +110,7 @@ export async function grantEligibility(
             !ack ||
             ack.panelName !== verifyPanel.name ||
             ack.rulesRevision !== verifyPanel.published.revision ||
-            (policy.settings.advancedVerificationEnabled && ack.advancedVerified !== true)
+            ack.advancedVerified !== true
         )
             fail(403, "Rules acknowledgment required", "MEMBER_NOT_READY")
     }

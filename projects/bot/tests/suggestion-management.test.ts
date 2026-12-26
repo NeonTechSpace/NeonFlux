@@ -592,7 +592,17 @@ test("settings show the number of suggestions, which has no limit", async () => 
 })
 
 test("exact known-card recovery requires matching identity and typed404 replacement, with no native writes", async () => {
-    for (const scenario of ["reconcile", "missing", "forbidden", "unknown", "wrong-author", "gone"] as const) {
+    for (const scenario of [
+        "reconcile",
+        "missing",
+        "forbidden",
+        "unknown",
+        "wrong-author",
+        "gone",
+        "post-deleted",
+    ] as const) {
+        // A forum suggestion's card lives in its own post, which a moderator deleted with the card in it
+        const cardChannelId = scenario === "post-deleted" ? f.nextId() : f.ids.channel
         const r = remote(),
             messageId = f.nextId(),
             binding = { type: "suggestion-card" as const, suggestionNo: 1, cardGeneration: 1, desiredRevision: 2 }
@@ -604,7 +614,7 @@ test("exact known-card recovery requires matching identity and typed404 replacem
             actorId: f.ids.user,
             botId: f.ids.bot,
             action: "edit",
-            channelId: f.ids.channel,
+            channelId: cardChannelId,
             messageId,
             expectedContent: { content: "Previous" },
             source: binding,
@@ -618,7 +628,7 @@ test("exact known-card recovery requires matching identity and typed404 replacem
         const post: PublishingPost = {
             postNo: 1,
             generation: 2,
-            channelId: f.ids.channel,
+            channelId: cardChannelId,
             botId: f.ids.bot,
             ...(scenario === "unknown" ? {} : { messageId }),
             consumer: binding,
@@ -629,6 +639,7 @@ test("exact known-card recovery requires matching identity and typed404 replacem
         }
         r.suggestion.postNo = post.postNo
         r.suggestion.attemptId = grant.attemptId
+        if (scenario === "post-deleted") r.suggestion.threadId = cardChannelId
         r.store.query = (input) => {
             r.calls.push({ method: "query", input })
             return Effect.succeed({ type: "publication", suggestion: r.suggestion, post })
@@ -654,6 +665,11 @@ test("exact known-card recovery requires matching identity and typed404 replacem
                                   }),
                               },
                     )
+                    if (scenario === "post-deleted")
+                        bot.rest.respond(`GET /channels/${cardChannelId}`, {
+                            status: 404,
+                            body: { code: "UNKNOWN_CHANNEL" },
+                        })
                     yield* bot.ready()
                     yield* bot.emit(
                         "MESSAGE_CREATE",
@@ -671,9 +687,9 @@ test("exact known-card recovery requires matching identity and typed404 replacem
                         )
                     const write = r.calls.find((c) => c.method === "manage")?.input as
                         SuggestionsManageRequest | undefined
-                    if (scenario === "reconcile" || scenario === "missing") {
+                    if (scenario === "reconcile" || scenario === "missing" || scenario === "post-deleted") {
                         assert(write)
-                        assert.equal(write.operation.type, scenario === "missing" ? "replace" : "reconcile")
+                        assert.equal(write.operation.type, scenario === "reconcile" ? "reconcile" : "replace")
                         const op = write.operation as Extract<
                             SuggestionsManageOperation,
                             { type: "replace" | "reconcile" }
@@ -685,8 +701,12 @@ test("exact known-card recovery requires matching identity and typed404 replacem
                         assert.equal(op.cardGeneration, 1)
                         assert.equal(op.expectedGeneration, 2)
                         assert.equal(op.observation.messageId, messageId)
+                        assert.equal(op.observation.channelId, cardChannelId)
                     } else assert.equal(write, undefined)
-                    assert.equal(fetched.requests().length, scenario === "unknown" ? 0 : 1)
+                    assert.equal(
+                        fetched.requests().length,
+                        scenario === "unknown" || scenario === "post-deleted" ? 0 : 1,
+                    )
                     assert(
                         bot
                             .requests()

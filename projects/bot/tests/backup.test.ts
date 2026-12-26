@@ -320,7 +320,6 @@ test("Backup manifest decoding preserves role reservations and rejects malformed
         value = {
             panelsEnabled: false,
             verificationEnabled: false,
-            advancedVerificationEnabled: false,
             autoroleEnabled: true,
             humansOnly: true,
             autoroleIds: [],
@@ -2785,6 +2784,52 @@ test("evidence that got too old during the Owner and DM check after a proof is l
     // The channel observations of the segment the slow check followed are left out, so only its channels are blocked
     const channels = result.segments.find((segment) => segment.segment.kind === "channels")
     assert.deepEqual(channels?.native?.observations, [])
+})
+
+// Runs on a clock that moves only as the test's Fluxer answers
+test("a check of many members' XP sends small pages that share one Owner and DM check while it is fresh", async () => {
+    const time = { now: Date.now() }
+    let checks = 0
+    const result = await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                    p = platform(bot),
+                    xp = Array.from({ length: 400 }, () => bot.fixtures.nextId()).map((id) => ({
+                        sourceId: id,
+                        userId: id,
+                        xp: 5,
+                    })),
+                    { counts, ...archive } = memberArchive([])
+                yield* bot.ready()
+                const dm = { id: p.dmId, type: 1, recipients: [bot.fixtures.user()], last_message_id: null }
+                p.privateFetch.remove()
+                bot.rest.respond(`GET /channels/${p.dmId}`, () => {
+                    checks++
+                    time.now += 10000
+                    return { body: dm }
+                })
+                const parts = encryptBackupManifest(
+                    {
+                        ...archive,
+                        selected: ["xp"],
+                        xp,
+                        observations: { databaseAt: 1, structureStartedAt: null, structureFinishedAt: null },
+                        counts: { ...counts, xp: xp.length },
+                    },
+                    key(),
+                )
+                return yield* previewPass(bot, bot.client, p, parts).pipe(withClock(() => time.now))
+            }),
+        ),
+    )
+    assert.deepEqual([result.failures, result.stale], [[], false])
+    assert.deepEqual(
+        result.segments.map((segment) => (segment.segment.kind === "xp" ? segment.segment.xp.length : 0)),
+        Array(10).fill(40),
+    )
+    assert.equal(new Set(result.segments.map((segment) => segment.context.observedAt)).size, 1)
+    assert(checks < 10, `${checks} Owner and DM checks for ten pages`)
 })
 
 // Runs on a clock that moves only as the test's Fluxer answers

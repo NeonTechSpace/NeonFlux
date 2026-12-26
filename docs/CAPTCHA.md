@@ -23,7 +23,7 @@ The field takes the width of a narrow phone and never more height than the scree
 
 ## What the page learns
 
-The backend keeps a private 128-bit seed and draws everything from it in [motionCaptcha.ts](../projects/backend/convex/motionCaptcha.ts). The [browser canvas](../projects/web/src/motion-canvas.tsx) draws the dots it is sent and reports where the spark was. It holds no function that knows or finds the whirl
+The backend keeps a private 128-bit seed and which field of it was chosen, and draws everything from them in [motionCaptcha.ts](../projects/backend/convex/motionCaptcha.ts). The [browser canvas](../projects/web/src/motion-canvas.tsx) draws the dots it is sent and reports where the spark was. It holds no function that knows or finds the whirl
 
 The page needs to show whether the spark is still inside, and each way to do that gives something away. Three were compared:
 
@@ -121,9 +121,11 @@ The last one is the strongest that was found. It knows this code, keeps a thousa
 
 ## Photosensitivity
 
-Before serving a field, the generator bounds how many dots any 341 by 256 pixel view can hold at common Chrome, Firefox and Safari zoom steps from 100% to 500%. The two busiest frames plus twice the area of the spark at its brightest must cover at most 25% of the view. The waiting field has to pass with a tenth to spare, and the whole ride is checked again when it begins. One that fails is drawn again from the same seed
+Before serving a field, the generator bounds how many dots any 341 by 256 pixel view can hold at common Chrome, Firefox and Safari zoom steps from 100% to 500%. Any two frames plus twice the area of the spark at its brightest must cover at most 25% of the view. All the water of the busiest frame, also the part the whirl would cover, and every dot of the whirl count for each of the two. So the bound holds for every ride through the field, wherever the whirl goes, and nothing has to be drawn or counted while someone plays. A field that fails is drawn again from the same seed, which none of 300 needed. Real rides use at most about half of the budget
 
-A dot is two grid units wide, at least three device pixels and at most ten. No palette color is saturated red. The light grows and shrinks over seconds, the field dims once in about half a second when a try ends, and nothing blinks
+This happens in the action that starts the check. Convex stops a query or mutation after one second and took about 12 times as long as a developer's computer, so a check that begins or goes on draws only the motion it hands out
+
+A dot is two grid units wide, at least three device pixels and at most eight. No palette color is saturated red. The light grows and shrinks over seconds, the field dims once in about half a second when a try ends, and nothing blinks
 
 Playback pauses while staff assistance is open and ends when the deadline passes. The soft motion and the conservative area guard are designed to stay below the WCAG 2.3.1 [general and red flash thresholds](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
 

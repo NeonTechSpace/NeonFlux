@@ -73,7 +73,7 @@ NeonFlux explains each item in its answer:
 | `!mydata delete <number or server ID> confirm` | Deletes it                                                  |
 | `!mydata help`                                 | Shows the syntax                                            |
 
-These commands never take `--server`
+These commands never take `--server`. In a server, `!mydata` only answers that it works in a direct message
 
 ## Limits
 

@@ -334,6 +334,8 @@ export default defineSchema({
         startedAt: v.optional(v.number()),
         solveExpiresAt: v.optional(v.number()),
         motionSeed: v.optional(v.string()),
+        /** Which field of the seed was drawn, chosen with the seed */
+        motionDraw: v.optional(v.number()),
         attempts: v.number(),
         solvedAt: v.optional(v.number()),
         redeemedAt: v.optional(v.number()),
@@ -1823,6 +1825,7 @@ export default defineSchema({
         .index("by_state_start", ["state", "date.startsAt"])
         .index("by_state_end", ["state", "date.endsAt"])
         .index("by_participation_expiry", ["participationExpiresAt"])
+        .index("by_work", ["serverId", "workActive", "eventNo", "occurrenceNo"])
         .index("by_global_work", ["workActive", "nextCheckAt"]),
     eventRsvps: defineTable({
         serverId: v.string(),

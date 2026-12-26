@@ -7,6 +7,7 @@ import {
     consumerKey,
     eligible,
     evaluationKey,
+    isSafeRole,
     memberContext,
     ROLES_DAY,
     rolesSource,
@@ -142,6 +143,8 @@ export const evaluate = serviceMutation({
         const policy = await rolePolicy(ctx, identity.serverId)
         if (policy.defcon !== 3 && op.type !== "join" && op.type !== "withdraw" && op.type !== "withdraw-member")
             fail(403, "DEFCON restriction")
+        const givable = (roleId: string) =>
+            isSafeRole(identity.serverId, roleId, member.roles, policy.staffRoleIds, false)
         let key: string,
             desiredRoleIds: string[] = [],
             consideredRoleIds: string[] = [],
@@ -217,32 +220,29 @@ export const evaluate = serviceMutation({
                     fail(400, "Invalid rules acknowledgment")
                 if (op.messageId === undefined && identity.createdAt < Date.parse(member.joinedAt))
                     fail(400, "Rules command predates current membership")
-                if (policy.settings.advancedVerificationEnabled) {
-                    const challengeId = identity.sourceId.startsWith("verify_")
-                        ? ctx.db.normalizeId("verificationLinks", identity.sourceId.slice(7))
-                        : null
-                    const proof = challengeId ? await ctx.db.get(challengeId) : null
-                    if (
-                        !proof ||
-                        proof.serverId !== identity.serverId ||
-                        proof.userId !== member.userId ||
-                        proof.joinedAt !== member.joinedAt ||
-                        proof.panelName !== panel.name ||
-                        proof.rulesRevision !== published.revision ||
-                        proof.publishedMessageId !== published.messageId ||
-                        proof.sourceId !== identity.sourceId ||
-                        proof.solvedAt !== identity.createdAt ||
-                        proof.deliveryClaimedAt === undefined ||
-                        (proof.status !== "solved" && proof.status !== "redeemed") ||
-                        proof.solveExpiresAt === undefined ||
-                        now >= proof.solveExpiresAt + 180000
-                    )
-                        fail(403, "Complete the advanced verification challenge first")
-                    if (proof.status === "solved")
-                        await ctx.db.patch(proof._id, { status: "redeemed", redeemedAt: now })
-                    // A retried grant must not outlive the proof that authorized it
-                    proofDeadline = proof.solveExpiresAt + 180000
-                }
+                const challengeId = identity.sourceId.startsWith("verify_")
+                    ? ctx.db.normalizeId("verificationLinks", identity.sourceId.slice(7))
+                    : null
+                const proof = challengeId ? await ctx.db.get(challengeId) : null
+                if (
+                    !proof ||
+                    proof.serverId !== identity.serverId ||
+                    proof.userId !== member.userId ||
+                    proof.joinedAt !== member.joinedAt ||
+                    proof.panelName !== panel.name ||
+                    proof.rulesRevision !== published.revision ||
+                    proof.publishedMessageId !== published.messageId ||
+                    proof.sourceId !== identity.sourceId ||
+                    proof.solvedAt !== identity.createdAt ||
+                    proof.deliveryClaimedAt === undefined ||
+                    (proof.status !== "solved" && proof.status !== "redeemed") ||
+                    proof.solveExpiresAt === undefined ||
+                    now >= proof.solveExpiresAt + 180000
+                )
+                    fail(403, "Complete the web check first")
+                if (proof.status === "solved") await ctx.db.patch(proof._id, { status: "redeemed", redeemedAt: now })
+                // A retried grant must not outlive the proof that authorized it
+                proofDeadline = proof.solveExpiresAt + 180000
                 verifying = true
                 desiredRoleIds = consideredRoleIds
                 await grantEligibility(ctx, identity.serverId, member, key, desiredRoleIds[0]!, true)
@@ -256,7 +256,7 @@ export const evaluate = serviceMutation({
                     rulesRevision: published.revision,
                     panelName: panel.name,
                     acknowledgedAt: now,
-                    advancedVerified: policy.settings.advancedVerificationEnabled === true,
+                    advancedVerified: true,
                 }
                 if (old) {
                     if (
@@ -347,16 +347,27 @@ export const evaluate = serviceMutation({
                         (await ownerReferences(ctx, owner._id)).some((x) => x.desired && x.consumerKey === key)
                     )
                         consideredRoleIds.push(owner.roleId)
-            for (const roleId of desiredRoleIds) {
-                const map = published.mappings.find((x) => x.roleId === roleId)!
-                if (!eligible(map, member.roleIds))
-                    fail(
-                        403,
-                        "You need a role this choice requires, or you hold one it excludes. Check the panel's requirements",
-                        "REFUSED",
-                    )
-            }
+            // A choice whose rule the member does not meet is refused once the member has the others
+            const unmet = desiredRoleIds.filter(
+                (roleId) =>
+                    !eligible(
+                        published.mappings.find((x) => x.roleId === roleId)!,
+                        member.roleIds,
+                    ),
+            )
+            if (
+                unmet.length &&
+                desiredRoleIds.every((x) => unmet.includes(x) || member.roleIds.includes(x) || !givable(x))
+            )
+                fail(
+                    403,
+                    "You need a role this choice requires, or you hold one it excludes. Check the panel's requirements",
+                    "REFUSED",
+                )
+            desiredRoleIds = [...desiredRoleIds.filter((x) => !unmet.includes(x)), ...unmet]
         }
+        // A role that was deleted or moved above NeonFlux fails last, so it never keeps the member from the others
+        desiredRoleIds = [...desiredRoleIds.filter(givable), ...desiredRoleIds.filter((x) => !givable(x))]
         // A newer accepted desired-state refresh fences older multi-role continuations
         for (const roleId of consideredRoleIds) {
             const owner = await roleOwner(ctx, identity.serverId, member, roleId)

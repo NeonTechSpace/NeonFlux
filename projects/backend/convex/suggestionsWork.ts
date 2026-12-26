@@ -10,6 +10,7 @@ import { age, publicAttempt, reservePublishing } from "./publishing.ts"
 import { renderSuggestion, SUGGESTIONS_BATCH, terminalSuggestion } from "./suggestionsDomain.ts"
 import { serverPrefix } from "./generalSettings.ts"
 import {
+    CARD_GONE_AT,
     cardBinding,
     closeUnclaimedSuggestion,
     dirtySuggestion,
@@ -223,8 +224,8 @@ export const work = serviceMutation({
             fail(409, "Suggestion work changed")
         if (op.type === "defer") {
             await patchSuggestionCard(ctx, row, {
-                cardState: row.cardState === "reserved" ? "reserved" : "blocked",
-                nextCheckAt: now + 60000,
+                cardState: row.cardState === "reserved" && !op.gone ? "reserved" : "blocked",
+                nextCheckAt: op.gone ? CARD_GONE_AT : now + 60000,
             })
             return { type: "progress", recorded: true }
         }

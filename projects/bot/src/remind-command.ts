@@ -15,7 +15,7 @@ export type RemindCommand =
     | { type: "settings-set"; patch: ReminderSettingsPatch }
 
 export const remindHelp = [
-    "!remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as !remind 2h take out the bins",
+    "!remind <duration> <text>: Get a DM after a duration from 1m to 365d, such as !remind 2h take out the bins",
     "!remind list [next]: Your reminders on this server, sent to you by DM",
     "!remind cancel <number>: Cancel one of your reminders",
     "!remind settings: Whether reminders are on and the limit each member has",
@@ -70,6 +70,6 @@ export function parseRemindCommand(
     }
     // A word that reads as a length but lies outside the range, such as 30s or 2y
     if (/^\d/.test(first))
-        return { error: "A reminder comes due from 1 minute to 1 year from now, such as 30m, 2h or 7d" }
+        return { error: "A reminder comes due from 1 minute to 365 days from now, such as 30m, 2h or 365d" }
     return { error: usage }
 }

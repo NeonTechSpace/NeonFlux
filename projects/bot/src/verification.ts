@@ -131,7 +131,6 @@ export function requestVerificationLink(
         // A reaction is evaluated from the bot's cached copies, while the verify command reads Fluxer
         const fresh = yield* roleMemberContext(client, config.serverId, userId, userId, false, target !== undefined),
             current = yield* roles.memberQuery({ serverId: config.serverId, context: fresh.context })
-        if (!current.settings.advancedVerificationEnabled) return undefined
         const panel = current.panels.find(
             (panel) =>
                 panel.kind === "verification" &&
@@ -272,7 +271,6 @@ export function processVerificationRequest(
                 confirmed.acknowledgment.accessConfirmed &&
                 confirmed.acknowledgment.accessRolePresent &&
                 confirmed.settings.verificationEnabled &&
-                confirmed.settings.advancedVerificationEnabled &&
                 confirmed.panels.some(
                     (item) =>
                         item.kind === "verification" &&
@@ -304,7 +302,7 @@ export function startVerificationWorker(
                     Cause.hasInterrupts(cause)
                         ? Effect.failCause(cause)
                         : warnFailure(
-                              "Advanced verification access could not be confirmed yet. It is retried until the proof expires",
+                              "Access after a verification could not be confirmed yet. It is retried until the proof expires",
                               cause,
                           ),
                 ),
@@ -312,10 +310,7 @@ export function startVerificationWorker(
     })
     // The work dispatcher wakes this worker when the backend holds solved proofs for this server
     return Effect.gen(function* () {
-        const { wake } = yield* startSignalledWorker(
-            pass,
-            Effect.logWarning("Advanced verification worker paused this pass"),
-        )
+        const { wake } = yield* startSignalledWorker(pass, Effect.logWarning("Verification worker paused this pass"))
         return { notify: () => wake }
     })
 }

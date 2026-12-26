@@ -1,4 +1,17 @@
+import { createContext, useContext } from "react"
 import { resolveMentions } from "@neontechspace/fluxerly/core"
+
+/** The names of the server's channels and roles by ID, so a change reads as a person knows it */
+export const NamesContext = createContext<ReadonlyMap<string, string>>(new Map())
+/** Shows the channels and roles in a reason the bot gave by the names of this page */
+export function useNamed() {
+    const names = useContext(NamesContext)
+    return (text: string) =>
+        text.replace(
+            /<(#|@&)(\d+)>/g,
+            (_, kind: string, id: string) => names.get(id) ?? (kind === "#" ? "#unknown-channel" : "@unknown-role"),
+        )
+}
 
 type Named = readonly { id: string; name: string }[]
 /** Lists that name channels and roles, such as the server's catalog */

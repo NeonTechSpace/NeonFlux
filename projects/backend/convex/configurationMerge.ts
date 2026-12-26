@@ -396,8 +396,7 @@ export async function evaluateRolesMerge(
         const normalized: Record<string, unknown> = {
             ...current,
             reservations: current.reservations ?? [],
-            advancedVerificationEnabled: current.advancedVerificationEnabled ?? false,
-            turnstileEnabled: current.turnstileEnabled ?? true,
+            turnstileEnabled: current.turnstileEnabled ?? false,
         }
         const [reactionMeta, autoroleMeta, verificationMeta] = await Promise.all([
             readScopeFieldRevisions(ctx, serverId, "roles", "settings:reaction"),

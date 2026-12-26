@@ -106,6 +106,8 @@ export async function evaluateLevelRole(
     }
     // Module disable preserves established references while pausing all new grants
     if (!state.config.enabled) return result("unchanged")
+    // A deleted role never returns, so the pass settles without it. A new role for the level marks its members again
+    if (!member.roles.some((role) => role.roleId === roleId)) return result("unchanged")
     await grantEligibility(ctx, serverId, member, "level", roleId)
     if (!owner) owner = await ensureOwner(ctx, serverId, member, roleId, now)
     await ctx.db.patch(owner._id, { intentSourceId: sourceId })

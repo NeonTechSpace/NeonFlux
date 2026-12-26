@@ -81,8 +81,7 @@ export const RolesReservations = RolesReservationsInput.check(
 export const RolesSettings = Schema.Struct({
     panelsEnabled: Schema.Boolean,
     verificationEnabled: Schema.Boolean,
-    advancedVerificationEnabled: flag,
-    /** Whether the website check asks Cloudflare Turnstile too. Absent means yes, and it counts only where the host set the keys */
+    /** Whether the website check asks Cloudflare Turnstile too. Absent means no, and it counts only where the host set the keys */
     turnstileEnabled: flag,
     autoroleEnabled: Schema.Boolean,
     humansOnly: Schema.Boolean,
@@ -236,7 +235,6 @@ export const RolesManageOperation = Schema.Union([
         patch: Schema.Struct({
             panelsEnabled: flag,
             verificationEnabled: flag,
-            advancedVerificationEnabled: flag,
             turnstileEnabled: flag,
             autoroleEnabled: flag,
             humansOnly: flag,

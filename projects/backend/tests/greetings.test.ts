@@ -4,6 +4,7 @@ import { cleanupGreetings } from "../convex/greetingLifecycle.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
 import type { GreetingsGrant, GreetingsMemberContext } from "@neonflux/contracts/greetings"
 import { convexBackend } from "./convex-backend.ts"
+import { passedWebCheck } from "./web-check.ts"
 import { botCall } from "./bot-service.ts"
 import { renderGreeting } from "../convex/greetingsDomain.ts"
 import { scopedTest } from "./test-env.ts"
@@ -226,13 +227,11 @@ function fixture(test: TestContext) {
         return bound
     }
     const verify = async (panel: any, current: GreetingsMemberContext) => {
-        const s = source(),
-            operation = { type: "verify", name: "rules", revision: panel.revision }
+        const operation = { type: "verify", name: "rules", revision: panel.revision }
         return read(
             await http("/roles/evaluate", {
                 serverId: "1",
-                sourceId: `command_${s.messageId}_0`,
-                createdAt: now,
+                ...(await passedWebCheck(t, "1", current, "rules", now)),
                 context: roleMember(current),
                 operation,
             }),

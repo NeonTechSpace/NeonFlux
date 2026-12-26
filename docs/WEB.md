@@ -1,6 +1,6 @@
 # Run the dashboard
 
-This guide is for operators running NeonFlux's website next to an existing bot and Convex deployment. The website is a dark-only dashboard for server settings, private moderation cases, the member role picker and the browser side of advanced verification. The public homepage, feature pages and docs are a [separate static site](#public-site). Cloudflare Workers, the published GHCR container image (`ghcr.io/neontechspace/neonflux-dashboard`) and source-checkout Node builds are supported
+This guide is for operators running NeonFlux's website next to an existing bot and Convex deployment. The website is a dark-only dashboard for server settings, private moderation cases, the member role picker and the browser side of verification. The public homepage, feature pages and docs are a [separate static site](#public-site). Cloudflare Workers, the published GHCR container image (`ghcr.io/neontechspace/neonflux-dashboard`) and source-checkout Node builds are supported
 
 ## Set up the website
 
@@ -9,7 +9,7 @@ For complete beginner walkthroughs covering Docker Compose, Portainer Stacks and
 1. Use the Node version in [the Node version file](../projects/.node-version) and the pnpm version in [the workspace manifest](../projects/package.json), then run `pnpm install --frozen-lockfile` from `projects/`
 2. Copy [the web environment example](../projects/web/.env.example) to `projects/web/.env`. Set the Fluxer application's client secret, the Convex deployment URL, a random `WEB_SESSION_SECRET` of at least 32 bytes (generated with `openssl rand -hex 32` or `node -e 'console.log(crypto.randomBytes(32).toString("hex"))'`) and optionally the public `TURNSTILE_SITE_KEY`
 3. Register `http://localhost:3000/auth/fluxer/callback` (or `https://<dashboard-domain>/auth/fluxer/callback` for public hosting) in the application's OAuth settings
-4. In the Convex environment (**Settings -> Environment Variables** in Convex Cloud or the self-hosted Convex admin dashboard), set `FLUXER_CLIENT_ID` to the application ID, `NEONFLUX_WEBSITE_URL=http://localhost:3000` (or the public HTTPS origin), a random 64-character hex `NEONFLUX_SESSION_ENCRYPTION_KEY` and `TURNSTILE_SECRET_KEY` (to let advanced verification ask Cloudflare too). Then deploy the backend as described in [the backend guide](BACKEND.md). Local environment files do not set Convex variables
+4. In the Convex environment (**Settings -> Environment Variables** in Convex Cloud or the self-hosted Convex admin dashboard), set `FLUXER_CLIENT_ID` to the application ID, `NEONFLUX_WEBSITE_URL=http://localhost:3000` (or the public HTTPS origin), a random 64-character hex `NEONFLUX_SESSION_ENCRYPTION_KEY` and `TURNSTILE_SECRET_KEY` (to let verification ask Cloudflare too). Then deploy the backend as described in [the backend guide](BACKEND.md). Local environment files do not set Convex variables
 5. Restart the bot, which reads the website origin from the deployment
 6. From `projects/`, run `pnpm run dev:web` and open [the local dashboard](http://localhost:3000)
 
@@ -258,15 +258,15 @@ Sets the channel welcome, the direct message and the goodbye, as [`!welcome` and
 
 ### Verification
 
-Members get in by a reaction to the rules, or by that reaction and a check on the website. A posted rules message counts only for the version a member saw, so posting a changed one asks everyone to accept again. Turning the website check on also asks members who only accepted the rules to verify again. See [rules verification](BOT.md#rules-verification)
+Members get in by a reaction to the rules and a check on the website, so a bot without a website has no verification. A posted rules message counts only for the version a member saw, so posting a changed one asks everyone to accept again. Members who got in by the reaction alone, which earlier versions allowed, pass the check once. See [rules verification](BOT.md#rules-verification)
 
-The website check works on every installation and runs only at DEFCON 3. Where the host set the Turnstile keys, a server also chooses whether Cloudflare is asked before the start. **Ask Cloudflare too** under the web check and [`!verify cloudflare`](BOT.md#rules-verification) set it, with the same permission as the web check
+The website check works on every installation with a website and runs only at DEFCON 3. Where the host set the Turnstile keys, a server also chooses whether Cloudflare is asked before the start. That is recommended and starts off. **Ask Cloudflare too** and [`!verify cloudflare`](BOT.md#rules-verification) set it, with the same permission as the rest of verification
 
 | The host's keys | What the page shows | What a member passes |
 | --- | --- | --- |
-| None | No choice | The visual check |
-| Secret, hostname and site key | The choice, on until the server turns it off. Servers from before there was a choice keep Cloudflare | Cloudflare and the visual check, or the visual check alone when it is off |
-| A secret without a site key or with a hostname that does not fit | The choice, and a line that the setup is not complete | Nobody can start until the host completes it or the server turns Cloudflare off |
+| None | The choice, locked, with a link to the guide for the host | The visual check |
+| Secret, hostname and site key | The choice, off until the server turns it on | The visual check, and Cloudflare before it when it is on |
+| A secret without a site key or with a hostname that does not fit | The choice, which can only be turned off, and a line that the setup is not complete | The visual check. With Cloudflare on, nobody can start until the host completes it or the server turns it off |
 
 The two keys must also belong together, which only a real check shows
 

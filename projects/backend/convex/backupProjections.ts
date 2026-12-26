@@ -104,6 +104,16 @@ function project(value: unknown, schema: JsonSchema): unknown {
     // Union objects are already authored finite domain values, checked by backupConfig
     return value
 }
+// Convex builds a validator's description anew at every read of it
+const valueSchemas = new Map<BackupConfigFamily, JsonSchema>()
+function valueSchema(family: BackupConfigFamily) {
+    let schema = valueSchemas.get(family)
+    if (!schema) {
+        schema = (backupConfigValues[family] as unknown as { json: JsonSchema }).json
+        valueSchemas.set(family, schema)
+    }
+    return schema
+}
 export function projectBackupConfig(family: BackupConfigFamily, row: unknown): BackupConfigObject {
     const r = object(row),
         spec = BACKUP_CONFIG_PROJECTIONS[family],
@@ -125,7 +135,7 @@ export function projectBackupConfig(family: BackupConfigFamily, row: unknown): B
                     : spec.path
                       ? r[spec.path]
                       : r,
-        value = project(raw, (backupConfigValues[family] as unknown as { json: JsonSchema }).json)
+        value = project(raw, valueSchema(family))
     const sourceId = backupConfigIdentity({ family, sourceId: "", value } as BackupConfigObject)
     try {
         return backupConfig({ family, sourceId, value })

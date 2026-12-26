@@ -30,6 +30,7 @@ import {
 } from "./captchaDomain.ts"
 import {
     beginRide,
+    calmDraw,
     createMotionCaptcha,
     motionChallenge,
     rideMotion,
@@ -46,7 +47,7 @@ import { ringWork } from "./workSignal.ts"
 import { asksTurnstile, verifyTurnstileToken } from "./turnstile.ts"
 
 type Read = MutationCtx | QueryCtx
-const clearedCaptcha = { motionSeed: undefined }
+const clearedCaptcha = { motionSeed: undefined, motionDraw: undefined }
 async function rowById(ctx: Read, challengeId: string) {
     const id = ctx.db.normalizeId("verificationLinks", challengeId),
         row = id ? await ctx.db.get(id) : null
@@ -61,7 +62,6 @@ async function current(ctx: Read, row: Doc<"verificationLinks">) {
     // Links bind to their panel revision and publication, so unrelated role settings and panel edits leave them valid
     if (
         !policy.settings.verificationEnabled ||
-        !policy.settings.advancedVerificationEnabled ||
         policy.defcon !== 3 ||
         panel.kind !== "verification" ||
         !panel.enabled ||
@@ -70,15 +70,11 @@ async function current(ctx: Read, row: Doc<"verificationLinks">) {
         panel.published?.revision !== row.rulesRevision ||
         panel.published.messageId !== row.publishedMessageId
     )
-        fail(403, "Advanced verification unavailable or rules changed")
+        fail(403, "Verification unavailable or rules changed")
     return policy.settings
 }
 const deliveryDeadline = (row: Doc<"verificationLinks">) => (row.solveExpiresAt ?? 0) + 180000
-async function view(
-    ctx: Read,
-    row: Doc<"verificationLinks">,
-    { challenge = false, turnstile = false } = {},
-): Promise<VerificationView> {
+async function view(ctx: Read, row: Doc<"verificationLinks">, turnstile = false): Promise<VerificationView> {
     const expired =
         (row.status === "issued" && Date.now() >= row.linkExpiresAt) ||
         (row.status === "started" && Date.now() >= (row.solveExpiresAt ?? 0)) ||
@@ -96,15 +92,25 @@ async function view(
         linkExpiresAt: row.linkExpiresAt,
         expiresAt: row.solveExpiresAt ?? row.linkExpiresAt,
         attemptsRemaining: Math.max(0, VERIFICATION_ATTEMPTS - row.attempts),
-        // Only a private seed is stored. The field that waits is drawn from it for each view
-        ...(challenge && row.motionSeed && row.status === "started" && !expired && !over
-            ? motionChallenge(row.motionSeed)
-            : {}),
         ...(turnstile && row.status === "issued" && !expired ? { turnstile: true as const } : {}),
         ...((expired || row.status === "expired") && row.solvedAt !== undefined ? { deliveryExpired: true } : {}),
         ...(row.deliveryOutcome ? { deliveryOutcome: row.deliveryOutcome } : {}),
     }
 }
+/** A view with what draws the field that waits. Only the actions see it, which put the picture in its place */
+type Undrawn = { view: VerificationView; field?: { seed: string; draw: number } }
+async function undrawn(ctx: Read, row: Doc<"verificationLinks">, turnstile = false): Promise<Undrawn> {
+    const shown = await view(ctx, row, turnstile)
+    return {
+        view: shown,
+        ...(shown.status === "started" && row.motionSeed && row.motionDraw !== undefined
+            ? { field: { seed: row.motionSeed, draw: row.motionDraw } }
+            : {}),
+    }
+}
+/** The picture is drawn in an action, since a query or mutation has one second for all it does */
+const drawn = ({ view, field }: Undrawn): VerificationView =>
+    field ? { ...view, ...motionChallenge(field.seed, field.draw) } : view
 const identityArgs = { userId: v.string(), sessionId: v.string() }
 async function owned(ctx: Read, userId: string, sessionId: string, challengeId?: string, linkHash?: string) {
     const identity = ctx.db.normalizeId("dashboardSessions", sessionId),
@@ -130,10 +136,10 @@ async function owned(ctx: Read, userId: string, sessionId: string, challengeId?:
     return { row, turnstile: asksTurnstile(await current(ctx, row)) }
 }
 export const inspectPrivate = internalQuery({
-    args: { ...identityArgs, linkHash: v.string(), includeChallenge: v.optional(v.boolean()) },
-    handler: async (ctx, args): Promise<VerificationView> => {
+    args: { ...identityArgs, linkHash: v.string() },
+    handler: async (ctx, args): Promise<Undrawn> => {
         const { row, turnstile } = await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)
-        return view(ctx, row, { turnstile, challenge: args.includeChallenge ?? true })
+        return undrawn(ctx, row, turnstile)
     },
 })
 export const inspectChallenge = internalQuery({
@@ -142,26 +148,32 @@ export const inspectChallenge = internalQuery({
         view(ctx, (await owned(ctx, args.userId, args.sessionId, args.challengeId)).row),
 })
 export const startPrivate = internalMutation({
-    args: { ...identityArgs, linkHash: v.string(), turnstilePassed: v.boolean() },
-    handler: async (ctx, args): Promise<VerificationView> => {
+    args: {
+        ...identityArgs,
+        linkHash: v.string(),
+        turnstilePassed: v.boolean(),
+        motionSeed: v.string(),
+        motionDraw: v.number(),
+    },
+    handler: async (ctx, args): Promise<Undrawn> => {
         const { row, turnstile } = await owned(ctx, args.userId, args.sessionId, undefined, args.linkHash)
-        if (row.status !== "issued") return view(ctx, row, { challenge: true })
+        if (row.status !== "issued") return undrawn(ctx, row)
         const now = Date.now()
         if (now >= row.linkExpiresAt) {
             await ctx.db.patch(row._id, { status: "expired" })
-            return view(ctx, { ...row, status: "expired" })
+            return undrawn(ctx, { ...row, status: "expired" })
         }
         // The server may have turned Cloudflare on since the page was read
         if (turnstile && !args.turnstilePassed) fail(400, "Complete the Turnstile verification")
-        const captcha = createMotionCaptcha()
         await ctx.db.patch(row._id, {
             status: "started",
             sessionId: args.sessionId,
             startedAt: now,
             solveExpiresAt: now + VERIFICATION_SOLVE_TTL,
-            ...captcha,
+            motionSeed: args.motionSeed,
+            motionDraw: args.motionDraw,
         })
-        return view(ctx, (await ctx.db.get(row._id))!, { challenge: true })
+        return undrawn(ctx, (await ctx.db.get(row._id))!)
     },
 })
 async function rideOwner(ctx: MutationCtx, sessionToken: string, challengeId: string) {
@@ -195,9 +207,9 @@ export const ride = mutation({
     handler: async (ctx, args): Promise<VerificationRide> => {
         const { row, kept } = await rideOwner(ctx, args.sessionToken, args.challengeId),
             now = Date.now(),
-            seed = row.motionSeed,
+            { motionSeed: seed, motionDraw: draw } = row,
             found = kept.verificationRide?.challengeId === row._id ? kept.verificationRide : undefined
-        if (row.status !== "started" || !seed || now >= (row.solveExpiresAt ?? 0))
+        if (row.status !== "started" || !seed || draw === undefined || now >= (row.solveExpiresAt ?? 0))
             return { light: 0, view: await view(ctx, row) }
         if (args.from !== undefined) {
             if (!Number.isInteger(args.from) || args.from < 0 || args.from >= MOTION_CAPTCHA_LOOP)
@@ -212,7 +224,7 @@ export const ride = mutation({
                 }
             if (row.attempts >= VERIFICATION_ATTEMPTS) return { light: 0, view: await view(ctx, row) }
             const attempt = row.attempts + 1,
-                begun = beginRide(seed, attempt, args.from, now)
+                begun = beginRide(seed, draw, attempt, args.from, now)
             await ctx.db.patch(row._id, { attempts: attempt })
             await ctx.db.patch(kept._id, { verificationRide: { challengeId: row._id, attempt, ...begun } })
             return { ride: now, light: begun.light, motion: rideMotion(seed, attempt, begun, 0) }
@@ -251,10 +263,12 @@ export const inspect = action({
     args: { sessionToken: v.string(), linkToken: v.string() },
     handler: async (ctx, args): Promise<VerificationView> => {
         const identity = await verifiedDashboardIdentity(ctx, args.sessionToken)
-        return ctx.runQuery(internal.verification.inspectPrivate, {
-            ...identity,
-            linkHash: await verificationHash(args.linkToken),
-        })
+        return drawn(
+            await ctx.runQuery(internal.verification.inspectPrivate, {
+                ...identity,
+                linkHash: await verificationHash(args.linkToken),
+            }),
+        )
     },
 })
 export const start = action({
@@ -267,10 +281,7 @@ export const start = action({
     handler: async (ctx, args): Promise<VerificationView> => {
         const identity = await verifiedDashboardIdentity(ctx, args.sessionToken)
         const binding = { ...identity, linkHash: await verificationHash(args.linkToken) }
-        const existing = await ctx.runQuery(internal.verification.inspectPrivate, {
-            ...binding,
-            includeChallenge: false,
-        })
+        const { view: existing }: Undrawn = await ctx.runQuery(internal.verification.inspectPrivate, binding)
         if (existing.status === "expired") return existing
         // A page from before the whirl gets a started check without a picture, which it answers with a request to reload. Nothing is
         // stored, so the link still works after that
@@ -279,7 +290,15 @@ export const start = action({
         // Decided here and not by the page: Cloudflare is asked exactly when the server's settings and the host's keys say so
         const turnstilePassed = existing.turnstile === true
         if (turnstilePassed) await verifyTurnstileToken(args.turnstileToken ?? "")
-        return ctx.runMutation(internal.verification.startPrivate, { ...binding, turnstilePassed })
+        const { motionSeed } = createMotionCaptcha(() => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32)
+        return drawn(
+            await ctx.runMutation(internal.verification.startPrivate, {
+                ...binding,
+                turnstilePassed,
+                motionSeed,
+                motionDraw: calmDraw(motionSeed),
+            }),
+        )
     },
 })
 /** Takes the finished path of a page from before the whirl, which reads an answer without a picture as a request to reload */
@@ -307,7 +326,6 @@ export const issue = serviceMutation({
         if (
             member.isBot ||
             !policy.settings.verificationEnabled ||
-            !policy.settings.advancedVerificationEnabled ||
             policy.defcon !== 3 ||
             panel.kind !== "verification" ||
             !panel.enabled ||
@@ -315,7 +333,7 @@ export const issue = serviceMutation({
             panel.published?.revision !== panel.revision ||
             panel.published.messageId !== input.messageId
         )
-            fail(403, "Current advanced verification reaction required")
+            fail(403, "Current verification reaction required")
         const previous = await ctx.db
             .query("verificationLinks")
             .withIndex("by_member", (q) => q.eq("serverId", serverId).eq("userId", member.userId))
@@ -383,8 +401,7 @@ export const ready = serviceMutation({
     handler: async (ctx, { request }): Promise<VerificationReadyResult> => {
         const { serverId } = decode(VerificationReadyRequest, request)
         const policy = await rolePolicy(ctx, serverId)
-        if (!policy.settings.verificationEnabled || !policy.settings.advancedVerificationEnabled || policy.defcon !== 3)
-            return { requests: [] }
+        if (!policy.settings.verificationEnabled || policy.defcon !== 3) return { requests: [] }
         // Redeemed proofs stay discoverable until the bot confirms the role or settles a departed member, so a restart between
         // role reservation and dispatch is retried within the same window
         const rows = [

@@ -118,7 +118,7 @@ function idleStores(calls: string[]) {
         roles = rolesBoundary(publishing.store),
         moderation = boundary()
     Object.assign(moderation.current, { automodEnabled: true, securityEnabled: true, joinEnabled: true })
-    Object.assign(roles.current, { panelsEnabled: true, verificationEnabled: true, advancedVerificationEnabled: true })
+    Object.assign(roles.current, { panelsEnabled: true, verificationEnabled: true })
     const stores: BotStores = {
         moderation: moderation.store,
         publishing: publishing.store,
@@ -780,7 +780,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, analytics
     // checks its switch lazily on first activity, and the first join asks once whether the member has temporary roles to get back
     "a member join": {
-        expected: { fluxer: 11, backend: 10, delivered: 1 },
+        expected: { fluxer: 6, backend: 9, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => {
                 const userId = bot.fixtures.nextId()
@@ -801,7 +801,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // With jail on and nobody jailed a join reads only memory, so it costs what any join costs
     "a member join with jail on": {
         // Its pass at startup already read what the join's role check would read again
-        expected: { fluxer: 8, backend: 10, delivered: 1 },
+        expected: { fluxer: 3, backend: 9, delivered: 1 },
         run: (t) => {
             jailOn = true
             t.after(() => {

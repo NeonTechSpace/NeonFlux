@@ -377,7 +377,7 @@ export function settingsCard(
                 alt.altAction === "quarantine"
                     ? `quarantine ${duration(alt.altQuarantineSeconds)}`
                     : alt.altAction === "jail"
-                      ? "jail"
+                      ? `jail ${duration(alt.altQuarantineSeconds)}`
                       : "log"
             const probationBlocks = [
                 ...(probation.probationBlockLinks ? ["links"] : []),
@@ -539,9 +539,9 @@ export function settingsChange(
                         ? "Alt guard now checks for spoofed and throwaway handles"
                         : "Alt guard no longer checks handle patterns"
                 case "altAction":
-                    return `Alt guard action is now ${alt.altAction === "quarantine" ? `quarantine for ${duration(alt.altQuarantineSeconds)}` : alt.altAction}`
+                    return `Alt guard action is now ${alt.altAction === "log" ? "log" : `${alt.altAction} for ${duration(alt.altQuarantineSeconds)}`}`
                 case "altQuarantineSeconds":
-                    return `Alt guard quarantine duration is now ${duration(alt.altQuarantineSeconds)}`
+                    return `Alt guard ${alt.altAction === "jail" ? "jail" : "quarantine"} duration is now ${duration(alt.altQuarantineSeconds)}`
                 case "probationEnabled":
                     return `New-member probation is ${now(probation.probationEnabled)}`
                 case "probationMinutes":

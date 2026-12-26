@@ -4,7 +4,7 @@ searchTitle: Set up the web dashboard
 description: Open the NeonFlux dashboard on one computer, publish it with HTTPS or on Cloudflare Workers, set every website variable and fix sign-in problems
 ---
 
-The dashboard is a website for settings, the role picker, member profiles and the web check of verification. Bot and database have to run first. Staff can set up everything in chat without it
+The dashboard is a website for settings, the role picker, member profiles and the web check of verification. Bot and database have to run first. Staff can set up everything in chat without it, except that [verification](../features/verification.md) needs it for the check
 
 To publish it, [Docker Compose](./docker-compose.md#optional-the-web-dashboard), [Portainer](./portainer.md#optional-the-web-dashboard) and [Managed cloud](./managed-cloud.md#optional-the-web-dashboard) each have the steps for their setup
 

@@ -117,6 +117,7 @@ export function publicSuggestion(row: Doc<"suggestions">): SuggestionsDefinition
         cardGeneration,
         cardState,
         cardStale: desiredRevision !== publishedRevision || cardState !== "current",
+        ...(cardState === "blocked" && row.nextCheckAt === CARD_GONE_AT ? { cardGone: true as const } : {}),
         createdAt,
         updatedAt,
         forgetting,
@@ -328,6 +329,8 @@ export async function suggestionAutomation(
     await automationGate(ctx, serverId)
     if (context.channelId !== channelId) fail(403, "Suggestion destination unavailable")
 }
+/** The next check of a card that was deleted. The latest time a date holds, so no work ever finds it due */
+export const CARD_GONE_AT = 8640000000000000
 type CardFields = Pick<
     Doc<"suggestions">,
     "dirty" | "cardState" | "dueAt" | "nextCheckAt" | "publishedRevision" | "attemptId" | "postNo"

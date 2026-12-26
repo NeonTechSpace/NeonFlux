@@ -34,7 +34,8 @@ Jo (DM): !milestone birthday set 03-14 confirm #celebrations
 Jo (DM): !milestone anniversary on confirm #celebrations
 
 (on March 14 at 9:00)
-#celebrations: Happy birthday Jo
+#celebrations: Birthday celebration
+Happy birthday Jo
 ```
 
 ## Sign up or leave
@@ -69,6 +70,7 @@ An edit of the saved message reaches the next post. If the message is deleted, o
 - A post that is late still goes out that day, until midnight in the chosen time zone
 - Signing up after the time of the post starts with the next year
 - When clocks change and the time comes twice, `earlier` or `later` in the setup chooses one, and `reject` skips the post. A time that does not exist is skipped
+- NeonFlux puts a line above the message, `Birthday celebration` or `Membership anniversary (2 completed years)`
 - Posts notify nobody
 
 ## Commands

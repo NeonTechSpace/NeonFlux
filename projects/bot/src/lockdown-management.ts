@@ -25,13 +25,14 @@ export class LockdownHandlingError extends Data.TaggedError("LockdownHandlingErr
     readonly problem: string
 }> {}
 
-const staffOnly = "Only the server owner, Administrators and security staff with Manage roles can use lockdown"
+export const lockdownStaffOnly =
+    "Only the server owner, Administrators and security staff with Manage roles can use lockdown"
 const EXEMPT_PAGE = 10
 function describe(error: unknown) {
     const pause = pauseFix(error)
     if (pause) return pause
     if (error instanceof LockdownStoreError) {
-        if (error.status === 403) return staffOnly
+        if (error.status === 403) return lockdownStaffOnly
         if (error.status === 429) return "A lockdown can exempt at most 500 channels. Remove one first"
         if (error.status === 409)
             return "Lockdown settings changed on the website while this command ran. Check !lockdown status and try again"

@@ -131,7 +131,7 @@ function fixture(context: TestContext) {
     const acknowledge = (userId: string, joinedAt: string) =>
         t.run((ctx) =>
             ctx.db.insert("roleAcknowledgments", {
-                advancedVerified: false,
+                advancedVerified: true,
                 serverId: "1",
                 userId,
                 joinedAt,

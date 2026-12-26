@@ -39,7 +39,7 @@ const stateNames: Record<GreetingsState, string> = {
 }
 const reasons: Record<NonNullable<GreetingsDelivery["reason"]>, string> = {
     verification: "the member did not verify",
-    eligibility: "the member could not get it",
+    eligibility: "the member or the channel could not take it",
     configuration: "the greeting settings changed",
     membership: "the member left or rejoined",
     lifetime: "it waited too long",
@@ -137,7 +137,7 @@ export function handleGreetingsCommand(
                     fields: [
                         [
                             "Status",
-                            `${stateNames[d.state]}${d.reason ? `, because ${reasons[d.reason]}` : ""}${d.state === "sent" && d.channelId && d.route !== "dm" ? ` in ${format.channelMention(d.channelId)}` : ""}`,
+                            `${d.state === "ready" && d.reason ? stateNames.waiting : stateNames[d.state]}${d.reason ? `, because ${reasons[d.reason]}` : ""}${d.state === "sent" && d.channelId && d.route !== "dm" ? ` in ${format.channelMention(d.channelId)}` : ""}`,
                         ],
                         ["Member", format.userMention(d.userId)],
                         ["Greeting", routeNames[d.route]],

@@ -307,6 +307,10 @@ test("an unknown command close to a built-in one gets one hint, while other text
                 assert.deepEqual(yield* say("?pign"), [
                     "Did you mean ?ping? Send ?help to list the commands you can use",
                 ])
+                // !mydata answers only in a DM, where it keeps the fixed !
+                assert.deepEqual(yield* say("?mydata"), [
+                    "Send !mydata to NeonFlux in a direct message. It does not answer here, so nobody else sees your data",
+                ])
                 assert.deepEqual(yield* say("?wow nice"), [])
                 assert.deepEqual(yield* say("?!?"), [])
                 // Other forms of a command group's name get the normal hint or no reply
@@ -532,7 +536,7 @@ test("withPrefix only skips lines instructing invocation in a DM, not lines desc
         "!backup: Back up and restore server settings, in a DM, server owner only",
         "!appeal cases [next]: Your cases, in a DM",
         "Check the command format with !milestone help. Personal milestone commands only work in a direct message with NeonFlux",
-        "!remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as !remind 2h take out the bins",
+        "!remind <duration> <text>: Get a DM after a duration from 1m to 365d, such as !remind 2h take out the bins",
         "!remind list [next]: Your reminders on this server, sent to you by DM",
         "!welcome dm help: The DM greeting",
         "!onboarding delivery welcome|dm: Send it with the welcome message or the DM greeting",
@@ -545,7 +549,7 @@ test("withPrefix only skips lines instructing invocation in a DM, not lines desc
             "!backup: Back up and restore server settings, in a DM, server owner only",
             "!appeal cases [next]: Your cases, in a DM",
             "Check the command format with !milestone help. Personal milestone commands only work in a direct message with NeonFlux",
-            "?remind <duration> <text>: Get a DM after a duration from 1m to 1y, such as ?remind 2h take out the bins",
+            "?remind <duration> <text>: Get a DM after a duration from 1m to 365d, such as ?remind 2h take out the bins",
             "?remind list [next]: Your reminders on this server, sent to you by DM",
             "?welcome dm help: The DM greeting",
             "?onboarding delivery welcome|dm: Send it with the welcome message or the DM greeting",

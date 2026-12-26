@@ -43,7 +43,7 @@ export function problemText(problem: SetupProblem) {
     if (problem.kind === "verification-bypass")
         return (
             `Safety: Fluxer skips its verification level for members who have any role, so ${list(problem.features.map((id) => sectionNames[id]))} let${problem.features.length > 1 ? "" : "s"} members past it. ` +
-            "If you rely on the verification level, turn these off, or use rules verification with advanced verification on, so members solve a challenge before NeonFlux gives them any role"
+            "If you rely on the verification level, turn these off, or turn on rules verification, so members pass a web check before NeonFlux gives them any role"
         )
     if (problem.kind === "security-log-public")
         return problem.feature === "reports"

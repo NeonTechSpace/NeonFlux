@@ -58,7 +58,7 @@ export class TicketPermissionError extends Data.TaggedError("TicketPermissionErr
     readonly channelId?: string
 }> {}
 
-function read<A, E, R>(operation: Effect.Effect<A, E, R>, name: TicketReadOperation) {
+function read<A, E, R>(operation: Effect.Effect<A, E, R>, name: TicketReadOperation, channelId?: string) {
     return operation.pipe(
         Effect.timeout("5 seconds"),
         Effect.mapError((error) => {
@@ -73,6 +73,7 @@ function read<A, E, R>(operation: Effect.Effect<A, E, R>, name: TicketReadOperat
                 operation: name,
                 kind,
                 ...(status !== undefined ? { status } : {}),
+                ...(channelId !== undefined ? { channelId } : {}),
             })
         }),
     )
@@ -240,6 +241,7 @@ export function readTicketAuthority(
                           ? client.channels.fetch(options.channelId).pipe(notFoundToUndefined("channel"))
                           : client.channels.fetch(options.channelId),
                       "channel",
+                      options.channelId,
                   )
         const observedAt = yield* Clock.currentTimeMillis
         if (

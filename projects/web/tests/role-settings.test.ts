@@ -478,26 +478,24 @@ test("The single verification-panel limit is reflected in the controls", () => {
     const missing = ui.getByRole("list", { name: "Still to do" })
     assert.match(missing.textContent!, /Verification is off/)
     assert.match(missing.textContent!, /Post the message/)
-    assert.ok(ui.getByRole("radio", { name: "A reaction and a web check" }))
     assert.ok(ui.getByRole("combobox", { name: "Role 1" }))
     assert.ok(ui.queryByRole("combobox", { name: "Role 2" }) === null)
     assert.ok(ui.queryByRole("button", { name: "Add another role" }) === null)
 })
 
-test("The web check works without Turnstile keys, and Cloudflare is offered only where the host set it up", () => {
-    // site key, backend, chosen, whether the choice is shown, on and locked, and whether something is missing
-    for (const [site, backend, chosen, shown, on, locked, missing] of [
-        [false, "off", undefined, false, false, false, false],
-        [true, "off", true, false, false, false, false],
-        [true, "ready", undefined, true, true, false, false],
-        [true, "ready", false, true, false, false, false],
-        [false, "ready", undefined, true, true, false, true],
-        [true, "broken", true, true, true, false, true],
-        [true, "broken", false, true, false, true, false],
+test("Cloudflare starts off, can be chosen only where the host set it up, and names the guide where it is not", () => {
+    // site key, backend, chosen, whether the choice is on and locked, whether something is missing and whether the guide is linked
+    for (const [site, backend, chosen, on, locked, missing, guide] of [
+        [false, "off", undefined, false, true, false, true],
+        [true, "off", true, false, true, false, true],
+        [true, "ready", undefined, false, false, false, false],
+        [true, "ready", true, true, false, false, false],
+        [false, "ready", undefined, false, true, false, false],
+        [true, "broken", true, true, false, true, false],
+        [true, "broken", false, false, true, false, false],
     ] as const) {
         const remote = snapshot()
         remote.roles.turnstile = backend
-        remote.roles.settings.advancedVerificationEnabled = true
         if (chosen !== undefined) remote.roles.settings.turnstileEnabled = chosen
         remote.roles.panels.push({
             name: "verify",
@@ -519,22 +517,16 @@ test("The web check works without Turnstile keys, and Cloudflare is offered only
                 turnstileSiteConfigured: site,
             }),
         )
-        const control = ui.getByRole("radio", { name: "A reaction and a web check" }) as HTMLInputElement
-        assert.equal(control.disabled, false)
-        assert.equal(control.checked, true)
-        const cloudflare = ui.queryByRole("checkbox", { name: "Ask Cloudflare too" }) as HTMLInputElement | null
-        assert.equal(Boolean(cloudflare), shown, name)
-        assert.equal(cloudflare?.checked ?? false, on, name)
-        assert.equal(cloudflare?.disabled ?? false, locked, name)
+        const cloudflare = ui.getByRole("checkbox", { name: "Ask Cloudflare too" }) as HTMLInputElement
+        assert.equal(cloudflare.checked, on, name)
+        assert.equal(cloudflare.disabled, locked, name)
         assert.equal(Boolean(ui.queryByText(/Cloudflare is not set up completely/)), missing, name)
-        // It belongs to the web check, so it goes away with it
-        fireEvent.click(ui.getByRole("radio", { name: "A reaction" }))
-        assert.equal(ui.queryByRole("checkbox", { name: "Ask Cloudflare too" }), null)
+        assert.equal(Boolean(ui.queryByRole("link", { name: /host sets it up/ })), guide, name)
         ui.unmount()
     }
 })
 
-test("Turning Cloudflare off saves only that, and a server from before the choice counts as having it on", async () => {
+test("Turning Cloudflare on saves only that", async () => {
     const requests: Array<Record<string, unknown>> = []
     const client = {
         action: async (_: unknown, args: Record<string, unknown>) => {
@@ -544,7 +536,6 @@ test("Turning Cloudflare off saves only that, and a server from before the choic
     } as unknown as ConvexReactClient
     const remote = snapshot()
     remote.roles.turnstile = "ready"
-    remote.roles.settings.advancedVerificationEnabled = true
     const ui = render(
         createElement(RoleSettings, {
             section: "verification",
@@ -561,8 +552,8 @@ test("Turning Cloudflare off saves only that, and a server from before the choic
         fireEvent.submit(cloudflare.closest("form")!)
     })
     assert.equal(requests.length, 1)
-    assert.deepEqual(requests[0]!.operation, { type: "settings", patch: { turnstileEnabled: false } })
-    assert.deepEqual(requests[0]!.expectedBase, { turnstileEnabled: true })
+    assert.deepEqual(requests[0]!.operation, { type: "settings", patch: { turnstileEnabled: true } })
+    assert.deepEqual(requests[0]!.expectedBase, { turnstileEnabled: false })
 })
 
 test("Dynamic role mappings and JSON embed publication queue exact structured native content", async () => {

@@ -42,6 +42,16 @@ export type BackupImportCache = {
 }
 /** The rows of one configuration family, which a caller reads once with backupConfigRows */
 type FamilyRows = Awaited<ReturnType<typeof backupConfigRows>>
+// A check looks for each of its settings among all rows of their family, so what a row read by this function is named is worked out once
+const rowIdentities = new WeakMap<FamilyRows[number], string>()
+function rowIdentity(family: BackupConfigObject["family"], row: FamilyRows[number]) {
+    let identity = rowIdentities.get(row)
+    if (identity === undefined) {
+        identity = backupConfigIdentity(projectBackupConfig(family, row))
+        rowIdentities.set(row, identity)
+    }
+    return identity
+}
 async function backupCurrentConfig(
     ctx: Read,
     serverId: string,
@@ -53,9 +63,7 @@ async function backupCurrentConfig(
     hash: string
 }> {
     const row = rows.find(
-        (row) =>
-            !backupClearedRoute(item.family, row) &&
-            backupConfigIdentity(projectBackupConfig(item.family, row)) === item.sourceId,
+        (row) => !backupClearedRoute(item.family, row) && rowIdentity(item.family, row) === item.sourceId,
     )
     if (!row) return { row: null, value: null, hash: await backupHash(null) }
     const value = projectBackupConfig(item.family, row),
@@ -392,6 +400,9 @@ const referenceName = ({ id, type }: { id: string; type: BackupReferenceType }) 
         : type === "member"
           ? `member <@${id}>`
           : `${type === "text" ? "channel" : type === "voice" ? "voice channel" : "category"} <#${id}>`
+// Settings that take any channel, such as a counter or a list of exempt channels, also hold voice channels
+const fitsReference = (type: string, wanted: BackupReferenceType) =>
+    type === wanted || (wanted === "text" && type === "voice")
 async function backupValidateConfigReferences(
     ctx: Read,
     serverId: string,
@@ -406,8 +417,9 @@ async function backupValidateConfigReferences(
     let roles: { roleId: string; permissions: string; actorCanManage: boolean; botCanManage: boolean }[] | undefined
     let policy: Awaited<ReturnType<typeof rolePolicy>> | undefined
     for (const ref of refs) {
-        if (ref.type !== "role" && ref.type !== "member" && pendingChannels.get(ref.id) === ref.type) continue
-        const evidence = proof.references.find((x) => x.id === ref.id && x.type === ref.type)
+        const pending = pendingChannels.get(ref.id)
+        if (ref.type !== "role" && ref.type !== "member" && pending && fitsReference(pending, ref.type)) continue
+        const evidence = proof.references.find((x) => x.id === ref.id && fitsReference(x.type, ref.type))
         if (!evidence?.exists || !evidence.actorCanAccess || !evidence.botCanAccess)
             return `The ${referenceName(ref)} is gone, or you or NeonFlux cannot see it`
         // Only a role that members get is assigned, so only it must rank below. A staff role or one that filters or exempts is only read

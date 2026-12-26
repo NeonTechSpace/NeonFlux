@@ -106,7 +106,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
             {
                 type: "settings (verification)",
                 description:
-                    "Toggle rules verification and the optional visual check on the website (advancedVerificationEnabled), which works on every installation. turnstileEnabled asks Cloudflare Turnstile too and can be true only where neonflux_read_config reports turnstile as ready and turnstileSiteConfigured as true",
+                    "Toggle rules verification. Members react to the rules message and pass a visual check on the website. turnstileEnabled asks Cloudflare Turnstile too, which is recommended and starts off. It can be true only where neonflux_read_config reports turnstile as ready and turnstileSiteConfigured as true",
                 example: {
                     section: "verification",
                     expectedRevision: 1,
@@ -114,8 +114,7 @@ const SPECIAL_GUIDES: Record<SpecialFamily, GuideTemplate> = {
                         type: "settings",
                         patch: {
                             verificationEnabled: true,
-                            advancedVerificationEnabled: true,
-                            turnstileEnabled: false,
+                            turnstileEnabled: true,
                         },
                     },
                 },
@@ -529,6 +528,11 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
         "Reusable message drafts and templates (PublishingContent) plus tracked post management",
         [
             {
+                type: "settings",
+                description: "Turn sending and editing saved messages on or off",
+                example: { type: "settings", patch: { enabled: true } },
+            },
+            {
                 type: "draft-create",
                 description: "Create a draft or template (kind draft or template, content optional)",
                 example: {
@@ -559,13 +563,25 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "draft-update",
                 description:
-                    "Apply one PublishingDraftEdit (content, embed, embed-clear, embed-property, field-add, field-set, field-remove, fields-clear)",
+                    "Change one part of a draft: content { content }, embed { embed }, embed-clear, or embed-property with field title, description, url, color, timestamp, author, footer, image or thumbnail and its value",
                 example: {
                     type: "draft-update",
                     kind: "draft",
                     name: "news",
                     expectedRevision: 1,
                     edit: { type: "embed-property", field: "title", value: "Weekly Update" },
+                },
+            },
+            {
+                type: "draft-update (fields)",
+                description:
+                    "Change the embed's fields with field-add { field }, field-set { index, field }, field-remove { index } or fields-clear. index counts from 1",
+                example: {
+                    type: "draft-update",
+                    kind: "draft",
+                    name: "news",
+                    expectedRevision: 2,
+                    edit: { type: "field-add", field: { name: "When", value: "Friday", inline: true } },
                 },
             },
             {
@@ -616,7 +632,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
-            "draft-set and draft-create (when content is passed) require deliverable non-empty PublishingContent",
+            'draft-set and draft-create (when content is passed) require deliverable non-empty PublishingContent, with content as a string even when only the embed shows. neonflux_describe_family({ family: "messages" }) shows every embed field',
             "Templates created here are referenced by name and revision in greetings, schedules, milestones, tickets, and events",
         ],
     ),
@@ -624,6 +640,17 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
         "greetings",
         "Automated welcome channel, welcome DM, and goodbye messages bound to publishing templates",
         [
+            {
+                type: "set",
+                description:
+                    "Write a greeting's text directly and turn it on, without a template. Omit channelId for dm, include it for welcome and goodbye",
+                example: {
+                    type: "set",
+                    route: "welcome",
+                    text: "Welcome {user.mention} to {server.name}!",
+                    channelId: CH1,
+                },
+            },
             {
                 type: "configure",
                 description:
@@ -938,7 +965,8 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
             {
                 type: "policy-delete",
-                description: "Delete a channel cleanup policy (Owner or Administrator)",
+                description:
+                    "Delete a channel cleanup policy (Owner or Administrator). Turn it off first with enable and enabled: false",
                 example: {
                     type: "policy-delete",
                     channelId: CH1,
@@ -1127,6 +1155,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
+            'recurrence is { type: "none" } or { type: "daily" | "weekly", interval >= 1, count? or until? } (never both count and until)',
             "Max 50 schedules per server. Create the draft or template in publishing first to obtain its name and revision",
         ],
     ),
@@ -1303,7 +1332,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "settings",
                 description:
-                    "Turn answers on or off, choose each platform's preview host, and list channels to leave alone. hosts changes only the platforms it names: a domain, \"default\" for NeonFlux's own choice, or null to leave the platform alone",
+                    "Turn answers on or off, choose each platform's preview host, and list channels to leave alone. hosts changes only the platforms it names (x, tiktok, instagram, reddit, bluesky): a domain, \"default\" for NeonFlux's own choice, or null to leave the platform alone",
                 example: {
                     type: "settings",
                     patch: { enabled: true, hosts: { x: "default", tiktok: null }, ignoredChannelIds: [CH1] },
@@ -1530,6 +1559,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
+            "add works only where neonflux_read_config reports configured as true, which whoever runs NeonFlux sets up",
             "Max 10 YouTube channels per server. youtubeChannelId must match ^UC[A-Za-z0-9_-]{22}$ (not a @handle or URL)",
         ],
     ),
@@ -1550,6 +1580,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
+            "add works only where neonflux_read_config reports configured as true, which whoever runs NeonFlux sets up",
             "Max 10 Twitch channels per server. Resolved subscriptions store the numeric broadcaster ID, so read twitch config first before removing",
         ],
     ),
@@ -1642,7 +1673,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
-            "Up to 10 sources per server including one region per game store. Remove before switching regions. Use lowercase pending:<handle> for new handles (e.g. pending:example.bsky.social or pending:example_user)",
+            "X accounts work only where neonflux_read_config reports xConfigured as true. Up to 10 sources per server including one region per game store. Remove before switching regions. Use lowercase pending:<handle> for new handles (e.g. pending:example.bsky.social or pending:example_user)",
         ],
     ),
     boards: configGuide(
@@ -1764,6 +1795,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             },
         ],
         [
+            "channelIds takes no categories, so name the channels in one. Threads and forum posts count as their channel",
             "Max 25 rules per server. Safety/recovery commands (help, mod, automod, security, defcon, lockdown, antinuke, jail, logs, backup, ticket, verify, cleanup, etc.) cannot be limited",
             "Limitable commands include ping, afk, replies, nickname, stats, sidebar, roles, autorole, rolepicker, temprole, onboarding, memberlist, publish, welcome, goodbye, custom, auto, sticky, youtube, twitch, solved, suggest, helpdesk, answer, escalate, rank, leaderboard, event, showcase, profile, level, voice, lfg, remind, board, giveaway, counter, feed",
         ],
@@ -1775,7 +1807,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "settings",
                 description:
-                    "Patch moderation, automod, security, join-burst, warning penalty, alt-guard, probation, honeypotChannelIds, staffRoleIds, defcon (1, 2, or 3), or member reports (reportChannelId, a channel only staff can read, or null to turn them off, and reportHourlyLimit 1 to 20)",
+                    "Switch manual moderation, automod and the warning limit (warningPenaltyCount 2 to 20 warnings within warningPenaltyDays 1 to 365 time a member out for warningPenaltySeconds). automodBotMessagesEnabled also checks other bots and webhooks. defcon is 1, 2, or 3",
                 example: {
                     type: "settings",
                     patch: {
@@ -1786,6 +1818,65 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
                         warningPenaltyCount: 3,
                         warningPenaltyDays: 30,
                         warningPenaltySeconds: 3600,
+                    },
+                },
+            },
+            {
+                type: "settings (team and cases)",
+                description:
+                    "Set who moderates per area, the staff log channel, member reports (reportChannelId, a channel only staff can read, or null to turn them off, and reportHourlyLimit 1 to 20), appeals, and how many days cases are kept (caseRetentionDays 1 to 3650, or null to keep them). Each named area of staffRoleIds is replaced, the others stay",
+                example: {
+                    type: "settings",
+                    patch: {
+                        staffRoleIds: {
+                            moderation: [ROLE1],
+                            cases: [ROLE1],
+                            automod: [],
+                            security: [],
+                            appeals: [ROLE1],
+                        },
+                        logChannelId: CH2,
+                        reportChannelId: CH2,
+                        reportHourlyLimit: 5,
+                        appealsEnabled: true,
+                        caseRetentionDays: 365,
+                    },
+                },
+            },
+            {
+                type: "settings (joins and raids)",
+                description:
+                    "Set what happens to new members and in a raid. securityEnabled and securityMode (dry-run or enforce) run join bursts (joinThreshold 2 to 100 joins within joinWindowSeconds 1 to 300), trap channels (honeypot) and the watchlist. altGuard checks new accounts (altMinAccountAgeHours 0 to 8760, altQuarantineSeconds 60 to 604800), and probation limits members in their first probationMinutes (1 to 10080)",
+                example: {
+                    type: "settings",
+                    patch: {
+                        securityEnabled: true,
+                        securityMode: "dry-run",
+                        joinEnabled: true,
+                        joinThreshold: 10,
+                        joinWindowSeconds: 10,
+                        joinDefcon2: true,
+                        joinPauseInvites: false,
+                        honeypotEnabled: true,
+                        honeypotChannelIds: [CH2],
+                        watchlistEnabled: true,
+                        altGuardEnabled: true,
+                        altMinAccountAgeHours: 24,
+                        altRequireAvatar: false,
+                        altFlagSpammer: true,
+                        altBanEvaderNames: true,
+                        altSuspiciousNames: true,
+                        altAction: "log",
+                        altQuarantineSeconds: 3600,
+                        probationEnabled: true,
+                        probationMinutes: 30,
+                        probationBlockLinks: true,
+                        probationBlockInvites: true,
+                        probationBlockAttachments: true,
+                        probationBlockForwards: true,
+                        probationAction: "delete",
+                        probationDurationSeconds: 600,
+                        probationExemptRoleIds: [ROLE2],
                     },
                 },
             },

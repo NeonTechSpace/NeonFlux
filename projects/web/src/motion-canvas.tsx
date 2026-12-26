@@ -177,7 +177,7 @@ export function MotionCanvas({
         const phase = (next: Phase, time: number) => {
             game.current.phase = next
             game.current.since = time
-            setRiding(next === "called" || next === "riding")
+            setRiding(next === "riding")
         }
         const again = (time: number) => {
             game.current = newRide()

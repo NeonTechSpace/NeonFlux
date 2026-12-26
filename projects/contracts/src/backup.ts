@@ -94,6 +94,15 @@ export const BACKUP_RESTORE_LIMITS = {
     segmentItems: 500,
     segmentChannels: 100,
     xpPage: 100,
+    /**
+     * How full the bot packs a segment, unless one channel or setting alone is larger. Convex stops a mutation after one second of
+     * computing, and deciding a segment of the largest size the backend accepts takes several, so a check sends more and smaller ones.
+     * The members are those of one XP item too, which a restore writes in one mutation
+     */
+    packedBytes: 131072,
+    packedItems: 25,
+    packedChannels: 15,
+    packedMembers: 40,
     snapshotXp: 500,
     snapshotDrafts: 100,
     /** Ticket categories per snapshot page. Each holds up to 256 KiB of canned replies, so 20 stay within one read */
@@ -269,7 +278,8 @@ const values = {
     automod: AutomodRule,
     publishing: enabled,
     draft: Schema.Struct({ kind: PublishingKind, name: PublishingName, content: PublishingContent }),
-    roles: Schema.Struct(roles),
+    /** An archive from before every check was a web check still names that choice, which a restore leaves out */
+    roles: Schema.Struct({ ...roles, advancedVerificationEnabled: Schema.optionalKey(Schema.Boolean) }),
     panel: Schema.Struct({
         name: RolesPanel.fields.name,
         kind: RolesPanelKind,
@@ -1247,7 +1257,8 @@ export const BackupPreviewStartRequest = Schema.Struct({
     serverId: Id,
     context: BackupContext,
     header: BackupManifestHeader,
-    segmentDigests: List(Digest, 1000),
+    // 100,000 members with XP beside every channel and setting
+    segmentDigests: List(Digest, 3000),
     archiveDigest: Digest,
     archive: Schema.Struct({ channelId: Id, messageId: Id }),
     /** Also delete the channels and categories the archive does not hold */
@@ -1305,8 +1316,8 @@ export type BackupOutcomeClaimRequest = typeof BackupOutcomeClaimRequest.Type
 export const BackupOutcomeClaimResult = Schema.Struct({ claimed: Schema.Boolean })
 export type BackupOutcomeClaimResult = typeof BackupOutcomeClaimResult.Type
 /**
- * Splits an archive into the segments of its restore check, in the order a plan runs them. Each segment stays within 512 KiB of canonical
- * JSON, its own count of objects and, when references names what an object's evidence reads, the roles, members and channels one native
+ * Splits an archive into the segments of its restore check, in the order a plan runs them. Each segment stays within 128 KiB of canonical
+ * JSON, unless one object is larger, its own count of objects and, when references names what an object's evidence reads, the roles, members and channels one native
  * proof reads, which is what the bot reads for one segment, and the members whose reads fit one proof's time. So the members one channel
  * names never take the time of another channel's. summarize gives each channel its summary for the categories' segments
  */
@@ -1333,7 +1344,7 @@ export function backupSegments(
             if (
                 current.length &&
                 (current.length >= most ||
-                    size + own > BACKUP_RESTORE_LIMITS.segmentBytes ||
+                    size + own > BACKUP_RESTORE_LIMITS.packedBytes ||
                     more.size > BACKUP_RESTORE_LIMITS.proofReferences ||
                     members(more) > BACKUP_RESTORE_LIMITS.segmentMembers)
             ) {
@@ -1354,9 +1365,9 @@ export function backupSegments(
         const categories = manifest.structure.filter((x) => x.type === "category").sort(byId),
             others = manifest.structure.filter((x) => x.type !== "category").sort(byId),
             channels = others.map(summarize)
-        for (const structure of chunk(categories, BACKUP_RESTORE_LIMITS.segmentChannels, bytes(channels) + 64))
+        for (const structure of chunk(categories, BACKUP_RESTORE_LIMITS.packedChannels, bytes(channels) + 64))
             segments.push({ kind: "categories", structure, channels })
-        for (const structure of chunk(others, BACKUP_RESTORE_LIMITS.segmentChannels, 64))
+        for (const structure of chunk(others, BACKUP_RESTORE_LIMITS.packedChannels, 64))
             segments.push({ kind: "channels", structure })
         segments.push({ kind: "structure" })
     }
@@ -1365,9 +1376,9 @@ export function backupSegments(
             backupConfigFamilies.indexOf(a.family) - backupConfigFamilies.indexOf(b.family) ||
             a.sourceId.localeCompare(b.sourceId),
     )
-    for (const rows of chunk(config, BACKUP_RESTORE_LIMITS.segmentItems, 64))
+    for (const rows of chunk(config, BACKUP_RESTORE_LIMITS.packedItems, 64))
         segments.push({ kind: "config", config: rows })
     const xp = [...manifest.xp].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0))
-    for (const rows of chunk(xp, BACKUP_RESTORE_LIMITS.xpPage, 64)) segments.push({ kind: "xp", xp: rows })
+    for (const rows of chunk(xp, BACKUP_RESTORE_LIMITS.packedMembers, 64)) segments.push({ kind: "xp", xp: rows })
     return segments
 }

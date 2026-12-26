@@ -307,6 +307,12 @@ export function handleAntiNukeCommand(
                 yield* reply("That member is not in this server, so NeonFlux cannot give the roles back")
                 return
             }
+            if (done.kind === "jailed") {
+                yield* reply(
+                    `${format.userMention(command.userId)} is jailed, and the jail would take the roles away again. Release them with !unjail first, then send this again`,
+                )
+                return
+            }
             yield* manage({
                 type: "restore",
                 userId: command.userId,
@@ -400,6 +406,12 @@ export function prepareAntiNukeDashboardJob(
             return yield* Effect.fail(
                 new AntiNukeHandlingError({
                     problem: "That member is not in this server, so the roles cannot come back",
+                }),
+            )
+        if (done.kind === "jailed")
+            return yield* Effect.fail(
+                new AntiNukeHandlingError({
+                    problem: "That member is jailed. Release them with !unjail first, then give the roles back",
                 }),
             )
         if (done.written === "succeeded") yield* antiNukeRuntimes.get(serverId)?.forget(incident.actorId) ?? Effect.void

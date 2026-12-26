@@ -659,6 +659,39 @@ test("A retried reward pass re-adds a role when the member rejoined after an ear
     assert.equal(retried.grant.joinedAt, rejoined.joinedAt)
 })
 
+test("A reward whose role was deleted settles, for members who held it too, and a new role for the level reaches them", async (t) => {
+    const f = fixture(t),
+        deleted = { ...native(), roles: roles.slice(1) }
+    await read(await f.enable())
+    await read(await f.mappings())
+    await read(await f.adjust(100))
+    const first = await f.mappingPage()
+    await f.apply((await read(await f.evaluate(first))).grant)
+    await read(await f.checkpoint(first))
+    // Another correction checks the member again after the role is gone
+    await read(await f.adjust(150))
+    const again = await read(await f.evaluate(await f.page(), 0, deleted))
+    assert.deepEqual([again.status, again.grant], ["unchanged", undefined])
+    await read(await f.adjust(100, "21"))
+    const newcomer = await read(await f.evaluate(await f.page("21"), 0, { ...deleted, ...member("21") }))
+    assert.deepEqual([newcomer.status, newcomer.grant], ["unchanged", undefined])
+    for (const userId of ["20", "21"]) await read(await f.checkpoint(await f.page(userId)))
+    assert.deepEqual(await f.list(), [])
+    await read(
+        await f.manage({
+            type: "mappings",
+            expectedMappingRevision: 2,
+            mappings: [{ level: 1, roleId: roles[1]!.roleId }],
+            roles,
+        }),
+    )
+    const replaced = await f.mappingPage("21")
+    assert.equal(
+        (await read(await f.evaluate(replaced, 0, { ...deleted, ...member("21") }))).grant.roleId,
+        roles[1]!.roleId,
+    )
+})
+
 test("All reward intent changes and newer intent source are checked before the one-time native claim", async (t) => {
     for (const change of ["adjust", "mapping", "reset", "intent"] as const) {
         const f = fixture(t)
@@ -1309,7 +1342,7 @@ test("Current configured verification requires acknowledgment, exact epoch acces
     await status(await f.evaluate(page, 0, native(["41"])), 403)
     await f.db.run(async (ctx) => {
         await ctx.db.insert("roleAcknowledgments", {
-            advancedVerified: false,
+            advancedVerified: true,
             serverId: "1",
             userId: "20",
             joinedAt,

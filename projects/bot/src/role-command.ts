@@ -11,7 +11,6 @@ export type RoleCommand =
     | { type: "reactions"; name: string }
     | { type: "resume"; name: string }
     | { type: "module"; enabled: boolean }
-    | { type: "advanced"; enabled: boolean }
     | { type: "cloudflare"; enabled: boolean }
     | { type: "humans"; humansOnly: boolean }
     | { type: "mode"; name: string; exclusive: boolean }
@@ -122,9 +121,9 @@ export function roleHelp(name: RoleCommandName) {
         return [
             "!verify: Accept the server rules to get access",
             "!verify status: Whether your acceptance was saved and you have the access role",
-            `${verifySetExample}: Post the rules panel and turn it on. Members who react get the role`,
+            `${verifySetExample}: Post the rules panel and turn it on. Members react, pass a short web check and get the role`,
             "!verify module on|off: Turn rules verification on or off",
-            "!verify advanced on|off: Turn web verification on or off",
+            "!verify cloudflare on|off: Ask Cloudflare in the web check too, which is recommended where the bot's host set that up",
             "Send !verify help all for the other commands",
         ].join("\n")
     if (name === "autorole")
@@ -164,7 +163,6 @@ export const roleHelpAll = {
     verify: [
         "!verify configure @role <emoji>: The access role and the rules panel's reaction, without posting",
         "!verify publish #channel <draft-name>: Post the rules panel with a draft written with !publish",
-        "!verify cloudflare on|off: Whether web verification asks Cloudflare too, where the bot's host set that up",
         "!verify review <reference>: Help a member who cannot finish the web check, for Administrators",
         "!verify reconcile [@user] [next] | withdraw [@user]: Check members' access roles a page at a time, or take a member's back, for Administrators",
         "!verify retire | next: Retire the rules panel and take back its roles, or continue if that stopped",
@@ -224,8 +222,6 @@ export function parseRoleCommand(
     if (name === "verify") {
         if (verb === "set") return parseVerifySet(args, source)
         const member = memberPage(args.slice(1), verb)
-        if (verb === "advanced" && args.length === 2 && ["on", "off"].includes(args[1]!))
-            return { type: "advanced", enabled: args[1] === "on" }
         if (verb === "cloudflare" && args.length === 2 && ["on", "off"].includes(args[1]!))
             return { type: "cloudflare", enabled: args[1] === "on" }
         if (verb === "review" && args.length === 2 && isToken(args[1]))

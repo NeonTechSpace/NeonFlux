@@ -11,10 +11,12 @@ import { clearDraft, readDraft, rowForm, useDraftRegistration, useDraftScope, wr
 import { isSectionId, sectionNames } from "./dashboard-location"
 import { useEditingPresenceReporter } from "./editing-presence"
 import { jobWording } from "./job-status"
+import { NamesContext, useNamed } from "./mentions"
 import { canAnimateUi, useAnimatedMount } from "./neonflux-art"
 import { requestError } from "./request-error"
 import { useSaveStore } from "./save-bar"
 
+export { NamesContext }
 export type { FieldChangeSource, FieldRevisionMeta }
 export type FormValues = Record<string, string | boolean>
 type Values = FormValues
@@ -430,8 +432,6 @@ function fieldLabel(key: string, labels?: Record<string, string>): string {
         .replace(/\b(xp|id|ids|dm|url)\b/g, (word) => (word === "ids" ? "IDs" : word.toUpperCase()))
     return words.replace(/^\w/, (letter) => letter.toUpperCase())
 }
-/** The names of the server's channels and roles by ID, so a change reads as a person knows it */
-export const NamesContext = createContext<ReadonlyMap<string, string>>(new Map())
 function formatFieldValue(value: string | boolean | undefined, names?: ReadonlyMap<string, string>): string {
     if (typeof value === "boolean") return value ? "On" : "Off"
     if (value === undefined || value === "") return "(empty)"
@@ -504,7 +504,8 @@ export function SettingsForm({
         isDestructiveLabel = /^(remove|delete|forget|clear|reset|start lockdown|revoke|suspend)\b/i.test(submitLabel),
         destructiveAction = (confirmOnly && !/^apply\b/i.test(submitLabel)) || isDestructiveLabel,
         isCreateAction = /^(add|create|follow|grant|start|run)\b/i.test(submitLabel) && !isDestructiveLabel
-    const names = useContext(NamesContext)
+    const names = useContext(NamesContext),
+        named = useNamed()
     const bar = useSaveStore(),
         powerSlot = useContext(PowerSlotContext),
         // Creating, confirming and sending keep a button of their own. A plain change to settings is saved from the page's bar
@@ -646,6 +647,7 @@ export function SettingsForm({
         if (job) {
             seenQueuedJobRef.current = queued.id
             if (job.state === "queued" || job.state === "configured") return
+            setMessage("")
             if (job.state === "applied") {
                 if (resetAfterApplied || equal(snapshot.values, queued.values)) {
                     dispatch({ type: "saved", snapshot })
@@ -1090,7 +1092,7 @@ export function SettingsForm({
                 </form>
                 {error && (
                     <p key={errorTick} className="notice error" role="alert" data-error-tick={errorTick || undefined}>
-                        {error}
+                        {named(error)}
                     </p>
                 )}
                 {message && (

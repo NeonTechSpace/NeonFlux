@@ -2251,7 +2251,21 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 },
                                 !privateInvocation,
                                 commandBody === undefined && !helpMention,
+                            ).pipe(
+                                // While the backend is unreachable it admits no command, and !health is the one that says so
+                                Effect.catchIf(
+                                    () => name === "health" && !privateInvocation && !helpAll,
+                                    () =>
+                                        handleHealthCommand(
+                                            setup,
+                                            config.serverId,
+                                            prefix,
+                                            command?.args ?? [],
+                                            context,
+                                        ).pipe(Effect.as(undefined)),
+                                ),
                             )
+                            if (!admitted) return
                             const gate =
                                 privileged && !read && !admitted.gate.allowed
                                     ? yield* moderation.gate({
@@ -3137,7 +3151,13 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                                       moderationHints?.settings()?.manualModerationEnabled ?? false,
                                                   )
                                                 : []
-                                        if (suggestion.length)
+                                        // The one command of help that stays silent in a server, unless a custom command has its name
+                                        if (evaluated && !response?.known && name === "mydata" && !privateInvocation)
+                                            yield* reply({
+                                                content:
+                                                    "Send !mydata to NeonFlux in a direct message. It does not answer here, so nobody else sees your data",
+                                            })
+                                        else if (suggestion.length)
                                             yield* reply({
                                                 content: `Did you mean ${anyOf(suggestion.map((known) => `${invocationPrefix}${known}`))}? Send ${invocationPrefix}help to list the commands you can use`,
                                             })
@@ -3232,7 +3252,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         }
                         // After join protection, so an impersonation check's staff read never delays it
                         if (securityAlerts) yield* securityAlerts.memberAdd(context.event, context.client)
-                        if (greetings && !jailed && !burstActive)
+                        if (greetings && !jailed && !burstActive && !context.event.isBot)
                             yield* observeGreetingJoin(
                                 greetings,
                                 config.serverId,

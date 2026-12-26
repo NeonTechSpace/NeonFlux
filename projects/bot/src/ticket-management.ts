@@ -41,7 +41,7 @@ import {
     TicketPermissionError,
     verifyTicketPrivateAuthor,
 } from "./ticket-permissions.ts"
-import { fixSentence } from "./permission-fix.ts"
+import { fixSentence, hiddenChannel } from "./permission-fix.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { refusedReason } from "./backend-http.ts"
 import { TicketStoreError, type TicketStore } from "./ticket-store.ts"
@@ -1278,7 +1278,9 @@ export const ticketRefusalText = (error: unknown, invoke: string) =>
     error instanceof TicketPermissionError
         ? error.missing?.length
             ? fixSentence({ permissions: error.missing, channelId: error.channelId })
-            : "Current permissions could not be read. Try again shortly"
+            : error.operation === "channel" && error.status === 404 && error.channelId
+              ? hiddenChannel(error.channelId)
+              : "Current permissions could not be read. Try again shortly"
         : (error instanceof TicketStoreError &&
               (refusedReason(error) ?? (error.status !== null && ticketRefusals(invoke)[error.status]))) ||
           unknownTicketResult

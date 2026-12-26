@@ -1412,11 +1412,17 @@ export function createMcpHandler(deps: McpHandlerDeps) {
                     // The next request after the retry time asks again
                 }
             }
+            // Cloudflare drops what a request still does once its answer is out, unless the request asks to be kept for it. A Node server
+            // has nothing to ask and goes on by itself
+            const checkInBackground = () => {
+                const check = checkCreator()
+                ;(request as { waitUntil?: (work: Promise<unknown>) => void }).waitUntil?.(check)
+            }
             const keyWorked = () => {
-                if (now() >= (checks.get(tokenKey) ?? 0)) void checkCreator()
+                if (now() >= (checks.get(tokenKey) ?? 0)) checkInBackground()
             }
             const keyRefused = (error: unknown) => {
-                if (creatorCheckDue(error)) void checkCreator()
+                if (creatorCheckDue(error)) checkInBackground()
             }
 
             const verifyToken = async (): Promise<Response | McpCapabilities> => {

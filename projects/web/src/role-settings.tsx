@@ -111,7 +111,6 @@ const roleFields: Record<
     },
     verification: {
         enabled: { setting: "verificationEnabled", read: Boolean },
-        advanced: { setting: "advancedVerificationEnabled", read: Boolean },
         turnstile: { setting: "turnstileEnabled", read: Boolean },
     },
 }
@@ -591,30 +590,24 @@ export function RoleSettings(props: Props) {
                             turnstile={turnstile}
                         />
                     ))}
-                    {settingsForm(
-                        "How people get in",
-                        {
-                            advanced: settings.advancedVerificationEnabled ?? false,
-                            ...(turnstile === "off" ? {} : { turnstile: settings.turnstileEnabled ?? true }),
-                        },
-                        {
-                            fieldLabels: { advanced: "Web check", turnstile: "Ask Cloudflare too" },
-                            fields: (draft, edit, disabled) => (
-                                <EntryChoice
-                                    advanced={Boolean(draft.advanced)}
-                                    onChange={(value) => edit("advanced", value)}
-                                    disabled={disabled}
-                                    {...(turnstile === "off"
-                                        ? {}
-                                        : {
-                                              cloudflare: Boolean(draft.turnstile),
-                                              onCloudflare: (value: boolean) => edit("turnstile", value),
-                                              // One that cannot work can still be turned off
-                                              cloudflareLocked: turnstile === "broken" && !draft.turnstile,
-                                          })}
-                                />
-                            ),
-                        },
+                    {turnstile === "off" ? (
+                        <CloudflareChoice missing />
+                    ) : (
+                        settingsForm(
+                            "Web check",
+                            { turnstile: settings.turnstileEnabled ?? false },
+                            {
+                                fieldLabels: { turnstile: "Ask Cloudflare too" },
+                                fields: (draft, edit, disabled) => (
+                                    <CloudflareChoice
+                                        checked={Boolean(draft.turnstile)}
+                                        // One that cannot work can still be turned off
+                                        disabled={disabled || (turnstile === "broken" && !draft.turnstile)}
+                                        onChange={(value) => edit("turnstile", value)}
+                                    />
+                                ),
+                            },
+                        )
                     )}
                     {ownPanels.map((panel) => (
                         <div className="role-section own-heads" key={panel.name}>
@@ -678,8 +671,7 @@ function StillToDo({
         role = catalog?.roles.find((item) => item.id === mapping?.roleId)
     const problems = [
         !settings.verificationEnabled && "Verification is off, so newcomers get no roles",
-        settings.advancedVerificationEnabled &&
-            settings.turnstileEnabled !== false &&
+        settings.turnstileEnabled &&
             turnstile === "broken" &&
             "Cloudflare is not set up completely by the bot's host. Turn it off or ask them",
         !mapping && "Choose an emoji and a role",
@@ -697,61 +689,48 @@ function StillToDo({
         </ul>
     )
 }
-function EntryChoice({
-    advanced,
+/** Everyone passes the web check. Cloudflare on top is recommended, and `missing` where the bot's host has no keys for it */
+function CloudflareChoice({
+    checked = false,
+    disabled = false,
+    missing = false,
     onChange,
-    disabled,
-    cloudflare = false,
-    onCloudflare,
-    cloudflareLocked = false,
 }: {
-    advanced: boolean
-    onChange: (advanced: boolean) => void
-    disabled: boolean
-    cloudflare?: boolean
-    /** Missing where the host has no Turnstile keys, which leaves the choice out */
-    onCloudflare?: (cloudflare: boolean) => void
-    cloudflareLocked?: boolean
+    checked?: boolean
+    disabled?: boolean
+    missing?: boolean
+    onChange?: (checked: boolean) => void
 }) {
     return (
         <fieldset className="entry-choice">
-            <legend>How people get in</legend>
+            <legend>Web check</legend>
             <label>
                 <input
-                    type="radio"
-                    name="entry"
-                    aria-label="A reaction"
-                    checked={!advanced}
-                    disabled={disabled}
-                    onChange={() => onChange(false)}
-                />
-                <span>A reaction</span>
-            </label>
-            <label>
-                <input
-                    type="radio"
-                    name="entry"
-                    aria-label="A reaction and a web check"
-                    checked={advanced}
-                    disabled={disabled}
-                    onChange={() => onChange(true)}
+                    type="checkbox"
+                    aria-label="Ask Cloudflare too"
+                    checked={checked}
+                    disabled={disabled || missing}
+                    onChange={(event) => onChange?.(event.target.checked)}
                 />
                 <span>
-                    A reaction and a web check
-                    {!advanced && <small>People who are already in do it once too</small>}
+                    Ask Cloudflare too
+                    <small>
+                        Recommended. It also spots programs that steer a browser
+                        {missing && (
+                            <>
+                                {". "}
+                                <a
+                                    href="https://neonflux.neontechspace.com/docs/self-hosting/optional-services/#turnstile-for-verification"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    The bot&apos;s host sets it up once
+                                </a>
+                            </>
+                        )}
+                    </small>
                 </span>
             </label>
-            {advanced && onCloudflare && (
-                <label className="entry-extra">
-                    <input
-                        type="checkbox"
-                        checked={cloudflare}
-                        disabled={disabled || cloudflareLocked}
-                        onChange={(event) => onCloudflare(event.target.checked)}
-                    />
-                    <span>Ask Cloudflare too</span>
-                </label>
-            )}
         </fieldset>
     )
 }

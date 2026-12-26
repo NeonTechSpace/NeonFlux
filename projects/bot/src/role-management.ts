@@ -89,6 +89,8 @@ const roles = (ids: readonly string[]) => ids.map(format.roleMention).join(", ")
 // The feature a member's role claims come from, by their consumer key prefix
 const what = (consumerPrefix: string) =>
     consumerPrefix === "autorole:" ? "autorole" : `panel ${consumerPrefix.split(":")[1]}`
+const noWebsite =
+    "Rules verification needs the website, which is not set up on this NeonFlux yet. The bot operator needs to configure its address"
 const kind = (panel: RolesPanel) => (panel.kind === "verification" ? "Rules verification" : "Reaction roles")
 const panelCard = (panel: RolesPanel, prefix: string): Card => ({
     title: `Role panel ${panel.name}`,
@@ -542,6 +544,7 @@ export function handleRoleCommand(
                 const fresh = yield* readRoleAuthority(client, config.serverId, actor.userId, {
                     configuration: true,
                     roleIds: ids,
+                    listed: panel.mappings.map((m) => m.roleId),
                 })
                 return yield* manage(
                     {
@@ -586,9 +589,6 @@ export function handleRoleCommand(
                 actor.userId,
                 false,
                 joinedAt,
-                undefined,
-                undefined,
-                true,
             )
         const managed = (count: number) => `${count} role${count === 1 ? "" : "s"} NeonFlux manages`
         // Takes back every role the feature gave the member, walking all of the member's claims. It runs as the server's background role
@@ -798,7 +798,8 @@ export function handleRoleCommand(
             // Reactions whose meaning changed are cleared first, so the check counts them again
             const failed = yield* syncReactions(panel, true)
             yield* reply(
-                failed ?? `Checking the reactions on panel ${panel.name}. Members get or lose its roles to match`,
+                failed ??
+                    `Checking the members panel ${panel.name} gave a role. They get or lose its roles to match their reactions, and anyone else reacts again`,
             )
             return
         }
@@ -882,10 +883,9 @@ export function handleRoleCommand(
                           fields: [
                               ["Reaction roles", onOff(s.panelsEnabled)],
                               ["Rules verification", onOff(s.verificationEnabled)],
-                              ["Advanced verification", onOff(Boolean(s.advancedVerificationEnabled))],
                               // Without the host's Turnstile keys there is nothing to choose, so it is not shown
-                              ...(s.advancedVerificationEnabled && found.turnstile
-                                  ? [["Cloudflare check", onOff(s.turnstileEnabled !== false)] as const]
+                              ...(found.turnstile
+                                  ? [["Cloudflare check", onOff(s.turnstileEnabled === true)] as const]
                                   : []),
                               ["Panels", code(`${prefix}roles list`)],
                           ],
@@ -948,6 +948,14 @@ export function handleRoleCommand(
             })
             return
         }
+        // Members pass the check of the rules on the website, so without one nobody could get in
+        if (
+            !config.websiteUrl &&
+            (command.type === "set" || (command.type === "module" && name === "verify" && command.enabled))
+        ) {
+            yield* reply(noWebsite)
+            return
+        }
         if (command.type === "module") {
             const fresh =
                 name === "autorole" && command.enabled
@@ -967,15 +975,6 @@ export function handleRoleCommand(
                 },
                 fresh ? moderationActor(fresh) : actor,
             )
-        }
-        if (command.type === "advanced") {
-            if (command.enabled && !config.websiteUrl) {
-                yield* reply(
-                    "Web verification is not set up on this NeonFlux yet. The bot operator needs to configure the website address",
-                )
-                return
-            }
-            result = yield* manage({ type: "settings", patch: { advancedVerificationEnabled: command.enabled } })
         }
         if (command.type === "cloudflare")
             result = yield* manage({ type: "settings", patch: { turnstileEnabled: command.enabled } })
@@ -1048,6 +1047,7 @@ export function handleRoleCommand(
             const fresh = yield* readRoleAuthority(client, config.serverId, actor.userId, {
                 configuration: true,
                 roleIds,
+                listed: found.settings.autoroleIds,
             })
             result = yield* manage(
                 {
@@ -1068,6 +1068,10 @@ export function handleRoleCommand(
             const fresh = yield* readRoleAuthority(client, config.serverId, actor.userId, {
                 configuration: true,
                 roleIds,
+                listed: [
+                    ...found.settings.autoroleIds,
+                    ...(found.settings.reservations ?? []).flatMap((row) => row.roleIds),
+                ],
                 readOnly: !roleIds.length,
             })
             result = yield* manage(
@@ -1379,7 +1383,7 @@ export function handleRoleCommand(
                           title: "Rules verification is on",
                           fields: [
                               where,
-                              ["Members react with", command.emoji],
+                              ["Members", `React with ${command.emoji} and pass the web check NeonFlux sends them`],
                               ["They get", format.roleMention(command.roleId)],
                               ...(unsynced ? [["Reactions", unsynced] as const] : []),
                           ],
@@ -1388,9 +1392,6 @@ export function handleRoleCommand(
                                   ? [
                                         "Members accept the rules again on this message. The earlier one no longer counts, so it can be deleted",
                                     ]
-                                  : []),
-                              ...(state?.settings.advancedVerificationEnabled
-                                  ? ["Advanced verification is on, so members also get a link to the web check"]
                                   : []),
                               `Change the text, role, emoji or channel by sending ${code(`${prefix}verify set`)} again, which asks every member to accept again. Turn verification off with ${code(`${prefix}verify module off`)}`,
                           ].join("\n"),
@@ -1443,16 +1444,13 @@ export function handleRoleCommand(
                 }
             }
         }
-        if (command.type === "verify" || command.type === "choose") {
-            const member = yield* memberState
-            if (command.type === "verify" && member.settings.advancedVerificationEnabled) {
-                yield* reply("Web verification is not set up on this NeonFlux")
-                return
-            }
-            const panel =
-                command.type === "verify"
-                    ? member.panels.find((p) => p.kind === "verification")
-                    : member.panels.find((p) => p.name === command.name)
+        // The bot answers !verify with a link before it gets here, unless there is no website to link to
+        if (command.type === "verify") {
+            yield* reply(noWebsite)
+            return
+        }
+        if (command.type === "choose") {
+            const panel = (yield* memberPanels).find((p) => p.name === command.name)
             if (!panel) return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
             // The backend binds the published revision, so a command needs no panel message re-read
             if (panel.published?.revision !== panel.revision) {
@@ -1462,25 +1460,23 @@ export function handleRoleCommand(
                 return
             }
             const choices =
-                command.type === "verify"
-                    ? [{ type: "verify" as const, name: panel.name, revision: panel.revision }]
-                    : command.emoji === null
-                      ? panel.mappings.map((m) => ({
-                            type: "choose" as const,
-                            name: panel.name,
-                            revision: panel.revision,
-                            roleId: m.roleId,
-                            selected: false,
-                        }))
-                      : panel.mappings
-                            .filter((m) => m.emoji === command.emoji)
-                            .map((m) => ({
-                                type: "choose" as const,
-                                name: panel.name,
-                                revision: panel.revision,
-                                roleId: m.roleId,
-                                selected: true,
-                            }))
+                command.emoji === null
+                    ? panel.mappings.map((m) => ({
+                          type: "choose" as const,
+                          name: panel.name,
+                          revision: panel.revision,
+                          roleId: m.roleId,
+                          selected: false,
+                      }))
+                    : panel.mappings
+                          .filter((m) => m.emoji === command.emoji)
+                          .map((m) => ({
+                              type: "choose" as const,
+                              name: panel.name,
+                              revision: panel.revision,
+                              roleId: m.roleId,
+                              selected: true,
+                          }))
             if (!choices.length) {
                 yield* reply(`That emoji gives no role on panel ${panel.name}`)
                 return
@@ -1488,12 +1484,7 @@ export function handleRoleCommand(
             for (let index = 0; index < choices.length; index++) {
                 const applied = yield* evaluateCommand(actor.userId, choices[index]!, index)
                 if (applied.result.duplicate) continue
-                const done = requestText(applied.result, applied.outcome)
-                yield* reply(
-                    command.type === "verify" && done !== "Rules accepted"
-                        ? `${done}. ${applied.result.acknowledgment.acknowledged ? "Rules accepted" : "Rules not accepted yet"}`
-                        : done,
-                )
+                yield* reply(requestText(applied.result, applied.outcome))
                 if (applied.outcome && applied.outcome.outcome !== "succeeded") break
             }
             return
@@ -1600,19 +1591,17 @@ export function handleRoleCommand(
             yield* reply(
                 command.type === "module"
                     ? `${name === "roles" ? "Role panels" : name === "verify" ? "Rules verification" : "Autorole"} ${command.enabled ? "on" : "off"}`
-                    : command.type === "advanced"
-                      ? `Advanced verification ${command.enabled ? "on" : "off"}`
-                      : command.type === "cloudflare"
-                        ? `Web verification ${command.enabled ? "asks Cloudflare too" : "uses only the visual check"}`
-                        : command.type === "humans"
-                          ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
-                          : command.type === "autorole"
-                            ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
-                            : command.type === "reservation"
-                              ? command.roleIds.length
-                                  ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
-                                  : `Reservation for ${format.userMention(command.userId)} removed`
-                              : "Role settings saved",
+                    : command.type === "cloudflare"
+                      ? `The web check ${command.enabled ? "asks Cloudflare too" : "no longer asks Cloudflare"}`
+                      : command.type === "humans"
+                        ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
+                        : command.type === "autorole"
+                          ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
+                          : command.type === "reservation"
+                            ? command.roleIds.length
+                                ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
+                                : `Reservation for ${format.userMention(command.userId)} removed`
+                            : "Role settings saved",
             )
         }
     }).pipe(

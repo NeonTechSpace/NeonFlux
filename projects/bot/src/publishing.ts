@@ -26,6 +26,7 @@ import {
     errors,
     format,
     isThreadChannel,
+    Permissions,
     type BotEventContext,
     type Client,
 } from "@neontechspace/fluxerly/effect"
@@ -52,6 +53,7 @@ import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { serverOption } from "./server-scope.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { code, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import { channelFix } from "./dashboard-fix.ts"
 
 export class PublishingHandlingError extends Data.TaggedError("PublishingHandlingError")<{
     readonly stage: "grant" | "snapshot" | "identity"
@@ -184,6 +186,7 @@ export function performPublishingGrant(
         let nativeCall = false
         const claimToken = yield* Effect.sync(() => randomUUID().replaceAll("-", ""))
         let verifiedMessageId: string | undefined, createdThreadId: string | undefined
+        let missing = false
         const write = Effect.gen(function* () {
             if (grant.actorId !== actorId || !["send", "edit"].includes(grant.action))
                 return yield* Effect.fail(new PublishingHandlingError({ stage: "grant" }))
@@ -229,10 +232,15 @@ export function performPublishingGrant(
             if (grant.action === "edit") {
                 if (!grant.messageId || !grant.expectedContent)
                     return yield* Effect.fail(new PublishingHandlingError({ stage: "grant" }))
-                const current = yield* client.messages.fetch(
-                    { channelId: grant.channelId, id: grant.messageId },
-                    { timeoutMs: 5000 },
-                )
+                const current = yield* client.messages
+                    .fetch({ channelId: grant.channelId, id: grant.messageId }, { timeoutMs: 5000 })
+                    .pipe(
+                        Effect.tapError((error) =>
+                            Effect.sync(() => {
+                                missing = errors.isNotFound(error, "message")
+                            }),
+                        ),
+                    )
                 yield* verifyPublishingMessage(current, {
                     serverId,
                     channelId: grant.channelId,
@@ -385,6 +393,8 @@ export function performPublishingGrant(
             acknowledged,
             ...(messageId ? { messageId, ...(createdThreadId ? { threadId: createdThreadId } : {}) } : {}),
             ...(refused ? { refused } : {}),
+            // The message to edit was deleted, so no later edit can succeed
+            ...(missing ? { missing: true as const } : {}),
         }
     })
 }
@@ -505,6 +515,12 @@ export function handlePublishing(
     // A list line says only that a post is not confirmed. One note under the list names the commands that settle it
     const postLine = (post: PublishingPost) =>
         `**#${post.postNo}** ${postSource(post, prefix)}: ${post.outcome === "uncertain" ? "Not confirmed yet" : postState(post, "")}`
+    // Where the command posts, so a refusal names what is wrong with that channel
+    let destination: { channelId: string; hasEmbed: boolean } | undefined
+    const readDestination = (channelId: string, hasEmbed: boolean) => {
+        destination = { channelId, hasEmbed }
+        return readPublishingAuthority(context.client, config.serverId, context.message.author.id, channelId, hasEmbed)
+    }
     return Effect.gen(function* () {
         if (!("error" in command) && command.type === "schedule") {
             if (!schedules) yield* reply(notSetUp("Scheduled posts"))
@@ -841,13 +857,7 @@ export function handlePublishing(
                     )
                     return
                 }
-                const fresh = yield* readPublishingAuthority(
-                    client,
-                    config.serverId,
-                    actor.userId,
-                    tracked.post.channelId,
-                    !!found.draft.content.embed,
-                )
+                const fresh = yield* readDestination(tracked.post.channelId, !!found.draft.content.embed)
                 result = yield* manage({
                     ...base,
                     type: "edit",
@@ -862,13 +872,7 @@ export function handlePublishing(
                     },
                 })
             } else if (command.operation === "send") {
-                const fresh = yield* readPublishingAuthority(
-                    client,
-                    config.serverId,
-                    actor.userId,
-                    command.channelId!,
-                    !!found.draft.content.embed,
-                )
+                const fresh = yield* readDestination(command.channelId!, !!found.draft.content.embed)
                 result = yield* manage({
                     ...base,
                     type: "send",
@@ -915,13 +919,7 @@ export function handlePublishing(
                 ),
             )
         } else if (result.type === "preview") {
-            yield* readPublishingAuthority(
-                client,
-                config.serverId,
-                actor.userId,
-                message.channelId,
-                !!result.draft.content.embed,
-            )
+            yield* readDestination(message.channelId, !!result.draft.content.embed)
             yield* reply(`Preview of ${result.draft.kind} ${result.draft.name}:`)
             yield* context.reply(inputContent(result.draft.content))
         } else if (result.type === "draft")
@@ -939,11 +937,30 @@ export function handlePublishing(
             )
     }).pipe(
         Effect.catch((error) =>
-            reply(
-                error instanceof PublishingStoreError
-                    ? publishingErrorMessage(error)
-                    : "NeonFlux could not check your access, the channel or the post. Check the draft or post before you try again",
-            ),
+            Effect.gen(function* () {
+                if (error instanceof PublishingStoreError) return yield* reply(publishingErrorMessage(error))
+                if (error instanceof PublishingPermissionError && error.stage === "administrator")
+                    return yield* reply("Only the server owner or an Administrator can publish messages in chat")
+                const fix = destination
+                    ? yield* channelFix(
+                          context.client,
+                          config.serverId,
+                          context.message.author.id,
+                          destination.channelId,
+                          {
+                              permissions:
+                                  Permissions.ViewChannel |
+                                  Permissions.SendMessages |
+                                  (destination.hasEmbed ? Permissions.EmbedLinks : 0n),
+                              member: "actor",
+                          },
+                      )
+                    : undefined
+                yield* reply(
+                    fix ??
+                        "NeonFlux could not check your access, the channel or the post. Check the draft or post before you try again",
+                )
+            }),
         ),
     )
 }

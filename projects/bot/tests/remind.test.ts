@@ -70,6 +70,12 @@ test("Commands take a duration and the text as typed, and list, cancel and setti
         "remind fly",
     ])
         assert.ok("error" in parse(source), source)
+    // The refusal of a length names units the command reads
+    const long = parse("remind 1y renew the domain")
+    assert.ok("error" in long)
+    for (const [length] of long.error.matchAll(/\b\d+[a-z]+\b/g))
+        assert.ok("type" in parse(`remind ${length} x`), length)
+    assert.ok("type" in parse(`remind ${/to (\S+),/.exec(remindHelp)![1]} x`))
     assert.deepEqual(parseRemindCommand(undefined, 'remind list "x'), { error: "Check the quoting. Use !remind help" })
     assert.equal(remindStaff(parse("remind module on")), true)
     assert.equal(remindStaff(parse("remind 1h x")), false)

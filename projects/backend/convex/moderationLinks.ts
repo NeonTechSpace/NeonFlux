@@ -179,6 +179,17 @@ const skeleton = (value: string) =>
         .join("")
         .replace(/rn/g, "m")
         .replace(/vv/g, "w")
+// A server's rule may protect a thousand domains, and each link of a message is compared with every one of them, so what a protected
+// domain looks like is worked out once
+const domainLooks = new Map<string, string>()
+function lookOf(domain: string) {
+    let look = domainLooks.get(domain)
+    if (look === undefined) {
+        if (domainLooks.size >= 5000) domainLooks.clear()
+        domainLooks.set(domain, (look = skeleton(domain)))
+    }
+    return look
+}
 /** How a name reads on screen, where cl can pass for d and l for i */
 const reads = (value: string) => skeleton(value).replace(/cl/g, "d").replace(/l/g, "i")
 /** How many labels end a host: One, or a country's two, as in example.co.uk */
@@ -259,7 +270,8 @@ export function imitates(host: string, protect: string[], brandCheck = true) {
     )
         return true
     const dashed = `.${labels.join(".").replaceAll("-", ".")}`,
-        parts = labels.slice(0, -endingSize(labels))
+        parts = labels.slice(0, -endingSize(labels)),
+        tails = new Map<number, string>()
     const lookalike = protect.some((domain) => {
         const spot = `.${domain.replaceAll("-", ".")}.`,
             front = dashed.indexOf(spot)
@@ -267,8 +279,9 @@ export function imitates(host: string, protect: string[], brandCheck = true) {
         if (front !== -1 && (builtIn.has(domain) || !/^[a-z]{2}$/.test(dashed.slice(front + spot.length)))) return true
         const count = domain.split(".").length
         if (labels.length >= count) {
-            const tail = skeleton(labels.slice(-count).join(".")),
-                look = skeleton(domain)
+            const tail = tails.get(count) ?? skeleton(labels.slice(-count).join(".")),
+                look = lookOf(domain)
+            tails.set(count, tail)
             return tail === look || (domain.length >= 6 && oneEdit(tail, look))
         }
         return false

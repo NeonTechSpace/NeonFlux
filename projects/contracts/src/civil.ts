@@ -16,11 +16,16 @@ export const CivilLocalMinute = Schema.String.check(
 export const CivilZoneName = Schema.String.check(
     Schema.makeFilter((value: string) => value.length <= 128 && /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/.test(value)),
 )
+// Asking the zone database is slow, and a list of repeats asks for the same few zones again and again
+const knownZones = new Set<string>()
 /** An IANA zone that the zone database of this runtime knows */
 export const CivilZone = CivilZoneName.check(
     Schema.makeFilter((value: string) => {
+        if (knownZones.has(value)) return true
         try {
             new Intl.DateTimeFormat("en", { timeZone: value })
+            if (knownZones.size >= 1000) knownZones.clear()
+            knownZones.add(value)
             return true
         } catch {
             return false

@@ -43,13 +43,14 @@ Alex: !event rsvp study maybe
 - `!event rsvp study going` does the same in the event's channel. With the number of a date, as in `!event rsvp study 12 going`, it answers for that date. `!event dates study` shows the numbers
 - An answer given with a command stays until the member changes it with a command or a new reaction
 - Reactions also work in a channel where members can read but not write
+- A reaction changed while NeonFlux is offline does not count. Taking it away and reacting again does, and so does the command
 - Every member sees the dates in their own time
 
 Answers close when a date starts or the event is cancelled. Members who leave the server lose their seat
 
 ## Seats and waitlist
 
-`!event capacity study 10` limits the seats, which only **going** takes. Further members get a place on the waitlist and move up when a seat frees, if they are still in the server. On the dashboard, that is **Room for** under **Seats and reminders** in the event
+`!event capacity study 10` limits the seats, which only **going** takes. Further members get a place on the waitlist and move up when a seat frees, if they are still in the server. `!event mine` shows a member whether they are still waiting. On the dashboard, that is **Room for** under **Seats and reminders** in the event
 
 ## Reminders
 
@@ -74,7 +75,7 @@ After a new time, everyone who answered going or maybe gets one DM with the chan
 
 ## Discuss an event
 
-`!event threads on` gives every event posted from then on a thread for talking about it, which closes when the event is over. On the dashboard, that is **Open a thread for every new event**. This starts off
+`!event threads on` gives every event posted from then on a thread for talking about it, which closes when the event is over. The event commands work there too. On the dashboard, that is **Open a thread for every new event**. This starts off
 
 The channel can also be a forum or media channel. The card is then a post of its own, reminders appear in it, and the commands work in any post there
 

@@ -1244,6 +1244,51 @@ test("A key in use asks for a check of its creator when the last one is old, onc
     assert.equal(checks, 3)
 })
 
+test("The check of a key's creator is handed to the request, since Cloudflare drops what is still running once the answer is out", async () => {
+    let refused = false,
+        finish = () => {}
+    const kept: Promise<unknown>[] = [],
+        handler = createMcpHandler({
+            origin: "https://neonflux.example",
+            trustProxy: false,
+            creatorChecks: new Map(),
+            backend: fakeBackend({
+                readBackups: async () => {
+                    if (refused) throw refusal({ status: 403, error: MCP_CREATOR_REFUSED, creatorCheckDue: true })
+                    return { serverId: "10", plans: [] }
+                },
+                checkCreator: () =>
+                    new Promise((resolve) => {
+                        finish = () => resolve({ nextAt: Number.MAX_SAFE_INTEGER })
+                    }),
+            }),
+        }),
+        call = () =>
+            handler.handle(
+                Object.assign(
+                    mcpRequest(
+                        {
+                            jsonrpc: "2.0",
+                            id: 1,
+                            method: "tools/call",
+                            params: v2Params({ name: "neonflux_list_backups" }),
+                        },
+                        { token: VALID_TOKEN },
+                    ),
+                    { waitUntil: (work: Promise<unknown>) => void kept.push(work) },
+                ),
+            )
+    // The answer does not wait for the check, which is still open and in the request's hands
+    assert.equal((await call()).status, 200)
+    assert.equal(kept.length, 1)
+    finish()
+    await kept[0]
+    // A refused key asks the same way, so it works again once its creator may manage the server again
+    refused = true
+    await call()
+    assert.equal(kept.length, 2)
+})
+
 test("A failed creator check never fails the request, waits a minute, and an unknown key asks for none", async () => {
     let clock = 1_000_000
     let checks = 0

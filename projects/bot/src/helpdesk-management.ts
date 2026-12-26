@@ -23,7 +23,7 @@ import {
     type HelpDeskRuntime,
 } from "./helpdesk-worker.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { fixSentence, nativeFix, permissionNames, sentenceList } from "./permission-fix.ts"
+import { fixSentence, hiddenChannel, nativeFix, permissionNames, sentenceList } from "./permission-fix.ts"
 import { code, duration, notSetUp, onOff, replyCard, replyText, snippet, usage } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import {
@@ -309,7 +309,17 @@ function handleHelpDeskCommand(
         // One line names the change. It can quote the greeting or tag, so it is sent as it is
         yield* replyText(context, summary)
     }).pipe(
-        Effect.catch((error) => reply(context, config, describe(error))),
+        Effect.catch((error) => {
+            const command = parseHelpDeskCommand(args),
+                named = "channelId" in command ? command.channelId : null
+            return reply(
+                context,
+                config,
+                named && error instanceof SafetyPermissionError && error.operation === "channel" && error.notFound
+                    ? hiddenChannel(named)
+                    : describe(error),
+            )
+        }),
         Effect.asVoid,
     )
 }

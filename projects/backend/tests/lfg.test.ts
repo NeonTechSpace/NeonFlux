@@ -338,7 +338,6 @@ test("Joining a group enforces timeout, DEFCON, jail, quarantine and verificatio
                 humansOnly: true,
                 panelsEnabled: false,
                 verificationEnabled: true,
-                advancedVerificationEnabled: false,
             },
         })
         const mapping = { emoji: "✅", roleId: "888", prerequisiteRoleIds: [], exclusionRoleIds: [] }
@@ -375,7 +374,7 @@ test("Joining a group enforces timeout, DEFCON, jail, quarantine and verificatio
             panelName: "verify",
             rulesRevision: 1,
             acknowledgedAt: now,
-            advancedVerified: false,
+            advancedVerified: true,
         })
         const ownershipId = await ctx.db.insert("roleOwnership", {
             serverId: "10",

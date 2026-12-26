@@ -55,6 +55,22 @@ import {
     sourceFromAuditActor,
 } from "./configurationScopeRevisions.ts"
 
+/**
+ * Refuses a list with a role NeonFlux must not give. A role the list already held that was deleted since is let through: Nothing can
+ * give it, and refusing it would keep staff from changing the list at all
+ */
+function checkListedRoles(
+    serverId: string,
+    roleIds: readonly string[],
+    listed: readonly string[],
+    snapshots: unknown,
+    staffRoleIds: string[],
+) {
+    const observed = roleSnapshots(snapshots)
+    for (const roleId of roleIds)
+        if (!listed.includes(roleId) || observed.some((role) => role.roleId === roleId))
+            safeRole(serverId, roleId, observed, staffRoleIds, true)
+}
 async function configReferences(
     ctx: MutationCtx,
     serverId: string,
@@ -262,12 +278,7 @@ export function changeRoles(
                                   k === "reservations",
                           )
                         : scopeKey === "settings:verification"
-                          ? keys.filter(
-                                (k) =>
-                                    k === "verificationEnabled" ||
-                                    k === "advancedVerificationEnabled" ||
-                                    k === "turnstileEnabled",
-                            )
+                          ? keys.filter((k) => k === "verificationEnabled" || k === "turnstileEnabled")
                           : scopeKey === "settings:reaction"
                             ? keys.filter((k) => k === "panelsEnabled")
                             : keys
@@ -410,8 +421,7 @@ export async function applyRoleManagement(
         const configured = autoroleIds(next)
         if (configured.length > 1000) fail(400, "Autorole configuration supports at most 1000 distinct roles")
         if (changedRoles || flags.autoroleEnabled === true) {
-            const observed = roleSnapshots(op.roles)
-            for (const roleId of configured) safeRole(identity.serverId, roleId, observed, policy.staffRoleIds, true)
+            checkListedRoles(identity.serverId, configured, autoroleIds(current.config), op.roles, policy.staffRoleIds)
         }
         await ctx.db.patch(current._id, { config: next })
         if (changedRoles) await configReferences(ctx, identity.serverId, `autorole:${next.revision}`, configured, now)
@@ -471,8 +481,13 @@ export async function applyRoleManagement(
         const maps = patch.mappings === undefined ? panel.mappings : mappings(patch.mappings)
         if (panel.kind === "verification" && maps.length > 1) fail(400, "Verification requires one access role")
         if (patch.mappings !== undefined || patch.enabled === true) {
-            const observed = roleSnapshots(op.roles)
-            for (const map of maps) safeRole(identity.serverId, map.roleId, observed, policy.staffRoleIds, true)
+            checkListedRoles(
+                identity.serverId,
+                maps.map((map) => map.roleId),
+                panel.mappings.map((map) => map.roleId),
+                op.roles,
+                policy.staffRoleIds,
+            )
         }
         if (op.inPlace) return changePanelInPlace(ctx, identity.serverId, panel, maps, patch, now)
         const semanticChange = patch.mappings !== undefined || patch.exclusive !== undefined

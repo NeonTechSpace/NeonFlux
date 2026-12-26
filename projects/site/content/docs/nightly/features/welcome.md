@@ -93,6 +93,7 @@ In chat, the text comes from a [saved message](./messages.md), which may also ho
 - A goodbye cannot tell a member who left from one who was kicked or banned
 - There is no greeting or goodbye while DEFCON is below 3, or for a member who is quarantined or [jailed](./jail.md). A new member who is timed out gets none either
 - During a flood of joins, or for a new member the [join checks](./automod.md#when-someone-joins) flagged, no greeting goes out. DMs pause for about five minutes after a flood
+- When NeonFlux may not post in the greeting's channel, or the channel was deleted, one note in the server names the fix. Greetings of the last 24 hours go out once it is fixed
 - A greeting whose outcome Fluxer did not confirm is never sent again
 
 Every greeting keeps its text as a [saved message](./messages.md), which the commands call a template. An edit to it reaches the next greeting. If it is deleted, or an edit makes it invalid for that greeting, NeonFlux sends the copy saved when the greeting was set up

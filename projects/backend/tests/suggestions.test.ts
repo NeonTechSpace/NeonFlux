@@ -489,6 +489,68 @@ test("Known typed absence replacement is explicit and keeps old settled publishe
     assert.equal((await f.db.run((ctx) => ctx.db.query("publishingPosts").collect())).length, 2)
 })
 
+test("A deleted card stops updating until staff replace it, which needs no wait after an edit that was never sent", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.submit()
+    const old = await f.publish()
+    await read(await f.vote())
+    f.advance(190000)
+    const row = (await f.cards())[0]!,
+        edit = (await read(await f.reserve(row))).grant as SuggestionsCardGrant
+    assert.equal(edit.action, "edit")
+    // The bot found the message gone before it sent the edit
+    await read(await f.outcome(edit, "failed", ""))
+    await read(await f.work({ type: "defer", binding: f.binding(row), gone: true }))
+    assert.deepEqual([(await f.show()).cardState, (await f.show()).cardGone], ["blocked", true])
+    // Neither time nor another vote brings the card back into work
+    f.advance(SUGGESTIONS_DAY)
+    await read(await f.vote("down", "21"))
+    assert.deepEqual(await f.cards(), [])
+    assert.equal((await f.db.run((ctx) => ctx.db.query("publishingAttempts").collect())).length, 2)
+    const replaced = (
+        await read(
+            await f.manage({
+                type: "replace",
+                ...(await f.postBinding()),
+                observation: {
+                    status: "absent",
+                    observedAt: f.now(),
+                    messageId: "8000",
+                    channelId: "30",
+                    botId: "999",
+                },
+                confirm: true,
+            }),
+        )
+    ).suggestion as SuggestionsDefinition
+    assert.deepEqual([replaced.cardState, replaced.cardGone, replaced.up, replaced.down], ["queued", undefined, 1, 1])
+    f.advance(5000)
+    const next = (await read(await f.reserve((await f.cards())[0]!))).grant as SuggestionsCardGrant
+    assert.equal(next.action, "send")
+    assert.notEqual(next.postNo, old.postNo)
+})
+
+test("A card found missing can be replaced at once, since its last edit was never sent", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.submit()
+    await f.publish()
+    await read(await f.vote())
+    f.advance(190000)
+    const edit = (await read(await f.reserve((await f.cards())[0]!))).grant as SuggestionsCardGrant
+    await read(await f.outcome(edit, "failed", ""))
+    await read(
+        await f.manage({
+            type: "replace",
+            ...(await f.postBinding()),
+            observation: { status: "absent", observedAt: f.now(), messageId: "8000", channelId: "30", botId: "999" },
+            confirm: true,
+        }),
+    )
+    assert.equal((await f.show()).cardGeneration, 2)
+})
+
 test("Frozen destinations and fresh visibility protect all interfaces while card automation acts as the bot", async (t) => {
     const f = await fixture(t)
     await f.open()
