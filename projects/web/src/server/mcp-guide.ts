@@ -744,7 +744,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "settings",
                 description:
-                    "Patch leveling settings using settings.revision (xpPerMessage 1 to 100, cooldownSeconds 15 to 3600, rewardMode stack or replace)",
+                    "Patch leveling settings using settings.revision (xpPerMessage 1 to 100, cooldownSeconds 15 to 3600, rewardMode stack or replace). voice is the XP for every 5 minutes in a call (xp 1 to 100, dailyXp 1 to 10000), or null to turn it off",
                 example: {
                     type: "settings",
                     expectedRevision: 1,
@@ -757,6 +757,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
                         excludedChannelIds: [CH2],
                         excludedRoleIds: [],
                         levelUp: { channelId: null, rewardsOnly: false },
+                        voice: { xp: 10, dailyXp: 480 },
                     },
                 },
             },
@@ -1148,7 +1149,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "generator-add",
                 description:
-                    "Create a join-to-create voice channel (or attach existingChannelId). Omit channelId on dashboard/MCP calls",
+                    "Create a join-to-create voice channel (or attach existingChannelId, which needs its channelName too). Omit channelId on dashboard/MCP calls",
                 example: {
                     type: "generator-add",
                     channelName: "Join to Create",
@@ -1774,7 +1775,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
             {
                 type: "settings",
                 description:
-                    "Patch moderation, automod, security, join-burst, warning penalty, alt-guard, probation, honeypotChannelIds, staffRoleIds, or defcon (1, 2, or 3)",
+                    "Patch moderation, automod, security, join-burst, warning penalty, alt-guard, probation, honeypotChannelIds, staffRoleIds, defcon (1, 2, or 3), or member reports (reportChannelId, a channel only staff can read, or null to turn them off, and reportHourlyLimit 1 to 20)",
                 example: {
                     type: "settings",
                     patch: {
