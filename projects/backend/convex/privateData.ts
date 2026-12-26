@@ -56,10 +56,12 @@ export const PRIVATE_CHECK_INTERVAL_MS = 10000
 const PRIVATE_PAGE_SIZE = 25
 const CHECKS_PER_PASS = 10
 const ACTIONS_PER_PASS = 4
-const PRIVATE_ACTION_MS = 60000
+const PRIVATE_ACTION_MS = 120000
 const PRIVATE_ACTION_RETENTION_MS = 86400000
-const PRIVATE_ACTION_RATE = 10
-const PRIVATE_ACTION_QUEUE = 50
+/** A member's actions in a minute, and how many of them may wait for the bot at once, so several appeals can be answered in a row */
+const PRIVATE_ACTION_RATE = 30
+const PRIVATE_ACTION_PENDING = 10
+const PRIVATE_ACTION_QUEUE = 200
 
 const readCheck = (ctx: Pick<QueryCtx, "db">, serverId: string, userId: string) =>
     ctx.db
@@ -109,7 +111,7 @@ export const access = query({
                     q.eq("serverId", serverId).eq("family", "private-action").eq("actorId", session.userId),
                 )
                 .order("desc")
-                .take(10)
+                .take(2 * PRIVATE_ACTION_PENDING)
         return {
             serverId,
             roleConfigured: configuredRoleId !== null,
@@ -393,7 +395,10 @@ export const view = mutation({
         return { status: "ok", data }
     },
 })
-/** Queues one private case or appeal action for the bot to verify fresh against the private data role and staff authority */
+/**
+ * Queues one private case or appeal action. It asks for no passed access check, since a check that ran out while someone wrote says nothing
+ * about them. The bot reads the member fresh for each action, and executeAction decides from that read, with the rule of the check and more
+ */
 export const queueAction = mutation({
     args: { ...sessionArgs, requestId: v.string(), operation: v.any() },
     handler: async (
@@ -402,8 +407,6 @@ export const queueAction = mutation({
     ): Promise<DashboardPrivateActionQueueResult> => {
         const session = await privateSession(ctx, sessionToken, serverId)
         const op = decode(PrivateDataActionOperation, operation, "Invalid private action")
-        const check = await privateCheck(ctx, serverId, session.userId)
-        if ("status" in check) return check
         if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId))
             fail(400, "Invalid request")
         const existing = await ctx.db
@@ -427,10 +430,12 @@ export const queueAction = mutation({
                     .eq("actorId", session.userId)
                     .gt("createdAt", now - PRIVATE_ACTION_MS),
             )
-            .take(PRIVATE_ACTION_RATE + 1)
-        if (recent.some((row) => row.state === "queued" && row.expiresAt > now))
-            fail(429, "Wait for your earlier action to finish")
-        if (recent.length >= PRIVATE_ACTION_RATE) fail(429, "Too many requests. Wait a minute and try again")
+            // An action waits for two minutes at most, and the rate allows twice its number in that time
+            .take(2 * PRIVATE_ACTION_RATE + 1)
+        if (recent.filter((row) => row.state === "queued" && row.expiresAt > now).length >= PRIVATE_ACTION_PENDING)
+            fail(429, "Wait for your earlier actions to finish")
+        if (recent.filter((row) => row.createdAt > now - 60000).length >= PRIVATE_ACTION_RATE)
+            fail(429, "Too many requests. Wait a minute and try again")
         const queued = await ctx.db
             .query("dashboardConfigurationJobs")
             .withIndex("by_family_work", (q) =>

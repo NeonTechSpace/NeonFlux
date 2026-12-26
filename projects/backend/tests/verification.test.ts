@@ -613,6 +613,9 @@ test("a ride left behind counts as a try, and the last one cannot be taken up ag
     assert.equal(view.status, "failed")
     assert.equal(view.motion, undefined)
     assert.equal((await f.begin(challengeId)).view?.status, "failed")
+    // The page asks for a new link then, so nothing holds it back
+    const next = await f.http("/verification/issue", { ...f.issueRequest(), linkToken: "f".repeat(32) })
+    assert.equal(((await next.json()) as { issued: boolean }).issued, true)
 })
 
 test("a won ride is refused when the rules changed while it ran", async (test) => {
@@ -812,6 +815,48 @@ test("public issuance cooldown prevents link farming and link expires after ten 
     f.advance(600000)
     const expired = await f.start()
     assert.equal(expired.status, "expired")
+})
+
+test("a failed check, or a link that never reached the member, makes no one wait for the next link, up to five an hour", async (test) => {
+    const f = await fixture(test)
+    const next = async (token: string) =>
+        (await (await f.http("/verification/issue", { ...f.issueRequest(), linkToken: token.repeat(32) })).json()) as {
+            issued: boolean
+            challengeId: string
+        }
+    const report = async (challengeId: string) =>
+        (await f.http("/verification/delivery", { serverId: "1", challengeId, outcome: "failed" })).json()
+    await f.issue()
+    const { challengeId } = await f.start()
+    assert.equal((await f.play(challengeId, false)).status, "started")
+    assert.equal((await next("1")).issued, false, "the second try is still open")
+    assert.equal((await f.play(challengeId, false)).status, "failed")
+    const second = await next("2")
+    assert.equal(second.issued, true)
+    assert.equal((await next("3")).issued, false, "a link that is on its way holds the next one")
+    assert.deepEqual(await report(second.challengeId), { recorded: true })
+    for (const token of ["4", "5", "6"]) {
+        const link = await next(token)
+        assert.equal(link.issued, true)
+        await report(link.challengeId)
+    }
+    assert.equal((await f.http("/verification/issue", { ...f.issueRequest(), linkToken: "7".repeat(32) })).status, 429)
+})
+
+test("a link reported as undelivered still works for a member who got it, and their role is waited for", async (test) => {
+    const f = await fixture(test)
+    const challengeId = await f.issue()
+    await f.http("/verification/delivery", { serverId: "1", challengeId, outcome: "failed" })
+    await f.start()
+    const solved = await f.solve(challengeId)
+    assert.deepEqual([solved.status, solved.deliveryOutcome], ["solved", undefined])
+    const { requests } = (await (await f.http("/verification/ready", { serverId: "1" })).json()) as {
+        requests: Array<{ challengeId: string }>
+    }
+    assert.deepEqual(
+        requests.map((row) => row.challengeId),
+        [challengeId],
+    )
 })
 
 test("repeated native reactions cannot replace an active challenge to reset its solving clock", async (test) => {

@@ -948,7 +948,7 @@ test("Pending delivery backs off only while visible, preserves manual checks and
     await act(async () => {
         timers.get(handle)!.run()
     })
-    assert.equal(timers.get(handle)?.delay, 4000)
+    assert.equal(timers.get(handle)?.delay, 2000)
     visibility(true)
     assert.equal(timers.size, 0)
     visibility(false)
@@ -958,6 +958,30 @@ test("Pending delivery backs off only while visible, preserves manual checks and
     assert.ok(ui.getByRole("heading", { name: "You are in" }))
     assert.equal(timers.size, 0)
     assert.equal(calls, 3)
+})
+
+test("The page asks for the role every two seconds for twenty seconds, and then ever less", async (context) => {
+    const delays: number[] = []
+    let next = () => {}
+    Object.defineProperty(document, "hidden", { configurable: true, value: false })
+    context.after(() => {
+        Reflect.deleteProperty(document, "hidden")
+    })
+    context.mock.method(window, "setTimeout", (run: () => void, delay: number) => {
+        delays.push(delay)
+        next = run
+        return delays.length
+    })
+    context.mock.method(window, "clearTimeout", () => {})
+    context.mock.method(globalThis, "fetch", async () => Response.json({ ...activeView(), status: "solved" }))
+    await act(async () => {
+        render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test" }))
+    })
+    for (let asked = 0; asked < 14; asked++) {
+        const run = next
+        await act(async () => run())
+    }
+    assert.deepEqual(delays, [...Array.from({ length: 10 }, () => 2000), 4000, 8000, 16000, 30000, 30000])
 })
 
 test("A staff review is available before starting and a timed out role grant points to the server status", async (context) => {

@@ -272,6 +272,62 @@ test("a room owner's website requests queue for the bot, which finishes them, an
     await f.reject(store.memberFinish({ serverId: "1", jobId: "k".repeat(32) }), VoiceStoreError, 403)
 })
 
+test("a room owner sends many changes in a row, ten of them waiting, and reading the room counts apart", async (t) => {
+    const f = await adapterFixture(t, websiteModules)
+    await f.backend.run(async (ctx) => {
+        await ctx.db.insert("voiceGenerators", {
+            serverId: "1",
+            channelId: "50",
+            categoryId: null,
+            template: "Room",
+            userLimit: null,
+            region: null,
+            revision: 1,
+            createdAt: f.now(),
+            updatedAt: f.now(),
+        })
+        await ctx.db.insert("dashboardSessions", {
+            tokenHash: await tokenHash(sessionToken),
+            accessToken: "synthetic-provider-token",
+            userId: "20",
+            userName: "Member",
+            servers: [],
+            memberServers: [{ id: "1", name: "Server" }],
+            expiresAt: f.now() + 300000,
+            lifetimeAt: f.now() + 28800000,
+        })
+    })
+    let request = 0
+    const ask = (operation: unknown) =>
+        f.backend.mutation(voiceRequest, {
+            sessionToken,
+            serverId: "1",
+            requestId: `00000000-0000-4000-8000-${String(++request).padStart(12, "0")}`,
+            operation,
+        })
+    const lock = { type: "lock", roomId: "100" },
+        settle = () =>
+            f.backend.run(async (ctx) => {
+                for (const job of await ctx.db.query("dashboardConfigurationJobs").take(100))
+                    if (job.state === "queued") await ctx.db.patch(job._id, { state: "applied" })
+            })
+    for (let count = 0; count < 30; count++) {
+        await ask(lock)
+        if (count % 10 !== 9) continue
+        await assert.rejects(ask(lock), /earlier requests to finish|Too many requests/)
+        const view = (await f.backend.query(voiceMember, { sessionToken, serverId: "1" })) as DashboardVoiceMember
+        assert.equal(view.requests.filter((row) => row.state === "queued").length, 10, "the page sees all that wait")
+        await settle()
+    }
+    await assert.rejects(ask(lock), /Too many requests/)
+    // The page reads the room five times a minute beside the changes
+    for (let count = 0; count < 5; count++) {
+        await ask({ type: "lookup" })
+        await settle()
+    }
+    await assert.rejects(ask({ type: "lookup" }), /Too many requests/)
+})
+
 test("the bot claims a website request once, a blocked room name is refused with the member's fresh roles, and a claimed request with no report expires as unconfirmed", async (t) => {
     const f = await adapterFixture(t, websiteModules)
     const store = createVoiceStore(f.config),

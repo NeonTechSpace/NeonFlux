@@ -537,6 +537,19 @@ kbd {
     width: 132px;
     height: auto;
 }
+/* While the sign-in is checked, the page keeps its place and its height unseen */
+.session-page {
+    display: contents;
+}
+.session-page[inert] {
+    visibility: hidden;
+}
+.session-cover {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    overflow-y: auto;
+}
 .lobby-wide {
     align-content: start;
     padding-top: 5vh;

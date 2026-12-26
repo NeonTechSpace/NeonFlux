@@ -5,14 +5,23 @@ import type { DashboardProfileMember } from "@neonflux/backend/dashboard-contrac
 import { colors } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
+import { LoadProblem } from "./load-problem"
 import { requestError } from "./request-error"
-import { MemberRequests } from "./member-requests"
+import { Refused, useRequests, waits } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
 import { AskFirst, Mine, Posted, Split } from "./form-parts"
 import { useStoredDraft } from "./drafts"
 
 const REQUEST_SAFETY_MS = 10_000
+/** A link as the backend stores it, so one it wrote out in full still counts as the same */
+function stored(link: string) {
+    try {
+        return new URL(link).href
+    } catch {
+        return link
+    }
+}
 const hex = (color: number | null) => (color === null ? "" : colors.toHex(color))
 function ProfileForm({
     profile,
@@ -21,8 +30,7 @@ function ProfileForm({
 }: {
     profile: Profile | null
     disabled: boolean
-    /** Resolves to whether the bot has it now, so the written text need not be kept anymore */
-    onSubmit: (operation: ProfileMemberOperation) => Promise<boolean>
+    onSubmit: (operation: ProfileMemberOperation) => void
 }) {
     const [start] = useState({
         bio: profile?.bio ?? "",
@@ -44,16 +52,18 @@ function ProfileForm({
         bio.trim() === profile.bio &&
         nextColor === profile.color &&
         parsedLinks.length === profile.links.length &&
-        parsedLinks.every((link, index) => link === profile.links[index])
+        parsedLinks.every((link, index) => stored(link) === profile.links[index])
+    // What was written is kept until the saved profile holds it, since the bot can still refuse it
+    useEffect(() => {
+        if (unchanged) draft.forget()
+    }, [unchanged])
     return (
         <form
             className="role-section"
             onSubmit={(event) => {
                 event.preventDefault()
                 if (disabled || unchanged) return
-                void onSubmit({ type: "save", bio: bio.trim(), links: parsedLinks, color: nextColor }).then((sent) => {
-                    if (sent) draft.forget()
-                })
+                onSubmit({ type: "save", bio: bio.trim(), links: parsedLinks, color: nextColor })
             }}
         >
             <Split
@@ -165,7 +175,6 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
     const view = useLiveQuery(client, dashboardApi.profileMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),
-        [pendingJobId, setPendingJobId] = useState<string | null>(null),
         [optimisticBirthday, setOptimisticBirthday] = useState<boolean | null>(null)
     const sendingRef = useRef(false)
     const mountedRef = useRef(true)
@@ -176,20 +185,13 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
         }
     }, [])
     const remote = view.data
-    const remotePending = remote?.requests.some((row) => row.state === "queued") ?? false
-    const pendingObserved = Boolean(pendingJobId && remote?.requests.some((row) => row.id === pendingJobId))
-    const pendingLatch = Boolean(pendingJobId && !pendingObserved)
-    const pending = remotePending || pendingLatch
-    useEffect(() => {
-        if (pendingObserved) setPendingJobId(null)
-    }, [pendingObserved])
-    useEffect(() => {
-        if (!pendingJobId) return
-        const timer = setTimeout(() => {
-            if (mountedRef.current) setPendingJobId(null)
-        }, REQUEST_SAFETY_MS)
-        return () => clearTimeout(timer)
-    }, [pendingJobId])
+    const { open, send, close } = useRequests<ProfileMemberOperation>({
+            rows: remote?.requests,
+            kind: () => "save",
+            ask: (operation, requestId) =>
+                client.mutation(dashboardApi.profileRequest, { sessionToken, serverId, requestId, operation }),
+        }),
+        saving = waits(open.get("save"))
     useEffect(() => {
         if (optimisticBirthday === null) return
         if (!remote?.birthday || remote.birthday.show === optimisticBirthday) {
@@ -201,38 +203,37 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
         }, REQUEST_SAFETY_MS)
         return () => clearTimeout(timer)
     }, [optimisticBirthday, remote?.birthday])
-    async function run<T>(work: () => Promise<T>): Promise<{ ok: true; result: T } | { ok: false }> {
-        if (!connected || sendingRef.current) return { ok: false }
+    /** Resolves to whether it worked */
+    async function run(work: () => Promise<unknown>) {
+        if (!connected || sendingRef.current) return false
         sendingRef.current = true
         setSending(true)
         setNotice("")
         try {
-            const result = await work()
-            return { ok: true, result }
+            await work()
+            return true
         } catch (cause) {
             if (mountedRef.current) setNotice(requestError(cause))
-            return { ok: false }
+            return false
         } finally {
             sendingRef.current = false
             if (mountedRef.current) setSending(false)
         }
     }
-    if (view.error)
-        return (
-            <section className="panel">
-                <p role="alert" className="notice error">
-                    Profiles are not available in this server right now. They may have been turned off, or your sign-in
-                    needs a refresh
-                </p>
-            </section>
-        )
-    if (!remote) return <SectionSkeleton label="Loading your profile…" />
-    const disabled = !connected || sending || pending
+    const problem = view.error && (
+        <LoadProblem>
+            Profiles are not available in this server right now. They may have been turned off, or your sign-in needs a
+            refresh
+        </LoadProblem>
+    )
+    if (!remote) return problem || <SectionSkeleton label="Loading your profile…" />
+    const disabled = !connected || view.error || sending || saving
     const displayedBirthday = remote.birthday
         ? { ...remote.birthday, show: optimisticBirthday ?? remote.birthday.show }
         : null
     return (
         <>
+            {problem}
             <section className="panel play-stack" aria-label="Your profile">
                 <h2 className="visually-hidden">Your profile</h2>
 
@@ -240,26 +241,14 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
                     key={remote.profile?.updatedAt ?? 0}
                     profile={remote.profile}
                     disabled={disabled}
-                    onSubmit={(operation) => {
-                        if (disabled) return Promise.resolve(false)
-                        return run(() =>
-                            client.mutation(dashboardApi.profileRequest, {
-                                sessionToken,
-                                serverId,
-                                requestId: crypto.randomUUID(),
-                                operation,
-                            }),
-                        ).then((outcome) => {
-                            if (!mountedRef.current || !outcome.ok) return outcome.ok
-                            const jobId =
-                                outcome.result && typeof outcome.result === "object" && "jobId" in outcome.result
-                                    ? (outcome.result as { jobId?: unknown }).jobId
-                                    : undefined
-                            if (typeof jobId === "string" && jobId) setPendingJobId(jobId)
-                            return true
-                        })
-                    }}
+                    onSubmit={(operation) => void send(operation)}
                 />
+                {saving && (
+                    <p className="muted" role="status">
+                        Waiting for the bot
+                    </p>
+                )}
+                <Refused request={open.get("save")} close={close} />
                 <BirthdayChoice
                     saved={remote.profile !== null}
                     birthday={displayedBirthday}
@@ -269,8 +258,8 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
                         setOptimisticBirthday(show)
                         void run(() =>
                             client.mutation(dashboardApi.profileBirthday, { sessionToken, serverId, show }),
-                        ).then((outcome) => {
-                            if (mountedRef.current && !outcome.ok) setOptimisticBirthday(null)
+                        ).then((worked) => {
+                            if (mountedRef.current && !worked) setOptimisticBirthday(null)
                         })
                     }}
                 />
@@ -296,7 +285,6 @@ function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps
                     </p>
                 )}
             </section>
-            <MemberRequests requests={remote.requests} label={() => "Save profile"} />
         </>
     )
 }

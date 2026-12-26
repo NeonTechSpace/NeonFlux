@@ -92,7 +92,7 @@ For rules with an embed, write a [saved message](./messages.md) first:
 
 ## Limits
 
-- A member gets a new link at most once a minute and five times an hour. After the fifth, they have to wait
+- A member gets a new link at most once a minute and five times an hour. After a failed check they can ask for the next one at once. After the fifth, they have to wait
 - Each server hands out at most 500 new web check links an hour. One note in the server says when they are used up
 - A role change Fluxer does not confirm is never repeated, so staff check it with `!verify reconcile`
 - `!health` warns when a role feature is on without verification while the server has a Fluxer verification level, since Fluxer skips that level for any member who holds a role

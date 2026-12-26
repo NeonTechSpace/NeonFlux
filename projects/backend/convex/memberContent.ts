@@ -20,9 +20,20 @@ type MemberContentFamily = "member-showcase" | "member-profile" | "member-voice"
 const MEMBER_REQUEST_MS = 120000
 // Request records follow the dashboard job retention of one day
 const MEMBER_REQUEST_RETENTION_MS = 86400000
-const MEMBER_REQUEST_RATE = 5,
-    MEMBER_REQUEST_PENDING = 2,
-    MEMBER_REQUEST_QUEUE = 50
+const MEMBER_REQUEST_QUEUE = 200,
+    // Shows every request that waits with some that ended right before
+    MEMBER_REQUEST_RECENT = 20
+/** How many requests a member may send in a minute, and how many of them may wait for the bot at once */
+const USUAL = { rate: 5, pending: 2 },
+    // Changes a member makes one after the other, faster than the bot answers each
+    QUICK = { rate: 30, pending: 10 }
+/** The limit a request counts against. Requests with another limit leave it alone, so reading a room never uses up its changes */
+const limitOf = (family: MemberContentFamily, operation: unknown) => {
+    const { type } = operation as { type?: unknown }
+    return (family === "member-voice" && type !== "lookup") || (family === "member-showcase" && type === "delete")
+        ? QUICK
+        : USUAL
+}
 
 // Control and text direction characters, which could hide or reorder text in a post
 const hidden = (code: number, multiline: boolean) =>
@@ -147,9 +158,9 @@ export const recentMemberRequests = (
         .query("dashboardConfigurationJobs")
         .withIndex("by_family_actor", (q) => q.eq("serverId", serverId).eq("family", family).eq("actorId", userId))
         .order("desc")
-        .take(10)
+        .take(MEMBER_REQUEST_RECENT)
 
-// Per member, five requests a minute with two pending at once. Per server and feature, a bounded queue
+// Per member, the limits above. Per server and feature, a bounded queue
 export async function queueMemberRequest(
     ctx: MutationCtx,
     session: Doc<"dashboardSessions">,
@@ -172,20 +183,23 @@ export async function queueMemberRequest(
             fail(409, "Request already used")
         return { jobId: existing._id }
     }
-    // Every live request is younger than MEMBER_REQUEST_MS, and the rate allows at most twice the rate in that time
-    const recent = await ctx.db
-        .query("dashboardConfigurationJobs")
-        .withIndex("by_family_actor", (q) =>
-            q
-                .eq("serverId", serverId)
-                .eq("family", family)
-                .eq("actorId", session.userId)
-                .gt("createdAt", now - MEMBER_REQUEST_MS),
-        )
-        .take(2 * MEMBER_REQUEST_RATE + 1)
-    if (recent.filter((row) => row.createdAt > now - 60000).length >= MEMBER_REQUEST_RATE)
+    const limit = limitOf(family, operation)
+    // Every live request is younger than MEMBER_REQUEST_MS, and the rates allow at most twice their number in that time
+    const recent = (
+        await ctx.db
+            .query("dashboardConfigurationJobs")
+            .withIndex("by_family_actor", (q) =>
+                q
+                    .eq("serverId", serverId)
+                    .eq("family", family)
+                    .eq("actorId", session.userId)
+                    .gt("createdAt", now - MEMBER_REQUEST_MS),
+            )
+            .take(2 * (USUAL.rate + QUICK.rate) + 1)
+    ).filter((row) => limitOf(family, row.operation) === limit)
+    if (recent.filter((row) => row.createdAt > now - 60000).length >= limit.rate)
         fail(429, "Too many requests. Wait a minute and try again")
-    if (recent.filter((row) => row.state === "queued" && row.expiresAt > now).length >= MEMBER_REQUEST_PENDING)
+    if (recent.filter((row) => row.state === "queued" && row.expiresAt > now).length >= limit.pending)
         fail(429, "Wait for your earlier requests to finish")
     const queued = await ctx.db
         .query("dashboardConfigurationJobs")

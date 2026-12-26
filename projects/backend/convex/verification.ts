@@ -74,6 +74,18 @@ async function current(ctx: Read, row: Doc<"verificationLinks">) {
         fail(403, "Verification unavailable or rules changed")
     return policy.settings
 }
+/** Whether no try is left. A last one that was left without an end, such as by a reload, cannot be taken up again */
+const outOfTries = (row: Doc<"verificationLinks">) =>
+    row.status === "failed" || (row.status === "started" && row.attempts >= VERIFICATION_ATTEMPTS)
+/**
+ * Whether the member has to wait before the next link because of this one. A link whose check failed, or that never reached their direct
+ * messages, leaves them with nothing to go on with
+ */
+const holdsNextLink = (row: Doc<"verificationLinks">, now: number) =>
+    row.createdAt > now - VERIFICATION_ISSUE_COOLDOWN &&
+    !outOfTries(row) &&
+    // Failed before it was solved means that the link did not arrive, and after that, that the role did not
+    !(row.deliveryOutcome === "failed" && row.solvedAt === undefined)
 const deliveryDeadline = (row: Doc<"verificationLinks">) => (row.solveExpiresAt ?? 0) + 180000
 async function view(ctx: Read, row: Doc<"verificationLinks">, turnstile = false): Promise<VerificationView> {
     const expired =
@@ -82,14 +94,12 @@ async function view(ctx: Read, row: Doc<"verificationLinks">, turnstile = false)
         ((row.status === "solved" || row.status === "redeemed") &&
             !row.deliveryOutcome &&
             Date.now() >= deliveryDeadline(row))
-    const over = row.status === "started" && row.attempts >= VERIFICATION_ATTEMPTS
     return {
         challengeId: row._id,
         serverId: row.serverId,
         panelName: row.panelName,
         prefix: await serverPrefix(ctx, row.serverId),
-        // A last try that was left without an end, such as by a reload, cannot be taken up again
-        status: expired ? "expired" : over ? "failed" : row.status,
+        status: expired ? "expired" : outOfTries(row) ? "failed" : row.status,
         linkExpiresAt: row.linkExpiresAt,
         expiresAt: row.solveExpiresAt ?? row.linkExpiresAt,
         attemptsRemaining: Math.max(0, VERIFICATION_ATTEMPTS - row.attempts),
@@ -170,6 +180,8 @@ export const startPrivate = internalMutation({
             status: "started",
             sessionId: args.sessionId,
             startedAt: now,
+            // The link arrived after all, and from here on this says whether the role did
+            deliveryOutcome: undefined,
             solveExpiresAt: now + VERIFICATION_SOLVE_TTL,
             motionSeed: args.motionSeed,
             motionDraw: args.motionDraw,
@@ -344,10 +356,10 @@ export const issue = serviceMutation({
         if (
             previous.some(
                 (row) =>
-                    row.createdAt > now - VERIFICATION_ISSUE_COOLDOWN ||
+                    holdsNextLink(row, now) ||
                     (row.joinedAt === member.joinedAt &&
                         row.rulesRevision === published.revision &&
-                        ((row.status === "started" && (row.solveExpiresAt ?? 0) > now) ||
+                        ((row.status === "started" && (row.solveExpiresAt ?? 0) > now && !outOfTries(row)) ||
                             ((row.status === "solved" || row.status === "redeemed") &&
                                 row.deliveryOutcome === undefined))),
             )
@@ -493,6 +505,7 @@ export const review = serviceMutation({
             status: "solved",
             solvedAt: Date.now(),
             solveExpiresAt: Date.now(),
+            deliveryOutcome: undefined,
             reviewedBy: reviewer.userId,
             reviewedAt: Date.now(),
             ...clearedCaptcha,
@@ -524,11 +537,13 @@ export const claim = serviceMutation({
 export const delivery = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<VerificationDeliveryResult> => {
-        // The bot records a confirmed role or a member who left, which ends discovery of this proof
+        // The bot records a confirmed role or a member who left, which ends discovery of this proof. A link that never reached the member's
+        // direct messages is recorded as failed before anyone opened it. It stays valid, since Fluxer may have delivered it all the same
         const input = decode(VerificationDeliveryRequest, request),
             row = await rowById(ctx, input.challengeId)
         if (row.serverId !== input.serverId) fail(404, "Verification request not found")
-        if (row.deliveryOutcome !== undefined || (row.status !== "solved" && row.status !== "redeemed"))
+        const unsent = row.status === "issued" && input.outcome === "failed"
+        if (row.deliveryOutcome !== undefined || (row.status !== "solved" && row.status !== "redeemed" && !unsent))
             return { recorded: false }
         await ctx.db.patch(row._id, { deliveryOutcome: input.outcome })
         return { recorded: true }

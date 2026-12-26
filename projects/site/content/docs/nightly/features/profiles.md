@@ -90,7 +90,7 @@ A time is written like `30s`, `5m`, `2h` or `1d`
 ## Limits
 
 - For showcases, NeonFlux needs View channel, Send messages and Embed links in the channel. To delete a forum post, it needs Manage threads
-- A member can send five requests a minute from the website, two at a time. One that NeonFlux does not get to within two minutes is dropped
+- A member can send five requests a minute from the website, two at a time, and delete 30 showcases a minute. One that NeonFlux does not get to within two minutes is dropped
 - Showcases are posted and changed only while [DEFCON](./moderation.md) is at 3
 - A showcase whose sending was not confirmed is never sent again. Staff check it with [`!publish reconcile`](./messages.md)
 - Only the member can change their showcase, so `!publish edit` and `!publish forget` refuse it

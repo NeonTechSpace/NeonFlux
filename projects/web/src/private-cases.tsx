@@ -2,22 +2,23 @@ import { plainName } from "./form-parts"
 import type { Appeal } from "@neonflux/contracts/appeal"
 import { metadataMessageLink } from "@neonflux/contracts/metadata-logs"
 import type { ModerationCase } from "@neonflux/contracts/moderation"
-import type { PrivateDataActionJob, PrivateDataActionOperation } from "@neonflux/contracts/private-data"
+import type { PrivateDataActionOperation } from "@neonflux/contracts/private-data"
 import type {
     DashboardCatalog,
+    DashboardPrivateData,
     DashboardPrivateResult,
     DashboardPrivateView,
 } from "@neonflux/backend/dashboard-contracts"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { AntiNukeIncidents } from "./antinuke-incidents"
-import { useClosedNotices } from "./closed-notices"
 import { CopyInstruction } from "./copy-instruction"
 import { useStoredDraft } from "./drafts"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { LoadProblem } from "./load-problem"
+import { MemberRequests, Refused, useRequests, waits } from "./member-requests"
 import { useAnimatedMount } from "./neonflux-art"
 import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
@@ -26,7 +27,6 @@ import { localTime } from "./time"
 import { MemberPicker, useMemberSearch } from "./member-search"
 
 const COOLDOWN_NOTICE_MS = 3_500
-const ACTION_SAFETY_TIMEOUT_MS = 15_000
 
 function RefreshIcon() {
     return (
@@ -42,8 +42,7 @@ function RefreshIcon() {
     )
 }
 
-function actionSummary(job: PrivateDataActionJob) {
-    const op = job.operation
+function actionSummary(op: PrivateDataActionOperation) {
     switch (op.type) {
         case "case-reason":
             return `Update reason on case #${op.caseNo}`
@@ -57,6 +56,8 @@ function actionSummary(job: PrivateDataActionJob) {
             return `Reject appeal #${op.appealNo}`
     }
 }
+/** What an action is about, so only that waits for it */
+const kind = (op: PrivateDataActionOperation) => ("appealNo" in op ? `appeal ${op.appealNo}` : `case ${op.caseNo}`)
 
 const caseViews: ReadonlyArray<{ type: "cases" | "appeals" | "open-appeals" | "incidents"; label: string }> = [
     { type: "cases", label: "Cases" },
@@ -125,6 +126,7 @@ interface Texts {
     answers: Record<number, string>
     reasons: Record<number, string>
 }
+const noActions: [] = []
 const noTexts: Texts = { answers: {}, reasons: {} }
 /** A channel by its name, or by its ID in the member view, which knows no names */
 const placeOf = (catalog: DashboardCatalog | undefined, id: string) => {
@@ -161,63 +163,31 @@ function nextStep(row: ModerationCase, appeals: Appeal[], prefix: string) {
     ) : null
 }
 
+type Props = Pick<SectionProps, "client" | "sessionToken" | "serverId"> &
+    Partial<Pick<SectionProps, "connected" | "userId" | "catalog">>
 /** Private cases, appeals and member history. Every view asks the backend, which needs a live access check the bot answered,
  *  and records the view in the audit log. A passed check serves views for two minutes */
-export function PrivateCasesSection({
-    client,
-    sessionToken,
-    serverId,
-    userId,
-    connected = true,
-    catalog,
-}: Pick<SectionProps, "client" | "sessionToken" | "serverId"> &
-    Partial<Pick<SectionProps, "connected" | "userId" | "catalog">>) {
+export function PrivateCasesSection(props: Props) {
+    // Nothing of one sign-in or server is left for the next
+    return <PrivateCases key={`${sessionIdentity(props.sessionToken)}:${props.serverId}`} {...props} />
+}
+function PrivateCases({ client, sessionToken, serverId, userId, connected = true, catalog }: Props) {
     const access = useLiveQuery(client, dashboardApi.privateAccess, { sessionToken, serverId })
     const [view, setView] = useState<DashboardPrivateView>({ type: "cases" }),
         [trail, setTrail] = useState<DashboardPrivateView[]>([]),
         [dir, setDir] = useState<"tab" | "forward" | "back">("tab")
-    const scopeKey = `${sessionIdentity(sessionToken)}:${serverId}`
     const viewKey = JSON.stringify(view)
-    const [resultState, setResultState] = useState<{
-            scopeKey: string
-            viewKey: string
-            value: DashboardPrivateResult
-        }>(),
+    // The last page that was shown. It stays while a new check of the viewer's access runs, and goes when that did not pass
+    const [page, setPage] = useState<{ viewKey: string; data: DashboardPrivateData }>(),
+        [status, setStatus] = useState<DashboardPrivateResult["status"]>(),
         [loadingView, setLoadingView] = useState(false),
         [dimView, setDimView] = useState(false),
         [failure, setFailure] = useState(""),
         [attempt, setAttempt] = useState(0),
         [rechecking, setRechecking] = useState(false),
         [recheckNotice, setRecheckNotice] = useState(0)
-    const mountedRef = useRef(true)
-    const actionInFlightRef = useRef(false)
-    const actionSeqRef = useRef(0)
     const recheckPendingRef = useRef(false)
-    const prevScopeRef = useRef(scopeKey)
     const recheckNoticePresence = useAnimatedMount(recheckNotice > 0, 220)
-    useEffect(() => {
-        mountedRef.current = true
-        return () => {
-            mountedRef.current = false
-            actionInFlightRef.current = false
-            actionSeqRef.current++
-        }
-    }, [])
-    useEffect(() => {
-        if (prevScopeRef.current === scopeKey) return
-        prevScopeRef.current = scopeKey
-        recheckPendingRef.current = false
-        actionInFlightRef.current = false
-        actionSeqRef.current++
-        setLoadingView(false)
-        setRechecking(false)
-        setRecheckNotice(0)
-        setSubmittingAction(false)
-        setPendingJobId("")
-        setActionError("")
-        setEraseConfirm("")
-        texts.clear()
-    }, [scopeKey])
     useEffect(() => {
         if (recheckNotice === 0) return
         const timer = setTimeout(() => setRecheckNotice(0), COOLDOWN_NOTICE_MS)
@@ -225,10 +195,10 @@ export function PrivateCasesSection({
     }, [recheckNotice])
     const memberSearch = useMemberSearch()
     const [member, setMember] = useState("")
-    const [actionError, setActionError] = useState(""),
-        [submittingAction, setSubmittingAction] = useState(false),
-        [pendingJobId, setPendingJobId] = useState(""),
-        [eraseConfirm, setEraseConfirm] = useState("")
+    const [eraseConfirm, setEraseConfirm] = useState(""),
+        [worked, setWorked] = useState(""),
+        // Decided on this visit, which the page shows before it is loaded again
+        [decided, setDecided] = useState<Record<number, Appeal["status"]>>({})
     // What someone writes about a case or an appeal stays when they look something up on another page
     const texts = useStoredDraft<Texts>("texts", noTexts, "Case answers"),
         latestTexts = useRef(texts.value)
@@ -240,78 +210,63 @@ export function PrivateCasesSection({
         if (Object.keys(next.answers).length + Object.keys(next.reasons).length) texts.set(next)
         else texts.clear()
     }
-    const [closed, close] = useClosedNotices(),
-        earlier = useRef<ReadonlySet<string>>(undefined)
-    if (access.data && !earlier.current)
-        earlier.current = new Set(
-            (access.data.actions ?? []).filter((row) => row.state !== "queued").map((row) => row.id),
-        )
-    const check = access.data?.check,
-        answered =
-            check && check.state !== "queued" ? `${check.state}:${check.checkedAt ?? check.requestedAt}` : undefined
-    // Kept during render, so the first render with an answered check already asks with its key, and asks once
-    const [answerKey, setAnswerKey] = useState("none")
-    if (answered && answered !== answerKey) setAnswerKey(answered)
-    const pendingJob = pendingJobId ? access.data?.actions?.find((row) => row.id === pendingJobId) : undefined
-    useEffect(() => {
-        setEraseConfirm("")
-        setActionError("")
-    }, [viewKey])
-    useEffect(() => {
-        if (!pendingJobId) return
-        const timer = window.setTimeout(() => {
-            setPendingJobId((current) => (current === pendingJobId ? "" : current))
-        }, ACTION_SAFETY_TIMEOUT_MS)
-        return () => window.clearTimeout(timer)
-    }, [pendingJobId])
-    useEffect(() => {
-        if (!pendingJob) return
-        if (pendingJob.state === "applied") {
-            setPendingJobId("")
-            setEraseConfirm("")
-            const { operation } = pendingJob
-            if (operation.type === "appeal-approve" || operation.type === "appeal-reject")
-                write("answers", operation.appealNo, "")
-            else if (operation.type === "case-reason") write("reasons", operation.caseNo, "")
-            setAttempt((n) => n + 1)
-        } else if (pendingJob.state === "failed") {
-            setPendingJobId("")
-        }
-    }, [pendingJob?.id, pendingJob?.state])
-    const latestAction = access.data?.actions?.[0]
-    const actionBusy = submittingAction || Boolean(pendingJobId) || latestAction?.state === "queued"
-    const actionsDisabled = !connected || actionBusy
-    const submitPrivateAction = (operation: PrivateDataActionOperation) => {
-        if (!connected || actionInFlightRef.current || actionBusy) return
-        actionInFlightRef.current = true
-        const seq = ++actionSeqRef.current
-        setActionError("")
-        setSubmittingAction(true)
-        client
-            .mutation(dashboardApi.privateQueueAction, {
+    const {
+        open: requests,
+        send,
+        close,
+    } = useRequests<PrivateDataActionOperation>({
+        rows: access.data && (access.data.actions ?? noActions),
+        kind,
+        ask: async (operation, requestId) => {
+            setWorked("")
+            const queued = await client.mutation(dashboardApi.privateQueueAction, {
                 sessionToken,
                 serverId,
-                requestId: crypto.randomUUID(),
+                requestId,
                 operation,
             })
-            .then(
-                (queued) => {
-                    if (!mountedRef.current || actionSeqRef.current !== seq) return
-                    if (queued.status === "queued") setPendingJobId(queued.jobId)
-                    else setActionError("Your access check needs to pass before this action can run. Try again")
-                },
-                (cause) => {
-                    if (!mountedRef.current || actionSeqRef.current !== seq) return
-                    setActionError(requestError(cause, "This action could not be queued. Try again"))
-                },
-            )
-            .finally(() => {
-                if (!mountedRef.current || actionSeqRef.current !== seq) return
-                actionInFlightRef.current = false
-                setSubmittingAction(false)
-            })
+            if (queued.status !== "queued") throw new Error("The action was not queued")
+            return queued
+        },
+        applied: (operation) => {
+            setWorked(`${actionSummary(operation)}: Applied`)
+            // A text that was changed since then is about something else
+            if ("reason" in operation) {
+                const [texts, no] =
+                    "appealNo" in operation
+                        ? (["answers", operation.appealNo] as const)
+                        : (["reasons", operation.caseNo] as const)
+                if (latestTexts.current[texts][no]?.trim() === operation.reason) write(texts, no, "")
+            }
+            if ("appealNo" in operation)
+                setDecided((current) => ({
+                    ...current,
+                    [operation.appealNo]: operation.type === "appeal-approve" ? "accepted" : "rejected",
+                }))
+            setEraseConfirm("")
+            setAttempt((n) => n + 1)
+        },
+    })
+    const act = (operation: PrivateDataActionOperation) => {
+        if (connected && !waits(requests.get(kind(operation)))) void send(operation)
     }
-    // A view is asked for when it opens and again when the access check answers, so a passed check shows the view at once.
+    const check = access.data?.check,
+        passed = check?.state === "passed" ? (check.checkedAt ?? check.requestedAt) : undefined,
+        stopped = check?.state === "refused" || check?.state === "failed" ? check.state : undefined
+    // Kept during render, so the first render with a passed check already asks with its key, and asks once
+    const [passKey, setPassKey] = useState<number>()
+    if (passed !== undefined && passed !== passKey) setPassKey(passed)
+    // A check that did not pass is the answer itself. Asking for the view again would only start the next check
+    useEffect(() => {
+        if (!stopped) return
+        setPage(undefined)
+        setStatus((current) => current && stopped)
+    }, [stopped, check?.requestedAt])
+    useEffect(() => {
+        setEraseConfirm("")
+        setWorked("")
+    }, [viewKey])
+    // A view is asked for when it opens and again when the access check passed, so that shows the view at once.
     // The check row is deleted a few minutes later, which must not ask again and record a view nobody made
     useEffect(() => {
         if (!access.data) {
@@ -328,7 +283,9 @@ export function PrivateCasesSection({
                 if (!active) return
                 const wasRecheck = recheckPendingRef.current
                 recheckPendingRef.current = false
-                setResultState({ scopeKey, viewKey, value })
+                setStatus(value.status)
+                if (value.status === "ok") setPage({ viewKey, data: value.data })
+                else if (value.status !== "checking") setPage(undefined)
                 setLoadingView(false)
                 setRechecking(false)
                 if (wasRecheck && (value.status === "refused" || value.status === "failed")) {
@@ -348,7 +305,7 @@ export function PrivateCasesSection({
         return () => {
             active = false
         }
-    }, [Boolean(access.data), scopeKey, viewKey, answerKey, attempt])
+    }, [Boolean(access.data), viewKey, passKey, attempt])
     const recheckAccess = () => {
         if (!connected || rechecking || recheckPendingRef.current) return
         recheckPendingRef.current = true
@@ -385,11 +342,11 @@ export function PrivateCasesSection({
         if (sameView) setAttempt((n) => n + 1)
         setView(next)
     }
-    const activeResult = resultState?.scopeKey === scopeKey ? resultState : undefined
-    const result = activeResult?.value
     const memberValid = /^[1-9]\d{0,18}$/.test(member)
-    const data = result?.status === "ok" ? result.data : undefined
-    const updatingView = Boolean(data) && !failure && (loadingView || activeResult?.viewKey !== viewKey)
+    // Without access to the check there is none to the page either
+    const data = access.error ? undefined : page?.data
+    const updatingView =
+        Boolean(data) && !failure && (loadingView || status === "checking" || page?.viewKey !== viewKey)
     useEffect(() => {
         if (!updatingView) {
             setDimView(false)
@@ -441,16 +398,23 @@ export function PrivateCasesSection({
         ) : (
             <Empty title="No cases" />
         )
+    const waiting = (action: Parameters<typeof waits>[0]) =>
+        waits(action) && (
+            <span className="muted" role="status">
+                Waiting for the bot
+            </span>
+        )
     const decision = (row: Appeal) => {
         const text = texts.value.answers[row.appealNo] ?? "",
-            ready = text.trim().length > 0 && text.trim().length <= 500
+            ready = text.trim().length > 0 && text.trim().length <= 500,
+            action = requests.get(`appeal ${row.appealNo}`)
         const decide = (type: "appeal-approve" | "appeal-reject", label: string, className: string) => (
             <button
                 type="button"
                 className={className}
                 aria-label={`${label} appeal ${row.appealNo}`}
-                disabled={actionsDisabled || !ready}
-                onClick={() => submitPrivateAction({ type, appealNo: row.appealNo, reason: text.trim() })}
+                disabled={!connected || waits(action) || !ready}
+                onClick={() => act({ type, appealNo: row.appealNo, reason: text.trim() })}
             >
                 {label}
             </button>
@@ -464,21 +428,23 @@ export function PrivateCasesSection({
                         rows={2}
                         maxLength={500}
                         value={text}
-                        disabled={actionsDisabled}
                         onChange={(event) => write("answers", row.appealNo, event.target.value)}
                     />
                 </label>
                 <div className="actions">
                     {decide("appeal-approve", "Accept", "button")}
                     {decide("appeal-reject", "Reject", "secondary")}
+                    {waiting(action)}
                 </div>
+                <Refused request={action} close={close} />
             </div>
         )
     }
+    const asDecided = (row: Appeal): Appeal => ({ ...row, status: decided[row.appealNo] ?? row.status })
     const appealRows = (appeals: Appeal[], empty: string, inCase = false) =>
         appeals.length ? (
             <ul className="case-appeals" aria-label="Appeals">
-                {appeals.map((row) => (
+                {appeals.map(asDecided).map((row) => (
                     <li key={row.appealNo} data-status={row.status}>
                         <strong>
                             Appeal {row.appealNo}
@@ -532,12 +498,16 @@ export function PrivateCasesSection({
         (data?.type === "open-appeals" && Boolean(data.nextAfterAppealNo))
     const file = data?.type === "case" ? data.case : undefined,
         editReason = file ? (texts.value.reasons[file.caseNo] ?? "") : ""
-    // What worked on an earlier visit is no news, and what did not work then only stands there quietly
-    const old = latestAction !== undefined && Boolean(earlier.current?.has(latestAction.id)),
-        shownAction =
-            latestAction && !closed.has(latestAction.id) && !(old && latestAction.state === "applied")
-                ? latestAction
-                : undefined
+    const caseAction = file && requests.get(`case ${file.caseNo}`),
+        caseWaits = !connected || waits(caseAction)
+    // Each action stands beside what it is about. The others are listed above the page
+    const here = new Set([
+        ...(file && !file.erased ? [`case ${file.caseNo}`] : []),
+        ...(data && "appeals" in data
+            ? data.appeals.map(asDecided).flatMap((row) => (row.status === "open" ? [`appeal ${row.appealNo}`] : []))
+            : []),
+    ])
+    const elsewhere = [...requests].flatMap(([about, row]) => (here.has(about) ? [] : [row]))
     return (
         <section className="cases" aria-label="Private cases">
             <div className="cases-bar panel-heading">
@@ -589,7 +559,7 @@ export function PrivateCasesSection({
                 </form>
                 {dimView && (
                     <span className="muted panel-heading-status" role="status">
-                        Updating…
+                        {status === "checking" ? "Checking your access with NeonFlux…" : "Updating…"}
                     </span>
                 )}
             </div>
@@ -599,36 +569,21 @@ export function PrivateCasesSection({
                     {failure}
                 </p>
             )}
-            {actionError && (
-                <p className="notice error" role="alert">
-                    {actionError}
-                </p>
-            )}
-            {shownAction && (
-                <p
-                    className={shownAction.state === "failed" && !old ? "notice error" : "notice"}
-                    role={shownAction.state === "failed" && !old ? "alert" : "status"}
-                >
-                    <span>
-                        {actionSummary(shownAction)}:{" "}
-                        {shownAction.state === "queued"
-                            ? "Waiting for bot…"
-                            : shownAction.state === "applied"
-                              ? "Applied"
-                              : (shownAction.error ?? "Failed")}
-                    </span>
-                    {shownAction.state !== "queued" && (
-                        <button type="button" className="quiet" onClick={() => close(shownAction.id)}>
-                            Close
-                        </button>
-                    )}
+            <MemberRequests className="request-list" requests={elsewhere} label={actionSummary} close={close} />
+            {worked && (
+                <p className="notice" role="status">
+                    <span>{worked}</span>
+                    <button type="button" className="quiet" onClick={() => setWorked("")}>
+                        Close
+                    </button>
                 </p>
             )}
             {!access.error &&
                 !failure &&
-                (!result ? (
+                !data &&
+                (!status ? (
                     <SectionSkeleton inline label="Loading…" />
-                ) : result.status === "checking" ? (
+                ) : status === "checking" ? (
                     <SectionSkeleton inline label="Checking your access with NeonFlux…" />
                 ) : null)}
             {recheckNoticePresence.mounted && (
@@ -646,7 +601,7 @@ export function PrivateCasesSection({
                     </div>
                 </div>
             )}
-            {result?.status === "refused" && (
+            {status === "refused" && (
                 <p className="notice error" role="alert">
                     <span>{refused}</span>
                     <button
@@ -661,7 +616,7 @@ export function PrivateCasesSection({
                     </button>
                 </p>
             )}
-            {result?.status === "failed" && (
+            {status === "failed" && (
                 <p className="notice error" role="alert">
                     <span>NeonFlux could not check your access. The bot may be offline</span>
                     <button
@@ -676,10 +631,10 @@ export function PrivateCasesSection({
                     </button>
                 </p>
             )}
-            {data && activeResult && (
+            {data && page && (
                 <div
                     className="private-view-stage"
-                    key={activeResult.viewKey}
+                    key={page.viewKey}
                     data-dir={dir}
                     data-stale={dimView ? "true" : undefined}
                 >
@@ -793,7 +748,7 @@ export function PrivateCasesSection({
                                                 event.preventDefault()
                                                 const reason = editReason.trim()
                                                 if (reason && reason.length <= 500)
-                                                    submitPrivateAction({
+                                                    act({
                                                         type: "case-reason",
                                                         caseNo: file.caseNo,
                                                         reason,
@@ -806,7 +761,6 @@ export function PrivateCasesSection({
                                                     rows={2}
                                                     maxLength={500}
                                                     value={editReason}
-                                                    disabled={actionsDisabled}
                                                     onChange={(event) =>
                                                         write("reasons", file.caseNo, event.target.value)
                                                     }
@@ -815,9 +769,7 @@ export function PrivateCasesSection({
                                             <button
                                                 type="submit"
                                                 disabled={
-                                                    actionsDisabled ||
-                                                    !editReason.trim() ||
-                                                    editReason.trim().length > 500
+                                                    caseWaits || !editReason.trim() || editReason.trim().length > 500
                                                 }
                                             >
                                                 Save reason
@@ -828,10 +780,8 @@ export function PrivateCasesSection({
                                         <button
                                             type="button"
                                             className="secondary"
-                                            disabled={actionsDisabled}
-                                            onClick={() =>
-                                                submitPrivateAction({ type: "case-void", caseNo: file.caseNo })
-                                            }
+                                            disabled={caseWaits}
+                                            onClick={() => act({ type: "case-void", caseNo: file.caseNo })}
                                         >
                                             Void warning
                                         </button>
@@ -843,7 +793,7 @@ export function PrivateCasesSection({
                                                 onSubmit={(event) => {
                                                     event.preventDefault()
                                                     if (eraseConfirm.trim() === "ERASE")
-                                                        submitPrivateAction({
+                                                        act({
                                                             type: "case-erase",
                                                             caseNo: file.caseNo,
                                                             confirm: "erase",
@@ -856,7 +806,6 @@ export function PrivateCasesSection({
                                                     <input
                                                         maxLength={16}
                                                         value={eraseConfirm}
-                                                        disabled={actionsDisabled}
                                                         onChange={(event) => setEraseConfirm(event.target.value)}
                                                     />
                                                 </label>
@@ -868,13 +817,15 @@ export function PrivateCasesSection({
                                                             ? "true"
                                                             : undefined
                                                     }
-                                                    disabled={actionsDisabled || eraseConfirm.trim() !== "ERASE"}
+                                                    disabled={caseWaits || eraseConfirm.trim() !== "ERASE"}
                                                 >
                                                     Erase case
                                                 </button>
                                             </form>
                                         </details>
                                     )}
+                                    {waiting(caseAction)}
+                                    <Refused request={caseAction} close={close} />
                                 </div>
                             )}
                         </article>

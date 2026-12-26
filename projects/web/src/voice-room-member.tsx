@@ -4,8 +4,8 @@ import { isVoiceChannelName, isVoiceRegion, type VoiceMemberOperation, type Voic
 import { format, snowflakes } from "@neontechspace/fluxerly/core"
 import { dashboardApi } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
-import { requestError } from "./request-error"
-import { MemberRequests } from "./member-requests"
+import { LoadProblem } from "./load-problem"
+import { MemberRequests, Refused, useRequests, waits } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { AskFirst, Fold } from "./form-parts"
@@ -13,7 +13,6 @@ import { MemberField, MemberHelp, RegionField } from "./configuration-fields"
 
 /** A room's state is read again when the page opens after this long */
 const STALE_MS = 600000
-const REQUEST_SAFETY_MS = 10_000
 function memberId(value: string): string {
     const trimmed = value.trim()
     const parsed = format.tryParseMention(trimmed)
@@ -22,6 +21,24 @@ function memberId(value: string): string {
 const validMember = (value: string) => {
     const id = memberId(value)
     return id !== "0" && snowflakes.isValid(id)
+}
+/** What a request changes in which room, so a later one about the same speaks for it, and one about an earlier room stays there */
+function kind(operation: VoiceMemberOperation) {
+    if (operation.type === "lookup") return "lookup"
+    const about = (what: string) => `${operation.roomId} ${what}`
+    switch (operation.type) {
+        case "lock":
+        case "unlock":
+            return about("lock")
+        case "hide":
+        case "show":
+            return about("hide")
+        case "allow":
+        case "block":
+            return about(`member ${operation.userId}`)
+        default:
+            return about(operation.type)
+    }
 }
 
 /** What happened to the room, once the bot did it */
@@ -81,12 +98,11 @@ const label = (operation: VoiceMemberOperation) => {
 function RoomControls({
     room,
     disabled,
-    send,
+    requests: { open, send, close },
 }: {
     room: VoiceRoom
     disabled: boolean
-    /** Resolves to whether the bot has the request */
-    send: (operation: VoiceMemberOperation) => Promise<boolean>
+    requests: ReturnType<typeof useRequests<VoiceMemberOperation>>
 }) {
     const helpId = useId(),
         view = room.view,
@@ -112,26 +128,42 @@ function RoomControls({
         }
         syncedRef.current = { name: remoteName, limit: remoteLimit, region: remoteRegion }
     }, [remoteName, remoteLimit, remoteRegion])
+    const request = (what: string) => open.get(`${roomId} ${what}`),
+        /** The change that is on its way. The page shows the room as if it was done */
+        coming = (what: string) => (waits(request(what)) ? request(what)!.operation : undefined)
+    const locking = coming("lock"),
+        hiding = coming("hide"),
+        renaming = coming("rename"),
+        limiting = coming("limit"),
+        moving = coming("region")
+    const locked = locking ? locking.type === "lock" : Boolean(view?.locked),
+        hidden = hiding ? hiding.type === "hide" : Boolean(view?.hidden),
+        shownName = renaming?.type === "rename" ? renaming.name : remoteName,
+        shownLimit = limiting?.type === "limit" ? String(limiting.limit) : remoteLimit,
+        shownRegion = moving?.type === "region" ? (moving.region ?? "") : remoteRegion
     const limitNumber = Number(limit),
         nameValid = isVoiceChannelName(name),
         limitValid = /^\d{1,2}$/.test(limit.trim()),
         regionValid = !region.trim() || isVoiceRegion(region.trim()),
         memberValid = validMember(member)
-    const about = (type: "allow" | "block" | "transfer") =>
-        void send({ type, roomId, userId: memberId(member) }).then((sent) => {
-            if (sent) setMember("")
-        })
+    // The request stands below the field with its member, so the field is free for the next one
+    const about = (type: "allow" | "block" | "transfer") => {
+        void send({ type, roomId, userId: memberId(member) })
+        setMember("")
+    }
     /** One field with its button, which Enter presses too */
     const submit = (ready: boolean, operation: () => void) => (event: FormEvent) => {
         event.preventDefault()
         if (ready && !disabled) operation()
     }
-    const canRename = nameValid && name.trim() !== remoteName,
-        canLimit = limitValid && limit.trim() !== remoteLimit,
-        canMove = regionValid && region.trim() !== remoteRegion
+    const canRename = nameValid && name.trim() !== shownName,
+        canLimit = limitValid && limit.trim() !== shownLimit,
+        canMove = regionValid && region.trim() !== shownRegion
+    const refused = (what: string) => <Refused request={request(what)} close={close} />,
+        title = shownName || `Room ${roomId}`
     return (
-        <div className="play-room" role="group" aria-label={view?.name ?? `Room ${roomId}`}>
-            <h3>{view?.name ?? `Room ${roomId}`}</h3>
+        <div className="play-room" role="group" aria-label={title}>
+            <h3>{title}</h3>
             {!view && (
                 <p role="status" className="notice">
                     The bot has not read this room yet
@@ -141,22 +173,24 @@ function RoomControls({
                 <label>
                     <input
                         type="checkbox"
-                        checked={Boolean(view?.locked)}
+                        checked={locked}
                         disabled={disabled || !view}
-                        onChange={() => void send({ type: view?.locked ? "unlock" : "lock", roomId })}
+                        onChange={() => void send({ type: locked ? "unlock" : "lock", roomId })}
                     />
                     Locked: Only people you allow can join
                 </label>
                 <label>
                     <input
                         type="checkbox"
-                        checked={Boolean(view?.hidden)}
+                        checked={hidden}
                         disabled={disabled || !view}
-                        onChange={() => void send({ type: view?.hidden ? "show" : "hide", roomId })}
+                        onChange={() => void send({ type: hidden ? "show" : "hide", roomId })}
                     />
                     Hidden: Only people you allow can see it
                 </label>
             </div>
+            {refused("lock")}
+            {refused("hide")}
             <form
                 className="play-inline-fields"
                 onSubmit={submit(canRename, () => void send({ type: "rename", roomId, name: name.trim() }))}
@@ -174,6 +208,7 @@ function RoomControls({
                     Rename
                 </button>
             </form>
+            {refused("rename")}
             <form
                 className="play-inline-fields"
                 onSubmit={submit(canLimit, () => void send({ type: "limit", roomId, limit: limitNumber }))}
@@ -192,6 +227,7 @@ function RoomControls({
                     Set limit
                 </button>
             </form>
+            {refused("limit")}
             <form className="play-inline-fields" onSubmit={submit(memberValid, () => about("allow"))}>
                 <MemberField
                     label="Member ID or mention"
@@ -221,6 +257,14 @@ function RoomControls({
                 </AskFirst>
                 <MemberHelp id={helpId} />
             </form>
+            <MemberRequests
+                className="request-list"
+                requests={[...open.values()].filter(
+                    ({ operation }) => "userId" in operation && operation.roomId === roomId,
+                )}
+                label={label}
+                close={close}
+            />
             <Fold summary="Voice region">
                 <form
                     className="play-inline-fields"
@@ -235,6 +279,7 @@ function RoomControls({
                     </button>
                 </form>
             </Fold>
+            {refused("region")}
         </div>
     )
 }
@@ -252,86 +297,37 @@ export function VoiceRoomMember({
     connected: boolean
 }) {
     const { data: remote, error } = useLiveQuery(client, dashboardApi.voiceMember, { sessionToken, serverId })
-    const [sending, setSending] = useState(false),
-        [notice, setNotice] = useState(""),
-        [pendingJobId, setPendingJobId] = useState<string | null>(null),
-        [sent, setSent] = useState<{ jobId: string; operation: VoiceMemberOperation }>()
-    const looked = useRef<string | undefined>(undefined)
-    const sendingRef = useRef(false)
-    const mountedRef = useRef(true)
-    useEffect(() => {
-        mountedRef.current = true
-        return () => {
-            mountedRef.current = false
-        }
-    }, [])
-    const room = remote?.rooms[0],
-        remotePending = remote?.requests.some((row) => row.state === "queued") ?? false,
-        pendingObserved = Boolean(pendingJobId && remote?.requests.some((row) => row.id === pendingJobId)),
-        pendingLatch = Boolean(pendingJobId && !pendingObserved),
-        pending = remotePending || pendingLatch
-    useEffect(() => {
-        if (pendingObserved) setPendingJobId(null)
-    }, [pendingObserved])
-    useEffect(() => {
-        if (!pendingJobId) return
-        const timer = setTimeout(() => {
-            if (mountedRef.current) setPendingJobId(null)
-        }, REQUEST_SAFETY_MS)
-        return () => clearTimeout(timer)
-    }, [pendingJobId])
-    async function send(operation: VoiceMemberOperation) {
-        if (!connected || sendingRef.current || pending) return false
-        sendingRef.current = true
-        setSending(true)
-        setNotice("")
-        setSent(undefined)
-        try {
-            const result = await client.mutation(dashboardApi.voiceRequest, {
-                sessionToken,
-                serverId,
-                requestId: crypto.randomUUID(),
-                operation,
-            })
-            const jobId =
-                result && typeof result === "object" && "jobId" in result
-                    ? (result as { jobId?: unknown }).jobId
-                    : undefined
-            if (mountedRef.current && typeof jobId === "string" && jobId) {
-                setPendingJobId(jobId)
-                setSent({ jobId, operation })
-            }
-            return true
-        } catch (cause) {
-            if (mountedRef.current) setNotice(requestError(cause))
-            return false
-        } finally {
-            sendingRef.current = false
-            if (mountedRef.current) setSending(false)
-        }
-    }
+    const [worked, setWorked] = useState("")
+    const requests = useRequests<VoiceMemberOperation>({
+        rows: remote?.requests,
+        kind,
+        ask: (operation, requestId) => {
+            setWorked("")
+            return client.mutation(dashboardApi.voiceRequest, { sessionToken, serverId, requestId, operation })
+        },
+        applied: (operation) => setWorked(done(operation, "userId" in operation ? `Member ${operation.userId}` : "")),
+    })
+    const { open, send, close } = requests,
+        looked = useRef<string | undefined>(undefined),
+        room = remote?.rooms[0],
+        looking = waits(open.get("lookup")),
+        disabled = !connected || error
     // One read of the room when the page opens without a recent one
     useEffect(() => {
-        if (!room || !connected || looked.current === room.channelId || pending || sendingRef.current) return
+        if (!room || disabled || looking || looked.current === room.channelId) return
         looked.current = room.channelId
         if (!room.view || Date.now() - room.view.observedAt > STALE_MS) void send({ type: "lookup" })
-    }, [room, connected, pending])
-    if (error)
-        return (
-            <section className="panel">
-                <p role="alert" className="notice error">
-                    Temporary voice rooms are not available in this server right now, or your sign-in needs a refresh
-                </p>
-            </section>
-        )
-    if (!remote) return <SectionSkeleton label="Loading your voice room…" />
-    const disabled = !connected || sending || pending
-    const worked =
-        sent && remote.requests.some((row) => row.id === sent.jobId && row.state === "applied")
-            ? done(sent.operation, "userId" in sent.operation ? `Member ${sent.operation.userId}` : "")
-            : ""
+    }, [room, disabled, looking])
+    const problem = error && (
+        <LoadProblem>
+            Temporary voice rooms are not available in this server right now, or your sign-in needs a refresh
+        </LoadProblem>
+    )
+    if (!remote) return problem || <SectionSkeleton label="Loading your voice room…" />
     return (
         <>
+            {/* What was typed stays while a sign-in that ran out is renewed */}
+            {problem}
             <section className="panel" aria-label="Your voice room">
                 {!remote.rooms.length && (
                     <p className="muted">
@@ -339,7 +335,7 @@ export function VoiceRoomMember({
                     </p>
                 )}
                 {remote.rooms.map((row) => (
-                    <RoomControls key={row.channelId} room={row} disabled={disabled} send={send} />
+                    <RoomControls key={row.channelId} room={row} disabled={disabled} requests={requests} />
                 ))}
                 {/* A room that was given away is gone from this page */}
                 {!room && worked && (
@@ -352,29 +348,20 @@ export function VoiceRoomMember({
                         <button
                             type="button"
                             className="quiet"
-                            disabled={disabled}
+                            disabled={disabled || looking}
                             onClick={() => void send({ type: "lookup" })}
                         >
                             Check my room again
                         </button>
                         <span className="muted" role="status">
-                            {sending || pending
+                            {[...open.values()].some(waits)
                                 ? "Working on it…"
-                                : worked
-                                  ? worked
-                                  : room.view
-                                    ? `Checked ${localTime(room.view.observedAt)}`
-                                    : ""}
+                                : worked || (room.view ? `Checked ${localTime(room.view.observedAt)}` : "")}
                         </span>
                     </div>
                 )}
-                {notice && (
-                    <p role="alert" className="notice error">
-                        {notice}
-                    </p>
-                )}
+                <Refused request={open.get("lookup")} close={close} />
             </section>
-            <MemberRequests requests={remote.requests} label={label} />
         </>
     )
 }

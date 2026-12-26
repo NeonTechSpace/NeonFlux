@@ -14,6 +14,9 @@ import { Turnstile } from "./turnstile"
 
 type VerificationPageView = VerificationView & { turnstileSiteKey?: string; now?: number }
 const solveSeconds = VERIFICATION_SOLVE_TTL / 1000
+/** The page asks this often whether the role arrived, most of which do within seconds, and then ever less */
+const POLL_MS = 2000,
+    QUICK_POLLS = 10
 const triesText = (count: number) => count + (count === 1 ? " try" : " tries")
 const heading = "One quick check"
 
@@ -281,7 +284,7 @@ export function VerificationChallenge({
     const seqRef = useRef(0)
     const abortRef = useRef<AbortController | null>(null)
     const prevTokenRef = useRef(token)
-    const pollDelay = useRef(2000)
+    const polls = useRef(0)
     useEffect(() => {
         mountedRef.current = true
         return () => {
@@ -395,7 +398,7 @@ export function VerificationChallenge({
     useEffect(() => {
         if (prevTokenRef.current !== token) {
             prevTokenRef.current = token
-            pollDelay.current = 2000
+            polls.current = 0
             setAssistanceOpen(false)
             abortRef.current?.abort()
             abortRef.current = null
@@ -441,11 +444,15 @@ export function VerificationChallenge({
         const schedule = () => {
             window.clearTimeout(timer)
             if (document.hidden) return
-            timer = window.setTimeout(() => {
-                if (document.hidden) return
-                pollDelay.current = Math.min(30000, pollDelay.current * 2)
-                void request("inspect")
-            }, pollDelay.current)
+            const slower = Math.max(0, polls.current - QUICK_POLLS + 1)
+            timer = window.setTimeout(
+                () => {
+                    if (document.hidden) return
+                    polls.current++
+                    void request("inspect")
+                },
+                Math.min(30000, POLL_MS * 2 ** slower),
+            )
         }
         schedule()
         document.addEventListener("visibilitychange", schedule)

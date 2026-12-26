@@ -6,6 +6,7 @@ import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import type { Appeal } from "@neonflux/contracts/appeal"
 import type { ModerationCase } from "@neonflux/contracts/moderation"
+import type { PrivateDataActionOperation } from "@neonflux/contracts/private-data"
 import type {
     DashboardPrivateAccess,
     DashboardPrivateResult,
@@ -556,14 +557,14 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
     })
     assert.equal(views.length, viewsBeforeApplied + 1)
 
-    // Void warning locks subsequent actions while job-2 is queued until live access.actions settles it
+    // The case waits for its action, while the answer to its appeal goes on
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Void warning" }))
     })
     assert.deepEqual(queuedActions[1], { type: "case-void", caseNo: 3 })
     assert.equal((ui.getByRole("button", { name: "Void warning" }) as HTMLButtonElement).disabled, true)
-    assert.equal((ui.getByLabelText("Answer to appeal 7") as HTMLInputElement).disabled, true)
-    assert.equal((ui.getByRole("button", { name: "Accept appeal 7" }) as HTMLButtonElement).disabled, true)
+    assert.equal((ui.getByLabelText("New reason") as HTMLInputElement).disabled, false)
+    assert.equal((ui.getByLabelText("Answer to appeal 7") as HTMLInputElement).disabled, false)
     await publish({
         actions: [
             {
@@ -590,11 +591,9 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
         reason: "Reviewed evidence",
     })
 
-    // Owner sees Erase case locked while job-3 is pending, then unlocked once settled and requiring ERASE
+    // The owner sees Erase case, which asks for ERASE
     await publish({ check: { ...passed, owner: true } })
     const eraseBtn = ui.getByRole("button", { name: "Erase case" }) as HTMLButtonElement
-    assert.equal((ui.getByLabelText("Type ERASE to confirm") as HTMLInputElement).disabled, true)
-    assert.equal(eraseBtn.disabled, true)
     await publish({
         actions: [
             {
@@ -607,7 +606,6 @@ test("Private case actions queue edit, void, owner-only erase and appeal decisio
             },
         ],
     })
-    assert.equal((ui.getByLabelText("Type ERASE to confirm") as HTMLInputElement).disabled, false)
     assert.equal(eraseBtn.disabled, true)
     fireEvent.change(ui.getByLabelText("Type ERASE to confirm"), { target: { value: "ERASE" } })
     assert.equal(eraseBtn.disabled, false)
@@ -822,4 +820,126 @@ test("Try again on the cases page shows at once that it runs, until the live che
     })
     assert.equal(ui.queryByText("Checked just now"), null)
     assert.equal(ui.getByRole("status").textContent, "Checking your access with NeonFlux…")
+})
+
+/** Waiting appeals with a live check the test moves on, and the actions queued for them */
+async function appealsPage() {
+    let access: DashboardPrivateAccess = { serverId: "2", roleConfigured: true, check: passed, actions: [] },
+        answer: DashboardPrivateResult["status"] = "ok"
+    const listeners = new Set<() => void>(),
+        queued: PrivateDataActionOperation[] = [],
+        views: DashboardPrivateView[] = []
+    const client = {
+        watchQuery: () => ({
+            localQueryResult: () => access,
+            onUpdate: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+        }),
+        mutation: async (ref: unknown, args: { view: DashboardPrivateView; operation: PrivateDataActionOperation }) => {
+            if (getFunctionName(ref as never) === "privateData:queueAction") {
+                queued.push(args.operation)
+                return { status: "queued", jobId: `job-${queued.length}` }
+            }
+            views.push(args.view)
+            return answer === "ok"
+                ? { status: "ok", data: { type: "open-appeals", appeals: [1, 2, 3].map((no) => appealOf(no, no)) } }
+                : { status: answer }
+        },
+    } as unknown as ConvexReactClient
+    const publish = (next: Partial<DashboardPrivateAccess>) =>
+        act(async () => {
+            access = { ...access, ...next }
+            listeners.forEach((listener) => listener())
+        })
+    const ui = render(createElement(PrivateCasesSection, { client, sessionToken: "synthetic-session", serverId: "2" }))
+    await act(async () => {})
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Waiting appeals" }))
+    })
+    const box = (no: number) => ui.getByLabelText(`Answer to appeal ${no}`) as HTMLTextAreaElement,
+        button = (name: string) => ui.getByRole("button", { name }) as HTMLButtonElement
+    return {
+        ui,
+        views,
+        queued,
+        publish,
+        box,
+        button,
+        decide: async (no: number, how: "Accept" | "Reject", text: string) => {
+            fireEvent.change(box(no), { target: { value: text } })
+            await act(async () => {
+                fireEvent.click(button(`${how} appeal ${no}`))
+            })
+        },
+        settle: (states: Array<string | undefined>) =>
+            publish({
+                actions: states
+                    .map((error, index) => ({
+                        id: `job-${index + 1}`,
+                        actorId: "99",
+                        operation: queued[index]!,
+                        state: error ? ("failed" as const) : ("applied" as const),
+                        createdAt: index,
+                        expiresAt: 1000,
+                        ...(error ? { error } : {}),
+                    }))
+                    .reverse(),
+            }),
+        answerWith: (status: DashboardPrivateResult["status"]) => {
+            answer = status
+        },
+    }
+}
+
+test("Several appeals are answered in a row: Only the answered one waits, and a refusal stands in its own row", async () => {
+    const page = await appealsPage()
+    await page.decide(1, "Accept", "First answer")
+    assert.equal(page.button("Accept appeal 1").disabled, true)
+    fireEvent.change(page.box(3), { target: { value: "Half an answer" } })
+    await page.decide(2, "Reject", "Second answer")
+    assert.deepEqual(page.queued, [
+        { type: "appeal-approve", appealNo: 1, reason: "First answer" },
+        { type: "appeal-reject", appealNo: 2, reason: "Second answer" },
+    ])
+    assert.deepEqual(
+        [page.box(1), page.box(2), page.box(3)].map((box) => box.disabled),
+        [false, false, false],
+    )
+    assert.equal(page.button("Accept appeal 3").disabled, false)
+    // The check ran out meanwhile, so the page cannot be loaded again before the next one answered
+    page.answerWith("checking")
+    await page.settle([undefined, "Appeal #2 is yours"])
+    const row = (no: number) => page.ui.getByText(`Synthetic appeal ${no}`).closest("li")!
+    assert.match(row(1).textContent!, /Accepted/)
+    assert.equal(within(row(1)).queryByRole("textbox") === null, true)
+    assert.match(within(row(2)).getByRole("alert").textContent!, /^Appeal #2 is yours/)
+    assert.deepEqual([page.box(2).value, page.box(3).value], ["Second answer", "Half an answer"])
+    assert.equal(page.button("Reject appeal 2").disabled, false)
+    window.sessionStorage.clear()
+})
+
+test("A loaded page stays dimmed while a new check runs, and nothing of it is left once that did not pass", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] })
+    for (const state of ["refused", "failed"] as const) {
+        const page = await appealsPage(),
+            stage = () => page.ui.container.querySelector(".private-view-stage")
+        const field = page.box(3)
+        page.answerWith("checking")
+        await act(async () => {
+            fireEvent.click(page.button("Waiting appeals"))
+        })
+        await act(async () => context.mock.timers.tick(200))
+        await page.publish({ check: { state: "queued", requestedAt: 5 } })
+        assert.equal(stage()?.getAttribute("data-stale"), "true")
+        assert.equal(page.box(3) === field, true, "the text box someone writes in is still the same")
+        const asked = page.views.length
+        await page.publish({ check: { state, requestedAt: 5 } })
+        assert.equal(stage() === null, true)
+        assert.equal(page.ui.queryByText(/Synthetic appeal/) === null, true)
+        assert.match(page.ui.getByRole("alert").textContent!, state === "refused" ? /private data role/ : /offline/)
+        assert.equal(page.views.length, asked, "the answer of the check is enough")
+        cleanup()
+    }
 })

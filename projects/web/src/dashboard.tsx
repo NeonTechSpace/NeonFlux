@@ -207,8 +207,17 @@ function DashboardSession({
         session.data && session.dataUpdatedAt > 0 && Date.now() - session.dataUpdatedAt > SESSION_FRESH_MS,
     )
     const verifyingReturn = hidingStaleReturn || (staleSession && session.isFetching)
-    const activeSession =
-        session.data && !verifyingReturn && !(session.isError && staleSession) ? session.data : undefined
+    const activeSession = session.data ?? undefined
+    // Nobody sees or uses the page until the check answered. It stays as it was below, so what was typed and the scroll position are kept
+    const covered = verifyingReturn || (session.isError && staleSession),
+        page = useRef<HTMLDivElement>(null)
+    useIsomorphicLayoutEffect(() => {
+        if (!covered) return
+        const focused = document.activeElement as HTMLElement | null
+        return () => {
+            if (focused && page.current?.contains(focused)) focused.focus({ preventScroll: true })
+        }
+    }, [covered])
     const sessionAccount = session.data
         ? `${session.data.user.id}:${sessionIdentity(session.data.sessionToken)}`
         : undefined
@@ -237,7 +246,7 @@ function DashboardSession({
     const locationSection = location?.section
     const locationArea = location?.area
     const locationTarget = location?.target
-    const hasActiveSession = Boolean(activeSession)
+    const hasActiveSession = Boolean(activeSession) && !covered
 
     useEffect(() => {
         if (!hasActiveSession || !resolvedAuthError) return
@@ -273,7 +282,7 @@ function DashboardSession({
     }, [session.data])
 
     // Returning after >= 60s re-verifies silently within the 5m read lease (pausing writes without unmounting),
-    // and hides dashboard content behind verification once the 5m lease has expired
+    // and covers the page until the check answered once the 5m lease has expired
     useEffect(() => {
         if (typeof document === "undefined" || typeof window === "undefined") return
         let mounted = true
@@ -372,22 +381,40 @@ function DashboardSession({
     }
     if (activeSession)
         return (
-            <AccountContext.Provider value={account}>
-                <LoadAgainContext.Provider value={loadAgain}>
-                    <ManagedDashboard
-                        session={activeSession}
-                        client={client}
-                        clientManaged
-                        accessAvailable={!accessEnded && !revalidatingTab}
-                        refreshSession={checkAgain}
-                        refreshingSession={session.isFetching}
-                        clientFactory={clientFactory}
-                        catalogClock={catalogClock}
-                        location={location}
-                        navigate={navigate}
-                    />
-                </LoadAgainContext.Provider>
-            </AccountContext.Provider>
+            <>
+                <div className="session-page" ref={page} inert={covered}>
+                    <AccountContext.Provider value={account}>
+                        <LoadAgainContext.Provider value={loadAgain}>
+                            <ManagedDashboard
+                                session={activeSession}
+                                client={client}
+                                clientManaged
+                                accessAvailable={!accessEnded && !revalidatingTab && !covered}
+                                refreshSession={checkAgain}
+                                refreshingSession={session.isFetching}
+                                clientFactory={clientFactory}
+                                catalogClock={catalogClock}
+                                location={location}
+                                navigate={navigate}
+                            />
+                        </LoadAgainContext.Provider>
+                    </AccountContext.Provider>
+                </div>
+                {covered && (
+                    <div className="shell shell-lobby session-cover">
+                        <TopBar />
+                        <main className="lobby">
+                            {verifyingReturn ? (
+                                <SessionVerifyingCard />
+                            ) : (
+                                <p role="alert" className="notice error">
+                                    {checkProblem}
+                                </p>
+                            )}
+                        </main>
+                    </div>
+                )}
+            </>
         )
     const verifying = session.isPending || verifyingReturn
     return (
@@ -1001,8 +1028,8 @@ export function ServerDashboard({
                 <main className="lobby lobby-wide">
                     {requested && (
                         <p className="notice" role="status">
-                            The server in this link is not available to you. You need Manage community permission in it,
-                            and NeonFlux must be in it
+                            The server in this link is not available to you. NeonFlux may not be in it, or it has no
+                            pages for members. Changing its settings needs the Manage community permission
                         </p>
                     )}
                     <ServerPicker

@@ -810,6 +810,80 @@ test("Private case and appeal actions enforce privateDataRoleId plus staff/owner
     assert.ok(!mirrored.some((row) => JSON.stringify(row).includes("private-data")))
 })
 
+test("An action is queued after the access check ran out, several wait at once, and only the bot's fresh read decides them", async () => {
+    const { t, args, view, record } = await fixture()
+    await setRole(t, "40")
+    await t.run(async (ctx) => {
+        const row = (await ctx.db.query("moderationSettings").first())!
+        await ctx.db.patch(row._id, {
+            config: { ...defaultSettings(), staffRoleIds: { ...defaultSettings().staffRoleIds, appeals: ["42"] } },
+        })
+        for (let appealNo = 1; appealNo <= 2; appealNo++)
+            await ctx.db.insert("moderationAppeals", {
+                serverId: "10",
+                appealNo,
+                caseNo: appealNo,
+                userId: "55",
+                text: "Synthetic appeal",
+                createdAt: now,
+                status: "open",
+                erased: false,
+            })
+    })
+    await view()
+    await record(member(["40"]))
+    now += PRIVATE_ACCESS_MS + 1000
+    let request = 0
+    const queue = async (appealNo: number) =>
+        (await t.mutation(api.privateData.queueAction, {
+            ...args,
+            requestId: `00000000-0000-4000-8000-${String(++request).padStart(12, "0")}`,
+            operation: { type: "appeal-approve", appealNo, reason: "Synthetic answer" },
+        })) as { status: string; jobId: string }
+    const execute = (jobId: string, roleIds: string[]) =>
+        botCall(t, "/private-data/execute", {
+            originServerId: "10",
+            serverId: "10",
+            jobId,
+            actorId: "20",
+            observedAt: now,
+            actor: {
+                originServerId: "10",
+                userId: "20",
+                roleIds,
+                isOwner: false,
+                isAdministrator: true,
+                nativePermissionAuthorized: true,
+            },
+            present: true,
+            actorTimedOut: false,
+        })
+    const refused = await queue(1),
+        accepted = await queue(2)
+    assert.deepEqual([refused.status, accepted.status], ["queued", "queued"])
+    // Queueing asks for no view and starts no check, so it opens nothing to someone whose check ran out
+    assert.deepEqual(await view(), { status: "checking" })
+    // The private data role was taken away since the check, and an Administrator without it is refused as in the check
+    await execute(refused.jobId, ["42"])
+    await execute(accepted.jobId, ["40", "42"])
+    const state = async (jobId: string) => {
+        const { actions } = await t.query(api.privateData.access, args)
+        const { state, error } = actions!.find((row) => row.id === jobId)!
+        return error ? [state, error] : [state]
+    }
+    assert.deepEqual(await state(refused.jobId), [
+        "failed",
+        "Only the server owner or members with the private data role can do this",
+    ])
+    assert.deepEqual(await state(accepted.jobId), ["applied"])
+    const statuses = await t.run(async (ctx) =>
+        (await ctx.db.query("moderationAppeals").take(2)).map((row) => row.status),
+    )
+    assert.deepEqual(statuses, ["open", "accepted"])
+    for (let waiting = 0; waiting < 10; waiting++) await queue(1)
+    await assert.rejects(queue(1), /earlier actions to finish/)
+})
+
 test("Non-manager staff (memberServers only) holding privateDataRoleId and cases staff role successfully queues and executes case-reason via livePrivateGrant", async () => {
     permissions = "0"
     const t = backend()

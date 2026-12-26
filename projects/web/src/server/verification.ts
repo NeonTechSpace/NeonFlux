@@ -251,10 +251,11 @@ export function createVerificationHandler(
                 if (data.operation === "start" && ip && sessionKey) {
                     const inspected = await bridge.inspect({ sessionToken, linkToken: data.linkToken })
                     const velocity = await velocityGuard.check(inspected.serverId, ip, sessionKey, checkedAt)
+                    const minutes = Math.ceil(velocity.retryAfterSeconds / 60)
                     if (!velocity.allowed)
                         return Response.json(
                             {
-                                error: `Too many verification starts from this connection for this server. Ask an administrator to run ${inspected.prefix ?? "!"}verify review ${inspected.challengeId} in the server`,
+                                error: `Several people just started this check from your connection. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or ask an administrator to run ${inspected.prefix ?? "!"}verify review ${inspected.challengeId} in the server`,
                             },
                             { status: 429, headers: { ...headers, "Retry-After": String(velocity.retryAfterSeconds) } },
                         )

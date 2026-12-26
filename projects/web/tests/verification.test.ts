@@ -468,7 +468,7 @@ test("Verification velocity guard allows 3 distinct sessions per server in 15m, 
     assert.equal(startCalls.length, 4)
     const blockedText = await blocked.text()
     const blockedJson = JSON.parse(blockedText) as { error?: string }
-    assert.match(blockedJson.error ?? "", /!verify review/)
+    assert.match(blockedJson.error ?? "", /Try again in 15 minutes.*!verify review/)
     assert.equal(blockedText.includes(clientIp), false)
     assert.equal(/[a-f0-9]{64}/i.test(blockedText), false)
     for (const [, value] of blocked.headers.entries()) {

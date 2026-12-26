@@ -98,6 +98,61 @@ test("expired sign-in never renders stale server data and shows the sign-in scre
     assert.ok(ui.container.textContent?.includes("Your sign-in expired"))
 })
 
+test("coming back after a while covers the page until the sign-in is checked, and only a valid one uncovers it as it was", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] })
+    notifyManager.setScheduler(queueMicrotask)
+    let visibility = "visible",
+        calls = 0
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+    context.after(() => Reflect.deleteProperty(document, "visibilityState"))
+    const active = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: 1,
+        user: { id: "1", name: "Synthetic manager" },
+        mode: "single",
+        servers: [],
+    } satisfies WebSession
+    let answer: (response: Response) => void = () => {}
+    context.mock.method(globalThis, "fetch", () =>
+        calls++
+            ? new Promise<Response>((resolve) => {
+                  answer = resolve
+              })
+            : Promise.resolve(Response.json(active)),
+    )
+    const ui = render(createElement(Dashboard))
+    const account = () => ui.queryByRole("button", { name: "Account: Synthetic manager" }),
+        checking = () => ui.queryByText("Checking your sign-in…") !== null
+    await until(() => account() !== null)
+    const before = account()!
+    before.focus()
+    const comeBack = () =>
+        act(async () => {
+            focusManager.setFocused(false)
+            visibility = "hidden"
+            fireEvent(document, new window.Event("visibilitychange"))
+            context.mock.timers.tick(6 * 60 * 1000)
+            visibility = "visible"
+            fireEvent(document, new window.Event("visibilitychange"))
+        })
+    await comeBack()
+    assert.equal(checking(), true)
+    assert.equal(before.closest("[inert]") !== null, true)
+    // A browser takes the focus from an inert page
+    before.blur()
+    answer(Response.json(active))
+    await until(() => !checking())
+    assert.equal(account() === before, true, "the page is the same one, with all that was typed in it")
+    assert.equal(before.closest("[inert]") === null, true)
+    assert.equal(document.activeElement === before, true)
+    await comeBack()
+    assert.equal(checking(), true)
+    answer(Response.json({ user: null }, { status: 401 }))
+    await until(() => ui.queryByRole("heading", { name: "Sign in to NeonFlux" }) !== null)
+    assert.equal(ui.container.textContent?.includes("Synthetic manager"), false)
+})
+
 test("a 503 with Retry-After retries across a multi-second token rotation without surfacing an error", async (context) => {
     context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
     notifyManager.setScheduler(queueMicrotask)

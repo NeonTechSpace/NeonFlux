@@ -326,6 +326,19 @@ test("A member with no showcase limit pages through every showcase on the websit
     assert.equal(older.nextCursor, null)
 })
 
+test("A member deletes showcases in a row, ten of them waiting, while posts keep their smaller limit", async () => {
+    const f = await fixture()
+    await f.manage({ type: "settings", enabled: true, channelId: "40" })
+    await f.post({ type: "create", ...content })
+    for (let waiting = 0; waiting < 10; waiting++) await f.ask({ type: "delete", showcaseNo: 1 })
+    await assert.rejects(f.ask({ type: "delete", showcaseNo: 1 }), /earlier requests to finish/)
+    const { requests } = await f.view()
+    assert.equal(requests.filter((row) => row.state === "queued").length, 10, "the page sees all that wait")
+    await f.ask({ type: "create", ...content })
+    await f.ask({ type: "create", ...content })
+    await assert.rejects(f.ask({ type: "create", ...content }), /earlier requests to finish/)
+})
+
 test("Limits, access lists, lockdown and automod rules refuse a showcase with their reason", async () => {
     const f = await fixture()
     await f.manage({ type: "settings", enabled: true, channelId: "40", maxPerMember: 2, intervalMinutes: 10 })

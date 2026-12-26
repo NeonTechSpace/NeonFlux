@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import { getFunctionName } from "convex/server"
+import { ConvexError } from "convex/values"
 import type { ConvexReactClient } from "convex/react"
 import type {
     DashboardConfigurationOperationMap,
@@ -16,6 +17,7 @@ import { ServerDashboard } from "../src/dashboard.tsx"
 import { preloadMemberViews } from "../src/dashboard-sections.tsx"
 import { ShowcaseMember } from "../src/showcase-member.tsx"
 import { ProfileMember } from "../src/profile-member.tsx"
+import { LoadAgainContext } from "../src/load-problem.tsx"
 import { ProfileSettings, ShowcaseSettings } from "../src/showcase-settings.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -60,6 +62,7 @@ function liveClient(profileView = profile) {
     const results: Record<string, unknown> = { "showcases:member": showcases(), "profiles:member": profileView },
         listeners = new Set<() => void>()
     let nextJob = 0,
+        refusal = "",
         holdNext = false,
         releasePending: (() => void) | null = null
     const client = {
@@ -91,9 +94,13 @@ function liveClient(profileView = profile) {
                     releasePending = resolve
                 })
             }
+            if (refusal) throw new ConvexError({ error: refusal })
             return { jobId: `job${++nextJob}` }
         },
     } as unknown as ConvexReactClient
+    const refuse = (error: string) => {
+        refusal = error
+    }
     // Publishes a new live result to the mounted page, as a Convex subscription update does
     const publish = (name: string, value: unknown) => {
         results[name] = value
@@ -107,7 +114,7 @@ function liveClient(profileView = profile) {
             release?.()
         }
     }
-    return { client, watched, requests, publish, holdNextMutation }
+    return { client, watched, requests, publish, refuse, holdNextMutation }
 }
 
 test("A member server with showcases and profiles opens a member page for each and no manager section", async () => {
@@ -523,7 +530,7 @@ test("Showcase requests keep the draft until confirmed and restore rejected chan
     ui.rerender(page())
     publish([{ ...request, state: "failed", error: "Edit the link" }])
     assert.equal(title().value, "Arcade")
-    assert.equal(form().getByRole("alert").textContent, "Edit the link")
+    assert.match(form().getByRole("alert").textContent!, /^Edit the link/)
     assert.equal(post().disabled, false)
     fireEvent.change(title(), { target: { value: "Revised" } })
     await act(async () => {
@@ -577,7 +584,7 @@ test("A rejected showcase edit stays open and can be corrected beside its error"
             }),
         ),
     )
-    assert.equal(mine.getByRole("alert").textContent, "Change the text")
+    assert.match(mine.getByRole("alert").textContent!, /^Change the text/)
     assert.equal(text.value, "Updated")
     assert.equal(save.disabled, false)
     fireEvent.change(text, { target: { value: "Corrected" } })
@@ -586,6 +593,163 @@ test("A rejected showcase edit stays open and can be corrected beside its error"
     })
     assert.equal(live.requests.length, 2)
     assert.equal((live.requests[1]!.operation as { text: string }).text, "Corrected")
+})
+
+const three = showcases({
+    showcases: ["First", "Second", "Third"].map((title, index) => ({
+        ...showcases().showcases[0]!,
+        showcaseNo: index + 1,
+        title,
+    })),
+})
+const remove = async (ui: ReturnType<typeof render>, title: string) => {
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: `Delete ${title}` }))
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Delete both" }))
+    })
+}
+
+test("Several showcases are deleted in a row, and one that is refused says why in its own row", async () => {
+    const live = liveClient()
+    live.publish("showcases:member", three)
+    const ui = render(
+        createElement(ShowcaseMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    const row = (title: string) => ui.getByRole("heading", { name: title }).closest("article")!
+    await remove(ui, "First")
+    await remove(ui, "Second")
+    live.refuse("Wait for your earlier requests to finish")
+    await remove(ui, "Third")
+    assert.deepEqual(
+        live.requests.map((request) => request.operation),
+        [1, 2, 3].map((showcaseNo) => ({ type: "delete", showcaseNo })),
+    )
+    assert.match(row("First").textContent!, /Deleting…/)
+    assert.match(row("Second").textContent!, /Deleting…/)
+    assert.equal(ui.getAllByRole("alert").length, 1)
+    assert.match(within(row("Third")).getByRole("alert").textContent!, /^Wait for your earlier requests to finish/)
+    await act(async () => {
+        fireEvent.click(within(row("Third")).getByRole("button", { name: "Close" }))
+    })
+    assert.equal(ui.queryByRole("alert") === null, true)
+    window.localStorage.clear()
+})
+
+test("An old failure goes once a newer request about the same worked, and one without a place on the page can be closed", async () => {
+    const live = liveClient()
+    const request = (id: string, showcaseNo: number, state: "applied" | "failed") => ({
+        id,
+        actorId: "1",
+        state,
+        ...(state === "failed" ? { error: `Reason of ${id}` } : {}),
+        createdAt: 1,
+        expiresAt: 2,
+        operation: { type: "edit" as const, showcaseNo, title: `Title ${id}`, text: "Text", links: [] },
+    })
+    // Showcase 9 is on another page of the list
+    live.publish(
+        "showcases:member",
+        showcases({ requests: [request("c", 1, "applied"), request("b", 9, "failed"), request("a", 1, "failed")] }),
+    )
+    const ui = render(
+        createElement(ShowcaseMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    assert.equal(ui.queryByText("Reason of a") === null, true)
+    const list = ui.getByRole("list", { name: "Not done yet" })
+    assert.match(list.textContent!, /Reason of b/)
+    fireEvent.click(within(list).getByRole("button", { name: "Close" }))
+    assert.equal(ui.queryByText("Reason of b") === null, true)
+    window.localStorage.clear()
+})
+
+test("A profile text the bot refused is still there after a reload, and goes once a profile with it is saved", async () => {
+    const live = liveClient({
+        ...profile,
+        profile: { bio: "Old", links: [], color: null, updatedAt: 1 },
+    } as unknown as DashboardProfileMember)
+    const scope = { userId: "1", serverId: "5", section: "profile" }
+    const open = () =>
+        render(
+            createElement(
+                MemberDraftScopeProvider,
+                { value: scope },
+                createElement(ProfileMember, {
+                    client: live.client,
+                    sessionToken: "synthetic-session",
+                    serverId: "5",
+                    connected: true,
+                }),
+            ),
+        )
+    const operation = { type: "save" as const, bio: "A long text", links: ["https://example.org/"], color: null }
+    const saved = (state: "applied" | "failed", bio: string, links: string[], updatedAt: number) => ({
+        ...profile,
+        profile: { userId: "1", bio, links, color: null, updatedAt },
+        requests: [
+            {
+                id: "job1",
+                actorId: "1",
+                operation,
+                state,
+                createdAt: 1,
+                expiresAt: 2,
+                ...(state === "failed" ? { error: "A filter blocked this text" } : {}),
+            },
+        ],
+    })
+    let ui = open()
+    const bio = () => (ui.getByLabelText("Bio") as HTMLTextAreaElement).value
+    fireEvent.change(ui.getByLabelText("Bio"), { target: { value: "A long text" } })
+    // The backend stores the address in its full form, which counts as the same
+    fireEvent.change(ui.getByLabelText(/^Links/), { target: { value: "https://example.org" } })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Save profile" }))
+    })
+    await act(async () => live.publish("profiles:member", saved("failed", "Old", [], 1)))
+    assert.match(ui.getByRole("alert").textContent!, /^A filter blocked this text/)
+    cleanup()
+    ui = open()
+    assert.equal(bio(), "A long text")
+    await act(async () => live.publish("profiles:member", saved("applied", "A long text", operation.links, 2)))
+    assert.equal(bio(), "A long text")
+    assert.equal(window.sessionStorage.length, 0, "a saved text is no draft anymore")
+    window.sessionStorage.clear()
+})
+
+test("A page that could not be loaded offers another try", async () => {
+    for (const View of [ShowcaseMember, ProfileMember]) {
+        let tries = 0
+        const client = {
+            watchQuery: () => ({
+                localQueryResult: () => {
+                    throw new Error("Synthetic refusal")
+                },
+                onUpdate: () => () => {},
+            }),
+        } as unknown as ConvexReactClient
+        const ui = render(
+            createElement(
+                LoadAgainContext,
+                { value: { retry: () => tries++, busy: false } },
+                createElement(View, { client, sessionToken: "synthetic-session", serverId: "5", connected: true }),
+            ),
+        )
+        fireEvent.click(ui.getByRole("button", { name: "Try again" }))
+        assert.equal(tries, 1)
+        cleanup()
+    }
 })
 
 test("A manager's own page loads nothing until it is opened, and folding it keeps what was typed", async () => {

@@ -31,7 +31,8 @@ function storage(): Storage | undefined {
         return undefined
     }
 }
-const storageKey = (scope: DraftScope, form: string) =>
+/** What a form is known by across pages, servers and accounts */
+export const storageKey = (scope: Pick<DraftScope, "userId" | "serverId" | "section">, form: string) =>
     PREFIX + JSON.stringify([scope.userId, scope.serverId, scope.section, form])
 function entries(store: Storage) {
     const found: Array<{ key: string; scope: [string, string, string, string]; at: number }> = []
@@ -83,6 +84,8 @@ interface DraftReview {
     toggles?: string[] | undefined
 }
 export interface DraftForm extends DraftReview {
+    /** Its storageKey */
+    id: string
     section: string
     form: string
     temporary: boolean
@@ -141,10 +144,24 @@ export function writeDraft(scope: DraftScope, form: string, value: unknown, revi
             } catch {}
         }
     }
-    const next = { section: scope.section, form, temporary: !stored, title: form, ...review }
+    const next = { id: key, section: scope.section, form, temporary: !stored, title: form, ...review }
     if (mounted.has(key)) mounted.set(key, next)
     if (existed !== stored || evicted || (mounted.has(key) && JSON.stringify(previous) !== JSON.stringify(next)))
         changed()
+}
+/** Changes a stored draft whose form is not on the page. It keeps what the draft is called and ends when nothing is left of it */
+export function updateDraft<T>(
+    scope: DraftScope,
+    form: string,
+    change: (value: T) => T | undefined,
+    status?: DraftReview["status"],
+) {
+    const value = readDraft<T>(scope, form)
+    if (value === undefined) return
+    const next = change(value),
+        review = storedReview(storage()!, storageKey(scope, form))
+    if (next === undefined) clearDraft(scope, form)
+    else writeDraft(scope, form, next, { title: form, ...review, status })
 }
 export function clearDraft(scope: DraftScope, form: string) {
     const store = storage(),
@@ -249,7 +266,7 @@ export function useDraftForms(userId: string, serverId: string) {
             } of entries(store)) {
                 if (user !== userId || server !== serverId) continue
                 const review = storedReview(store, key)
-                forms.set(key, { section, form, temporary: false, title: "", ...review })
+                forms.set(key, { id: key, section, form, temporary: false, title: "", ...review })
             }
         for (const [key, entry] of mounted) {
             if (entry && key === storageKey({ userId, serverId, section: entry.section }, entry.form))
