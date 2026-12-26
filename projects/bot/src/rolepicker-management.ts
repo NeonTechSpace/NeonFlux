@@ -285,7 +285,14 @@ export function handleRolePickerCommand(
         // The same rule as other role settings: The server owner or an Administrator
         const authority = yield* readSafetyAuthority(client, serverId, message.author.id)
         if (!authority.isOwner && !authority.isAdmin) {
-            yield* reply("Only the server owner or an administrator can manage the role picker")
+            // Members come here to choose roles, so they get the way to the website
+            yield* reply(
+                command.type !== "status" || !page
+                    ? "Only the server owner or an administrator can manage the role picker"
+                    : (yield* store.offer({ serverId })).open
+                      ? `Choose your roles here: ${page}`
+                      : "This server has no roles to choose on the website",
+            )
             return
         }
         const actor = moderationActor(authority)

@@ -141,7 +141,8 @@ async function admit(ctx: MutationCtx, member: Doc<"greetingMembers">, destinati
         rendered = false
     }
     // The newcomer checklist goes with the greeting of its route
-    if (rendered) content = withChecklist(content, await onboardingChecklist(ctx, member.serverId, destination))
+    if (rendered)
+        content = withChecklist(content, await onboardingChecklist(ctx, member.serverId, destination, config.timing))
     const waiting = destination !== "goodbye" && config.timing === "verified"
     await ctx.db.insert("greetingDeliveries", {
         serverId: member.serverId,
@@ -310,7 +311,7 @@ export const query = serviceQuery({
                 { userId: who.userId, userName: op.userName, serverName: op.serverName },
                 op.channelId,
             ),
-            await onboardingChecklist(ctx, serverId, destination),
+            await onboardingChecklist(ctx, serverId, destination, config.timing),
         )
         return { type: "preview", content, canonicalContent: canonicalPublishingContent(content) }
     },

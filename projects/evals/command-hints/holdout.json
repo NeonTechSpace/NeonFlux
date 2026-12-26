@@ -1635,9 +1635,9 @@
         "message": "!rolepickre help",
         "audience": "member",
         "custom": [],
-        "hint": null,
-        "family": "unavailable-command",
-        "why": "Intended command is unavailable to member"
+        "hint": "rolepicker",
+        "family": "swapped-letters",
+        "why": "Letter order slipped, and members choose their roles with this command"
     },
     {
         "message": "!temproel help",

@@ -3,12 +3,14 @@ import {
     ROLE_PICKER_ROLES,
     RolePickerCompleteResult,
     RolePickerFailResult,
+    RolePickerOffer,
     RolePickerReadyResult,
     RolePickerStartResult,
     RolePickerState,
     type RolePickerCompleteRequest,
     type RolePickerFailRequest,
     type RolePickerManageRequest,
+    type RolePickerOfferRequest,
     type RolePickerQueryRequest,
     type RolePickerReadyRequest,
     type RolePickerRoleDisplay,
@@ -42,6 +44,7 @@ export class RolePickerStoreError extends Data.TaggedError("RolePickerStoreError
 export interface RolePickerStore {
     manage(input: RolePickerManageRequest): Effect.Effect<RolePickerState, RolePickerStoreError>
     settings(input: RolePickerQueryRequest): Effect.Effect<RolePickerState, RolePickerStoreError>
+    offer(input: RolePickerOfferRequest): Effect.Effect<RolePickerOffer, RolePickerStoreError>
     ready(input: RolePickerReadyRequest): Effect.Effect<RolePickerReadyResult, RolePickerStoreError>
     start(input: RolePickerStartRequest): Effect.Effect<RolePickerStartResult, RolePickerStoreError>
     complete(input: RolePickerCompleteRequest): Effect.Effect<RolePickerCompleteResult, RolePickerStoreError>
@@ -65,6 +68,7 @@ export function createRolePickerStore(config: BackendConfig): RolePickerStore {
     return {
         manage: (input) => call("manage", input, RolePickerState),
         settings: (input) => call("settings", input, RolePickerState),
+        offer: (input) => call("offer", input, RolePickerOffer),
         ready: (input) =>
             call(
                 "ready",

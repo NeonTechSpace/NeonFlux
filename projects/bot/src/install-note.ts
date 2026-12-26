@@ -1,20 +1,10 @@
+import { dashboardUrl } from "@neonflux/contracts/service"
 import { ChannelType, Permissions, sortChannels, type Client, type GuildChannel } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import { code } from "./reply-style.ts"
 import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 
-/** The server's dashboard address, or one section of it, or undefined while the bot knows no website */
-export function dashboardUrl(
-    websiteUrl: string | undefined,
-    serverId: string,
-    multi = false,
-    section?: string,
-): string | undefined {
-    if (!websiteUrl) return undefined
-    const origin = new URL(websiteUrl).origin
-    if (multi) return section ? `${origin}/servers/${serverId}/${section}` : `${origin}/servers/${serverId}`
-    return section ? `${origin}/${section}` : origin
-}
+export { dashboardUrl }
 
 /** The note the bot posts once when it is added to a server */
 export function installNote(serverId: string, prefix: string, websiteUrl: string | undefined, multi = false) {

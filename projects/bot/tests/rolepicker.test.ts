@@ -194,6 +194,7 @@ function pickerBoundary(
                 return structuredClone(state)
             }),
         settings: () => Effect.sync(() => structuredClone(state)),
+        offer: () => Effect.sync(() => ({ open: state.settings.enabled })),
         ready: () => Effect.sync(() => ({ jobs: jobs.splice(0) })),
         start: (input) =>
             Effect.suspend(() => {
@@ -931,6 +932,49 @@ test("rolepicker help, status and enable replies include the direct website link
                     assert.equal(
                         bodies[2]!.content,
                         `Role picker on. Members choose roles on the website: ${pickerLink}`,
+                    )
+                    assert.equal(bot.failures().length, 0)
+                }),
+            ),
+        )
+    }
+})
+
+test("A member who sends !rolepicker gets the way to the menus, and staff settings stay with staff", async () => {
+    for (const open of [true, false]) {
+        const serverId = createFixtures().ids.guild,
+            refuse = () => Effect.die("A member never reads the settings")
+        const rolePicker = {
+            settings: refuse,
+            manage: refuse,
+            offer: () => Effect.succeed({ open }),
+        } as unknown as RolePickerStore
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot(
+                        createBotOptions(
+                            { token, serverId, websiteUrl: "https://dashboard.synthetic.invalid" },
+                            { rolePicker },
+                        ),
+                    )
+                    const p = platform(bot, {
+                        actorOwner: false,
+                        actorPermissions: Permissions.ViewChannel | Permissions.SendMessages,
+                    })
+                    yield* bot.ready()
+                    for (const content of ["!rolepicker", "!rolepicker menu list"])
+                        yield* bot
+                            .emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
+                            .pipe(Effect.andThen(bot.idle()))
+                    assert.deepEqual(
+                        p.replies.requests().map((row) => (row.body as { content?: string }).content),
+                        [
+                            open
+                                ? "Choose your roles here: https://dashboard.synthetic.invalid/rolepicker"
+                                : "This server has no roles to choose on the website",
+                            "Only the server owner or an administrator can manage the role picker",
+                        ],
                     )
                     assert.equal(bot.failures().length, 0)
                 }),

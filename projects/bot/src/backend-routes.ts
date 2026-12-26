@@ -237,6 +237,7 @@ export const backendRoutes = {
     "/dashboard-roles/fail": "dashboardRolesFail",
     "/dashboard-roles/progress": "dashboardRolesProgress",
     "/rolepicker/settings": "rolepickerSettings",
+    "/rolepicker/offer": "rolepickerOffer",
     "/rolepicker/manage": "rolepickerManage",
     "/rolepicker/ready": "rolepickerReady",
     "/rolepicker/start": "rolepickerStart",

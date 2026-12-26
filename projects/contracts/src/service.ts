@@ -53,6 +53,18 @@ export function parseOrigin(value: string): URL | undefined {
         return undefined
     return url
 }
+/** The server's dashboard address, or one section of it, or undefined while no website is named */
+export function dashboardUrl(
+    websiteUrl: string | null | undefined,
+    serverId: string,
+    multi = false,
+    section?: string,
+): string | undefined {
+    if (!websiteUrl) return undefined
+    const origin = new URL(websiteUrl).origin
+    if (multi) return section ? `${origin}/servers/${serverId}/${section}` : `${origin}/servers/${serverId}`
+    return section ? `${origin}/${section}` : origin
+}
 /** The website origin, as the Convex deployment's NEONFLUX_WEBSITE_URL names it for the bot and the web server */
 const WebsiteUrl = Schema.String.check(Schema.makeFilter((value: string) => parseOrigin(value)?.origin === value))
 /** What the bot adopts at startup from /service/scope. websiteUrl is null when the deployment names no website */
@@ -419,6 +431,7 @@ export const BOT_FUNCTIONS = {
     dashboardRolesProgress: "mutation",
     rolepickerSettings: "query",
     rolepickerManage: "mutation",
+    rolepickerOffer: "query",
     rolepickerReady: "query",
     rolepickerStart: "mutation",
     rolepickerComplete: "mutation",

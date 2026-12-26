@@ -107,6 +107,11 @@ export const RolePickerManageRequest = Schema.Struct({
 export type RolePickerManageRequest = typeof RolePickerManageRequest.Type
 export const RolePickerQueryRequest = Schema.Struct({ serverId: Id, actor: ModerationActor })
 export type RolePickerQueryRequest = typeof RolePickerQueryRequest.Type
+export const RolePickerOfferRequest = Schema.Struct({ serverId: Id })
+export type RolePickerOfferRequest = typeof RolePickerOfferRequest.Type
+/** Whether the role picker is on and has a role to choose, for members, who may not read its settings */
+export const RolePickerOffer = Schema.Struct({ open: Schema.Boolean })
+export type RolePickerOffer = typeof RolePickerOffer.Type
 export const RolePickerMemberOperation = Schema.Union([
     Schema.Struct({ type: Schema.Literals(["claim", "drop"]), menu: name, roleId: Id }),
     Schema.Struct({ type: Schema.Literal("lookup") }),

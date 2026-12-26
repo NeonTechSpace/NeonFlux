@@ -264,8 +264,8 @@ export const commandTable = [
         name: "rolepicker",
         feature: "roles",
         group: "roles",
-        audience: "admin",
-        description: "Role menus members use on the website",
+        audience: "everyone",
+        description: "Choose your roles on the website. Staff set up the menus",
     },
     {
         name: "temprole",

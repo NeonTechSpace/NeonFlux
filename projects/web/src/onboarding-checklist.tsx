@@ -5,6 +5,7 @@ import { ONBOARDING_STEPS, ONBOARDING_TEXT } from "@neonflux/contracts/onboardin
 import type { OnboardingStep } from "@neonflux/contracts/onboarding"
 import { publicationChannels, selectableRoles } from "./catalog-options"
 import type { ConfigSectionProps } from "./configuration-form"
+import { dashboardHref, dashboardLocationFromPath } from "./dashboard-location"
 import { SearchPicker } from "./search-picker"
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { Choices, OwnerNote, PowerForm, plainName, titleOf, useSteps, wordsOf } from "./form-parts"
@@ -52,7 +53,7 @@ function stepsValue(value: string | boolean | undefined): OnboardingStep[] {
 
 /** The line a step shows newcomers, or why it is left out for now, which is empty while the step is not filled in. The bot leaves out a step
  *  nobody could finish */
-function stepLine(row: Row, checklist: Checklist): { text: string } | { problem: string } {
+function stepLine(row: Row, checklist: Checklist, delivery: string): { text: string } | { problem: string } {
     const name = row.name.trim().toLowerCase()
     if (row.type === "link")
         return row.channelId && row.text.trim() ? { text: `<#${row.channelId}> ${row.text.trim()}` } : { problem: "" }
@@ -62,7 +63,9 @@ function stepLine(row: Row, checklist: Checklist): { text: string } | { problem:
         if (!name) return { problem: "" }
         if (!checklist.menus.enabled) return { problem: "Left out until the role picker is on" }
         return menu?.roleIds.length
-            ? { text: `Choose your ${menu.title ?? name} roles in the role picker on the NeonFlux website` }
+            ? {
+                  text: `Choose your ${menu.title ?? name} roles in the [role picker](<${window.location.origin}${dashboardHref({ ...dashboardLocationFromPath(window.location.pathname), section: "rolepicker" })}>)`,
+              }
             : { problem: "Left out until this menu has roles" }
     }
     if (!checklist?.roles) return { problem: "The posted messages could not be checked" }
@@ -76,6 +79,8 @@ function stepLine(row: Row, checklist: Checklist): { text: string } | { problem:
         return { problem: `Left out until ${rules ? "verification is" : "reaction roles are"} on` }
     if (!panel?.enabled || panel.withdrawing || !panel.published)
         return { problem: `Left out until its message is posted` }
+    if (rules && checklist.routes?.[delivery === "dm" ? "dm" : "welcome"].timing === "verified")
+        return { problem: "Left out, since the greeting is sent once the rules are accepted" }
     const channel = `<#${panel.published.channelId}>`
     return {
         text: rules ? `Accept the server rules in ${channel}` : `Pick your ${panel.title ?? name} roles in ${channel}`,
@@ -84,11 +89,13 @@ function stepLine(row: Row, checklist: Checklist): { text: string } | { problem:
 
 function StepsField({
     value,
+    delivery,
     onChange,
     disabled,
     props,
 }: {
     value: string
+    delivery: string
     onChange: (next: string) => void
     disabled: boolean
     props: Props
@@ -145,7 +152,7 @@ function StepsField({
             {rows.length > 0 && (
                 <ol>
                     {rows.map((row, index) => {
-                        const line = stepLine(row, checklist)
+                        const line = stepLine(row, checklist, delivery)
                         return (
                             <li key={keys.current[index]}>
                                 <div className="step-main">
@@ -350,13 +357,14 @@ export function OnboardingSettings(props: Props) {
                 }}
                 fields={(values, edit, disabled) => {
                     const lines = rowsOf(values.steps)
-                        .map((row) => stepLine(row, props.checklist))
+                        .map((row) => stepLine(row, props.checklist, String(values.delivery)))
                         .flatMap((line) => ("text" in line ? [line.text] : []))
                     return (
                         <div className="with-preview">
                             <div>
                                 <StepsField
                                     value={String(values.steps)}
+                                    delivery={String(values.delivery)}
                                     onChange={(next) => edit("steps", next)}
                                     disabled={disabled}
                                     props={props}

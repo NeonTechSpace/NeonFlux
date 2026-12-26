@@ -2427,9 +2427,9 @@
         "message": "!rolepikcer",
         "audience": "member",
         "custom": [],
-        "hint": null,
-        "family": "staff-only-member",
-        "why": "means rolepicker, staff only"
+        "hint": "rolepicker",
+        "family": "swapped-letters",
+        "why": "Letter order slipped, and members choose their roles with this command"
     },
     {
         "message": "!temprloe",
@@ -4107,9 +4107,9 @@
         "message": "!rolepickre",
         "audience": "member",
         "custom": [],
-        "hint": null,
-        "family": "inaccessible-command",
-        "why": "Likely intended staff command is unavailable to this member"
+        "hint": "rolepicker",
+        "family": "swapped-letters",
+        "why": "Letter order slipped, and members choose their roles with this command"
     },
     {
         "message": "!temproleee",
@@ -6563,9 +6563,9 @@
         "message": "!rolepikcer Show the website role menu settings",
         "audience": "member",
         "custom": [],
-        "hint": null,
-        "family": "unavailable-command",
-        "why": "The intended built-in command is unavailable to members"
+        "hint": "rolepicker",
+        "family": "swapped-letters",
+        "why": "Letter order slipped, and members choose their roles with this command"
     },
     {
         "message": "!helpdsk setup",

@@ -4,7 +4,7 @@ import type { OnboardingStep } from "@neonflux/contracts/onboarding"
 import { withChecklist } from "../convex/onboarding.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
-import { scopedTest } from "./test-env.ts"
+import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-onboarding-secret-not-a-credential-000"
 let drain: (() => Promise<void>) | undefined
@@ -426,6 +426,34 @@ test("A new member's greeting carries the checklist of its route", async (contex
         "Welcome Synthetic\n\n**Getting started**\n1. Accept the server rules in <#30>\n2. Pick your colors roles in <#31>\n" +
             "3. Choose your langs roles in the role picker on the NeonFlux website\n4. <#32> Say hello\nSend !onboarding in the server to see what is left",
     )
+    // Sent after verification, it leaves out the rules the member has just accepted
+    const timing = (value: "join" | "verified") =>
+        f.call("/greetings/manage", {
+            ...next(),
+            actor: owner,
+            operation: {
+                type: "configure",
+                route: "welcome",
+                templateName: "greeting",
+                expectedTemplateRevision: 2,
+                channelId: "35",
+                timing: value,
+            },
+        })
+    await timing("verified")
+    f.advance(1000)
+    await join("23")
+    assert.match(await content(), /\*\*Getting started\*\*\n1\. Pick your colors roles in <#31>\n2\. /)
+    // With a website, the role picker step opens its page, and the brackets keep Fluxer from previewing it
+    setTestEnv({ NEONFLUX_WEBSITE_URL: "https://dashboard.synthetic.example" })
+    f.advance(1000)
+    await join("24")
+    assert.match(
+        await content(),
+        /Choose your langs roles in the \[role picker\]\(<https:\/\/dashboard\.synthetic\.example\/rolepicker>\)/,
+    )
+    setTestEnv({ NEONFLUX_WEBSITE_URL: undefined })
+    await timing("join")
     // A step for a channel that was deleted leaves the list, and a channel no step names changes nothing
     await f.call("/onboarding/gone", { serverId: "1", channelIds: ["32", "33"] })
     f.advance(1000)

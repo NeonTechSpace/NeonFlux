@@ -671,6 +671,7 @@ export const dashboardRolesProgress = botMutation(4096, dashboardRoles.progress)
 
 export const rolepickerSettings = botQuery(4096, rolePicker.settings)
 export const rolepickerManage = botMutation(262144, rolePicker.manage)
+export const rolepickerOffer = botQuery(4096, rolePicker.offer)
 export const rolepickerReady = botQuery(4096, rolePicker.ready)
 export const rolepickerStart = botMutation(262144, rolePicker.start)
 export const rolepickerComplete = botMutation(262144, rolePicker.complete)

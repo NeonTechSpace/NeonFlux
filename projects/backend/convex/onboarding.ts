@@ -1,6 +1,7 @@
 import { v } from "convex/values"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import type { RolesEvaluateResult } from "@neonflux/contracts/roles"
+import { dashboardUrl } from "@neonflux/contracts/service"
 import type { RolesMemberContext } from "@neonflux/contracts/shared"
 import {
     OnboardingGetRequest,
@@ -28,6 +29,7 @@ import { defaultRolesSettings, evaluationKey, memberContext, roleSnapshots, safe
 import { readRolePicker } from "./rolePickerStore.ts"
 import { defaultOnboarding, ONBOARDING_ROLE_KEY, onboardingOperation, onboardingSteps } from "./onboardingDomain.ts"
 import { completionRow, onboardingRow, onboardingSource, readOnboarding } from "./onboardingStore.ts"
+import { configuredServerScope, configuredWebsiteUrl } from "./serverScope.ts"
 import { decode, fail, source } from "./validation.ts"
 
 type Read = QueryCtx | MutationCtx
@@ -61,6 +63,12 @@ async function stepViews(
             continue
         }
         if (step.type === "menu") {
+            const page = dashboardUrl(
+                configuredWebsiteUrl(),
+                serverId,
+                configuredServerScope().mode === "multi",
+                "rolepicker",
+            )
             const menu = picker.enabled
                 ? picker.menus.find((row) => row.name === step.name && row.roleIds.length)
                 : undefined
@@ -68,7 +76,8 @@ async function stepViews(
                 menu
                     ? {
                           step,
-                          text: `Choose your ${menu.title ?? step.name} roles in the role picker on the NeonFlux website`,
+                          // The angle brackets keep Fluxer from adding a preview of the page to the greeting
+                          text: `Choose your ${menu.title ?? step.name} roles in the ${page?.startsWith("https://") ? `[role picker](<${page}>)` : "role picker on the NeonFlux website"}`,
                           state: held(menu.roleIds),
                           roleIds: menu.roleIds,
                       }
@@ -128,11 +137,19 @@ async function onboardingView(ctx: Read, serverId: string): Promise<OnboardingVi
     }
 }
 
-/** The checklist a new member receives with the greeting of the configured route, or nothing while onboarding is off or has no step to show */
-export async function onboardingChecklist(ctx: Read, serverId: string, route: "welcome" | "dm" | "goodbye") {
+/** The checklist a new member receives with the greeting of the configured route, or nothing while onboarding is off or has no step to show.
+ *  A greeting sent after verification leaves out the rules, which the member has just accepted */
+export async function onboardingChecklist(
+    ctx: Read,
+    serverId: string,
+    route: "welcome" | "dm" | "goodbye",
+    timing: "join" | "verified" | undefined,
+) {
     const settings = await readOnboarding(ctx, serverId)
     if (!settings.enabled || settings.delivery !== route) return undefined
-    const views = (await stepViews(ctx, serverId, settings)).filter((view) => view.state !== "unavailable")
+    const views = (await stepViews(ctx, serverId, settings)).filter(
+        (view) => view.state !== "unavailable" && !(view.step.type === "rules" && timing === "verified"),
+    )
     if (!views.length) return undefined
     const prefix = (await readGeneral(ctx, serverId))?.prefix ?? "!"
     return {

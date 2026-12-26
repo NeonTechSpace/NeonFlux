@@ -8,11 +8,13 @@ import {
     RolePickerCompleteRequest,
     RolePickerFailRequest,
     RolePickerManageRequest,
+    RolePickerOfferRequest,
     RolePickerQueryRequest,
     RolePickerReadyRequest,
     RolePickerStartRequest,
     type RolePickerCompleteResult,
     type RolePickerMemberOperation,
+    type RolePickerOffer,
     RolePickerOperation,
     type RolePickerReadyResult,
     type RolePickerRoleDisplay,
@@ -243,6 +245,13 @@ export const settings = serviceQuery({
         const { serverId, actor } = decode(RolePickerQueryRequest, request)
         await requireAdministrator(ctx, serverId, actor, true)
         return rolePickerState(ctx, serverId)
+    },
+})
+export const offer = serviceQuery({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<RolePickerOffer> => {
+        const { enabled, menus } = await readRolePicker(ctx, decode(RolePickerOfferRequest, request).serverId)
+        return { open: enabled && menus.some((menu) => menu.roleIds.length > 0) }
     },
 })
 

@@ -294,8 +294,13 @@ test("A manager of the server reads the member role picker and queues a request 
         jobs.map((job) => [job.id, job.state, job.operation]),
         [[asked.jobId, "queued", { type: "lookup" }]],
     )
+    // Members are sent to the website once there is a role to choose, and no longer when it is off
+    assert.deepEqual(await f.http("/rolepicker/offer", {}), { open: false })
+    await f.manage({ type: "menu-role-add", name: "colors", roleIds: ["40"] })
+    assert.deepEqual(await f.http("/rolepicker/offer", {}), { open: true })
     // The access lists and the module switch still apply to a manager
     await f.manage({ type: "module", enabled: false })
+    assert.deepEqual(await f.http("/rolepicker/offer", {}), { open: false })
     await assert.rejects(f.ask(admitted.sessionToken, { type: "lookup" }), (error) => statusOf(error) === 403)
     await assert.rejects(f.view(admitted.sessionToken), (error) => statusOf(error) === 403)
 })

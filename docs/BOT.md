@@ -293,7 +293,7 @@ The server owner and members with Administrator manage definitions with `!custom
 !auto create greeting exact "hello" embed "Welcome" "Hello {user.name}" "#3d66b8"
 ```
 
-The first responds to `!rules` with optional arguments. The second responds to messages equal to `hello`, ignoring case
+The first responds to `!rules` with "Read the rules, everyone" and to `!rules Alex` with "Read the rules, Alex". The second responds to messages equal to `hello`, ignoring case
 
 | Task                                        | Command                                                                                        |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -863,6 +863,7 @@ Members claim and drop roles on the [website](WEB.md#role-picker) from menus tha
 
 | Task                            | Command                                                                                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open it, as a member            | `!rolepicker`, which answers with the link to the menus                                                                                                       |
 | Status, switch and help         | `!rolepicker`, `!rolepicker on\|off`, `!rolepicker help`                                                                                                      |
 | List, show, add or remove menus | `!rolepicker menu list`, `!rolepicker menu show <name> [next]`, `!rolepicker menu add <name> single\|multi ["description"]`, `!rolepicker menu remove <name>` |
 | Change a menu                   | `!rolepicker menu set <name> mode single\|multi`, `!rolepicker menu set <name> description "text"\|none`                                                      |
@@ -953,10 +954,10 @@ Members finish each step through the feature it names, and NeonFlux follows what
 
 - `rules`: Accept the current rules through [rules verification](#rules-verification), including the web check
 - `panel <name>`: Hold a role from that published [reaction role panel](#reaction-role-panels)
-- `menu <name>`: Hold a role from that [role picker](#role-picker) menu
+- `menu <name>`: Hold a role from that [role picker](#role-picker) menu. The step links to the menus on the website
 - `link #channel "line"`: A channel to visit with a line of up to 100 characters. It needs no finishing
 
-A step whose panel, menu or rules verification is not published or turned off is left out until it is back. A link step whose channel was deleted is left out for good, once the bot sees the deletion or staff send `!onboarding status`, which names it. The checklist goes at the end of the greeting of the chosen route, so that route must be configured and on, see [welcome and goodbye](#welcome-and-goodbye). While it is off, `!onboarding on`, `status` and `delivery` say so, and `!setup` shows the checklist as needing a step. The greeting copies the checklist when the member joins
+A step whose panel, menu or rules verification is not published or turned off is left out until it is back. A greeting sent after verification leaves out the rules step, since the member has just accepted them. A link step whose channel was deleted is left out for good, once the bot sees the deletion or staff send `!onboarding status`, which names it. The checklist goes at the end of the greeting of the chosen route, so that route must be configured and on, see [welcome and goodbye](#welcome-and-goodbye). While it is off, `!onboarding on`, `status` and `delivery` say so, and `!setup` shows the checklist as needing a step. The greeting copies the checklist when the member joins
 
 NeonFlux checks a member's progress when their roles change, while it holds a role of every step, and when they send `!onboarding`. It keeps the checklist and the roles that finish each step in memory and reads them again after its own changes and every ten minutes, so ordinary role changes cost no backend request. A member finishes the checklist once per membership. A finished member is counted for [server analytics](#server-analytics), as a number only, and receives the completion role when one is set. The completion role follows the rules of every role NeonFlux assigns, and a member who is timed out, quarantined or has not accepted configured rules cannot receive it. If Fluxer refuses the role, `!onboarding` tries again. If Fluxer does not confirm it, NeonFlux never repeats it, and an Administrator settles it with `!onboarding reconcile @user`. NeonFlux does not remove the completion role, also not when it is changed or cleared later
 
