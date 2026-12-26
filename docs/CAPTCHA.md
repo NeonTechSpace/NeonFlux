@@ -4,18 +4,18 @@ This guide is for operators who need to understand or reproduce the visual check
 
 ## Play and design
 
-A field of soft neon dots fills a 320-pixel canvas. In its middle some of the dots turn together as a whirl, and a glowing spark lies in it. Once the spark is taken, the whirl wanders off. It gathers speed, slows down and turns about every three quarters of a second, and the spark has to stay in it
+A field of bright neon dots fills a square that is nearly as wide as a phone and up to 400 CSS pixels on larger screens. In its middle some of the dots turn together as a whirl, and a glowing spark lies in it. Once the spark is taken, the whirl wanders off. It gathers speed, slows down and turns about every three quarters of a second, and the spark has to stay in it
 
-- **Inside:** The spark's light grows. A full light needs 9 seconds from where it starts, and a full ring around the spark passes the check
-- **Outside:** The light drains more than five times as fast as it grows. The ring turns amber and shrinks with the next answer of the server, which is asked every 400 milliseconds. A phone that can vibrate gives a short tap. Light that is left can be won back by returning
+- **Inside:** The spark's light grows. A full light needs 12 seconds from where it starts, and a full ring around the spark passes the check
+- **Outside:** The light drains more than five times as fast as it grows. With the next answer of the server, which is asked every 400 milliseconds, the ring turns amber, breaks into pieces and shrinks, so its color is not the only sign. A phone that can vibrate gives a short tap. Light that is left can be won back by returning
 - **Out:** With no light left the try is over. The field dims, and the edge of the whirl appears where it had gone
 
-The whirl's edge is drawn while the field waits, because its place there is the same for everyone, and it fades in the first moment of a ride. From then on only the motion shows the whirl. The page says one line, "Keep the spark in the whirl"
+The whirl's edge is drawn while the field waits, because its place there is the same for everyone, and it fades in the first moment of a ride. From then on only the motion shows the whirl. The spark's glow and trail lie under the dots, so they never cover the whirl. One sentence before the start says what to do and by what, so reading it takes nothing off the time. After that the page says "Keep the spark in the whirl"
 
 | Input | How it moves the spark |
 | --- | --- |
 | Mouse | One click takes the spark, and it follows without the button held |
-| Finger | The spark moves as the finger moves, wherever that touches the field. A finger set down on the spark first pulls out a leash of 54 CSS pixels, so it never covers the spark. Touch screens show a grip at the end of the leash |
+| Finger | The spark moves as the finger moves, wherever that touches the field. A finger set down on the spark first pulls out a leash of 60 CSS pixels, so it covers neither the spark nor the whirl. Touch screens show a grip at the end of the leash |
 | Pen | As the mouse, for as long as it touches |
 | Arrow keys | Eight directions at 64 grid units per second. The field has the focus from the start |
 
@@ -44,7 +44,7 @@ A player without eyes who knows this code can still use the light to feel for th
 
 ## No trace in one frame
 
-The field has two layers of dots. The water fills the square with 380 dots on average, each drifting on a small circle of its own at 7 to 20 grid units per second. The whirl is a disc of 30 units radius that covers the water under it and holds dots of its own, about 16 on average, which turn around its middle once in two seconds
+The field has two layers of dots. The water fills the square with 380 dots on average, each drifting on a small circle of its own at 7 to 20 grid units per second. The whirl is a disc of 34 units radius that covers the water under it and holds dots of its own, about 21 on average, which turn around its middle once in two seconds
 
 Both layers are Poisson fields of the same density, and moving or turning such a field leaves it one. So every single frame is an even Poisson field wherever the whirl is, and a screenshot holds nothing about its place. All dots share their size and palette, a frame's dots are sent sorted by place, and nothing on the canvas trails or blurs except the spark's own path
 
@@ -52,12 +52,12 @@ The waiting field repeats every 120 frames at 30 frames per second without a sea
 
 ## Server check
 
-Coordinates use a 256-unit square, so one grid unit is 1.25 CSS pixels at the normal canvas size. Every check is decided by where the whirl was at that moment, at least every 25 milliseconds, on the straight line between two samples
+Coordinates use a 256-unit square, so one grid unit is 1.3 CSS pixels on a small phone and 1.6 on a larger screen. Every check is decided by where the whirl was at that moment, at least every 25 milliseconds, on the straight line between two samples
 
 | Check | Bound |
 | --- | --- |
-| Inside | The spark's middle at most 28 grid units from the whirl's, where its bright core reaches over the edge |
-| Light | Starts at a quarter, fills from nothing in 12 seconds inside and empties from full in 2.2 seconds outside |
+| Inside | The spark's middle at most 34 grid units from the whirl's, which is anywhere up to its edge |
+| Light | Starts at a quarter, fills from nothing in 16 seconds inside and empties from full in 2.8 seconds outside |
 | Clock | No sample from a moment that has not come yet by the server's clock |
 | Pauses | At most 20 seconds behind the server's clock over the whole ride, for a slow connection or a look at the staff's help |
 | Length | A ride ends after 25 seconds without a full light |
@@ -71,6 +71,8 @@ The state of a running ride is kept with the website session and not with the li
 
 A page that was open during an update from the earlier check asks to be reloaded. The link stays usable, and no try is used up by it
 
+The whirl's way is drawn from the seed again at every check, so a change of `moveWhirl` or `whirlWay` would move it under a running ride. Sizes, colors and the rules of the light can change without that, and a check started before such an update can be finished after it
+
 ## Evaluation
 
 From `projects/`, run:
@@ -79,53 +81,55 @@ From `projects/`, run:
 pnpm --filter @neonflux/backend run captcha:screenshots 200
 ```
 
-The command first attacks screenshots and then plays that many links with simulated players. It creates a new directory under `projects/web/.local/` with eight example PNG frames and `report.json`, which holds each rate with its 95% Wilson interval, and never overwrites an existing one. It fails when a screenshot attack beats chance by three standard errors, when a blind player's interval lies above 1%, when the interval of the people below lies under 98%, or when a control stops working. The person called careless is reported and does not fail it
+The command first attacks screenshots and then plays that many links with simulated players. It creates a new directory under `projects/web/.local/` with eight example PNG frames and `report.json`, which holds each rate with its 95% Wilson interval, and never overwrites an existing one. It fails when a screenshot attack beats chance by three standard errors, when a blind player's interval lies above 1%, when the interval of the people below lies under 98%, or when a control stops working. The careless one and the two with weak sight have lower bounds of 95%, 93% and 75%
 
 ### Screenshots
 
 [The evaluation](../projects/backend/scripts/motion-screenshot-eval.ts) renders single frames with the canvas's pixel geometry and lets density, brightness and edge attacks choose between eight places the whirl could be. Chance is 12.5%. A planted patch and two consecutive frames are positive controls
 
-| Attack on 1,000 screenshots | Found the whirl |
+| Attack on 4,200 screenshots | Found the whirl |
 | --- | --- |
-| Density | 12.6% (10.7 to 14.8) |
-| Brightness | 12.6% (10.7 to 14.8) |
-| Edges | 12.3% (10.4 to 14.5) |
-| Control: A planted patch | 96.0% (94.6 to 97.0) |
-| Control: Two consecutive frames | 82.9% (80.4 to 85.1) |
+| Density | 12.3% (11.3 to 13.3) |
+| Brightness | 12.6% (11.6 to 13.6) |
+| Edges | 12.2% (11.3 to 13.3) |
+| Control: A planted patch | 91.5% (90.6 to 92.3) |
+| Control: Two consecutive frames | 94.0% (93.2 to 94.6) |
 
 ### Players
 
 [The simulated players](../projects/backend/scripts/motion-play-eval.ts) ride real ways through the backend's own check, with two tries for each link. The numbers are from 1,000 links each
 
-People see the whirl late, are off by an error that wanders, and move with a hand or keys that lag too. The errors are standard deviations in each direction, in CSS pixels at the normal size
+People see the whirl late, are off by an error that wanders, and move with a hand or keys that lag too. The errors are standard deviations in each direction, in grid units
 
 | Person | Error, delay | Let in | Median time |
 | --- | --- | --- | --- |
-| Steady | 6 px, 0.2 s | 100% | 9 s |
-| Ordinary | 9 px, 0.26 s | 100% | 9 s |
-| Finger | 11 px, 0.28 s | 99.9%, with 93.5% of the tries | 11 s |
-| Arrow keys | 8 px, 0.3 s | 99.9%, with 98.2% of the tries | 10 s |
-| Strong tremor, a shake of 9 px in each direction | 10 px, 0.3 s | 99.4%, with 91.3% of the tries | 12 s |
-| Slow device | 9 px, 0.42 s | 99.8%, with 93.6% of the tries | 11 s |
-| Careless, reacts only after 1.2 s | 13 px, 0.32 s | 84.5%, with 60.6% of the tries | 13 s |
+| Steady | 5 units, 0.2 s | 100% | 12 s |
+| Ordinary | 7 units, 0.26 s | 100% | 12 s |
+| Finger | 9 units, 0.28 s | 100% | 12 s |
+| Arrow keys | 6 units, 0.3 s | 100% | 12 s |
+| Strong tremor, a shake of 7 units in each direction | 8 units, 0.3 s | 100%, with 99.9% of the tries | 12 s |
+| Slow device | 7 units, 0.42 s | 100% | 12 s |
+| Careless, reacts only after 1.2 s | 10 units, 0.32 s | 99.9%, with 96.8% of the tries | 13 s |
+| Weak sight | 11 units, 0.36 s | 97.7%, with 83.7% of the tries | 15 s |
+| Weak sight and a strong tremor, a shake of 8 units | 11 units, 0.36 s | 85.9%, with 63.4% of the tries | 17 s |
 
 Blind players see no dots:
 
 | Player | Let in |
 | --- | --- |
 | A resting spark, a straight drag, a circle, the path of the earlier check, or riding along just outside the whirl | None of 1,000 each |
-| The way of another ride | 1 of 1,000 |
-| Feeling its way by the light | 4 of 5,000, 0.08% (0.03 to 0.2) |
+| The way of another ride | None of 1,000 |
+| Feeling its way by the light | 6 of 5,000, 0.12% (0.06 to 0.26), with 0.06% of the tries |
 
 The last one is the strongest that was found. It knows this code, keeps a thousand whirls that fit the light it was told so far, and holds the spark where most of them will be in the next moment
 
 ## Photosensitivity
 
-Before serving a field, the generator bounds how many dots any 341 by 256 pixel view can hold at common Chrome, Firefox and Safari zoom steps from 100% to 500%. Any two frames plus twice the area of the spark at its brightest must cover at most 25% of the view. All the water of the busiest frame, also the part the whirl would cover, and every dot of the whirl count for each of the two. So the bound holds for every ride through the field, wherever the whirl goes, and nothing has to be drawn or counted while someone plays. A field that fails is drawn again from the same seed, which none of 300 needed. Real rides use at most about half of the budget
+Before serving a field, the generator bounds how many dots any 341 by 256 pixel view can hold at every size from half a device pixel for each grid unit to 6.25, which is a field of 1,600 device pixels. That covers phones with four device pixels for each CSS pixel and pages zoomed to 500%, where the field stays narrower. Any two frames plus twice the area of the spark at its brightest must cover at most 25% of the view. All the water of the busiest frame, also the part the whirl would cover, and every dot of the whirl count for each of the two. So the bound holds for every ride through the field, wherever the whirl goes, and nothing has to be drawn or counted while someone plays. A field that fails is drawn again from the same seed, which about 2 of 100 needed. Real rides use at most about three quarters of the budget
 
-This happens in the action that starts the check. Convex stops a query or mutation after one second and took about 12 times as long as a developer's computer, so a check that begins or goes on draws only the motion it hands out
+This happens in the action that starts the check. Choosing a field takes about 55 ms on a developer's computer. Convex stops a query or mutation after one second and took about 12 times as long, so a check that begins or goes on draws only the motion it hands out
 
-A dot is two grid units wide, at least three device pixels and at most eight. No palette color is saturated red. The light grows and shrinks over seconds, the field dims once in about half a second when a try ends, and nothing blinks
+A dot is as large as that bound allows: About three grid units on a plain screen, nine device pixels on a sharp phone, and less again on a strongly zoomed page. Every dot color has a contrast of about 12 to 1 with the field, and none is saturated red. The light grows and shrinks over seconds, the field dims once in about half a second when a try ends, and nothing blinks
 
 Playback pauses while staff assistance is open and ends when the deadline passes. The soft motion and the conservative area guard are designed to stay below the WCAG 2.3.1 [general and red flash thresholds](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
 

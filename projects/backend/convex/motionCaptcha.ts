@@ -1,5 +1,4 @@
 import {
-    MOTION_CAPTCHA_CANVAS,
     MOTION_CAPTCHA_COLORS,
     MOTION_CAPTCHA_FPS,
     MOTION_CAPTCHA_GRID,
@@ -19,13 +18,13 @@ import {
     type SparkSample,
 } from "@neonflux/contracts/motion-captcha"
 
-/** Dots in the field on average. About sixteen of them ride in the whirl */
+/** Dots in the field on average. About twenty-one of them ride in the whirl */
 export const MOTION_CAPTCHA_DOTS = 380
-/** How far the spark's middle may be from the whirl's, which is where the bright core of the spark reaches over the edge */
-export const SPARK_TOLERANCE = 28
+/** How far the spark's middle may be from the whirl's: Anywhere in it, up to its edge */
+export const SPARK_TOLERANCE = WHIRL_RADIUS
 /** Seconds inside that fill the light from nothing, and seconds outside that empty a full one */
-export const SPARK_FILL = 12,
-    SPARK_DRAIN = 2.2
+export const SPARK_FILL = 16,
+    SPARK_DRAIN = 2.8
 /** How much of the ride's motion is handed out past the last checked moment */
 export const SPARK_LEAD_MS = 1500
 /** How far a ride may fall behind the backend's clock over all its pauses */
@@ -36,38 +35,47 @@ const FRAME = 1 / MOTION_CAPTCHA_FPS,
 
 /** The most the spark itself lights up, in square grid units: Its core at full size and the ring around it */
 export const SPARK_LIT_AREA = 168
-export const MOTION_CAPTCHA_ZOOM_STEPS = [
-    100, 110, 115, 120, 125, 130, 133, 140, 150, 160, 170, 175, 180, 190, 200, 220, 240, 250, 260, 280, 300, 400, 500,
-].map((percent) => {
-    const unit = ((MOTION_CAPTCHA_CANVAS / MOTION_CAPTCHA_GRID) * percent) / 100,
-        size = motionDotPixels(unit),
-        // Cells a window reaches into, with a dot that is only partly in it
-        cells = (pixels: number) => Math.min(MOTION_CAPTCHA_GRID, Math.ceil((pixels + size) / unit) + 1)
-    return {
-        zoom: percent / 100,
-        columns: cells(342),
-        rows: cells(257),
-        size,
-        budget: Math.floor((0.25 * 341 * 256 - 2 * SPARK_LIT_AREA * unit ** 2) / size ** 2),
-    }
-})
+/**
+ * Device pixels for each grid unit the field is shown at. The lowest is a field of 128 pixels on a plain screen, and the highest one of
+ * 1600, which is the widest field on a phone with four device pixels for each CSS pixel, or a narrower one zoomed to 500%
+ */
+export const MOTION_CAPTCHA_SCALES = { from: 0.5, to: 6.25 }
 const GUARD_CELL = 4,
     GUARD_CELLS = MOTION_CAPTCHA_GRID / GUARD_CELL,
     /** Further than the whirl reaches, so it covers no water */
-    GUARD_AWAY = 2 * WHIRL_RADIUS
+    GUARD_AWAY = 2 * WHIRL_RADIUS,
+    GUARD_STEPS = 8
 /**
- * The windows the flash guard counts dots in, on a grid of four units. Each is large enough to hold any window of its zoom step wherever that
- * lies, so its count is an upper bound. A step whose window lies inside a lower step's with no larger budget is covered by that one
+ * The windows the flash guard counts dots in, on a grid of four units. The scales are cut into steps, and each step takes the largest window,
+ * the largest dot and the smallest budget in it, so the counts hold for every scale between. A window that lies inside another one
+ * with no larger budget is covered by that one
  */
-export const MOTION_CAPTCHA_FLASH_GUARD = MOTION_CAPTCHA_ZOOM_STEPS.filter((step, index, steps) =>
-    steps
-        .slice(0, index)
-        .every((lower) => lower.budget > step.budget && lower.columns >= step.columns && lower.rows >= step.rows),
-).map((step) => ({
-    ...step,
-    width: Math.min(GUARD_CELLS, Math.ceil((step.columns + GUARD_CELL - 1) / GUARD_CELL)),
-    height: Math.min(GUARD_CELLS, Math.ceil((step.rows + GUARD_CELL - 1) / GUARD_CELL)),
-}))
+export const MOTION_CAPTCHA_FLASH_GUARD = Array.from(
+    { length: (MOTION_CAPTCHA_SCALES.to - MOTION_CAPTCHA_SCALES.from) * GUARD_STEPS },
+    (_, index) => {
+        const low = MOTION_CAPTCHA_SCALES.from + index / GUARD_STEPS,
+            high = low + 1 / GUARD_STEPS,
+            size = Math.max(motionDotPixels(low), motionDotPixels(high)),
+            // Cells a window reaches into, wherever it starts, with a dot that is only partly in it
+            cells = (pixels: number) =>
+                Math.min(GUARD_CELLS, Math.ceil((Math.ceil((pixels + size) / low) + GUARD_CELL) / GUARD_CELL))
+        return {
+            width: cells(342),
+            height: cells(257),
+            budget: Math.floor((0.25 * 341 * 256 - 2 * SPARK_LIT_AREA * high ** 2) / size ** 2),
+        }
+    },
+).filter((step, index, steps) =>
+    steps.every(
+        (other, at) =>
+            at === index ||
+            other.budget > step.budget ||
+            other.width < step.width ||
+            other.height < step.height ||
+            // Of equal ones the first stays
+            (at > index && other.budget === step.budget && other.width === step.width && other.height === step.height),
+    ),
+)
 
 const mix = (value: number) => {
     value = Math.imul(value ^ (value >>> 16), 0x85ebca6b)
@@ -266,10 +274,11 @@ export function motionWindowPeaks(
             }
         guard.forEach(({ width, height }, index) => {
             let peak = peaks[index]!
+            const down = height * line
             for (let top = 0; top <= (GUARD_CELLS - height) * line; top += line)
-                for (let x = top, bottom = top + height * line; x <= top + GUARD_CELLS - width; x++) {
-                    const low = bottom + x - top
-                    peak = Math.max(peak, table[low + width]! - table[x + width]! - table[low]! + table[x]!)
+                for (let x = top; x <= top + GUARD_CELLS - width; x++) {
+                    const held = table[x + down + width]! - table[x + width]! - table[x + down]! + table[x]!
+                    if (held > peak) peak = held
                 }
             peaks[index] = peak
         })
@@ -313,7 +322,7 @@ export function calmField(field: MotionField): boolean {
 }
 /**
  * The first draw of a seed that no ride can make flash too much. It belongs into an action: Convex stops a mutation after one second,
- * and what takes 40 ms on a developer's computer takes half of that there
+ * and what takes 55 ms on a developer's computer takes more than half of that there
  */
 export function calmDraw(seed: string): number {
     for (let draw = 0; draw < 32; draw++) if (calmField(motionField(seed, draw))) return draw

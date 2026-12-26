@@ -627,6 +627,8 @@ test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare
     assert.match(privacy.textContent ?? "", /does not save your IP/i)
     assert.match(privacy.textContent ?? "", /track you across servers/i)
     assert.match(privacy.textContent ?? "", /!mydata/)
+    // What to do, and by what, is said while no time runs
+    assert.ok(ui.getByText(/Keep the glowing spark in it with a mouse, a finger or the arrow keys/))
     const staff = ui.getByText("Let the staff decide instead").closest("details")!
     assert.match(staff.textContent ?? "", /!verify review spark1/)
 })

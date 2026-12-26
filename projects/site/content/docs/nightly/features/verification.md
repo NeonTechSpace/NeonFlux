@@ -35,7 +35,7 @@ Jo passes the check and receives the Member role
 
 1. They react to the rules, open the private link they get, sign in and select **Start**. `!verify` sends a new link, and so does taking the reaction off and adding it again
 2. A glowing spark lies in a whirl of turning dots. Once it is taken, with a mouse, a finger, a pen or the arrow keys, the whirl wanders off
-3. They keep the spark in the whirl until its light is full, which takes about nine seconds. Outside the whirl the light drains fast, and without light the try is over
+3. They keep the spark in the whirl until its light is full, which takes about twelve seconds. Outside the whirl the light drains fast and its ring breaks into pieces, and without light the try is over
 4. The role arrives, and the page says so
 
 A link lasts ten minutes and works only for the account that got it. After **Start** there are 90 seconds and two tries, and reloading does not restart them
@@ -44,7 +44,7 @@ When the link cannot reach them, such as with closed direct messages, a note und
 
 ## When someone cannot do it
 
-Following motion is not possible for everyone. **Let the staff decide instead** on the page shows a command with a reference. The member passes it on, and an Administrator lets them in by sending it, as in `!verify review <reference>`. Many starts from one connection are sent the same way, and no IP address is stored for that
+Seeing the dots or following their motion is not possible for everyone. **Let the staff decide instead** on the page shows a command with a reference. The member passes it on, and an Administrator lets them in by sending it, as in `!verify review <reference>`. Many starts from one connection are sent the same way, and no IP address is stored for that
 
 > **Experimental:** The check stops guessing, screenshots and recordings. It does not stop a script that reads the moving dots
 

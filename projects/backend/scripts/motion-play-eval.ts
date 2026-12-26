@@ -85,6 +85,8 @@ export const PEOPLE = {
     keys: { blur: 6, delay: 0.3, react: 0.7, foresight: 0.5, keys: true },
     "strong tremor": { blur: 8, delay: 0.3, react: 0.8, foresight: 0.4, tremor: 7 },
     "slow device": { blur: 7, delay: 0.42, react: 1, foresight: 0.4, tremor: 1 },
+    "weak sight": { blur: 11, delay: 0.36, react: 1.1, foresight: 0.3, tremor: 1 },
+    "weak sight and a strong tremor": { blur: 11, delay: 0.36, react: 1.1, foresight: 0.3, tremor: 8 },
     careless: { blur: 10, delay: 0.32, react: 1.2, foresight: 0.3, tremor: 1.5 },
 } satisfies Record<string, Person>
 export function person(

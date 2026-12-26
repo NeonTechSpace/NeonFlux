@@ -112,8 +112,8 @@ function stage(context: TestContext, { ratio = 1, reducedMotion = false, finger 
         },
         /** The picture shown last, by the dot that names it */
         shown: () => {
-            const dot = draws.findLast(([color]) => color === "#57adbb")!
-            return Math.round((dot[1] + 1.5) / 1.25)
+            const dot = draws.findLast(([color]) => color === "#86e2f1")!
+            return Math.round((dot[1] + 2) / 1.25)
         },
         pending: () => callbacks.size,
         watched: () =>
@@ -230,15 +230,15 @@ test("Dots are whole device pixels at every zoom, reported by the browser or by 
         dots = () => at.draws.splice(0).slice(-5)
     assert.deepEqual(dots(), [
         ["#0e121d", 0, 0, 320, 320],
-        ["#57adbb", -1, -1, 3, 3],
-        ["#8890cf", 318, 318, 3, 3],
-        ["#72bd9e", 124, 45, 3, 3],
-        ["#aa92c3", 125, 249, 3, 3],
+        ["#86e2f1", -2, -2, 4, 4],
+        ["#c4ccff", 318, 318, 4, 4],
+        ["#92e8be", 123, 45, 4, 4],
+        ["#e8c4ff", 124, 248, 4, 4],
     ])
     for (const [ratio, by, size, dot] of [
-        [2, "zoom", 640, 5],
-        [1.5, "resize", 480, 3],
-        [5, "zoom", 1600, 8],
+        [2, "zoom", 640, 7],
+        [1.5, "resize", 480, 5],
+        [5, "zoom", 1600, 7],
     ] as const) {
         await act(async () => at.scaled(ratio, by))
         assert.equal(canvas.width, size)
@@ -264,7 +264,7 @@ test("The first arrow key sets the whirl off, and the ride goes on from the loop
     assert.equal(at.shown(), from)
     await play.reply()
     await at.run(1000)
-    assert.ok(at.draws.findLast(([color]) => color === "#57adbb")![2] > 100, "Riding")
+    assert.ok(at.draws.findLast(([color]) => color === "#86e2f1")![2] > 100, "Riding")
     const path = play.path()
     assert.ok(isSparkPath(path))
     assert.deepEqual(
@@ -333,17 +333,17 @@ test("A finger never lies on the spark: On it, it first pulls out the leash, and
     await press(field, "pointermove", 160, 200, "touch")
     await at.run(200)
     assert.equal(play.asked.length, 0, "Still under the finger")
-    await press(field, "pointermove", 160, 216, "touch")
+    await press(field, "pointermove", 160, 222, "touch")
     assert.equal(play.asked.length, 1)
     await at.run(500)
-    await press(field, "pointermove", 200, 236, "touch")
+    await press(field, "pointermove", 200, 242, "touch")
     await at.run(800)
     const [spark] = play.path().slice(-1)
-    // The finger is at 200, 236 and the spark stays the leash of 56 pixels above it
+    // The finger is at 200, 242 and the spark stays the leash of 62 pixels above it
     assert.ok(Math.abs(spark!.x * 1.25 - 200) < 1 && Math.abs(spark!.y * 1.25 - 180) < 1, JSON.stringify(spark))
     // A second finger is ignored, and lifting the first leaves the spark where it is
     await press(field, "pointerdown", 20, 20, "touch", { pointerId: 2, isPrimary: false })
-    await press(field, "pointerup", 200, 236, "touch")
+    await press(field, "pointerup", 200, 242, "touch")
     await press(field, "pointermove", 10, 10, "touch")
     await at.run(500)
     assert.deepEqual([play.path().at(-1)!.x, play.path().at(-1)!.y], [spark!.x, spark!.y])
@@ -364,7 +364,7 @@ test("A lost try shows where the whirl was and then waits again, and only its en
     // While riding, the whirl's edge is not drawn
     await at.run(600)
     await at.run(700)
-    const edge = () => at.circles.splice(0).filter(([, , radius]) => radius === 30 * 1.25)
+    const edge = () => at.circles.splice(0).filter(([, , radius]) => radius === 34 * 1.25)
     const drawn = edge()
     assert.deepEqual(
         [...new Set(drawn.filter(([x]) => x !== 160).map(([x, y]) => `${x} ${y}`))],
@@ -464,4 +464,40 @@ test("A field that cannot be read or drawn asks to reload and points to the staf
     const ui = render(createElement(MotionCanvas, rides().props))
     assert.ok(ui.getByRole("alert"))
     assert.equal(at.pending(), 0)
+})
+test("The field has as many pixels as its place on the screen, whatever that is", async (context) => {
+    const at = stage(context, { ratio: 3 })
+    Object.defineProperty(window.HTMLCanvasElement.prototype, "clientWidth", { value: 344, configurable: true })
+    const ui = render(createElement(MotionCanvas, rides().props)),
+        canvas = ui.getByRole("application") as HTMLCanvasElement
+    assert.equal(canvas.width, 1032)
+    // Turning a phone changes the place
+    Object.defineProperty(window.HTMLCanvasElement.prototype, "clientWidth", { value: 300, configurable: true })
+    await act(async () => at.scaled(3, "resize"))
+    assert.equal(canvas.width, 900)
+})
+test("A draining ring is broken into pieces, so its color is not the only sign", async (context) => {
+    const at = stage(context),
+        play = rides()
+    const ui = render(createElement(MotionCanvas, play.props))
+    await at.run(100)
+    await arrow(ui.getByRole("application"), "ArrowLeft")
+    let light = 0.9
+    const pieces = async () => {
+        at.circles.length = 0
+        await at.run(16)
+        return at.circles.filter(([, , radius]) => Math.abs(radius - 9.1 * 1.25) < 0.01).length
+    }
+    play.answers(({ path, frames }) =>
+        path ? { light: (light -= 0.05), motion: encodeMotionFrames(strip(frames! % 200, 12, 100)) } : undefined,
+    )
+    assert.equal(await pieces(), 2, "The way around and the light on it")
+    await at.run(1600)
+    assert.ok((await pieces()) > 5)
+    light = 0.5
+    play.answers(({ path, frames }) =>
+        path ? { light: (light += 0.03), motion: encodeMotionFrames(strip(frames! % 200, 12, 100)) } : undefined,
+    )
+    await at.run(900)
+    assert.equal(await pieces(), 2)
 })

@@ -20,7 +20,7 @@ import {
     whirlWay,
     MOTION_CAPTCHA_DOTS,
     MOTION_CAPTCHA_FLASH_GUARD,
-    MOTION_CAPTCHA_ZOOM_STEPS,
+    MOTION_CAPTCHA_SCALES,
     SPARK_DRAIN,
     SPARK_FILL,
     SPARK_LAG_MS,
@@ -33,6 +33,7 @@ import {
     encodeMotionFrames,
     isSparkPath,
     motionDotPixels,
+    MOTION_CAPTCHA_CANVAS,
     MOTION_CAPTCHA_LOOP,
     MOTION_CAPTCHA_RGB,
     SPARK_FIRST_LIGHT,
@@ -240,7 +241,7 @@ test("frame and path contracts reject malformed values and round trip public poi
     ])
         assert.equal(isSparkPath(bad), false)
 })
-test("photosensitivity guard covers every zoom step, the whole ride and two spark footprints", () => {
+test("photosensitivity guard covers every size of the field, the whole ride and two spark footprints", () => {
     // Any two frames of a ride stay in the budgets, wherever it goes and whichever frame it goes on from
     const calm = (frames: Parameters<typeof motionWindowPeaks>[0]) =>
         motionWindowPeaks(frames).every((peak, at) => 2 * peak <= MOTION_CAPTCHA_FLASH_GUARD[at]!.budget)
@@ -258,20 +259,27 @@ test("photosensitivity guard covers every zoom step, the whole ride and two spar
             ),
         )
     }
-    for (const step of MOTION_CAPTCHA_ZOOM_STEPS) {
-        const guard = MOTION_CAPTCHA_FLASH_GUARD.find(
-            (g) => g.columns >= step.columns && g.rows >= step.rows && g.budget <= step.budget,
+    // From a small window on a plain screen to the widest field on a sharp or strongly zoomed one, with nothing left out between
+    for (let at = 0; at <= 1000; at++) {
+        const unit = MOTION_CAPTCHA_SCALES.from + ((MOTION_CAPTCHA_SCALES.to - MOTION_CAPTCHA_SCALES.from) * at) / 1000,
+            size = motionDotPixels(unit),
+            // Grid units a view reaches into, with a dot that is only partly in it, wherever it starts on the counted cells of four
+            cells = (pixels: number) => Math.min(64, Math.floor((3.75 + (pixels + size) / unit) / 4) + 1),
+            most = Math.floor((0.25 * 341 * 256 - 2 * SPARK_LIT_AREA * unit ** 2) / size ** 2)
+        assert.ok(
+            MOTION_CAPTCHA_FLASH_GUARD.some(
+                ({ width, height, budget }) => width >= cells(341) && height >= cells(256) && budget <= most,
+            ),
+            "Uncovered scale " + unit,
         )
-        assert.ok(guard, "Uncovered zoom " + step.zoom)
-        const unit = 1.25 * step.zoom
-        assert.equal(step.size, motionDotPixels(unit))
-        assert.ok(step.budget * step.size ** 2 + 2 * SPARK_LIT_AREA * unit ** 2 <= 0.25 * 341 * 256)
-        // Any window of the step lies in a counted one, wherever it starts
-        for (let from = 0; from < 4; from++) assert.ok(from + guard.columns <= guard.width * 4 || guard.width === 64)
     }
+    // The widest field on a phone with four device pixels for each CSS pixel, and a narrower one at a zoom of 500%
+    assert.ok(
+        (MOTION_CAPTCHA_CANVAS * 4) / 256 <= MOTION_CAPTCHA_SCALES.to && (320 * 5) / 256 <= MOTION_CAPTCHA_SCALES.to,
+    )
     // The core at its largest and the ring at its full length, as the page draws them
     const outer = SPARK_SIZE / 2,
-        lit = Math.PI * 5.4 ** 2 + Math.PI * (outer ** 2 - (outer - 1.3) ** 2)
+        lit = Math.PI * 4.5 ** 2 + Math.PI * (outer ** 2 - (outer - 1.8) ** 2)
     assert.ok(lit <= SPARK_LIT_AREA, `${lit} square units`)
     const linear = (value: number) =>
         value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4
@@ -282,8 +290,9 @@ test("photosensitivity guard covers every zoom step, the whole ride and two spar
     assert.equal(calmField({ water: crowd, whirl: [], spin: 2 }), false)
     assert.equal(calmField({ water: [], whirl: crowd, spin: 2 }), false)
     assert.equal(calmField({ water: [dot], whirl: [dot], spin: 2 }), true)
-    assert.equal(rasterizeMotionFrame([{ x: 100, y: 100, color: 0 }], 1.25).pixels.filter(Boolean).length, 9)
-    assert.deepEqual([1.25, 2.5, 3.75, 5, 6.25].map(motionDotPixels), [3, 5, 7, 8, 8])
+    assert.equal(rasterizeMotionFrame([{ x: 100, y: 100, color: 0 }], 1.25).pixels.filter(Boolean).length, 16)
+    // On a phone and on a plain screen, on a sharp one and zoomed in
+    assert.deepEqual([1.25, 1.5625, 2.5, 4, 5, 6.25].map(motionDotPixels), [4, 5, 7, 9, 9, 7])
 })
 test("a check does far less than Convex's second of work allows", () => {
     // Convex took about 12 times as long as a developer's computer. Drawing the whole ride when it began took 160 ms here, and there

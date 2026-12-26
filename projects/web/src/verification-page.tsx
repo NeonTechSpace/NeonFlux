@@ -600,6 +600,13 @@ export function VerificationChallenge({
                 <>
                     {!active && <ArtEmblem src="/art/b-36-permission-lock.webp" motion="strike" size={96} />}
                     <h1>{active ? "Keep the spark in the whirl" : heading}</h1>
+                    {/* Said before the start, so reading it takes nothing off the time */}
+                    {!active && (
+                        <p>
+                            A whirl of turning dots wanders off. Keep the glowing spark in it with a mouse, a finger or
+                            the arrow keys
+                        </p>
+                    )}
                     {help}
                 </>
             }

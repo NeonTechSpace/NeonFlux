@@ -8,17 +8,21 @@ export const MOTION_CAPTCHA_LOOP = 120
 export const MOTION_CAPTCHA_COLORS = 4
 export const MOTION_CAPTCHA_RGB = [
     [14, 18, 29],
-    [87, 173, 187],
-    [136, 144, 207],
-    [114, 189, 158],
-    [170, 146, 195],
+    [134, 226, 241],
+    [196, 204, 255],
+    [146, 232, 190],
+    [232, 196, 255],
 ] as const
-export const MOTION_CAPTCHA_CANVAS = 320
-/** A dot is two grid units wide, at least three device pixels so it stays visible and at most eight so zoomed ones do not fill the view */
-export const motionDotPixels = (scale: number) => Math.max(3, Math.min(8, Math.floor(2 * scale)))
+/** The widest the field is shown, in CSS pixels */
+export const MOTION_CAPTCHA_CANVAS = 400
+/**
+ * The width of a dot in device pixels, by device pixels for each grid unit. It is as large as the flash guard allows: Three grid units on
+ * a plain screen, nine pixels on a sharp one, and less again on a strongly zoomed one, where the spark fills much of the view
+ */
+export const motionDotPixels = (scale: number) => Math.max(3, Math.floor(Math.min(2 + 2 * scale, 9, 14 - scale)))
 /** The whirl waits here, so its place at the start is no secret */
 export const SPARK_START = { x: 128, y: 128 },
-    WHIRL_RADIUS = 30
+    WHIRL_RADIUS = 34
 /** The ring the spark's light has to fill */
 export const SPARK_SIZE = 20
 export const SPARK_FIRST_LIGHT = 0.25

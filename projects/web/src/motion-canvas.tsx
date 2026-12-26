@@ -33,8 +33,8 @@ const decode = (payload: string) => {
 }
 /** The loop plays on for this many frames after the spark was taken, which hides the way to the backend and back */
 const CALL_FRAMES = 10
-/** CSS pixels between a finger and the spark it moves, so the finger never covers it */
-const LEASH = 54
+/** CSS pixels between a finger and the spark it moves, so the finger covers neither the spark nor the whirl around it */
+const LEASH = 60
 /** How far the spark may lean out before the ride begins, in grid units */
 const LEAN = 18
 /** Checks sent again before the ride is given up, and how long each may take */
@@ -336,24 +336,19 @@ export function MotionCanvas({
                         : over
             const place = mine.phase === "lost" ? mine.whirl : SPARK_START
             if (edge > 0 && place) {
-                context.globalAlpha = 0.5 * edge
+                context.globalAlpha = 0.9 * edge
                 context.strokeStyle = "#be94ff"
-                context.lineWidth = 0.9 * scale
+                context.lineWidth = 1.4 * scale
                 circle(place, WHIRL_RADIUS)
                 context.stroke()
-                context.globalAlpha = 0.07 * edge
+                context.globalAlpha = 0.12 * edge
                 context.fillStyle = "#be94ff"
                 context.fill()
-            }
-            // The dots sink when the spark went out, and come back with the next try
-            context.globalAlpha = mine.phase === "waiting" ? 0.4 + 0.6 * ease(passed / 500) : 1 - 0.6 * over
-            for (const point of frame ?? []) {
-                context.fillStyle = colors[point.color]!
-                context.fillRect(Math.round(point.x * scale - dot / 2), Math.round(point.y * scale - dot / 2), dot, dot)
             }
             const { spark, trail, shown } = mine,
                 out = mine.phase === "lost" ? over : 0,
                 tone = mine.draining || mine.phase === "lost" ? "#f5c25e" : "#be94ff"
+            // The trail and the glow lie under the dots, so the whirl around the spark stays as clear as the rest
             if (!still.current && trail.length > 1 && mine.phase === "riding") {
                 context.strokeStyle = tone
                 context.lineCap = "round"
@@ -363,34 +358,6 @@ export function MotionCanvas({
                     context.beginPath()
                     context.moveTo(trail[index - 1]!.x * scale, trail[index - 1]!.y * scale)
                     context.lineTo(trail[index]!.x * scale, trail[index]!.y * scale)
-                    context.stroke()
-                }
-            }
-            // The leash and its grip, which keep a finger off the spark
-            const hold = held.current,
-                css = MOTION_CAPTCHA_GRID / (element.clientWidth || MOTION_CAPTCHA_CANVAS)
-            const grip = hold?.touch
-                ? hold.down
-                    ? hold.at
-                    : undefined
-                : mine.phase === "waiting" && !hold && finger?.matches
-                  ? { x: spark.x, y: spark.y + LEASH * css }
-                  : undefined
-            if (grip) {
-                const x = grip.x - spark.x,
-                    y = grip.y - spark.y,
-                    far = Math.hypot(x, y),
-                    rim = SPARK_SIZE / 2 + 1,
-                    ring = 15 * css
-                if (far > rim + ring) {
-                    context.globalAlpha = 0.45
-                    context.strokeStyle = "#be94ff"
-                    context.lineWidth = 0.8 * scale
-                    context.beginPath()
-                    context.moveTo((spark.x + (x / far) * rim) * scale, (spark.y + (y / far) * rim) * scale)
-                    context.lineTo((grip.x - (x / far) * ring) * scale, (grip.y - (y / far) * ring) * scale)
-                    context.stroke()
-                    circle(grip, ring)
                     context.stroke()
                 }
             }
@@ -409,6 +376,40 @@ export function MotionCanvas({
             context.fillStyle = glow
             circle(spark, 18 + bloom * 24)
             context.fill()
+            // The dots sink when the spark went out, and come back with the next try
+            context.globalAlpha = mine.phase === "waiting" ? 0.4 + 0.6 * ease(passed / 500) : 1 - 0.6 * over
+            for (const point of frame ?? []) {
+                context.fillStyle = colors[point.color]!
+                context.fillRect(Math.round(point.x * scale - dot / 2), Math.round(point.y * scale - dot / 2), dot, dot)
+            }
+            // The leash and its grip, which keep a finger off the spark
+            const hold = held.current,
+                css = MOTION_CAPTCHA_GRID / (element.clientWidth || MOTION_CAPTCHA_CANVAS)
+            const grip = hold?.touch
+                ? hold.down
+                    ? hold.at
+                    : undefined
+                : mine.phase === "waiting" && !hold && finger?.matches
+                  ? { x: spark.x, y: spark.y + LEASH * css }
+                  : undefined
+            if (grip) {
+                const x = grip.x - spark.x,
+                    y = grip.y - spark.y,
+                    far = Math.hypot(x, y),
+                    rim = SPARK_SIZE / 2 + 1,
+                    ring = 15 * css
+                if (far > rim + ring) {
+                    context.globalAlpha = 0.8
+                    context.strokeStyle = "#be94ff"
+                    context.lineWidth = 1.2 * scale
+                    context.beginPath()
+                    context.moveTo((spark.x + (x / far) * rim) * scale, (spark.y + (y / far) * rim) * scale)
+                    context.lineTo((grip.x - (x / far) * ring) * scale, (grip.y - (y / far) * ring) * scale)
+                    context.stroke()
+                    circle(grip, ring)
+                    context.stroke()
+                }
+            }
             if (bloom) {
                 context.globalAlpha = 0.5 * (1 - bloom)
                 context.strokeStyle = "#e6d3ff"
@@ -416,27 +417,32 @@ export function MotionCanvas({
                 circle(spark, SPARK_SIZE / 2 + bloom * 30)
                 context.stroke()
             }
-            const radius = SPARK_SIZE / 2 - 0.65
+            const radius = SPARK_SIZE / 2 - 0.9,
+                full = -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, shown)
             context.lineCap = "butt"
-            context.lineWidth = 1.3 * scale
+            context.lineWidth = 1.8 * scale
             context.strokeStyle = tone
-            context.globalAlpha = 0.3
+            context.globalAlpha = 0.4
             circle(spark, radius)
             context.stroke()
             context.globalAlpha = 1 - out
             context.strokeStyle = tone === "#be94ff" ? "#e6d3ff" : tone
-            context.beginPath()
-            context.arc(
-                spark.x * scale,
-                spark.y * scale,
-                radius * scale,
-                -Math.PI / 2,
-                -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, shown),
-            )
-            context.stroke()
+            // A draining ring is broken into pieces, so its color is not the only thing that says so
+            const piece = Math.PI / 6
+            for (let from = -Math.PI / 2; from < full; from += mine.draining ? piece : Math.PI * 2) {
+                context.beginPath()
+                context.arc(
+                    spark.x * scale,
+                    spark.y * scale,
+                    radius * scale,
+                    from,
+                    mine.draining ? Math.min(full, from + piece * 0.55) : full,
+                )
+                context.stroke()
+            }
             context.fillStyle = tone === "#be94ff" ? "#ffffff" : "#ffe9bd"
             context.globalAlpha = 1 - 0.55 * out
-            circle(spark, 1.8 + 3.6 * shown)
+            circle(spark, 3 + 1.5 * shown)
             context.fill()
             context.globalAlpha = 1
         }
@@ -494,7 +500,8 @@ export function MotionCanvas({
         }
         const resize = () => {
             const ratio = window.devicePixelRatio || 1,
-                next = Math.round(MOTION_CAPTCHA_CANVAS * ratio)
+                // As many pixels as the screen gives the field, so no dot is blurred by scaling
+                next = Math.round((element.clientWidth || MOTION_CAPTCHA_CANVAS) * ratio)
             resolution?.removeEventListener("change", resize)
             resolution = window.matchMedia?.("(resolution: " + ratio + "dppx)")
             resolution?.addEventListener("change", resize)
@@ -615,7 +622,7 @@ export function MotionCanvas({
                     className="motion-canvas"
                     tabIndex={0}
                     role="application"
-                    aria-label="Keep the spark in the whirl of dots, which shows only in motion. Move it with a mouse, a finger or the arrow keys. Staff can let you in instead if you cannot use motion"
+                    aria-label="Keep the spark in the whirl of dots, which shows only in motion. Move it with a mouse, a finger or the arrow keys. Without sight or motion, the staff can decide instead, by the button above"
                     onKeyDown={(event) => key(event, true)}
                     onKeyUp={(event) => key(event, false)}
                     onBlur={() => keys.current.clear()}

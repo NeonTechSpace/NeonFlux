@@ -34,10 +34,10 @@ test("single-frame attacks use public raster pixels and controls expose planted 
         { density: 0, contrast: 0, edges: 0 },
     ])
 })
-test("people who see the whirl keep the spark in it, with a tremor, a finger, keys or a slow device", () => {
+test("people who see the whirl keep the spark in it, also with weak sight, a tremor, a finger, keys or a slow device", () => {
     for (const name of Object.keys(PEOPLE)) {
         const { links, linksWon } = playLinks(name, 0, 20)
-        assert.ok(linksWon >= (name === "careless" ? 10 : 18), `${name}: ${linksWon} of ${links}`)
+        assert.ok(linksWon >= (name === "weak sight and a strong tremor" ? 14 : 18), `${name}: ${linksWon} of ${links}`)
     }
 })
 test("nobody gets in without seeing it: Resting, dragging, circling, old or copied ways, riding along the outside or feeling for it", () => {

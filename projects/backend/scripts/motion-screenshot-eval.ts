@@ -15,6 +15,8 @@ import { WHIRL_RADIUS } from "@neonflux/contracts/motion-captcha"
 import { BLIND, PEOPLE, playLinks, seedFor, TRIES } from "./motion-play-eval.ts"
 
 export const PLACE_GUESSES = 8
+/** The share of links that people with a hard time must win at least. All others must win nearly every one */
+const HARD_FOR: Record<string, number> = { careless: 0.95, "weak sight": 0.93, "weak sight and a strong tremor": 0.75 }
 export function wilson(hits: number, total: number): [number, number] {
     const z = 1.96,
         p = hits / total,
@@ -193,8 +195,7 @@ async function main() {
         upperChance = 1 / PLACE_GUESSES + 3 * Math.sqrt(((1 / PLACE_GUESSES) * (1 - 1 / PLACE_GUESSES)) / count),
         // Only a rate whose interval lies above one percent counts, so a small run does not fail by chance
         guessed = Object.values(blind).some(({ links }) => links.interval95[0] > 0.01),
-        { careless: _careless, ...able } = people,
-        kept = Object.values(able).some(({ links }) => links.interval95[1] < 0.98)
+        kept = Object.entries(people).some(([name, { links }]) => links.interval95[1] < (HARD_FOR[name] ?? 0.98))
     if (
         best > upperChance ||
         guessed ||
