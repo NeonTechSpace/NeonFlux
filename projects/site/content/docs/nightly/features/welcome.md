@@ -78,7 +78,7 @@ A step whose panel, menu or rules are off is left out until they are back, and o
 
 ## Greet after the rules
 
-A welcome can wait until the member accepted the rules and holds the access role, see [Verification](./verification.md). On the dashboard, choose **After verification** instead of **On joining**. While nobody can verify yet, nobody gets such a greeting, and the page says why
+A welcome can wait until the member accepted the rules and holds the access role, see [Verification](./verification.md). On the dashboard, choose **After verification** instead of **On joining**. The checklist in it then leaves out the rules, since the member just accepted them. While nobody can verify yet, nobody gets such a greeting, and the page says why
 
 In chat, the text comes from a [saved message](./messages.md), which may also hold an embed:
 

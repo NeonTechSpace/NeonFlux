@@ -29,10 +29,12 @@ This needs the server owner or an Administrator
 ## Example
 
 ```text
-Sam: !custom create rules text "Read the rules: {args}"
+Sam: !custom create rules text "Please read the rules, {args|everyone}"
 Sam: !custom module on
-Rin: !rules in #welcome
-NeonFlux: Read the rules: in #welcome
+Rin: !rules Alex
+NeonFlux: Please read the rules, Alex
+Rin: !rules
+NeonFlux: Please read the rules, everyone
 
 Sam: !auto create join contains "how do I join" text "Open the form in #apply, {user.name}"
 Sam: !auto module on
@@ -60,6 +62,8 @@ These words in curly brackets are filled in when NeonFlux answers:
 | `{user.id}`      | The member's ID                                                     |
 | `{channel.id}`   | The channel's ID                                                    |
 | `{server.id}`    | The server's ID                                                     |
+
+When nothing is written after the command, `{args}` leaves a gap. `{args|everyone}` says "everyone" there instead. On the dashboard, that text has a field of its own below the message
 
 An answer can also be an embed, which is a card with a title, a text and a color: `!custom create rules embed "Rules" "Be kind and stay on topic" "#3d66b8"`
 

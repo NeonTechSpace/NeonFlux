@@ -50,7 +50,7 @@ Members read the name as it was typed, also with accents or emojis. Chat command
 
 1. Send `!rolepicker menu add colors single "Pick one color"`, or `multi` in place of `single` for several roles
 2. Send `!rolepicker menu role add colors @Red @Blue`
-3. Send `!rolepicker on`. Members open the server on the dashboard and pick there
+3. Send `!rolepicker on`. Members send `!rolepicker` for the link and pick there
 
 ## Autorole
 
@@ -137,7 +137,7 @@ Setup in chat needs the server owner or an Administrator, except for temporary r
 | `!roles reactions <name>`                                      | Finishes updating the reactions of a changed panel                  |
 | `!roles reconcile <name> [@user]`                              | Checks panel roles after an unconfirmed change                      |
 | `!roles withdraw <name> [@user]`                               | Takes one member's panel roles and reactions back                   |
-| `!rolepicker`, `!rolepicker on\|off`                           | Shows the role picker, or turns it on or off                        |
+| `!rolepicker`, `!rolepicker on\|off`                           | Gives members the link to pick roles. Staff see it or turn it on    |
 | `!rolepicker menu add <name> single\|multi ["description"]`    | Adds a menu                                                         |
 | `!rolepicker menu role add\|remove <name> @roles...`           | Changes the roles in a menu                                         |
 | `!rolepicker menu set <name> mode single\|multi`               | Allows one role or several                                          |
