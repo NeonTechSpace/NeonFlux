@@ -792,6 +792,78 @@ test("Late schedule occurrences still send on their local due day and skip once 
     assert.equal(second.state, "skipped")
     assert.equal(second.reason, "late-window")
 })
+test("A date that waited all day for a permission keeps that reason, and the inbox lists it for a week", async (t) => {
+    const f = await fixture(t)
+    await f.open(3)
+    f.advance(120000)
+    const [due] = (await read(await f.delivery({ type: "list" }))).deliveries
+    await read(await f.delivery({ type: "defer", binding: f.binding(due) }))
+    f.advance(86400000)
+    await read(await f.delivery({ type: "list" }))
+    const missed = (await f.deliveries()).deliveries[0]!
+    assert.deepEqual([missed.state, missed.reason], ["skipped", "permission"])
+    const listed = async () =>
+        (await read(await f.http("/recovery/list", { serverId: "1" }))).entries.filter(
+            (entry: { source?: string }) => entry.source === "schedules",
+        )
+    assert.equal((await listed()).length, 1)
+    f.advance(7 * 86400000)
+    assert.equal((await listed()).length, 0)
+})
+test("A scheduled post read back after an unknown outcome is listed as sent", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    f.advance(120000)
+    const [due] = (await read(await f.delivery({ type: "list" }))).deliveries,
+        { grant } = await read(await f.reserve(due))
+    await read(await f.dispatch(grant))
+    await read(
+        await f.http("/publishing/outcome", {
+            serverId: "1",
+            postNo: grant.postNo,
+            attemptId: grant.attemptId,
+            generation: grant.generation,
+            sourceId: grant.sourceId,
+            claimToken: "a".repeat(32),
+            outcome: "uncertain",
+            messageId: "8000",
+        }),
+    )
+    assert.equal((await f.deliveries()).deliveries[0]!.state, "uncertain")
+    f.advance(200000)
+    await f.change({
+        type: "reconcile",
+        deliveryId: due.deliveryId,
+        attemptId: grant.attemptId,
+        expectedGeneration: grant.generation,
+        observation: {
+            observedAt: f.now(),
+            messageId: "8000",
+            channelId: "30",
+            botId: "999",
+            content: { content: "Synthetic announcement" },
+        },
+    })
+    assert.equal((await f.deliveries()).deliveries[0]!.state, "sent")
+})
+test("Forgetting one date that is still to come says so and changes nothing", async (t) => {
+    const f = await fixture(t)
+    await f.open(2)
+    const [first] = (await f.deliveries()).deliveries,
+        { revision } = await f.show()
+    const refused = await f.manage({
+        type: "forget",
+        scheduleNo: 1,
+        expectedRevision: revision,
+        confirm: "forget",
+        occurrenceNos: [first!.occurrenceNo],
+    })
+    assert.equal(refused.status, 409)
+    const { code, error } = (await refused.json()) as { code: string; error: string }
+    assert.equal(code, "REFUSED")
+    assert.match(error, /Cancel the schedule/)
+    assert.equal(await f.stored(), 2)
+})
 test("The late window ends at the next local midnight in the delivery's zone, across daylight-saving changes", () => {
     const dueAt = Date.parse("2026-01-01T20:00Z")
     assert.equal(civilDayEnded(dueAt, "Europe/Kaliningrad", Date.parse("2026-01-01T21:59Z")), false)

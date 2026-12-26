@@ -29,7 +29,7 @@ import { Cause, Clock, Data, Effect, Exit, Scope, Semaphore } from "effect"
 import { readBoardVisibility } from "./board-permissions.ts"
 import type { BoardStore } from "./board-store.ts"
 import { readKnownChannel } from "./channel-parents.ts"
-import { contained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, warnFailure } from "./contained.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { postServerNote } from "./install-note.ts"
 import { readNativeMember } from "./member-evidence.ts"
@@ -137,6 +137,7 @@ export function createBoardRuntime(
         view = next
         yield* loadRecords
     })
+    const lastingRead = createLastingRead()
     const publish = (client: Client, grant: PublishingGrant, messageId: string, board: Board) =>
         Effect.gen(function* () {
             const consumer = grant.consumer
@@ -275,6 +276,7 @@ export function createBoardRuntime(
                         authorId: message.author.id,
                         sourceAt: yield* sourceTimestamp(message),
                         count,
+                        again: true,
                         context: {
                             originServerId: serverId,
                             observedAt,
@@ -288,10 +290,24 @@ export function createBoardRuntime(
                 else if (result.type === "progress" && result.recorded) {
                     remember(messageId, board.name)
                     if (started) yield* started.wake
-                }
+                } else if (result.type === "progress" && result.againAt !== undefined)
+                    // The number may not change yet and perhaps no further reaction comes, so it is checked again then
+                    yield* schedule(
+                        client,
+                        messageId,
+                        channelId,
+                        [board.name],
+                        Math.min(Math.max(result.againAt - observedAt, 0) + 1000, 2 * BOARD_COUNT_WAIT_MS),
+                    )
             }
         })
-    const schedule = (client: Client, messageId: string, channelId: string, names: readonly string[]) =>
+    const schedule = (
+        client: Client,
+        messageId: string,
+        channelId: string,
+        names: readonly string[],
+        after?: number,
+    ): Effect.Effect<void> =>
         Effect.gen(function* () {
             const current = waiting.get(messageId)
             if (current) {
@@ -301,7 +317,8 @@ export function createBoardRuntime(
             if (!started || waiting.size >= BOARD_WAITING_MAX) return
             const entry = { channelId, names: new Set(names) }
             waiting.set(messageId, entry)
-            const wait = names.some((name) => records.get(messageId)?.has(name)) ? BOARD_COUNT_WAIT_MS : BOARD_WAIT_MS
+            const wait =
+                after ?? (names.some((name) => records.get(messageId)?.has(name)) ? BOARD_COUNT_WAIT_MS : BOARD_WAIT_MS)
             yield* Effect.sleep(wait).pipe(
                 Effect.andThen(Effect.sync(() => waiting.delete(messageId))),
                 Effect.andThen(line.withPermit(check(client, messageId, entry.channelId, entry.names))),
@@ -451,10 +468,7 @@ export function createBoardRuntime(
                         if (boardRuntimes.get(serverId) === runtime) boardRuntimes.delete(serverId)
                     }),
                 )
-                yield* Effect.forkIn(
-                    contained(load, "Boards could not be loaded. They wait for the next change"),
-                    scope,
-                )
+                yield* Effect.forkIn(lastingRead(load, "Boards could not be loaded. They are read again", scope), scope)
                 return { notify: () => wake }
             }),
         /** After a chat change, which reports the new boards */
@@ -470,7 +484,9 @@ export function createBoardRuntime(
                 }
             }),
         /** After a dashboard change or a restored backup */
-        reload: contained(load, "Boards could not be loaded. They wait for the next change"),
+        reload: Effect.suspend(() =>
+            lastingRead(load, "Boards could not be loaded. They are read again", started?.scope),
+        ),
         view: () => view,
         /** A deleted channel or thread takes its messages with it, without message events. With no boards this costs nothing */
         channelDeleted: (channelId: string, isThread: boolean) =>

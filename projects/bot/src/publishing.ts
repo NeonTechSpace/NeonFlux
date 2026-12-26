@@ -13,6 +13,7 @@ import {
     type PublishingContent,
     type PublishingGrant,
     type PublishingPost,
+    emptyPublishingEmbed,
 } from "@neonflux/contracts/publishing-base"
 import type { SchedulesAutomationContext } from "@neonflux/contracts/schedules"
 import type { SuggestionsCardContext } from "@neonflux/contracts/suggestions"
@@ -52,17 +53,37 @@ import { readSchedulesContext } from "./schedule-permissions.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { serverOption } from "./server-scope.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
-import { code, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
+import { at, code, notSetUp, replyCard, replyText, snippet, type Card } from "./reply-style.ts"
 import { channelFix } from "./dashboard-fix.ts"
+import { causeFix } from "./permission-fix.ts"
 
 export class PublishingHandlingError extends Data.TaggedError("PublishingHandlingError")<{
     readonly stage: "grant" | "snapshot" | "identity"
 }> {}
-const inputContent = (value: PublishingContent) => ({
+export const inputContent = (value: PublishingContent) => ({
     content: value.content,
-    embeds: value.embed ? [value.embed] : [],
+    embeds: value.embed && !emptyPublishingEmbed(value.embed) ? [value.embed] : [],
 })
 
+/** The one role the text of an alert or feed post names, which that message may notify. The backend writes that text, never a member */
+const alertRole = (grant: PublishingGrant) =>
+    grant.consumer?.type === "youtube" || grant.consumer?.type === "twitch" || grant.consumer?.type === "feed"
+        ? /^<@&(\d{1,19})>$/.exec(grant.content.content)?.[1]
+        : undefined
+// The most members one event reminder may notify, as the backend writes them
+const REMINDER_MENTIONS = 50
+/**
+ * The members a new post notifies: A celebration only its own member, and an event reminder the members on its last line, where the backend
+ * names who is going. A member mentioned anywhere else in a post is not notified
+ */
+export function mentionedMembers({ consumer, content }: Pick<PublishingGrant, "consumer" | "content">) {
+    if (consumer?.type === "milestone") return [consumer.userId]
+    if (consumer?.type !== "event" || consumer.purpose !== "reminder") return []
+    const line = content.content.split("\n").at(-1)!
+    return /^(?:<@\d+>(?: |$))+$/.test(line)
+        ? [...line.matchAll(/<@(\d+)>/g)].map(([, userId]) => userId!).slice(0, REMINDER_MENTIONS)
+        : []
+}
 type PublishingStage = "authorization" | "claim" | "native" | "readback" | "acknowledgement"
 const publishingFailureClasses = [
     "MessageError",
@@ -315,13 +336,23 @@ export function performPublishingGrant(
             )
             if (nativeBudget <= 0) return yield* Effect.fail(new PublishingHandlingError({ stage: "grant" }))
             dispatched = true
+            const mentioned = alertRole(grant),
+                members = mentionedMembers(grant),
+                message = {
+                    ...inputContent(grant.content),
+                    ...(mentioned
+                        ? { allowedMentions: { roles: [mentioned] } }
+                        : members.length
+                          ? { allowedMentions: { users: members, roles: [], everyone: false } }
+                          : {}),
+                }
             // In a forum or media channel the content becomes the first message of a new post
             const post = createsPost
                 ? yield* client.threads.createPost(
                       grant.channelId,
                       {
                           name: grant.forumPostName!,
-                          message: inputContent(grant.content),
+                          message,
                           ...(appliedTagIds?.length ? { appliedTagIds } : {}),
                       },
                       { timeoutMs: nativeBudget },
@@ -330,7 +361,7 @@ export function performPublishingGrant(
             const returned = post
                 ? post.message
                 : grant.action === "send"
-                  ? yield* client.messages.send(grant.channelId, inputContent(grant.content), {
+                  ? yield* client.messages.send(grant.channelId, message, {
                         timeoutMs: nativeBudget,
                     })
                   : yield* client.messages.edit(
@@ -393,6 +424,10 @@ export function performPublishingGrant(
             acknowledged,
             ...(messageId ? { messageId, ...(createdThreadId ? { threadId: createdThreadId } : {}) } : {}),
             ...(refused ? { refused } : {}),
+            // What to change, for a send that failed or was refused for a reason staff can fix
+            ...((outcome === "failed" || refused) && Exit.isFailure(result)
+                ? causeFix(result.cause, grant.channelId)
+                : {}),
             // The message to edit was deleted, so no later edit can succeed
             ...(missing ? { missing: true as const } : {}),
         }
@@ -452,20 +487,26 @@ function postSource(post: PublishingPost, prefix: string) {
         ? `${post.attempt.draftKind === "template" ? "Template" : "Draft"} ${post.attempt.draftName}`
         : `Sent with ${prefix}publish`
 }
+/** Whether a post waits for a check. A check keeps what it found beside the outcome of the send or edit */
+export const postUnconfirmed = (post: Pick<PublishingPost, "outcome" | "attempt">) =>
+    post.outcome === "uncertain" && !post.attempt.resolution
 /** Where a post stands, in words. An unconfirmed post names the command that checks it */
-export const postState = (post: Pick<PublishingPost, "outcome" | "channelId">, check: string) => {
-    const where = format.channelMention(post.channelId)
-    return post.outcome === "sent"
+export const postState = (post: Pick<PublishingPost, "outcome" | "channelId" | "attempt">, check: string) => {
+    const where = format.channelMention(post.channelId),
+        matched = post.outcome === "uncertain" ? post.attempt.resolution?.matched : undefined
+    return post.outcome === "sent" || matched === "intended"
         ? `Posted in ${where}`
         : post.outcome === "pending"
           ? `Sending to ${where}`
-          : post.outcome === "failed"
-            ? `Could not be posted in ${where}`
-            : `Not confirmed yet, run ${check}`
+          : matched === "previous" || (post.outcome === "failed" && post.attempt.action === "edit")
+            ? `Posted in ${where} with its earlier content, since its last change did not arrive`
+            : post.outcome === "failed"
+              ? `Could not be posted in ${where}`
+              : `Not confirmed yet, run ${check}`
 }
 /** The reply once NeonFlux sent or edited a post, or could not say whether it did */
 export const grantOutcome = (
-    outcome: { outcome: string; acknowledged: boolean },
+    outcome: { outcome: string; acknowledged: boolean; missing?: true },
     label: string,
     grant: Pick<PublishingGrant, "channelId" | "action">,
     check: string,
@@ -474,14 +515,20 @@ export const grantOutcome = (
     const where = format.channelMention(grant.channelId),
         done = grant.action === "edit" ? "updated" : "posted"
     return (
-        `${outcome.outcome === "sent" ? `${label} is ${done} in ${where}` : outcome.outcome === "failed" ? `${label} could not be ${done} in ${where}` : `${label} is not confirmed yet, run ${check}`}` +
+        `${outcome.outcome === "sent" ? `${label} is ${done} in ${where}` : outcome.missing ? `The message of ${label} in ${where} was deleted, so it can no longer be changed. Send it again to have it back` : outcome.outcome === "failed" ? `${label} could not be ${done} in ${where}` : `${label} is not confirmed yet, run ${check}`}` +
         `${outcome.acknowledged ? "" : `. NeonFlux could not record the result, so check it with ${status}`}`
     )
 }
 /** What a check of a post's message found. A check records what Fluxer shows and never sends, edits or deletes */
 export function checkedPost(post: PublishingPost, label: string) {
     const matched = post.attempt.resolution?.matched,
-        where = format.channelMention(post.channelId)
+        where = format.channelMention(post.channelId),
+        { observation, canonicalContent } = post.attempt,
+        // The backend settles an attempt once its window, its request and a margin of five seconds are over
+        settledAt = post.attempt.dispatchExpiresAt + post.attempt.nativeDeadlineMs + 5000
+    // While the send or edit could still be on its way, the message says nothing final, whether it matches or not
+    if (!matched && post.outcome === "uncertain" && observation && observation.observedAt < settledAt)
+        return `${label} cannot be confirmed yet${equalPublishingContent(observation.content, canonicalContent) ? `, though its message in ${where} matches what NeonFlux sent` : ""}. Check it again after ${at(settledAt)}. Nothing was sent, edited or deleted`
     return `${
         matched === "intended" || (!matched && post.outcome === "sent")
             ? `${label} is confirmed in ${where}`
@@ -514,7 +561,7 @@ export function handlePublishing(
         post.messageId || post.consumer ? code(`${prefix}publish reconcile ${post.postNo}`) : resolve(post.postNo)
     // A list line says only that a post is not confirmed. One note under the list names the commands that settle it
     const postLine = (post: PublishingPost) =>
-        `**#${post.postNo}** ${postSource(post, prefix)}: ${post.outcome === "uncertain" ? "Not confirmed yet" : postState(post, "")}`
+        `**#${post.postNo}** ${postSource(post, prefix)}: ${postUnconfirmed(post) ? "Not confirmed yet" : postState(post, "")}`
     // Where the command posts, so a refusal names what is wrong with that channel
     let destination: { channelId: string; hasEmbed: boolean } | undefined
     const readDestination = (channelId: string, hasEmbed: boolean) => {
@@ -624,7 +671,7 @@ export function handlePublishing(
                     title: "Posts",
                     description: result.posts.map(postLine).join("\n") || "No posts yet",
                     fields: next(result.nextBeforePostNo),
-                    ...(result.posts.some((post) => post.outcome === "uncertain")
+                    ...(result.posts.some(postUnconfirmed)
                         ? {
                               note:
                                   `Check a post that is not confirmed with ${code(`${prefix}publish reconcile <post>`)}, ` +

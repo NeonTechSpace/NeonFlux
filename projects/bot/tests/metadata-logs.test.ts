@@ -15,14 +15,14 @@ import type {
     MetadataLogsQueryResult,
     MetadataLogsCounters,
 } from "@neonflux/contracts/metadata-logs"
-import { metadataLogContent, metadataMessageLink } from "@neonflux/contracts/metadata-logs"
+import { metadataCategoryLabels, metadataLogContent, metadataMessageLink } from "@neonflux/contracts/metadata-logs"
 import assert from "node:assert/strict"
 import test from "node:test"
 
 import { parseServerScope } from "@neonflux/contracts/service"
 import { links, Permissions, type Message } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Deferred, Effect, Exit, Fiber, Redacted } from "effect"
+import { Clock, Deferred, Effect, Exit, Fiber, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { readChannelParent } from "../src/channel-parents.ts"
@@ -47,6 +47,7 @@ import {
     metadataLogEventSelectors,
 } from "../src/metadata-log-command.ts"
 import {
+    createMetadataOperationReporter,
     METADATA_BATCH_WINDOW_MS,
     processMetadataLogsPass,
     startMetadataLogsWorker,
@@ -104,8 +105,7 @@ function state() {
             Effect.sync((): MetadataLogsWorkResult => {
                 calls.push(input)
                 if (input.operation.type === "discover") return { type: "work", records: [record] }
-                if (input.operation.type === "reserve") return { type: "reserved", grant }
-                if (input.operation.type === "claim") return { type: "claimed", claimed: true, grant }
+                if (input.operation.type === "reserve") return { type: "claimed", claimed: true, grant }
                 return { type: "record", record }
             }),
     }
@@ -614,7 +614,7 @@ test("claim response clock fence prevents delayed first dispatch", async () => {
                     resume = yield* Deferred.make<void>(),
                     original = r.store.work
                 r.store.work = (input) =>
-                    input.operation.type === "claim"
+                    input.operation.type === "reserve"
                         ? Deferred.succeed(entered, undefined).pipe(
                               Effect.andThen(Deferred.await(resume)),
                               Effect.andThen(original(input)),
@@ -646,7 +646,7 @@ test("lost claim response leaves no native send or falsely proven no-dispatch ou
                     p = nativeSetup(bot, r.grant.content, r.grant.embed),
                     original = r.store.work
                 r.store.work = (input) =>
-                    input.operation.type === "claim"
+                    input.operation.type === "reserve"
                         ? Effect.fail(new MetadataLogsStoreError({ operation: "work", status: null }))
                         : original(input)
                 assert(
@@ -686,17 +686,22 @@ test("a log channel that Fluxer says is gone fails its post for good, while a se
                     assert.equal(read.requests().length, 1)
                     assert.equal(p.sends.requests().length, 0)
                     const binding = metadataLogBinding(r.record.delivery)
-                    // A missing channel settles the post at once. Any other failed read keeps it for the next minute's try
+                    // A missing channel settles the post at once. Any other failed read lets the channel's posts wait
                     assert.deepEqual(
                         r.calls.map((call) => call.operation),
                         [
                             { type: "discover" },
                             variation === "gone"
                                 ? { type: "destination-missing", binding }
-                                : { type: "defer", binding },
+                                : {
+                                      type: "channel-wait",
+                                      channelId,
+                                      recordNo: r.record.recordNo,
+                                      reason: "unavailable",
+                                  },
                         ],
                     )
-                    assert.deepEqual(reports, variation === "gone" ? [] : ["delivery-failure"])
+                    assert.deepEqual(reports, [])
                 }),
             ).pipe(Effect.provide(TestClock.layer())),
         )
@@ -1867,7 +1872,7 @@ test("metadata categories and event overrides show plain labels in their own rep
                         description: [
                             ...metadataLogGroupCategories.map(
                                 (category, i) =>
-                                    `**${category[0]!.toUpperCase()}${category.slice(1)}**: On in <#${destinations[i]}>, owner <@${f.ids.user}>. NeonFlux lacks Send messages, Embed links, Read message history`,
+                                    `**${metadataCategoryLabels[category]}**: On in <#${destinations[i]}>, owner <@${f.ids.user}>. NeonFlux lacks Send messages, Embed links, Read message history`,
                             ),
                             "Change one with `!logs metadata route <category> <channel> [owner] on|off`",
                         ].join("\n"),
@@ -2049,7 +2054,7 @@ test("event lists, a record and the counters use plain labels and short replies"
                             { name: "Moderation cases stored", value: "12" },
                             {
                                 name: "Metadata events stored",
-                                value: "9500: Membership 9000, Resources 100, Messages 100, Audit 100, Settings 100, Operations 50, Security 50",
+                                value: "9500: Members 9000, Server 100, Messages 100, Audit log 100, Bot Config 100, Bot Health 50, Security 50",
                             },
                             { name: "Log posts", value: "4 waiting, 1 posting, 2 failed, 3 not confirmed" },
                         ],
@@ -2546,6 +2551,107 @@ test("a deleted message of another bot stays out of message logs, while a member
     )
 })
 
+test("failures right after a reported one go out together when the minute ends, also when the backend had to wait", async () => {
+    const reported: [string, number, number][] = []
+    let busy = false
+    const store: MetadataLogsStore = {
+        ...state().store,
+        admit: (input) =>
+            Effect.gen(function* () {
+                if (busy) {
+                    busy = false
+                    return { admitted: false, duplicate: false, reason: "rate-limited" } as const
+                }
+                const minute = ((yield* Clock.currentTimeMillis) - now) / 60000
+                reported.push([input.event.type, input.event.count, minute])
+                return { admitted: true, duplicate: false, record: state().record } as const
+            }),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const report = createMetadataOperationReporter(store, f.ids.guild, yield* Effect.scope)
+                for (let i = 0; i < 4; i++) yield* report("delivery-failure")
+                yield* TestClock.adjust("5 minutes")
+                assert.deepEqual(reported.splice(0), [
+                    ["delivery-failure", 1, 0],
+                    ["delivery-failure", 3, 1],
+                ])
+                // Another kind of failure took the backend's place for this minute, so this one waits for the next
+                busy = true
+                yield* report("backend-failure", 2)
+                yield* TestClock.adjust("5 minutes")
+                assert.deepEqual(reported, [["backend-failure", 2, 6]])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+test("voice logs start once the backend answers after a start whose first read failed", async () => {
+    const r = state(),
+        admitted: string[] = []
+    let answers = 0
+    r.store.admit = (input) =>
+        Effect.sync(() => {
+            admitted.push(input.event.type)
+            return { admitted: true, duplicate: false, record: r.record } as const
+        })
+    r.store.work = () =>
+        Effect.suspend(() =>
+            ++answers < 4
+                ? Effect.fail(new MetadataLogsStoreError({ operation: "work", status: 500 }))
+                : Effect.succeed({
+                      type: "messages",
+                      logged: false,
+                      webhookPosts: false,
+                      enabled: true,
+                      configRevision: 1,
+                      activeCategories: ["voice"],
+                      enabledEvents: [],
+                      disabledEvents: [],
+                  } as const),
+        )
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(now)
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    admit = createMetadataGatewayAdmission(r.store, f.ids.guild, () => Effect.void)
+                const join = (userId: string) =>
+                    admit.voiceState(
+                        {
+                            guildId: f.ids.guild,
+                            userId,
+                            channelId: f.ids.channel,
+                            isMuted: false,
+                            isDeafened: false,
+                        } as never,
+                        bot.client,
+                    )
+                yield* admit.start(bot.client)
+                assert.equal(answers, 1)
+                yield* TestClock.adjust("1 day")
+                assert.equal(answers, 1, "Without voice events nothing asks again")
+                yield* join(f.nextId())
+                yield* join(f.nextId())
+                assert.equal(answers, 2, "Further events wait after a failed read")
+                yield* TestClock.adjust("1 minute")
+                yield* join(f.nextId())
+                assert.equal(answers, 3)
+                yield* TestClock.adjust("1 minute")
+                yield* join(f.nextId())
+                assert.equal(answers, 3, "The wait grows with each failure")
+                assert.deepEqual(admitted, [])
+                yield* TestClock.adjust("1 minute")
+                yield* join(f.nextId())
+                yield* join(f.nextId())
+                assert.deepEqual(admitted, ["voice-join", "voice-join"])
+                assert.equal(answers, 4)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
 test("a message log's jump link is the SDK's message link", () => {
     const serverId = f.ids.guild,
         channelId = f.ids.channel,
@@ -2574,10 +2680,8 @@ test("Fluxer log delivery always sends zero-ping allowed_mentions", async () => 
                 r.store.work = (input) =>
                     Effect.succeed(
                         input.operation.type === "reserve"
-                            ? ({ type: "reserved", grant: r.grant } as const)
-                            : input.operation.type === "claim"
-                              ? ({ type: "claimed", claimed: true, grant: r.grant } as const)
-                              : ({ type: "record", record: r.record } as const),
+                            ? ({ type: "claimed", claimed: true, grant: r.grant } as const)
+                            : ({ type: "record", record: r.record } as const),
                     )
                 const result = yield* executeMetadataLogRecord(r.store, f.ids.guild, bot.client, r.record)
                 assert.equal(result.sent, true)
@@ -2745,24 +2849,7 @@ test("Micro-batching packs 12 same-channel events into 10 + 2 zero-ping POSTs an
                             batchSize: op.bindings.length,
                         }
                     })
-                    return { type: "reserved-batch", batchId, grants, skipped: [] }
-                }
-                if (op.type === "claim-batch") {
-                    const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => {
-                        const rec = twelve.find((r) => r.recordNo === b.recordNo)!
-                        return {
-                            ...b,
-                            botId: f.ids.bot,
-                            dispatchExpiresAt: now + 120000,
-                            nativeDeadlineMs: 5000 as const,
-                            content: "",
-                            embed: rec.presentation!.embed,
-                            batchId: "batch",
-                            embedIndex: idx,
-                            batchSize: op.bindings.length,
-                        }
-                    })
-                    return { type: "claimed-batch", batchId: "batch", claimed: true, grants, staleRecordNos: [] }
+                    return { type: "claimed-batch", batchId, claimed: true, grants, staleRecordNos: [], skipped: [] }
                 }
                 if (op.type === "outcome-batch") {
                     const recs = op.bindings.map((b) => twelve.find((r) => r.recordNo === b.recordNo)!)
@@ -2807,7 +2894,7 @@ test("Micro-batching packs 12 same-channel events into 10 + 2 zero-ping POSTs an
     )
 })
 
-test("Adaptive 1.5s batch window coalesces arriving events under TestClock and flushes immediately at 10 embeds", async () => {
+test("events of one moment go out in one message after one search", async () => {
     let queued = [batchRecord(1, "First arriving event")]
     let discoverCount = 0
     const store: MetadataLogsStore = {
@@ -2819,25 +2906,9 @@ test("Adaptive 1.5s batch window coalesces arriving events under TestClock and f
                 const op = input.operation
                 if (op.type === "discover") {
                     discoverCount++
-                    // On the second discover (after the 1.5s batch window), a second event has arrived
-                    if (discoverCount === 2) queued = [queued[0]!, batchRecord(2, "Second arriving event")]
                     return { type: "work", records: queued }
                 }
                 if (op.type === "reserve-batch") {
-                    const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => ({
-                        ...b,
-                        botId: f.ids.bot,
-                        dispatchExpiresAt: now + 120000,
-                        nativeDeadlineMs: 5000 as const,
-                        content: "",
-                        embed: queued.find((r) => r.recordNo === b.recordNo)!.presentation!.embed,
-                        batchId: "win-batch",
-                        embedIndex: idx,
-                        batchSize: op.bindings.length,
-                    }))
-                    return { type: "reserved-batch", batchId: "win-batch", grants, skipped: [] }
-                }
-                if (op.type === "claim-batch") {
                     const grants: MetadataLogsGrant[] = op.bindings.map((b, idx) => ({
                         ...b,
                         botId: f.ids.bot,
@@ -2881,18 +2952,19 @@ test("Adaptive 1.5s batch window coalesces arriving events under TestClock and f
                 // Before the 1.5s window elapses, nothing has been sent yet
                 yield* TestClock.adjust("500 millis")
                 assert.equal(p.replies.requests().length, 0)
-                // Advancing past 1.5s triggers re-discover and sends BOTH events in 1 batched POST
+                queued = [queued[0]!, batchRecord(2, "Second arriving event")]
                 yield* TestClock.adjust("1100 millis")
                 const posted = yield* p.replies.next()
                 yield* bot.idle()
                 assert.equal(p.replies.requests().length, 1)
                 assert.equal((posted.body as { embeds: unknown[] }).embeds.length, 2)
+                assert.equal(discoverCount, 1)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )
 })
 
-test("Batch failures handle drift abort with 0 POSTs, 400 invalidFormBody batchInvalid, 429 retryAfterMs, and 5xx uncertain", async () => {
+test("Batch failures handle 400 invalidFormBody batchInvalid, 429 retryAfterMs, and 5xx uncertain", async () => {
     const pair = [batchRecord(1, "Alpha"), batchRecord(2, "Beta")]
     const makeGrants = (bindings: readonly { recordNo: number }[]): MetadataLogsGrant[] =>
         bindings.map((b, idx) => {
@@ -2910,54 +2982,7 @@ test("Batch failures handle drift abort with 0 POSTs, 400 invalidFormBody batchI
             }
         })
 
-    // 1. Drift abort at claim-batch -> 0 Fluxer POSTs
-    await Effect.runPromise(
-        Effect.scoped(
-            Effect.gen(function* () {
-                yield* TestClock.setTime(now)
-                const bot = yield* createTestBot({ token: Redacted.value(token) })
-                platform(bot, {
-                    botPermissions:
-                        Permissions.ViewChannel |
-                        Permissions.SendMessages |
-                        Permissions.EmbedLinks |
-                        Permissions.ReadMessageHistory,
-                })
-                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
-                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
-                const sends = bot.rest.respond("POST /channels/:id/messages", { body: bot.fixtures.message() })
-                const store: MetadataLogsStore = {
-                    admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
-                    manage: () => Effect.succeed({ duplicate: true }),
-                    query: () => Effect.succeed({ type: "record", record: pair[0]! }),
-                    work: (input): Effect.Effect<MetadataLogsWorkResult, MetadataLogsStoreError> => {
-                        const op = input.operation
-                        return Effect.succeed(
-                            op.type === "reserve-batch"
-                                ? {
-                                      type: "reserved-batch" as const,
-                                      batchId: "err-batch",
-                                      grants: makeGrants(op.bindings),
-                                      skipped: [],
-                                  }
-                                : {
-                                      type: "claimed-batch" as const,
-                                      batchId: "err-batch",
-                                      claimed: false,
-                                      grants: [],
-                                      staleRecordNos: [2],
-                                  },
-                        )
-                    },
-                }
-                const res = yield* executeMetadataLogBatch(store, f.ids.guild, bot.client, f.ids.channel, pair)
-                assert.equal(res.sent, 0)
-                assert.equal(sends.requests().length, 0)
-            }),
-        ).pipe(Effect.provide(TestClock.layer())),
-    )
-
-    // 2. Fluxer 400 invalidFormBody -> batchInvalid: true; 429 -> retryAfterMs; 500 -> uncertain
+    // Fluxer 400 invalidFormBody -> batchInvalid: true; 429 -> retryAfterMs; 500 -> uncertain
     for (const scenario of [
         {
             name: "400 invalidFormBody",
@@ -3009,13 +3034,6 @@ test("Batch failures handle drift abort with 0 POSTs, 400 invalidFormBody batchI
                             Effect.sync((): MetadataLogsWorkResult => {
                                 const op = input.operation
                                 if (op.type === "reserve-batch")
-                                    return {
-                                        type: "reserved-batch",
-                                        batchId: "err-batch",
-                                        grants: makeGrants(op.bindings),
-                                        skipped: [],
-                                    }
-                                if (op.type === "claim-batch")
                                     return {
                                         type: "claimed-batch",
                                         batchId: "err-batch",
@@ -3155,7 +3173,7 @@ test("embedIndex-aware matching and reconcile observation verify each batched em
     )
 })
 
-test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch records on drift abort and immediately retry singly on batchInvalid", async () => {
+test("a batch Fluxer refuses as invalid is retried singly in the same pass, except records whose outcome is unknown", async () => {
     const pair = [batchRecord(1, "Alpha"), batchRecord(2, "Beta")]
     const makeGrants = (bindings: readonly { recordNo: number }[], gen = 3): MetadataLogsGrant[] =>
         bindings.map((b, idx) => {
@@ -3175,99 +3193,7 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
             }
         })
 
-    // 1. Drift abort returns fresh records from claim-batch so single-record fallback uses up-to-date generation/moduleRevision
-    await Effect.runPromise(
-        Effect.scoped(
-            Effect.gen(function* () {
-                yield* TestClock.setTime(now)
-                const bot = yield* createTestBot({ token: Redacted.value(token) })
-                platform(bot, {
-                    botPermissions:
-                        Permissions.ViewChannel |
-                        Permissions.SendMessages |
-                        Permissions.EmbedLinks |
-                        Permissions.ReadMessageHistory,
-                })
-                bot.rest.respond(`GET /users/${bot.fixtures.ids.user}`, { body: bot.fixtures.user() })
-                bot.rest.respond(`GET /users/${bot.fixtures.ids.bot}`, { body: bot.fixtures.botUser() })
-                const sends = bot.rest.respond("POST /channels/:id/messages", { body: bot.fixtures.message() })
-                const freshSibling: MetadataLogsRecord = {
-                    ...pair[0]!,
-                    delivery: { ...pair[0]!.delivery!, generation: 3, moduleRevision: 2, state: "queued" },
-                }
-                const singleReserves: MetadataLogsWorkRequest["operation"][] = []
-                const store: MetadataLogsStore = {
-                    admit: () => Effect.succeed({ admitted: false, duplicate: false, reason: "disabled" }),
-                    manage: () => Effect.succeed({ duplicate: true }),
-                    query: () => Effect.succeed({ type: "record", record: pair[0]! }),
-                    work: (input): Effect.Effect<MetadataLogsWorkResult, MetadataLogsStoreError> => {
-                        const op = input.operation
-                        if (op.type === "discover") return Effect.succeed({ type: "work", records: pair })
-                        if (op.type === "reserve-batch")
-                            return Effect.succeed({
-                                type: "reserved-batch",
-                                batchId: "fb-batch",
-                                grants: makeGrants(op.bindings),
-                                skipped: [],
-                            })
-                        if (op.type === "claim-batch")
-                            return Effect.succeed({
-                                type: "claimed-batch",
-                                batchId: "fb-batch",
-                                claimed: false,
-                                grants: [],
-                                staleRecordNos: [2],
-                                records: [freshSibling],
-                            })
-                        if (op.type === "reserve") {
-                            singleReserves.push(op)
-                            return Effect.succeed({
-                                type: "reserved",
-                                grant: {
-                                    ...op.binding,
-                                    botId: f.ids.bot,
-                                    dispatchExpiresAt: now + 120000,
-                                    nativeDeadlineMs: 5000 as const,
-                                    content: "",
-                                    embed: freshSibling.presentation.embed,
-                                },
-                            })
-                        }
-                        if (op.type === "claim")
-                            return Effect.succeed({
-                                type: "claimed",
-                                claimed: true,
-                                grant: {
-                                    ...op.binding,
-                                    botId: f.ids.bot,
-                                    dispatchExpiresAt: now + 120000,
-                                    nativeDeadlineMs: 5000 as const,
-                                    content: "",
-                                    embed: freshSibling.presentation.embed,
-                                },
-                            })
-                        return Effect.succeed({ type: "record", record: freshSibling })
-                    },
-                }
-                const pass = yield* processMetadataLogsPass(store, f.ids.guild, bot.client)
-                assert.equal(pass.sent, 1)
-                assert.equal(sends.requests().length, 1)
-                assert.equal(singleReserves.length, 1)
-                assert.equal(
-                    (singleReserves[0] as Extract<MetadataLogsWorkRequest["operation"], { type: "reserve" }>).binding
-                        .generation,
-                    3,
-                )
-                assert.equal(
-                    (singleReserves[0] as Extract<MetadataLogsWorkRequest["operation"], { type: "reserve" }>).binding
-                        .moduleRevision,
-                    2,
-                )
-            }),
-        ).pipe(Effect.provide(TestClock.layer())),
-    )
-
-    // 2. Fluxer 400 invalidFormBody (batchInvalid) immediately retries each returned record singly in the same pass
+    // 1. Fluxer 400 invalidFormBody (batchInvalid) immediately retries each returned record singly in the same pass
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
@@ -3308,13 +3234,6 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
                         if (op.type === "discover") return Effect.succeed({ type: "work", records: pair })
                         if (op.type === "reserve-batch")
                             return Effect.succeed({
-                                type: "reserved-batch",
-                                batchId: "fb-batch",
-                                grants: makeGrants(op.bindings),
-                                skipped: [],
-                            })
-                        if (op.type === "claim-batch")
-                            return Effect.succeed({
                                 type: "claimed-batch",
                                 batchId: "fb-batch",
                                 claimed: true,
@@ -3328,20 +3247,6 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
                                 records: resetPair,
                             })
                         if (op.type === "reserve") {
-                            const rec = resetPair.find((r) => r.recordNo === op.binding.recordNo)!
-                            return Effect.succeed({
-                                type: "reserved",
-                                grant: {
-                                    ...op.binding,
-                                    botId: f.ids.bot,
-                                    dispatchExpiresAt: now + 120000,
-                                    nativeDeadlineMs: 5000 as const,
-                                    content: "",
-                                    embed: rec.presentation.embed,
-                                },
-                            })
-                        }
-                        if (op.type === "claim") {
                             const rec = resetPair.find((r) => r.recordNo === op.binding.recordNo)!
                             return Effect.succeed({
                                 type: "claimed",
@@ -3367,7 +3272,7 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
         ).pipe(Effect.provide(TestClock.layer())),
     )
 
-    // 3. Aged batchInvalid records that outcome-batch settled as "uncertain" are NOT forwarded into single-embed fallback
+    // 2. Aged batchInvalid records that outcome-batch settled as "uncertain" are NOT forwarded into single-embed fallback
     await Effect.runPromise(
         Effect.scoped(
             Effect.gen(function* () {
@@ -3405,13 +3310,6 @@ test("executeMetadataLogBatch and processMetadataLogsPass use fresh claim-batch 
                         const op = input.operation
                         if (op.type === "discover") return Effect.succeed({ type: "work", records: pair })
                         if (op.type === "reserve-batch")
-                            return Effect.succeed({
-                                type: "reserved-batch",
-                                batchId: "aged-batch",
-                                grants: makeGrants(op.bindings),
-                                skipped: [],
-                            })
-                        if (op.type === "claim-batch")
                             return Effect.succeed({
                                 type: "claimed-batch",
                                 batchId: "aged-batch",

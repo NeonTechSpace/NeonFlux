@@ -25,6 +25,10 @@ function describe(error: unknown) {
     if (error instanceof SafetyPermissionError) return "Current permissions could not be read. Try again shortly"
     return "The sticky command could not be completed"
 }
+const stoppedWords = {
+    channel: "the channel is gone or NeonFlux may not see it",
+    permission: "NeonFlux cannot post there",
+} as const
 const preview = (content: string) => clip(content, 81)
 
 export function handleStickyCommand(
@@ -33,6 +37,7 @@ export function handleStickyCommand(
     config: BotConfig,
     args: readonly string[],
     context: BotEventContext<"messageCreate">,
+    source?: string,
 ) {
     const prefix = replyPrefix(config.serverId, context.message.guildId)
     const reply = (content: string) => replyText(context, withPrefix(content, prefix))
@@ -44,7 +49,7 @@ export function handleStickyCommand(
             yield* reply(notSetUp("Sticky messages"))
             return
         }
-        const command = parseStickyCommand(args)
+        const command = parseStickyCommand(args, source)
         if ("error" in command) {
             yield* reply(command.error)
             return
@@ -64,7 +69,11 @@ export function handleStickyCommand(
             return
         }
         if (command.type === "list") {
-            const stickies = runtime.stickies()
+            const stickies = yield* runtime.listed()
+            if (!stickies) {
+                yield* reply("Sticky messages could not be read right now. Try again shortly")
+                return
+            }
             yield* replyCard(context, serverId, {
                 title: "Sticky messages",
                 footer: `${stickies.length} of ${STICKY_LIMIT}`,
@@ -72,10 +81,14 @@ export function handleStickyCommand(
                     stickies
                         .map(
                             (sticky) =>
-                                `${format.channelMention(sticky.channelId)}: Every ${duration(sticky.intervalSeconds)} at most, "${preview(sticky.content)}"`,
+                                `${format.channelMention(sticky.channelId)}: ${
+                                    sticky.problem
+                                        ? `Stopped, because ${stoppedWords[sticky.problem]}`
+                                        : `Every ${duration(sticky.intervalSeconds)} at most`
+                                }, "${preview(sticky.content)}"`,
                         )
                         .join("\n") ||
-                    `No sticky messages yet. Add one with ${code(`${prefix}sticky add #channel "text"`)}`,
+                    `No sticky messages yet. Add one with ${code(`${prefix}sticky add #channel <text>`)}`,
             })
             return
         }
@@ -127,7 +140,13 @@ export function handleStickyCommand(
         )
         const posted = yield* runtime.saved(result.sticky)
         yield* reply(
-            `Sticky message saved in ${format.channelMention(command.channelId)}. It reposts at most every ${duration(result.sticky.intervalSeconds)}${posted ? "" : ". NeonFlux could not post it just now, so check its permissions in that channel"}`,
+            `Sticky message saved in ${format.channelMention(command.channelId)}. ${
+                posted === "paused"
+                    ? "NeonFlux pauses sticky messages for now to keep its costs down, so it is posted later"
+                    : posted === "posted"
+                      ? `It reposts at most every ${duration(result.sticky.intervalSeconds)}`
+                      : "NeonFlux could not post it just now, so check its permissions in that channel"
+            }`,
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error))),

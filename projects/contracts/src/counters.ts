@@ -27,7 +27,7 @@ export function renderCounter(template: string, count: number) {
 export const CounterKind = Schema.Literals(["members", "role"])
 export type CounterKind = typeof CounterKind.Type
 /** Why NeonFlux turned a counter off: Its channel is gone, or NeonFlux may not rename it */
-export const CounterProblem = Schema.Literals(["channel", "permission"])
+export const CounterProblem = Schema.Literals(["channel", "permission", "role"])
 export type CounterProblem = typeof CounterProblem.Type
 /** Why a role counter's count cannot be read: NeonFlux holds no permission Fluxer's member search takes, or Fluxer asks for two-factor authentication */
 export const CounterCountProblem = Schema.Literals(["permission", "twoFactor"])

@@ -20,11 +20,15 @@ import { Clock, Deferred, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import {
+    checkedPost,
+    grantOutcome,
     handlePublishing,
     performPublishingGrant,
+    postState,
     publishingDiagnostic,
     publishingDraftCard,
 } from "../src/publishing.ts"
+import { parsePublishingCommand } from "../src/publishing-command.ts"
 import { publishingMessageContent } from "../src/publishing-content.ts"
 import { PublishingStoreError } from "../src/publishing-store.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
@@ -255,6 +259,76 @@ test("canonical rich content prunes empty embeds before defaulting color and sta
     }
 })
 
+/** A post whose last send or edit had an unknown outcome, 100 seconds after it was reserved */
+const unknownPost = (fields: Record<string, unknown> = {}, attempt: Record<string, unknown> = {}) =>
+    ({
+        postNo: 7,
+        channelId: "50",
+        messageId: "8000",
+        outcome: "uncertain",
+        attempt: {
+            action: "send",
+            outcome: "uncertain",
+            canonicalContent: { content: "Hello" },
+            dispatchExpiresAt: 1800000000000,
+            nativeDeadlineMs: 5000,
+            ...attempt,
+        },
+        ...fields,
+    }) as unknown as PublishingPost
+test("a post's state follows what a check found, and a failed change leaves a post that still stands", () => {
+    const matched = (value: string) => ({ resolution: { matched: value } })
+    assert.match(postState(unknownPost(), "check"), /run check/)
+    assert.match(postState(unknownPost({}, matched("intended")), "check"), /^Posted in <#\d+>$/)
+    for (const post of [
+        unknownPost({}, { action: "edit", ...matched("previous") }),
+        unknownPost({ outcome: "failed" }, { action: "edit", outcome: "failed" }),
+    ])
+        assert.match(postState(post, "check"), /^Posted in <#\d+> with its earlier content/)
+    assert.match(postState(unknownPost({ outcome: "failed" }, { outcome: "failed" }), "check"), /Could not be posted/)
+})
+test("a check that comes too soon says when to check again instead of that the message differs", () => {
+    const expiresAt = unknownPost().attempt.dispatchExpiresAt,
+        seen = (content: string, observedAt: number) =>
+            checkedPost(unknownPost({}, { observation: { observedAt, content: { content } } }), "Post #7")
+    const again = String(Math.floor((expiresAt + 10000) / 1000))
+    assert.ok(seen("Hello", expiresAt).includes(again))
+    assert.match(seen("Hello", expiresAt), /matches/)
+    assert.doesNotMatch(seen("Other", expiresAt), /matches/)
+    assert.match(seen("Other", expiresAt + 10000), /does not match/)
+})
+test("a change of a deleted message says that it was deleted", () => {
+    const reply = (missing: boolean) =>
+        grantOutcome(
+            { outcome: "failed", acknowledged: true, ...(missing ? { missing: true as const } : {}) },
+            "Post #7",
+            { channelId: "50", action: "edit" },
+            "check",
+            "status",
+        )
+    assert.match(reply(true), /was deleted/)
+    assert.doesNotMatch(reply(false), /was deleted/)
+})
+test("a text needs no quotes, and a time in another form is answered with one that works", () => {
+    const parse = (source: string) => parsePublishingCommand(source.split(/\s+/).slice(1), source)
+    for (const [field, edit] of [
+        ["content", { type: "content", content: "Hello world" }],
+        ["title", { type: "embed-property", field: "title", value: "Hello world" }],
+    ] as const) {
+        const command = parse(`publish set news ${field} Hello world`)
+        assert.ok("type" in command && command.type === "draft")
+        assert.deepEqual(command.edit, edit)
+    }
+    const lines = parse("publish template set news description First line\nSecond line")
+    assert.ok("type" in lines && lines.type === "draft")
+    assert.deepEqual(lines.edit, { type: "embed-property", field: "description", value: "First line\nSecond line" })
+    for (const time of ["tomorrow", "2026-01-31 18:00", "2026-01-31T18:00"]) {
+        const refused = parse(`publish set news timestamp ${time}`)
+        assert.ok("error" in refused)
+        const example = /\d{4}-\d\d-\d\dT\S+Z/.exec(refused.error)![0]
+        assert.ok(!("error" in parse(`publish set news timestamp ${example}`)), "The example in the answer works")
+    }
+})
 test("a draft card sums up its parts in two short fields and leaves the content to preview", () => {
     assert.deepEqual(
         publishingDraftCard(

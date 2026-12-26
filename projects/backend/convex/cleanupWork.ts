@@ -22,9 +22,12 @@ import {
     cleanupMessages,
     cleanupObservation,
     cleanupTargetBinding,
+    CLEANUP_DAY,
     CLEANUP_GRANT_MS,
+    CLEANUP_READ_THREADS,
     CLEANUP_REST_MS,
     CLEANUP_RETENTION,
+    CLEANUP_RETRY_WAITS,
     emptyCleanupCounts,
 } from "./cleanupDomain.ts"
 import {
@@ -39,8 +42,10 @@ import {
     cleanupSettings,
     cleanupState,
     cleanupSweep,
+    cleanupTally,
     cleanupTarget,
     finishCleanupTarget,
+    invalidateCleanupPolicy,
     publicCleanupPage,
     publicCleanupPolicy,
     publicCleanupSettings,
@@ -49,7 +54,9 @@ import {
     readCleanupPage,
     readCleanupPageTargets,
     readCleanupSweep,
+    sweepBinding,
     targetBinding,
+    type CleanupTally,
 } from "./cleanupStore.ts"
 import { decode, fail, requireId, integer } from "./validation.ts"
 
@@ -87,7 +94,18 @@ export const work = serviceMutation({
         if (raw.type === "defer") {
             const op = raw,
                 policy = await cleanupPolicy(ctx, serverId, requireId(op.channelId), op.expectedRevision)
-            await ctx.db.patch(policy._id, { nextCheckAt: now + 60000, blockedReason: op.reason as string })
+            if (op.reason === "channel") {
+                // The channel is gone, so nothing could ever be cleaned there. Its settings stay until staff remove them
+                await invalidateCleanupPolicy(ctx, policy)
+                await ctx.db.patch(policy._id, { enabled: false, blockedReason: "channel" })
+                return { type: "progress", recorded: policy.enabled, complete: false }
+            }
+            const tries = (policy.tries ?? 0) + 1
+            await ctx.db.patch(policy._id, {
+                nextCheckAt: now + CLEANUP_RETRY_WAITS[Math.min(tries, CLEANUP_RETRY_WAITS.length) - 1]!,
+                blockedReason: op.reason as string,
+                tries,
+            })
             return { type: "progress", recorded: true, complete: false }
         }
         if (raw.type === "start") {
@@ -118,6 +136,8 @@ export const work = serviceMutation({
                 ) {
                     await ctx.db.delete(sweep._id)
                 }
+                // Messages an earlier sweep kept are read again once a day, in case one was unpinned since
+                const kept = policy.fullSweepAt !== undefined && policy.fullSweepAt > now - CLEANUP_DAY
                 const sweepNo = state.nextSweepNo,
                     cutoffAt = now - policy.ageMs,
                     id = await ctx.db.insert("cleanupSweeps", {
@@ -129,6 +149,7 @@ export const work = serviceMutation({
                         ownerId: policy.ownerId,
                         cutoffAt,
                         before: cleanupBoundary(cutoffAt),
+                        ...(kept && policy.keptBefore ? { floor: policy.keptBefore } : {}),
                         pageNo: 1,
                         state: "active",
                         counts: emptyCleanupCounts(),
@@ -138,6 +159,21 @@ export const work = serviceMutation({
                 await ctx.db.patch(state._id, { nextSweepNo: advanceCleanup(sweepNo) })
                 sweep = (await ctx.db.get(id))!
             }
+            // The last page ended at messages that stay, so an empty page ends this channel or thread without reading them
+            if (sweep.atFloor && !(await readCleanupPage(ctx, serverId, sweep.sweepNo)))
+                await ctx.db.insert("cleanupPages", {
+                    serverId,
+                    channelId: sweep.channelId,
+                    policyRevision: sweep.policyRevision,
+                    moduleRevision: sweep.moduleRevision,
+                    sweepNo: sweep.sweepNo,
+                    ...(sweep.threadId ? { threadId: sweep.threadId } : {}),
+                    pageNo: sweep.pageNo,
+                    before: sweep.before,
+                    empty: true,
+                    items: [],
+                    persistedAt: now,
+                })
             const page = await readCleanupPage(ctx, serverId, sweep.sweepNo)
             await ctx.db.patch(policy._id, {
                 sweepNo: sweep.sweepNo,
@@ -164,7 +200,9 @@ export const work = serviceMutation({
                 before = requireId(op.before)
             if (sweep.pageNo !== pageNo || sweep.before !== before) fail(409, "Cleanup page cursor changed")
             const thread = sweep.threadId ? { threadId: sweep.threadId } : {}
-            const messages = cleanupMessages(op.messages, sweep.threadId ?? policy.channelId, serverId, before),
+            const read = cleanupMessages(op.messages, sweep.threadId ?? policy.channelId, serverId, before),
+                floor = sweep.threadId && !policy.readThreads?.includes(sweep.threadId) ? undefined : sweep.floor,
+                messages = floor ? read.filter((message) => BigInt(message.messageId) >= BigInt(floor)) : read,
                 existing = await readCleanupPage(ctx, serverId, sweep.sweepNo)
             if (existing) {
                 if (
@@ -237,6 +275,7 @@ export const work = serviceMutation({
                     scanned: sweep.counts.scanned + messages.length,
                     skipped: sweep.counts.skipped + items.length - eligible.length,
                 },
+                ...(messages.length < read.length ? { atFloor: true } : {}),
                 updatedAt: now,
             })
             await ctx.db.patch(policy._id, { nextCheckAt: now + 60000, blockedReason: undefined })
@@ -273,11 +312,16 @@ export const work = serviceMutation({
                 if (target.state === "failed" || target.state === "uncertain") troubled = true
             }
             await ctx.db.delete(page._id)
-            const complete = page.empty && nextThreadId === undefined
+            const complete = page.empty && nextThreadId === undefined,
+                readThreads =
+                    page.empty && sweep.threadId && (sweep.readThreads?.length ?? 0) < CLEANUP_READ_THREADS
+                        ? [...(sweep.readThreads ?? []), sweep.threadId]
+                        : (sweep.readThreads ?? [])
             await ctx.db.patch(sweep._id, {
                 pageNo: advanceCleanup(pageNo),
                 ...(page.nextBefore ? { before: page.nextBefore } : {}),
                 ...(nextThreadId ? { threadId: nextThreadId, before: boundary } : {}),
+                ...(page.empty ? { atFloor: undefined, readThreads } : {}),
                 updatedAt: now,
                 ...(complete ? { state: "complete" as const, expiresAt: now + CLEANUP_RETENTION } : {}),
             })
@@ -288,6 +332,14 @@ export const work = serviceMutation({
                 await ctx.db.patch(policy._id, {
                     nextCheckAt: complete ? now + CLEANUP_REST_MS : troubled ? now + 60000 : now,
                     blockedReason: undefined,
+                    tries: undefined,
+                    ...(complete
+                        ? {
+                              keptBefore: boundary,
+                              readThreads,
+                              ...(sweep.floor ? {} : { fullSweepAt: sweep.createdAt }),
+                          }
+                        : {}),
                 })
             return { type: "progress", recorded: true, complete }
         }
@@ -299,23 +351,37 @@ export const work = serviceMutation({
                 new Set(raw.items.map((item) => item.binding.targetNo)).size !== raw.items.length
             )
                 fail(400, "A cleanup claim batch covers distinct targets of one channel")
-            const grants: CleanupGrant[] = []
+            const grants: CleanupGrant[] = [],
+                tally = cleanupTally(ctx, serverId)
+            // The targets of a page belong to one sweep, whose settings and permissions are read once for all of them
+            const intents = new Map<string, ReturnType<typeof cleanupIntent>>(),
+                intentOf = (binding: CleanupTargetBinding) => {
+                    const key = JSON.stringify(sweepBinding(binding)),
+                        intent = intents.get(key) ?? cleanupIntent(ctx, serverId, binding, context)
+                    intents.set(key, intent)
+                    return intent
+                }
             for (const item of raw.items) {
+                const binding = cleanupTargetBinding(item.binding)
                 const claimed = await claimCleanupTarget(
                     ctx,
                     serverId,
-                    cleanupTargetBinding(item.binding),
+                    binding,
                     context,
                     item.message,
                     raw.claimToken,
                     now,
+                    tally,
+                    intentOf,
                 )
                 if (claimed.type === "claimed" && claimed.claimed) grants.push(claimed.grant)
             }
+            await tally.save()
             return { type: "claimed-batch", grants }
         }
         if (raw.type === "outcome-batch") {
             let recorded = 0
+            const tally = cleanupTally(ctx, serverId)
             for (const item of raw.bindings) {
                 const result = await recordCleanupOutcome(
                     ctx,
@@ -329,15 +395,33 @@ export const work = serviceMutation({
                         ...(raw.noDispatch ? { noDispatch: true as const } : {}),
                     },
                     now,
+                    tally,
                 )
                 if (result.type === "target" && result.recorded) recorded++
             }
+            await tally.save()
             return { type: "outcome-batch", recorded }
         }
-        const binding = cleanupTargetBinding(raw.binding)
-        if (raw.type === "outcome") return recordCleanupOutcome(ctx, serverId, binding, raw, now)
-        if (raw.type !== "claim") fail(400, "Unknown cleanup work operation")
-        return claimCleanupTarget(ctx, serverId, binding, cleanupContext(raw.context), raw.message, raw.claimToken, now)
+        const binding = cleanupTargetBinding(raw.binding),
+            tally = cleanupTally(ctx, serverId)
+        let result: CleanupWorkResult
+        if (raw.type === "outcome") result = await recordCleanupOutcome(ctx, serverId, binding, raw, now, tally)
+        else if (raw.type === "claim") {
+            const context = cleanupContext(raw.context)
+            result = await claimCleanupTarget(
+                ctx,
+                serverId,
+                binding,
+                context,
+                raw.message,
+                raw.claimToken,
+                now,
+                tally,
+                () => cleanupIntent(ctx, serverId, binding, context),
+            )
+        } else fail(400, "Unknown cleanup work operation")
+        await tally.save()
+        return result
     },
 })
 
@@ -349,6 +433,7 @@ async function recordCleanupOutcome(
     binding: CleanupTargetBinding,
     op: OutcomeOperation,
     now: number,
+    tally: CleanupTally,
 ): Promise<CleanupWorkResult> {
     const original = await cleanupTarget(ctx, serverId, binding)
     const outcome = op.outcome as Exclude<CleanupTargetState, "queued" | "reserved" | "cancelled">,
@@ -369,7 +454,7 @@ async function recordCleanupOutcome(
             : cleanupObservation(op.observation, binding.messageId, binding.channelId)
     if (outcome === "absent" && observation?.status !== "absent") fail(400, "Exact visible absence evidence required")
     if (observation && outcome !== "absent") fail(400, "Unexpected cleanup outcome observation")
-    let row = await ageCleanupTarget(ctx, original)
+    let row = await ageCleanupTarget(ctx, original, tally)
     if (row.state !== "queued" && row.state !== "reserved") {
         if (row.state === "failed" && row.claimedAt !== undefined && !row.noDispatch && outcome === "uncertain") {
             if (row.reassessedAt === undefined)
@@ -395,18 +480,11 @@ async function recordCleanupOutcome(
                     lateOutcome: outcome as "deleted" | "failed" | "uncertain",
                     updatedAt: now,
                 })
-                const sweep = await readCleanupSweep(ctx, serverId, row.sweepNo)
-                if (sweep)
-                    await ctx.db.patch(sweep._id, {
-                        counts: {
-                            ...sweep.counts,
-                            submitted:
-                                sweep.counts.submitted +
-                                (row.reason === "operation-window-expired" && !noDispatch ? 1 : 0),
-                            acknowledged: sweep.counts.acknowledged + (outcome === "deleted" ? 1 : 0),
-                        },
-                        updatedAt: now,
-                    })
+                const expired = row.reason === "operation-window-expired"
+                await tally.count(row.sweepNo, (counts) => {
+                    if (expired && !noDispatch) counts.submitted++
+                    if (outcome === "deleted") counts.acknowledged++
+                })
             }
             return {
                 type: "target",
@@ -417,7 +495,7 @@ async function recordCleanupOutcome(
         if (row.state !== outcome || !!row.noDispatch !== noDispatch) fail(409, "Cleanup outcome already recorded")
         return { type: "target", recorded: false, target: publicCleanupTarget(row) }
     }
-    row = await finishCleanupTarget(ctx, row, outcome, noDispatch)
+    row = await finishCleanupTarget(ctx, row, outcome, noDispatch, undefined, true, tally)
     if (observation) {
         await ctx.db.patch(row._id, {
             observation,
@@ -437,10 +515,12 @@ async function claimCleanupTarget(
     input: CleanupMessageInput,
     claimToken: string,
     now: number,
+    tally: CleanupTally,
+    intent: (binding: CleanupTargetBinding) => ReturnType<typeof cleanupIntent>,
 ): Promise<CleanupWorkResult> {
     const original = await cleanupTarget(ctx, serverId, binding)
-    const { policy, sweep } = await cleanupIntent(ctx, serverId, binding, context)
-    let row = await ageCleanupTarget(ctx, original)
+    const { policy, sweep } = await intent(binding)
+    let row = await ageCleanupTarget(ctx, original, tally)
     const message = cleanupMessage(input)
     if (
         message.messageId !== row.messageId ||
@@ -455,7 +535,7 @@ async function claimCleanupTarget(
         ((await cleanupProtection(ctx, serverId, row.threadId ?? row.channelId, row.messageId)) ? "protected" : null)
     if (reason) {
         if (row.state === "queued") {
-            row = await finishCleanupTarget(ctx, row, "skipped", true, reason)
+            row = await finishCleanupTarget(ctx, row, "skipped", true, reason, true, tally)
             return { type: "target", recorded: true, target: publicCleanupTarget(row) }
         }
         if (row.state === "skipped" && row.noDispatch)
@@ -483,9 +563,8 @@ async function claimCleanupTarget(
             claimToken,
             replayBlocked: true,
         })
-        await ctx.db.patch(sweep._id, {
-            counts: { ...sweep.counts, attempted: sweep.counts.attempted + 1 },
-            updatedAt: now,
+        await tally.count(sweep.sweepNo, (counts) => {
+            counts.attempted++
         })
         return { type: "claimed", claimed: true, grant }
     }

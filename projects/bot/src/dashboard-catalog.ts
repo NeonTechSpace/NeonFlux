@@ -5,6 +5,7 @@ import {
     ChannelType,
     Permissions,
     errors,
+    hierarchy,
     isThreadChannel,
     type Client,
     type GuildChannel,
@@ -13,6 +14,7 @@ import { Effect } from "effect"
 import type { DashboardCatalogAnswer, DashboardCatalogStore } from "./dashboard-catalog-store.ts"
 import { clip } from "./reply-style.ts"
 import { sorted } from "./structure.ts"
+import { offeredVoiceRegions } from "./voice-management.ts"
 
 const MANAGE_SERVER = Permissions.Administrator | Permissions.ManageGuild
 const has = (bits: bigint, permission: bigint) => (bits & permission) === permission
@@ -42,7 +44,18 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
                 return yield* Effect.fail("identity-mismatch")
             }
             const channels = allChannels.filter((channel) => isCatalogChannel(channel, serverId))
-            return { guild, roles, channels }
+            const higherRoleIds = yield* client.members.getOrFetchSelf(serverId).pipe(
+                Effect.flatMap((bot) =>
+                    Effect.try(() =>
+                        roles
+                            .filter((role) => role.id !== serverId)
+                            .filter((role) => !hierarchy.canManageRole({ guild, actor: bot, role, roles }))
+                            .map((role) => role.id),
+                    ),
+                ),
+                Effect.catch(() => Effect.succeed(undefined)),
+            )
+            return { guild, roles, channels, higherRoleIds }
         }).pipe(
             Effect.map((data) => ({ ok: true as const, data })),
             Effect.catch(() => Effect.succeed({ ok: false as const })),
@@ -57,7 +70,7 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
             return dashboardPage(jobs, 10)
         }
 
-        const { guild, roles, channels } = serverRead.data
+        const { guild, roles, channels, higherRoleIds } = serverRead.data
         const mappedRoles = roles.slice(0, SERVER_ROLES).map((role) => ({
             id: role.id,
             name: label(role.name, role.id),
@@ -71,6 +84,7 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
             permissions: String(role.permissions),
         }))
         const serverName = guild.name?.trim() ? clip(guild.name.trim(), 100, "") : undefined
+        const voiceRegions = yield* offeredVoiceRegions(client)
 
         for (const job of jobs) {
             const outcome: DashboardCatalogAnswer = yield* client.members
@@ -111,6 +125,8 @@ export function processDashboardCatalogPass(store: DashboardCatalogStore, server
                             ...(guild.ownerId ? { ownerId: guild.ownerId } : {}),
                             channels: mappedChannels,
                             roles: mappedRoles,
+                            ...(higherRoleIds ? { higherRoleIds } : {}),
+                            ...(voiceRegions.length ? { voiceRegions } : {}),
                         }
                         return { ok: true, snapshot }
                     }),

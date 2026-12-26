@@ -9,7 +9,7 @@ import type {
     MetadataLogsManageOperation,
     MetadataLogsCategory,
 } from "@neonflux/contracts/metadata-logs"
-import { METADATA_CHANNEL_LIMIT } from "@neonflux/contracts/metadata-logs"
+import { METADATA_CHANNEL_LIMIT, metadataCategoryLabels } from "@neonflux/contracts/metadata-logs"
 import { serverCommands, serverLabel, serverOption, serverText } from "./server-scope.ts"
 import { format, permissionBits, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
@@ -43,7 +43,6 @@ export const OVERRIDE_PAGE = 10
  */
 type Checks = ReadonlyMap<string, readonly string[] | "missing" | undefined>
 type Command = (rest: string) => string
-const capital = (text: string) => text.replace(/^./, (letter) => letter.toUpperCase())
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 const destination = (channelId: string | undefined, ownerId: string | undefined) =>
     channelId
@@ -118,7 +117,7 @@ const categoriesCard = (
                                 : missing.length
                                   ? `. NeonFlux lacks ${missing.join(", ")}`
                                   : ". NeonFlux can post"
-                return `**${capital(r.category)}**: ${r.enabled ? `On in ${destination(r.channelId, r.ownerId)}` : r.channelId ? `Off (${destination(r.channelId, r.ownerId)})` : "Off"}${check}`
+                return `**${metadataCategoryLabels[r.category]}**: ${r.enabled ? `On in ${destination(r.channelId, r.ownerId)}` : r.channelId ? `Off (${destination(r.channelId, r.ownerId)})` : "Off"}${check}`
             }),
     ].join("\n"),
     note: here
@@ -130,7 +129,7 @@ const overrideLine = (r: MetadataLogsEventRoute) =>
 const counterCard = (c: MetadataLogsCounters, command: Command): Card => {
     const categories = Object.entries(c.categories)
         .filter(([, count]) => count)
-        .map(([category, count]) => `${capital(category)} ${count}`)
+        .map(([category, count]) => `${metadataCategoryLabels[category as MetadataLogsCategory]} ${count}`)
         .join(", ")
     const posts = (
         [
@@ -171,7 +170,9 @@ function deliveryStatus(d: MetadataLogsDelivery, command: (rest: string) => stri
                       ? `Not sent, because ${where} no longer exists. Send ${code(command(d.routeEventType ? "metadata overrides" : "metadata categories"))} to choose another channel`
                       : `${d.noDispatch ? "Not sent" : "Failed"} in ${where}`
                   : d.state === "cancelled"
-                    ? "Cancelled"
+                    ? d.coveredBy === undefined
+                        ? "Cancelled"
+                        : `Left out, because record #${d.coveredBy} shows the same change and who made it`
                     : `Not confirmed yet in ${where}. Run ${code(command(`delivery reconcile ${d.recordNo}`))} to check it`
     return `${state}${d.resolution ? (d.resolution === "match" ? ". Checked: still posted" : ". Checked: the message is gone") : ""}`
 }
@@ -190,7 +191,7 @@ const recordCard = (r: MetadataLogsRecord, command: (rest: string) => string): C
         fields: [
             [
                 "Event",
-                `${eventLabel(r.event)}${r.event.category === "audit" ? "" : ` (${capital(r.event.category)})`}${r.event.count > 1 ? `, ${r.event.count} items` : ""}`,
+                `${eventLabel(r.event)}${r.event.category === "audit" ? "" : ` (${metadataCategoryLabels[r.event.category]})`}${r.event.count > 1 ? `, ${r.event.count} items` : ""}`,
             ],
             ["By", r.event.actor.kind === "unknown" ? "Unknown" : format.userMention(r.event.actor.userId)],
             ...(mention && r.event.resourceIds.length
@@ -424,7 +425,12 @@ export function handleMetadataLogCommand(
 }
 
 /** A configuration change in one sentence */
-function changed(change: MetadataLogChange) {
+function changed(change: MetadataLogChange, enabled: boolean) {
+    // A route or event that posts somewhere does nothing while logs themselves are off
+    const off = !enabled && "enabled" in change && change.enabled
+    return `${changeText(change)}${off && change.type !== "module" ? ". Nothing posts until logs themselves are on: `!logs metadata module on`" : ""}`
+}
+function changeText(change: MetadataLogChange) {
     switch (change.type) {
         case "module":
             return `Metadata logs are now ${onOff(change.enabled).toLowerCase()}`
@@ -433,9 +439,9 @@ function changed(change: MetadataLogChange) {
                 ? "What webhooks post is now logged, up to 30 at once and then 30 a minute. Excluded channels still apply"
                 : "What webhooks post is no longer logged. Their edits and deletions still are, at most 30 at once and then one a minute"
         case "route":
-            return `${capital(change.category)} events ${change.enabled ? "now post" : "are off. When on they post"} in ${destination(change.channelId, change.ownerId)}`
+            return `${metadataCategoryLabels[change.category]} events ${change.enabled ? "now post" : "are off. When on they post"} in ${destination(change.channelId, change.ownerId)}`
         case "clear":
-            return `${capital(change.category)} events no longer have a log channel`
+            return `${metadataCategoryLabels[change.category]} events no longer have a log channel`
         case "channels":
             return `Message events now come from ${change.allChannels ? "every channel" : channels(change.messageChannelIds, 20) || "no channels"}. Excluded: ${channels(change.excludedChannelIds, 20) || "none"}`
         case "event-route":
@@ -577,7 +583,7 @@ function manageMetadataLogs(
                 ? "That change was already made. Check !logs metadata status before another change"
                 : result.type === "settings"
                   ? applied
-                      ? changed(applied)
+                      ? changed(applied, result.settings.enabled)
                       : "Metadata log settings saved"
                   : result.type === "forgotten"
                     ? `Record #${result.recordNo} forgotten. Posted log messages stay`

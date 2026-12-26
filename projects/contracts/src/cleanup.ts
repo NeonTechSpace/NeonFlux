@@ -373,7 +373,8 @@ export const CleanupWorkRequest = Schema.Struct({
             type: Schema.Literal("defer"),
             channelId: Id,
             expectedRevision: Int(1),
-            reason: Schema.Literals(["authority", "history", "malformed", "target"]),
+            /** With channel, the channel is gone and its cleanup turns off */
+            reason: Schema.Literals(["authority", "history", "malformed", "target", "channel"]),
         }),
         /** A claim of a queued target reserves and claims it in one step */
         Schema.Struct({

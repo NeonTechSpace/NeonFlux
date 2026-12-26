@@ -77,6 +77,12 @@ async function closeFuture(ctx: MutationCtx, row: Doc<"schedules">, now: number,
 }
 async function settled(ctx: MutationCtx, row: Doc<"scheduleDeliveries">) {
     const attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null
+    if (row.active && !attempt)
+        fail(
+            409,
+            `Date ${row.occurrenceNo} has not been posted yet, so there is nothing to forget. Cancel the schedule if its coming dates should not be posted`,
+            "REFUSED",
+        )
     if (row.active || (attempt && (attempt.outcome === "pending" || attempt.unresolved)))
         fail(409, "Unresolved schedule occurrence preserved")
     if (row.attemptId && !attempt) fail(503, "Schedule ownership anchor unavailable")

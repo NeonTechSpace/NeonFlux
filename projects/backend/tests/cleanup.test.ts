@@ -685,6 +685,8 @@ test("A lost claim response ages uncertain without replay", async (t) => {
     const next = await f.start()
     await read(await f.page(next.sweep, []))
     await read(await f.advance(next.sweep))
+    // The next sweep that reads everything meets the message again
+    f.advanceTime(CLEANUP_DAY + 1)
     const fresh = await f.start()
     const saved = await read(await f.page(fresh.sweep, [f.message(Date.parse(target.message.createdAt!))]))
     assert.equal(saved.targets.length, 0)
@@ -1186,6 +1188,96 @@ test("A channel whose sweep reached its end rests before the next one, and an un
     assert.equal((await read(await f.work({ type: "list" }))).policies.length, 1)
 })
 
+test("Messages a sweep kept are not read again until a day has passed or the settings change", async (t) => {
+    const f = await fixture(t),
+        kept = [f.message(f.now() - 3600001, { pinned: true }), f.message(f.now() - 3600002, { authorBot: true })]
+    await f.open()
+    // Reads the messages below the cursor the way the bot does and says how many pages and mutations the sweep took
+    const sweep = async (messages: CleanupMessage[]) => {
+        const deleted: string[] = []
+        for (let pages = 1; ; pages++) {
+            const start = await f.start()
+            let page = start.page
+            if (!page) {
+                const below = messages.filter((m) => BigInt(m.messageId) < BigInt(start.sweep.before)).slice(0, 50)
+                const saved = await read(
+                    await f.page(
+                        start.sweep,
+                        below.map((m) => ({ ...m, observedAt: f.now() })),
+                    ),
+                )
+                page = saved.page
+                for (const target of saved.targets) {
+                    deleted.push(target.messageId)
+                    await read(await f.outcome(target, "skipped", { noDispatch: true }))
+                }
+            }
+            if ((await read(await f.advance(start.sweep))).complete) return { pages, deleted, read: page!.items.length }
+        }
+    }
+    const many = Array.from({ length: 120 }, (_, i) => f.message(f.now() - 3600003 - i, { authorBot: true })),
+        old = [...kept, ...many]
+    assert.equal((await sweep(old)).pages, 4)
+    f.advanceTime(CLEANUP_REST_MS)
+    // Nothing passed the age since, so one page ends the sweep and holds none of the kept messages
+    assert.deepEqual(await sweep(old), { pages: 1, deleted: [], read: 0 })
+    f.advanceTime(CLEANUP_REST_MS)
+    const passed = f.message(f.now() - 3600001)
+    const next = await sweep([passed, ...old])
+    assert.deepEqual(next.deleted, [passed.messageId])
+    assert.ok(next.pages <= 2)
+    // A changed exception list and a day each let every message be read again, such as one that is no longer pinned
+    const unpinned = [{ ...kept[0]!, pinned: false }, ...old.slice(1)]
+    f.advanceTime(CLEANUP_REST_MS)
+    assert.deepEqual((await sweep(unpinned)).deleted, [])
+    f.advanceTime(CLEANUP_DAY)
+    assert.deepEqual((await sweep(unpinned)).deleted, [kept[0]!.messageId])
+    f.advanceTime(CLEANUP_REST_MS)
+    const { revision } = await f.policy()
+    await read(
+        await f.manage({
+            type: "exclude",
+            channelId: "30",
+            expectedRevision: revision,
+            kind: "author",
+            add: true,
+            ids: ["77"],
+        }),
+    )
+    assert.ok((await sweep(old)).pages >= 3)
+})
+test("A channel that cannot be cleaned waits longer after each failure in a row, and one that is gone turns off once", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    const defer = async (reason: string) =>
+        read(
+            await f.work({
+                type: "defer",
+                channelId: "30",
+                expectedRevision: (await f.policy()).revision,
+                reason,
+            }),
+        )
+    const waits: number[] = []
+    for (let i = 0; i < 5; i++) {
+        await defer("authority")
+        waits.push(((await f.policy()).nextCheckAt - f.now()) / 60000)
+    }
+    assert.deepEqual(waits, [1, 5, 15, 30, 30])
+    // A page that went through starts the waits over
+    const start = await f.start()
+    await read(await f.page(start.sweep, []))
+    await read(await f.advance(start.sweep))
+    await defer("history")
+    assert.equal((await f.policy()).nextCheckAt - f.now(), 60000)
+    assert.equal((await defer("channel")).recorded, true)
+    const off = await f.policy()
+    assert.equal(off.enabled, false)
+    assert.equal(off.blockedReason, "channel")
+    assert.equal((await defer("channel")).recorded, false)
+    f.advanceTime(CLEANUP_DAY)
+    assert.equal((await read(await f.work({ type: "list" }))).policies.length, 0)
+})
 test("A page with a failed or unconfirmed deletion waits a minute before the channel's next page", async (t) => {
     const f = await fixture(t),
         p = await f.prepare([f.message(), f.message(f.now() - 3600002)])

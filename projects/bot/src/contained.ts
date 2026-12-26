@@ -1,5 +1,5 @@
 import { errors, ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
-import { Cause, Effect, type Context, type Scope } from "effect"
+import { Cause, Clock, Effect, type Context, type Scope } from "effect"
 import { codes, errorTags, operations, reasons, routes, stages } from "./cause-fields.ts"
 
 // The fields of a non-SDK failure that say what failed, each kept only when its value is one cause-fields.ts lists or an HTTP status
@@ -74,6 +74,62 @@ export const contained = <A, E, R>(effect: Effect.Effect<A, E, R>, warning: stri
             Cause.hasInterrupts(cause) ? Effect.failCause(cause) : warnFailure(warning, cause),
         ),
     )
+
+/** How long settings that could not be read wait for each further try. The last wait repeats */
+export const READ_AGAIN_MS = [60000, 120000, 300000, 600000]
+/**
+ * Reads what a feature keeps in memory. A failed read is tried again in the given scope until one works, so a change that was already
+ * announced, or settings that were never read, do not stay unknown until the next start. A newer read ends the tries of the one before
+ */
+export function createLastingRead() {
+    let latest = 0
+    return <E, R>(read: Effect.Effect<unknown, E, R>, warning: string, scope: Scope.Scope | undefined) =>
+        Effect.suspend(() => {
+            const turn = ++latest
+            const attempt = read.pipe(
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                    Cause.hasInterrupts(cause)
+                        ? Effect.failCause(cause)
+                        : warnFailure(warning, cause).pipe(Effect.as(false)),
+                ),
+            )
+            const again = Effect.gen(function* () {
+                for (let tries = 0; ; tries++) {
+                    yield* Effect.sleep(READ_AGAIN_MS[Math.min(tries, READ_AGAIN_MS.length - 1)]!)
+                    if (turn !== latest || (yield* attempt)) return
+                }
+            })
+            return Effect.flatMap(attempt, (done) =>
+                done || !scope ? Effect.void : Effect.asVoid(Effect.forkIn(again, scope)),
+            )
+        })
+}
+
+/** How long an answer that nobody uses a feature holds, and one that somebody does */
+const HELD_NO_MS = 3600000,
+    HELD_YES_MS = 600000
+/**
+ * Remembers whether a feature has anyone it would have to look after, so events that come for every member ask the backend only where that is so.
+ * The bot itself records every sign-up and answer, and says so with changed. A question that failed counts as yes
+ */
+export function createHeldAnswer<E, R>(question: Effect.Effect<boolean, E, R>) {
+    let answer = true,
+        until = 0
+    return {
+        ask: Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            if (now < until) return answer
+            answer = yield* question
+            until = now + (answer ? HELD_YES_MS : HELD_NO_MS)
+            return answer
+        }).pipe(Effect.catch(() => Effect.succeed(true))),
+        surelyNot: Effect.map(Clock.currentTimeMillis, (now) => !answer && now < until),
+        changed: () => {
+            if (!answer) until = 0
+        },
+    }
+}
 
 /** Posts a short note in a channel and deletes it again after a while, beside the work that posted it. gone runs once it was deleted */
 export const passingNote = (

@@ -1653,7 +1653,10 @@ test("Individual audit actions override the audit catchall and group without inf
     assert.match(kicked.presentation!.embed.title, /Member kicked/)
     assert.match(unbanned.presentation!.embed.title, /: Audit: Member unbanned$/)
     const departure = await f.admitted(f.event({ type: "member-remove", changedFields: [] }))
-    assert.match(departure.presentation!.embed.description, /Departure cause: Unknown/)
+    // A post keeps to what a reader needs, while the record keeps the event's code name and source
+    assert.doesNotMatch(departure.presentation!.embed.description, /member-remove|membership|Source|cause/)
+    assert.equal(departure.event.type, "member-remove")
+    assert.equal(departure.event.source.kind, "observation")
     assert.doesNotMatch(departure.presentation!.embed.title, /kick|voluntary/i)
     await status(
         await f.manage({
@@ -1728,13 +1731,10 @@ test("A record's text names members, roles and channels as mentions with a times
         ...extra,
     })
     const cases: [MetadataLogsEvent, string][] = [
-        [
-            event({ changedFields: ["roles"] }),
-            "Event: member-update (membership)\nBy: Unknown\nAbout: <@20>\nChanged: roles\nSource: Fluxer event",
-        ],
+        [event({ changedFields: ["roles"] }), "By: Unknown\nAbout: <@20>\nChanged: roles"],
         [
             event({ category: "audit", type: "audit-entry", source: audit, actor: by, auditAction: 20 }),
-            "Event: audit-entry (audit)\nBy: <@10>\nAbout: <@20>\nSource: Audit log",
+            "By: <@10>\nAbout: <@20>",
         ],
         [
             event({
@@ -1778,7 +1778,7 @@ test("A record's text names members, roles and channels as mentions with a times
                 resourceIds: ["31"],
                 auditAction,
             }),
-            `By: <@10>\n${about}\nSource: Audit log`,
+            `By: <@10>\n${about}`,
         ]),
         [
             event({
@@ -1789,7 +1789,7 @@ test("A record's text names members, roles and channels as mentions with a times
                 resourceIds: [],
                 auditAction: 21,
             }),
-            "Event: audit-entry (audit)\nBy: <@10>\nSource: Audit log",
+            "By: <@10>",
         ],
         [event({ category: "resources", type: "server-update", resourceIds: ["1"] }), "About: This server"],
         [
@@ -1845,15 +1845,15 @@ test("A record's text names members, roles and channels as mentions with a times
                 resourceIds: [],
                 changedFields: ["configuration"],
             }),
-            "Event: settings-change (settings)\nBy: <@10>\nChanged: configuration\nSource: Dashboard",
+            "By: <@10>\nChanged: configuration",
         ],
         [
             event({ category: "security", type: "jail-change", resourceIds: ["20"], changedFields: ["jail-stripped"] }),
-            "Event: jail-change (security)\nBy: NeonFlux\nAbout: <@20>\nChanged: jail-stripped\nSource: NeonFlux",
+            "By: NeonFlux\nAbout: <@20>\nChanged: jail-stripped",
         ],
         [
             event({ category: "security", type: "bot-rights", resourceIds: ["20"], changedFields: ["rights-limit"] }),
-            "Event: bot-rights (security)\nBy: NeonFlux\nAbout: <@20>\nChanged: rights-limit\nSource: NeonFlux",
+            "By: NeonFlux\nAbout: <@20>\nChanged: rights-limit",
         ],
     ]
     for (const [value, expected] of cases) {
@@ -2320,6 +2320,39 @@ test("Atomic routes-batch configures presets, syncs moderation.logChannelId, and
     assert.equal(modRecords.length, 1)
     assert.equal(modRecords[0]!.delivery?.channelId, "31")
     assert.equal(modRecords[0]!.authorId, undefined)
+
+    // An action nobody confirmed never reads as done, once the bot says that it can show that
+    const kick = async (extra: object) => {
+        const { case: row } = await f.read(
+            await f.post("/moderation/manage", {
+                ...f.source(),
+                actor: owner,
+                operation: {
+                    type: "action",
+                    action: { type: "kick", targetId: "20" },
+                    context: {
+                        botActionAuthorized: true,
+                        actorCanManageTarget: true,
+                        botCanManageTarget: true,
+                        targetProtected: false,
+                        botId: "999",
+                    },
+                },
+            }),
+        )
+        const { actionId, caseNo } = row
+        await f.read(
+            await f.post("/moderation/outcome", { serverId: "1", actionId, caseNo, outcome: "uncertain", ...extra }),
+        )
+        return f.backend.run(
+            async (ctx) =>
+                (await ctx.db.query("metadataLogRecords").collect()).find(
+                    ({ event }) => event.source.kind === "mod-case" && event.source.caseNo === caseNo,
+                )?.event.outcome,
+        )
+    }
+    assert.equal(await kick({ logsUncertain: true }), "uncertain")
+    assert.equal(await kick({}), "accepted")
 })
 
 test("Batch delivery reserves, claims, and settles multiple same-channel embeds with shared messageId, embedIndex, and mod-case sync", async (t) => {

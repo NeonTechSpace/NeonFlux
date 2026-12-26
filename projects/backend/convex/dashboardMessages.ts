@@ -7,7 +7,6 @@ import type { Doc } from "./_generated/dataModel.js"
 import { internal } from "./_generated/api.js"
 import {
     DashboardJobFailRequest,
-    DashboardJobRequest,
     DashboardPublishingReserveRequest,
     DashboardReadyRequest,
     type DashboardMessageCompleteResult,
@@ -269,6 +268,7 @@ export const reserve = serviceMutation({
 async function completeJob(
     ctx: MutationCtx,
     job: Doc<"dashboardMessageJobs">,
+    reason?: string,
 ): Promise<DashboardMessageCompleteResult> {
     if (job.attemptId && job.state === "reserved") {
         let attempt = await ctx.db.get(job.attemptId)
@@ -287,15 +287,15 @@ async function completeJob(
                     : {
                           error:
                               attempt.outcome === "uncertain"
-                                  ? "NeonFlux could not confirm whether the message sent and will not send it again"
-                                  : "The message could not be sent",
+                                  ? `NeonFlux could not confirm whether the message sent and will not send it again${reason ? `. ${reason}` : ""}`
+                                  : (reason ?? "The message could not be sent"),
                       }),
             })
             if (attempt.outcome === "sent") {
                 let actorName: string | undefined
                 if (job.mcpTokenId) {
                     const token = await ctx.db.get(job.mcpTokenId)
-                    if (token) actorName = `${token.createdByUserName} (MCP: ${token.name})`
+                    if (token) actorName = `${token.createdByUserName} (AI access: ${token.name})`
                 } else if (job.sessionId) {
                     const session = await ctx.db.get(job.sessionId)
                     actorName = session?.userName
@@ -323,8 +323,8 @@ async function completeJob(
 export const complete = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }) => {
-        const input = decode(DashboardJobRequest, request)
-        return completeJob(ctx, await boundJob(ctx, input.serverId, input.jobId))
+        const input = decode(DashboardJobFailRequest, request)
+        return completeJob(ctx, await boundJob(ctx, input.serverId, input.jobId), input.reason)
     },
 })
 export const failJob = serviceMutation({

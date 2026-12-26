@@ -218,7 +218,8 @@ test("member, role, channel and server updates name their changed values, or say
         const event = projectMetadataEvent("guildRoleUpdate", { ...role, ...after }, scope, {
             ...role,
             ...before,
-        } as never)!
+        } as never)
+        if (!event) return
         decode(event)
         return event.details?.changes
     }
@@ -297,8 +298,15 @@ test("member, role, channel and server updates name their changed values, or say
     })!
     assert.deepEqual(tagged.details?.changes, [{ field: "tags", added: "Solved", removed: "Bug" }])
     decode(tagged)
-    // An update that changed nothing NeonFlux shows makes no claim
-    assert.equal(projectMetadataEvent("guildRoleUpdate", role, scope, role as never)!.details, undefined)
+    // An update that changed nothing NeonFlux shows would make a record that says nothing
+    for (const [name, payload] of [
+        ["guildMemberUpdate", member],
+        ["guildRoleUpdate", role],
+        ["guildChannelUpdate", channel],
+        ["guildUpdate", server],
+        ["threadUpdate", thread],
+    ] as const)
+        assert.equal(projectMetadataEvent(name, payload, scope, payload as never), undefined, name)
 })
 test("bulk observations retain actual bounded count and bounded ID sample", () => {
     const ids = Array.from({ length: 25 }, () => f.nextId())

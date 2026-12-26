@@ -176,10 +176,17 @@ test("Boards start with their defaults, change from chat, and every change reach
     assert.deepEqual(ignored.boards[0].ignoredChannelIds, ["61"])
     const back = await f.manage({ type: "ignore", name: "stars", channelId: "61", ignored: false })
     assert.deepEqual(back.boards[0].ignoredChannelIds, [])
+    // The website sends its whole list in one change, which leaves the other settings alone
+    const listed = await f.manage({ type: "set", name: "stars", ignoredChannelIds: ["61", "62", "63"] })
+    assert.deepEqual(listed.boards[0].ignoredChannelIds, ["61", "62", "63"])
+    assert.equal(listed.boards[0].threshold, 5)
+    const many = Array.from({ length: 26 }, (_, index) => String(100 + index))
+    await f.manage({ type: "set", name: "stars", ignoredChannelIds: many }, 400)
+    await f.manage({ type: "set", name: "stars", ignoredChannelIds: [] })
     await f.manage({ type: "set", name: "other", threshold: 2 }, 404)
     assert.equal((await f.manage({ type: "module", enabled: true })).enabled, true)
     const audit = await f.t.run((ctx) => ctx.db.query("auditLogEntries").collect())
-    assert.equal(audit.filter((row) => row.feature === "boards").length, 5)
+    assert.equal(audit.filter((row) => row.feature === "boards").length, 7)
 })
 
 test("A server has at most five boards", async () => {
@@ -468,6 +475,38 @@ test("A deleted channel queues its posts' removal, and its threads' through thei
     )
 })
 
+test("A number that may not change yet names when it may, also while the post is on its way", async () => {
+    const f = fixture()
+    await f.enable()
+    await f.manage({ type: "add", name: "stars", emoji: "⭐", channelId: "50", threshold: 3 })
+    await f.observe()
+    const { grant } = await f.reserve()
+    const late = (count: number) => f.observe({ count, context: f.context(), again: true })
+    const onItsWay = await late(5)
+    assert.equal(onItsWay.againAt, clock + MINUTE)
+    await f.settle(grant, "sent", "8001")
+    const postedAt = clock
+    clock += MINUTE / 2
+    assert.equal((await late(12)).againAt, postedAt + MINUTE)
+    // The number the post shows needs no further check, and the bot of an earlier version gets no answer it does not know
+    assert.equal((await late(3)).againAt, undefined)
+    assert.deepEqual(await f.observe({ count: 12, context: f.context() }), { type: "progress", recorded: false })
+    clock += MINUTE / 2
+    assert.equal((await late(12)).grant.content.embed.fields[0].value, "⭐ 12")
+})
+test("A withdrawn post whose number changed hundreds of times leaves no version of its text", async () => {
+    const f = fixture()
+    const { postNo } = await f.posted()
+    await f.t.run(async (ctx) => {
+        const { _id, _creationTime, ...attempt } = (await ctx.db.query("publishingAttempts").first())!
+        for (let generation = 2; generation <= 600; generation++)
+            await ctx.db.insert("publishingAttempts", { ...attempt, generation, sourceId: `synthetic_${generation}` })
+    })
+    await f.work({ type: "withdraw", name: "stars", messageId: MESSAGE })
+    await scheduled(f)
+    const left = await f.t.run((ctx) => ctx.db.query("publishingAttempts").collect())
+    assert.equal(left.filter((attempt) => attempt.postNo === postNo).length, 0)
+})
 test("A withdrawn post is queued for removal and takes its text with it", async () => {
     const f = fixture()
     await f.posted()

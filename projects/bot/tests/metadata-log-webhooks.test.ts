@@ -17,7 +17,7 @@ import { metadataLogHelpAll, parseMetadataLogCommand } from "../src/metadata-log
 import { createMetadataGatewayAdmission } from "../src/metadata-log-events.ts"
 import { projectMetadataEvent } from "../src/metadata-log-projector.ts"
 import { MetadataLogsStoreError, type MetadataLogsStore } from "../src/metadata-log-store.ts"
-import { startMetadataLogsWorker } from "../src/metadata-log-worker.ts"
+import { METADATA_BATCH_WINDOW_MS, startMetadataLogsWorker } from "../src/metadata-log-worker.ts"
 import { createOptionalWork, optionalWorkLimits } from "../src/optional-work.ts"
 
 const f = createFixtures(),
@@ -503,6 +503,8 @@ test("after the backend refuses a log cursor the worker starts a new walk and po
             const worker = yield* startMetadataLogsWorker(store, f.ids.guild, client)
             for (let pass = 0; pass < 3; pass++) {
                 yield* worker.notify()
+                for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+                yield* TestClock.adjust(METADATA_BATCH_WINDOW_MS)
                 for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
             }
             assert.deepEqual(asked, [undefined, "stale", undefined])

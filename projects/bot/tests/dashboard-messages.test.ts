@@ -18,6 +18,7 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
         "bot-no-send",
         "cross-server",
         "revoked-before-claim",
+        "refused-by-fluxer",
         "reserved",
     ] as const)
         await t.test(scenario, async (st) => {
@@ -96,6 +97,7 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                                 }
                                 return { grant, attempt: null }
                             }
+                            if (path === "/dashboard-messages/complete") failed = body.reason
                             if (path === "/dashboard-messages/complete")
                                 return { job: { ...job, state: "sent", messageId } }
                             if (path === "/dashboard-messages/fail") {
@@ -105,15 +107,20 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                             throw new Error("Unexpected dashboard message fixture route")
                         })
                         p.replies.remove()
-                        const send = bot.rest.respond("POST /channels/:id/messages", {
-                            body: f.message({
-                                id: messageId,
-                                channel_id: f.ids.channel,
-                                author: f.botUser(),
-                                content: job.content.content,
-                                embeds: [{ type: "rich", ...job.content.embed }],
-                            }),
-                        })
+                        const send = bot.rest.respond(
+                            "POST /channels/:id/messages",
+                            scenario === "refused-by-fluxer"
+                                ? { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Synthetic refusal" } }
+                                : {
+                                      body: f.message({
+                                          id: messageId,
+                                          channel_id: f.ids.channel,
+                                          author: f.botUser(),
+                                          content: job.content.content,
+                                          embeds: [{ type: "rich", ...job.content.embed }],
+                                      }),
+                                  },
+                        )
                         const remote = publishingBoundary({
                             dispatch: (input) => {
                                 assert.equal(input.dashboardContext?.managerAuthorized, true)
@@ -166,6 +173,10 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                                 ),
                                 true,
                             )
+                        } else if (scenario === "refused-by-fluxer") {
+                            assert.equal(send.requests().length, 1)
+                            assert.equal(routes.at(-1), "/dashboard-messages/complete")
+                            assert.match(String(failed), /Send messages/)
                         } else {
                             assert.equal(send.requests().length, 0)
                             assert.equal(
@@ -180,6 +191,7 @@ test("Standalone dashboard worker uses native manager, channel and embed authori
                                 assert.deepEqual(routes, ["/dashboard-messages/ready", "/dashboard-messages/complete"])
                             else if (scenario === "revoked-before-claim") {
                                 assert.equal(routes.at(-1), "/dashboard-messages/complete")
+                                assert.match(String(failed), /You need/)
                                 assert.equal(
                                     remote.calls.some(
                                         (call) =>

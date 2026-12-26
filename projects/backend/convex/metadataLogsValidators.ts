@@ -168,6 +168,7 @@ export const metadataDeliveryValidator = v.object({
     reconciledAt: v.optional(v.number()),
     resolution: v.optional(v.union(v.literal("match"), v.literal("absent"))),
     problem: v.optional(v.literal("channel")),
+    coveredBy: v.optional(v.number()),
     batchId: v.optional(v.string()),
     embedIndex: v.optional(v.number()),
     batchSize: v.optional(v.number()),

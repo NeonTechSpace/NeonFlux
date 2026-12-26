@@ -1,10 +1,14 @@
-import type { StickyMessage } from "@neonflux/contracts/sticky"
-import { ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
+import type { StickyMessage, StickyProblem } from "@neonflux/contracts/sticky"
+import { errors, format, ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Context, Effect, Scope, Semaphore } from "effect"
-import { contained, forkContained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, forkContained, warnFailure } from "./contained.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { postServerNote } from "./install-note.ts"
 import type { StickyStore } from "./sticky-store.ts"
 import { readAuthenticatedBotId } from "./safety-permissions.ts"
 
+/** What became of a repost. Paused means that the bill guard holds sticky messages back for now */
+type StickyRepost = "posted" | "paused" | StickyProblem
 const loadRetryMs = 60000
 /** How many of a channel's newest messages one sweep for unconfirmed sticky copies reads */
 const sweepMessages = 50
@@ -78,7 +82,8 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
     const unsettled = new Map<string, Set<string>>()
     const unsure = (channelId: string, content: string) =>
         Effect.sync(() => {
-            unsettled.set(channelId, (unsettled.get(channelId) ?? new Set<string>()).add(content))
+            // Fluxer trims a message's text
+            unsettled.set(channelId, (unsettled.get(channelId) ?? new Set<string>()).add(content.trim()))
         })
     const sweep = (channelId: string) =>
         Effect.gen(function* () {
@@ -137,18 +142,53 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
         loaded = true
     })
 
-    // Removes unconfirmed copies, posts a fresh copy, records it and then deletes the copy before it
-    const repost = (channelId: string) =>
+    const lastingRead = createLastingRead()
+
+    /** What Fluxer refused for a reason that stays until staff change something. It gives a hidden channel the answer of a deleted one */
+    const lastingProblem = (error: unknown): StickyProblem | undefined =>
+        errors.isNotFound(error) ? "channel" : errors.status(error) === 403 ? "permission" : undefined
+    // Another try would be refused the same way, so the sticky stops until it is saved again, and staff are told once
+    const stop = (sticky: StickyMessage, problem: StickyProblem) =>
+        Effect.gen(function* () {
+            const { channelId, revision, messageId } = sticky
+            const result = yield* store.posted({ serverId, channelId, revision, previousMessageId: messageId, problem })
+            if (!result.accepted || !stickies.has(channelId)) return
+            stickies.set(channelId, result.sticky)
+            const where = format.channelMention(channelId)
+            yield* postServerNote(
+                client!,
+                serverId,
+                withPrefix(
+                    problem === "channel"
+                        ? `The sticky message in ${where} (${channelId}) stopped, because the channel is gone or NeonFlux may not see it. !sticky remove ${channelId} removes it`
+                        : `The sticky message in ${where} stopped, because NeonFlux cannot post there. Give it View channel and Send messages, then start it again with !sticky interval ${where} ${sticky.intervalSeconds}`,
+                    replyPrefix(serverId, serverId),
+                ),
+            )
+        }).pipe(Effect.ignore)
+    // Removes unconfirmed copies, posts a fresh copy, records it and then deletes the copy before it. Answers what became of the post
+    const repost = (channelId: string): Effect.Effect<StickyRepost, unknown> =>
         lock(channelId).withPermit(
             Effect.gen(function* () {
                 const sticky = stickies.get(channelId)
-                if (!sticky || !client || !(yield* allowed)) return
+                if (!sticky || !client || sticky.problem) return "posted" as const
+                if (!(yield* allowed)) return "paused" as const
                 lastPostAt.set(channelId, yield* Clock.currentTimeMillis)
                 const swept = yield* sweep(channelId)
                 yield* retryKept(channelId)
-                const sent = yield* client.messages
-                    .send(channelId, { content: sticky.content }, { timeoutMs: 5000 })
-                    .pipe(Effect.tapError(() => unsure(channelId, sticky.content)))
+                const sending = yield* Effect.result(
+                    client.messages.send(channelId, { content: sticky.content }, { timeoutMs: 5000 }),
+                )
+                if (sending._tag === "Failure") {
+                    const problem = lastingProblem(sending.failure)
+                    if (!problem) {
+                        yield* unsure(channelId, sticky.content)
+                        return yield* Effect.fail(sending.failure)
+                    }
+                    yield* stop(sticky, problem)
+                    return problem
+                }
+                const sent = sending.success
                 // An unknown record may have kept the new copy, so the copy before it stays unconfirmed too
                 const recorded = yield* store
                     .posted({
@@ -168,10 +208,11 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                     yield* deleteCopy(channelId, sent.id)
                     if (recorded.sticky && stickies.has(channelId)) stickies.set(channelId, recorded.sticky)
                     else stickies.delete(channelId)
-                    return
+                    return "posted" as const
                 }
                 if (stickies.has(channelId)) stickies.set(channelId, recorded.sticky)
                 if (sticky.messageId && !swept.has(sticky.messageId)) yield* deleteCopy(channelId, sticky.messageId)
+                return "posted" as const
             }),
         )
 
@@ -196,7 +237,7 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                 if (!loaded && (yield* Clock.currentTimeMillis) - lastLoadAt >= loadRetryMs)
                     yield* fork(load, "Sticky messages could not be loaded. They pause until the backend answers")
                 const sticky = stickies.get(channelId)
-                if (!sticky || scheduled.has(channelId)) return
+                if (!sticky || sticky.problem || scheduled.has(channelId)) return
                 const timer = Symbol()
                 scheduled.set(channelId, timer)
                 const wait = Math.max(
@@ -211,22 +252,21 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                             Effect.suspend(() => {
                                 if (scheduled.get(channelId) !== timer) return Effect.void
                                 scheduled.delete(channelId)
-                                return repost(channelId)
+                                return Effect.asVoid(repost(channelId))
                             }),
                         ),
                     ),
                     "A sticky message could not be reposted",
                 )
             }),
-        /** A saved sticky is posted at once, so a new text shows without waiting for the next message. False when that post failed */
+        /** A saved sticky is posted at once, so a new text shows without waiting for the next message. Answers what became of that post */
         saved: (sticky: StickyMessage) =>
             Effect.suspend(() => {
                 stickies.set(sticky.channelId, sticky)
                 scheduled.delete(sticky.channelId)
                 return repost(sticky.channelId).pipe(
-                    Effect.as(true),
                     Effect.catchCause((cause) =>
-                        Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.succeed(false),
+                        Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed("failed" as const),
                     ),
                 )
             }),
@@ -238,7 +278,7 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
             }),
         /** After a dashboard change: removed stickies lose their last copy and changed ones are posted again */
         reload: () =>
-            contained(
+            lastingRead(
                 Effect.gen(function* () {
                     const before = new Map(stickies)
                     yield* load
@@ -250,9 +290,17 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                             yield* contained(repost(channelId), "A sticky message could not be posted")
                         }
                 }),
-                "Sticky messages could not be refreshed",
+                "Sticky messages could not be refreshed. They are read again",
+                scope,
             ),
         stickies: () => [...stickies.values()],
+        /** The stickies for a member, or undefined when the backend has not answered since the start, also not to one more read now */
+        listed: () =>
+            Effect.gen(function* () {
+                if (!loaded)
+                    yield* contained(load, "Sticky messages could not be loaded. They pause until the backend answers")
+                return loaded ? [...stickies.values()] : undefined
+            }),
     }
     return runtime
 }

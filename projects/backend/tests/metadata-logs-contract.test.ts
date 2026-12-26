@@ -1028,7 +1028,7 @@ test("actual gateway projection admit discovery worker SDK send claim and outcom
             assert.equal(result.sent, 1)
             assert.equal(native.send.requests().length, 1)
             assert.equal(native.exact.requests().length, 0)
-            assert.deepEqual(operations, ["discover", "reserve", "claim", "outcome"])
+            assert.deepEqual(operations, ["discover", "reserve", "outcome"])
             const after = yield* Effect.promise(() => f.show(saved!.recordNo))
             assert.equal(after.delivery!.state, "sent")
             assert.equal(after.delivery!.messageId, "9001")
@@ -1114,6 +1114,216 @@ test("actual projector keeps audit reasons and changes, no bulk text, and origin
     assert(!("error" in parseSafetyCommand("logs", ["channel", "30"])))
 })
 
+test("a log channel NeonFlux may not post in costs one check at growing waits, is reported once and empties when it works again", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.route("operations")
+    for (let i = 0; i < 60; i++) await f.admitted()
+    const { processMetadataLogsPass, createMetadataOperationReporter } =
+        await import("../../bot/src/metadata-log-worker.ts")
+    const blocked = () =>
+        f.backend.run(async (ctx) => (await ctx.db.query("metadataLogSettings").first())!.blockedChannels)
+    await withNative(f, (runtime, bot) =>
+        runtime.Effect.gen(function* () {
+            const { Effect, Permissions } = runtime,
+                native = nativeSend(bot),
+                report = createMetadataOperationReporter(f.store, "1")
+            const roles = (send: boolean) =>
+                bot.rest.respond("GET /guilds/1/roles", {
+                    body: [
+                        ["1", Permissions.ViewChannel | Permissions.ReadMessageHistory],
+                        ["50", Permissions.Administrator],
+                        [
+                            "51",
+                            Permissions.ViewChannel |
+                                Permissions.EmbedLinks |
+                                Permissions.ReadMessageHistory |
+                                (send ? Permissions.SendMessages : 0n),
+                        ],
+                    ].map(([id, permissions]) => bot.fixtures.role({ id, permissions: permissions.toString() })),
+                })
+            // Looks for due posts the way the worker does, until a walk finds none
+            const minute = function* () {
+                const before = f.calls.length
+                for (;;) {
+                    let cursor: string | undefined,
+                        found = 0
+                    do {
+                        const pass: { considered: number; nextCursor: string | undefined } =
+                            yield* processMetadataLogsPass(f.store, "1", bot.client, cursor, report)
+                        cursor = pass.nextCursor
+                        found += pass.considered
+                    } while (cursor)
+                    if (!found) break
+                }
+                return f.calls.length - before
+            }
+            const lost = roles(false)
+            // The first check settles all 60 posts and the one report about the failure
+            yield* minute()
+            const [entry] = yield* Effect.promise(blocked)
+            assert.equal(entry.reason, "permission")
+            const waits: number[] = [],
+                costs: number[] = []
+            for (let round = 0; round < 5; round++) {
+                const [before] = yield* Effect.promise(blocked)
+                waits.push(before.nextAt - f.now())
+                yield* advanceNative(f, runtime, before.nextAt - f.now() - 1)
+                assert.ok((yield* minute()) <= 1, "Nothing is due before the next check")
+                yield* advanceNative(f, runtime, 2)
+                costs.push(yield* minute())
+            }
+            assert.deepEqual(
+                waits.map((wait) => Math.round(wait / 60000)),
+                [1, 5, 15, 30, 30],
+            )
+            assert.ok(Math.max(...costs) <= 4, `A check of 61 waiting posts took ${Math.max(...costs)} calls`)
+            assert.equal((yield* Effect.promise(() => f.counters())).categories.operations, 1)
+            assert.equal(native.send.requests().length, 0)
+            // The permission returns. The next check sends the post that stood for the channel, which wakes the others
+            lost.remove()
+            roles(true)
+            const [last] = yield* Effect.promise(blocked)
+            yield* advanceNative(f, runtime, last.nextAt - f.now() + 1)
+            yield* minute()
+            assert.equal((yield* Effect.promise(() => f.counters())).queued, 0)
+            assert.ok(!(yield* Effect.promise(blocked)))
+            assert.equal(
+                native.send
+                    .requests()
+                    .reduce((n: number, sent: { body: { embeds: unknown[] } }) => n + sent.body.embeds.length, 0),
+                61,
+            )
+        }),
+    )
+})
+test("a log channel whose check Fluxer does not answer waits longer after each check and is not reported", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await f.route("operations")
+    const record = await f.admitted(),
+        channelId = record.delivery!.channelId,
+        waits: number[] = [],
+        dueAt = () => f.backend.run(async (ctx) => (await ctx.db.query("metadataLogRecords").first())!.nextCheckAt)
+    for (let check = 0; check < 4; check++) {
+        assert.equal((await f.discover()).records.length, 1)
+        assert.deepEqual(
+            await f.run(
+                f.store.work({
+                    serverId: "1",
+                    operation: { type: "channel-wait", channelId, recordNo: record.recordNo, reason: "unavailable" },
+                }),
+            ),
+            { type: "channel-wait", first: false },
+        )
+        const wait = (await dueAt()) - f.now()
+        waits.push(wait / 60000)
+        f.advance(wait - 1)
+        assert.equal((await f.discover()).records.length, 0)
+        f.advance(1)
+    }
+    assert.deepEqual(waits, [1, 2, 5, 5])
+})
+test("a change Fluxer sends as an event and as an audit entry posts once with who made it, and never goes missing", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    for (const category of ["resources", "moderation"] as const) await f.route(category)
+    const { projectMetadataEvent } = await import("../../bot/src/metadata-log-projector.ts")
+    const { admitMetadata } = await import("../convex/metadataLogsStore.ts")
+    let sequence = 100,
+        entry = 700
+    const scope = () => ({ serverId: "1", sessionId: "3".repeat(32), sequence: ++sequence, observedAt: f.now() })
+    const role = { id: "40", guildId: "1", name: "Helper", color: 0, permissions: 0n, hoist: false, position: 3 }
+    const admit = async (event: MetadataLogsEvent | undefined, own = false) => {
+        assert(event)
+        const result = await f.run<MetadataLogsAdmitResult>(
+            f.store.admit({ serverId: "1", event, ...(own ? { own } : {}) }),
+        )
+        assert(result.admitted)
+        return result.record.recordNo
+    }
+    const renamed = (name: string, from = role.name) =>
+        admit(projectMetadataEvent("guildRoleUpdate", { ...role, name }, scope(), { ...role, name: from } as never))
+    const audit = (actionType: number, targetId: string, userId: string, changes: object[] = []) =>
+        admit(
+            projectMetadataEvent(
+                "guildAuditLogEntryCreate",
+                { id: String(++entry), guildId: "1", actionType, targetId, userId, changes },
+                scope(),
+            ),
+            userId === "999",
+        )
+    const nameEntry = (newValue: string) => audit(31, "40", "10", [{ key: "name", oldValue: "Helper", newValue }])
+    // The records whose posts are still to be sent. Each check starts after the time in which records are paired
+    const waiting = async () => {
+        const { records } = await f.discover()
+        for (const record of records) {
+            const grant = await f.reserve(record)
+            await f.claim(grant)
+            await f.outcome(grant, "sent", String(9000 + record.recordNo))
+        }
+        f.advance(20000)
+        return records.map((record) => record.recordNo)
+    }
+    // Without its audit entry the event posts, and an entry that comes late posts too
+    const alone = await renamed("A")
+    assert.deepEqual(await waiting(), [alone])
+    const late = await nameEntry("A")
+    assert.deepEqual(await waiting(), [late])
+    const eventFirst = await renamed("B"),
+        entrySecond = await nameEntry("B")
+    assert.equal((await f.show(eventFirst)).delivery!.coveredBy, entrySecond)
+    assert.deepEqual(await waiting(), [entrySecond])
+    const entryFirst = await nameEntry("C")
+    await renamed("C")
+    assert.deepEqual(await waiting(), [entryFirst])
+    // Two changes with one entry keep one event, and an entry about another value covers none
+    await renamed("D")
+    const second = await renamed("E", "D"),
+        only = await nameEntry("D")
+    assert.deepEqual(await waiting(), [second, only])
+    const color = await admit(projectMetadataEvent("guildRoleUpdate", { ...role, color: 5 }, scope(), role as never)),
+        other = await nameEntry("F")
+    assert.deepEqual(await waiting(), [color, other])
+    // A ban by NeonFlux is a departure, its own audit entry and a case. The case names the moderator
+    const departed = await admit(projectMetadataEvent("guildMemberRemove", { userId: "20", guildId: "1" }, scope())),
+        banned = await audit(22, "20", "999")
+    const banCase = await f.backend.run((ctx) =>
+        admitMetadata(ctx, "1", {
+            category: "moderation",
+            type: "mod-case",
+            source: { kind: "mod-case", caseNo: 7 },
+            observedAt: f.now(),
+            actor: { kind: "configuration", userId: "11" },
+            resourceIds: ["20"],
+            changedFields: [],
+            count: 1,
+            outcome: "accepted",
+            details: { caseNo: 7, action: "ban", origin: "manual" },
+        }),
+    )
+    assert(banCase.admitted)
+    assert.equal((await f.show(departed)).delivery!.coveredBy, banned)
+    assert.deepEqual(await waiting(), [banCase.record.recordNo])
+    // A ban a member made in Fluxer is not NeonFlux's, so a case beside it does not hide who made it
+    const theirs = await audit(22, "20", "12")
+    const ownCase = await f.backend.run((ctx) =>
+        admitMetadata(ctx, "1", {
+            ...banCase.record.event,
+            source: { kind: "mod-case", caseNo: 8 },
+            observedAt: f.now(),
+        }),
+    )
+    assert(ownCase.admitted)
+    assert.deepEqual(await waiting(), [theirs, ownCase.record.recordNo])
+    // In another channel both posts are wanted
+    await f.route("resources", "31")
+    f.advance(20000)
+    const here = await admit(projectMetadataEvent("guildMemberRemove", { userId: "21", guildId: "1" }, scope())),
+        there = await nameEntry("G")
+    assert.deepEqual((await waiting()).toSorted(), [here, there].toSorted())
+    assert.equal((await f.counters()).queued, 0)
+})
 test("actual lost claim response dispatches zero SDK sends and retained claim cannot replay", async (t) => {
     const f = await fixture(t)
     await f.open()
@@ -1129,7 +1339,7 @@ test("actual lost claim response dispatches zero SDK sends and retained claim ca
                         .work(input)
                         .pipe(
                             Effect.flatMap((value: MetadataLogsWorkResult) =>
-                                input.operation.type === "claim" && value.type === "claimed" && value.claimed
+                                input.operation.type === "reserve" && value.type === "claimed" && value.claimed
                                     ? Effect.die(new Error("Synthetic lost acknowledged claim"))
                                     : Effect.succeed(value),
                             ),
@@ -1193,7 +1403,7 @@ test("actual delayed claim acknowledgement rechecks postresponse absolute expiry
                         .work(input)
                         .pipe(
                             Effect.tap((value: MetadataLogsWorkResult) =>
-                                input.operation.type === "claim" && value.type === "claimed" && value.claimed
+                                input.operation.type === "reserve" && value.type === "claimed" && value.claimed
                                     ? advanceNative(f, runtime, 120001)
                                     : Effect.void,
                             ),

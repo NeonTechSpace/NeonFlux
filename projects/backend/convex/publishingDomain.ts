@@ -2,6 +2,7 @@ import {
     PublishingContent,
     PublishingEmbed,
     deliverablePublishingContent,
+    emptyPublishingEmbed,
     type PublishingEmbedField,
 } from "@neonflux/contracts/publishing-base"
 import { Schema } from "effect"
@@ -24,7 +25,12 @@ export function withFittingField(embed: PublishingEmbed, field: PublishingEmbedF
     const longer = { ...embed, fields: [...(embed.fields ?? []), field] }
     return Schema.is(PublishingEmbed)(longer) ? longer : embed
 }
+/** The content after an edit, without an embed whose last part the edit cleared */
 export function editPublishingContent(current: PublishingContent, value: unknown): PublishingContent {
+    const { embed, ...edited } = editedContent(current, value)
+    return embed && !emptyPublishingEmbed(embed) ? { ...edited, embed } : edited
+}
+function editedContent(current: PublishingContent, value: unknown): PublishingContent {
     const edit = decode(PublishingDraftEdit, value, "Invalid publishing edit"),
         { embed, ...rest } = current
     if (edit.type === "content") return publishingContent({ ...current, content: edit.content })

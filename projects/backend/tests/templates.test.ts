@@ -14,6 +14,7 @@ import { api } from "../convex/_generated/api.js"
 import { backupWriteConfig } from "../convex/backupWrites.ts"
 import { templateRoleSnapshots } from "../convex/templatesDomain.ts"
 import { convexBackend, type Backend } from "./convex-backend.ts"
+import { insertDocument } from "./schema-documents.ts"
 import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
 
 const modules = {
@@ -549,7 +550,7 @@ test("cross-server preview computes dispositions, field diffs, warnings and owne
     assert.equal(byFamily("alerts").disposition, "create")
     assert.ok(byFamily("alerts").warning?.includes("Kick unknown bots"))
     assert.equal(byFamily("sticky").disposition, "blocked")
-    assert.ok(byFamily("sticky").reason?.includes(SRC_CHAN_GENERAL))
+    assert.ok(byFamily("sticky").reason?.includes("#general"))
     assert.equal(byFamily("responses").disposition, "skipped")
     assert.equal(byFamily("responses").reason, "Skipped because this section was not selected")
     assert.ok(ownerPreview.warnings.length >= 3)
@@ -1214,6 +1215,262 @@ test("end-to-end cross-server export, remap, preview, apply, reloads, audit logs
     assert.equal(secondPreview.summary.blocked, 0)
     assert.equal(secondPreview.summary.skipped, 0)
     assert.equal(secondPreview.summary.unchanged, 27)
+})
+
+const draft = (index: number) =>
+    makeItem("draft", { kind: "draft", name: `post${index}`, content: { content: `Synthetic text ${index}` } })
+const file = (extra: Partial<SettingsTemplateFile>): SettingsTemplateFile => ({
+    format: SETTINGS_TEMPLATE_FORMAT,
+    version: SETTINGS_TEMPLATE_VERSION,
+    exportedAt: Date.now(),
+    sourceServerId: SRC_SERVER,
+    roles: [],
+    channels: [],
+    items: [],
+    stripped: [],
+    ...extra,
+})
+test("a server with more than 100 saved messages saves its settings and copies them, in parts that go on after each other", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    const drafts = Array.from({ length: 150 }, (_, index) => draft(index))
+    await seedConfigItems(t, SRC_SERVER, guilds[SRC_SERVER]!, [
+        ...drafts,
+        makeItem("general", { prefix: "?", replyStyle: "text" }),
+    ])
+    const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const template = await t.action(api.templates.exportTemplate, { sessionToken, serverId: SRC_SERVER })
+    assert.equal(template.items.filter((item) => item.family === "draft").length, 150)
+    const target = { sessionToken, serverId: DST_SERVER, template, mapping: { roles: {}, channels: {} } }
+    const preview = await t.action(api.templates.preview, target)
+    assert.equal(preview.summary.create, template.items.length)
+    const applied = await t.action(api.templates.apply, { ...target, previewToken: preview.previewToken })
+    assert.equal(applied.created, template.items.length)
+    const stored = await t.run(async (ctx) => ({
+        drafts: (await ctx.db.query("publishingDrafts").collect()).filter((row) => row.serverId === DST_SERVER).length,
+        summaries: (await ctx.db.query("auditLogEntries").collect()).filter(
+            (row) => row.serverId === DST_SERVER && row.setting === "settings template apply",
+        ).length,
+    }))
+    assert.deepEqual(stored, { drafts: 150, summaries: 1 })
+    assert.equal((await t.action(api.templates.preview, target)).summary.unchanged, template.items.length)
+})
+test("settings too big to copy again are refused when they are saved, with where most of it is", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    // Each of these takes three bytes, so far fewer characters than the limit's bytes fill a file
+    const content = { content: "字".repeat(2000), embed: { description: "字".repeat(4000) } }
+    await seedConfigItems(t, SRC_SERVER, guilds[SRC_SERVER]!, [
+        ...Array.from({ length: 100 }, (_, index) =>
+            makeItem("draft", { kind: "draft", name: `post${index}`, content }),
+        ),
+        makeItem("general", { prefix: "?", replyStyle: "text" }),
+    ])
+    const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    await assert.rejects(
+        t.action(api.templates.exportTemplate, { sessionToken, serverId: SRC_SERVER }),
+        (error: unknown) => assertConvexError(error, 413, "Most of it is saved messages"),
+    )
+})
+test("a copy that stops keeps the parts before it and names the settings that are missing", async (t) => {
+    const backend = convexBackend(modules)
+    await setupServers(backend)
+    const { sessionToken } = await backend.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const template = file({ items: Array.from({ length: 60 }, (_, index) => draft(index)) }),
+        target = { sessionToken, serverId: DST_SERVER, template, mapping: { roles: {}, channels: {} } }
+    const preview = await backend.action(api.templates.preview, target)
+    // The write of one late setting fails, as it would when Convex refuses its transaction
+    const name = preview.items[40]!.sourceId
+    const { backupImports } = await import("../convex/backupImports.ts")
+    const current = backupImports.backupCurrentConfig
+    let seen = 0
+    t.mock.method(backupImports, "backupCurrentConfig", ((...args: Parameters<typeof current>) => {
+        if (args[2].sourceId === name && ++seen === 2) throw new Error("Synthetic transaction failure")
+        return current(...args)
+    }) as typeof current)
+    const applied = await backend.action(api.templates.apply, { ...target, previewToken: preview.previewToken })
+    assert.equal(applied.items.length, 60)
+    assert.equal(applied.created, 25)
+    assert.equal(applied.blocked, 35)
+    assert.ok(
+        applied.items.slice(25).every((item) => item.status === "blocked" && item.reason?.includes("copy stopped")),
+    )
+    const saved = await backend.run(async (ctx) => (await ctx.db.query("publishingDrafts").collect()).length)
+    assert.equal(saved, 25)
+    // Copying again adds the rest
+    const again = await backend.action(api.templates.preview, target)
+    assert.equal(again.summary.create, 35)
+})
+test("posts go to a forum where the feature allows one, and a copied voice generator reaches the running bot", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const template = file({
+        channels: [
+            { id: SRC_CHAN_FORUM, name: "help-forum", type: 15 },
+            { id: SRC_CHAN_VOICE, name: "Create Room", type: 2 },
+        ],
+        items: [
+            makeItem("suggestions", { enabled: true, channelId: SRC_CHAN_FORUM }),
+            makeItem("sticky", { channelId: SRC_CHAN_FORUM, content: "Sticky", intervalSeconds: 60 }),
+            makeItem("voiceGenerator", {
+                channelId: SRC_CHAN_VOICE,
+                categoryId: null,
+                template: "{owner} Room",
+                userLimit: 4,
+                region: null,
+                panel: false,
+            }),
+        ],
+    })
+    const target = {
+        sessionToken,
+        serverId: DST_SERVER,
+        template,
+        mapping: {
+            roles: {},
+            channels: { [SRC_CHAN_FORUM]: DST_CHAN_FORUM, [SRC_CHAN_VOICE]: DST_CHAN_VOICE },
+        },
+    }
+    const preview = await t.action(api.templates.preview, target),
+        disposition = (family: BackupConfigFamily) => preview.items.find((item) => item.family === family)!.disposition
+    assert.equal(disposition("suggestions"), "create")
+    assert.equal(disposition("sticky"), "blocked")
+    await t.action(api.templates.apply, { ...target, previewToken: preview.previewToken })
+    const reloads = await t.run((ctx) => ctx.db.query("serverRuntimeReloads").first())
+    assert.ok(reloads?.families.includes("voiceGenerator"))
+})
+test("a role or channel left out leaves only its place in a list, except where the setting would then reach everyone", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const rule = {
+        type: "words",
+        enabled: true,
+        priority: 1,
+        action: "delete",
+        threshold: 1,
+        windowSeconds: 10,
+        durationSeconds: 60,
+        patterns: ["badword"],
+        domainMode: "block",
+    } satisfies Partial<Extract<BackupConfigObject, { family: "automod" }>["value"]>
+    const template = file({
+        roles: [
+            { id: SRC_ROLE_STAFF, name: "Moderator", isEveryone: false },
+            { id: SRC_ROLE_MEMBER, name: "Member", isEveryone: false },
+        ],
+        channels: [
+            { id: SRC_CHAN_GENERAL, name: "general", type: 0 },
+            { id: SRC_CHAN_LOGS, name: "mod-logs", type: 0 },
+        ],
+        items: [
+            makeItem("automod", {
+                ...rule,
+                name: "exempt",
+                channelIds: [SRC_CHAN_GENERAL],
+                exemptChannelIds: [SRC_CHAN_LOGS],
+                exemptRoleIds: [SRC_ROLE_STAFF, SRC_ROLE_MEMBER],
+            }),
+            // Limited to a channel that is left out, it would check every channel
+            makeItem("automod", {
+                ...rule,
+                name: "limited",
+                channelIds: [SRC_CHAN_LOGS],
+                exemptChannelIds: [],
+                exemptRoleIds: [],
+            }),
+            makeItem("access", {
+                feature: "showcase",
+                allowRoleIds: [SRC_ROLE_STAFF],
+                blockRoleIds: [],
+                allowUserIds: [],
+                blockUserIds: [],
+            }),
+        ],
+    })
+    const target = {
+        sessionToken,
+        serverId: DST_SERVER,
+        template,
+        mapping: {
+            roles: { [SRC_ROLE_MEMBER]: DST_ROLE_MEMBER },
+            channels: { [SRC_CHAN_GENERAL]: DST_CHAN_GENERAL },
+        },
+    }
+    const preview = await t.action(api.templates.preview, target),
+        item = (id: string) => preview.items.find((entry) => entry.sourceId === id)!
+    assert.equal(item("exempt").disposition, "create")
+    assert.match(item("exempt").warning!, /Moderator/)
+    assert.match(item("exempt").warning!, /#mod-logs/)
+    assert.equal(item("limited").disposition, "blocked")
+    assert.match(item("limited").reason!, /#mod-logs/)
+    assert.equal(item("showcase").disposition, "blocked")
+    await t.action(api.templates.apply, { ...target, previewToken: preview.previewToken })
+    const rules = await t.run((ctx) => ctx.db.query("automodRules").collect())
+    assert.deepEqual(
+        rules.map(({ rule }) => [rule.channelIds, rule.exemptChannelIds, rule.exemptRoleIds]),
+        [[[DST_CHAN_GENERAL], [], [DST_ROLE_MEMBER]]],
+    )
+})
+test("a role above NeonFlux is refused by the bot's own look at the server, and a warning says when only the sign-in was read", async () => {
+    const t = convexBackend(modules)
+    await setupServers(t)
+    const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-owner-token" })
+    const template = file({
+        roles: [{ id: SRC_ROLE_MEMBER, name: "Member", isEveryone: false }],
+        items: [
+            makeItem("roles", {
+                panelsEnabled: false,
+                verificationEnabled: false,
+                autoroleEnabled: true,
+                humansOnly: true,
+                autoroleIds: [SRC_ROLE_MEMBER],
+            }),
+        ],
+    })
+    const target = {
+        sessionToken,
+        serverId: DST_SERVER,
+        template,
+        mapping: { roles: { [SRC_ROLE_MEMBER]: DST_ROLE_MEMBER }, channels: {} },
+    }
+    const unread = await t.action(api.templates.preview, target)
+    assert.equal(unread.items[0]!.disposition, "create")
+    assert.equal(unread.warnings.length, 1)
+    const guild = guilds[DST_SERVER]!
+    const look = (higherRoleIds: string[]) =>
+        t.run(async (ctx) => {
+            for (const row of await ctx.db.query("dashboardCatalogJobs").collect()) await ctx.db.delete(row._id)
+            const now = Date.now()
+            await insertDocument(ctx, "dashboardCatalogJobs", DST_SERVER, {
+                userId: OWNER_ID,
+                state: "done",
+                checkedAt: now,
+                snapshot: {
+                    serverId: DST_SERVER,
+                    ownerId: OWNER_ID,
+                    channels: [],
+                    roles: guild.roles.map((role) => ({
+                        id: role.id,
+                        name: role.name,
+                        position: role.position,
+                        hoist: false,
+                        hoistPosition: null,
+                        permissions: String(role.permissions),
+                        ...(role.managed ? { managed: true } : {}),
+                    })),
+                    higherRoleIds,
+                },
+            })
+        })
+    await look([DST_ROLE_MEMBER])
+    const above = await t.action(api.templates.preview, target)
+    assert.equal(above.items[0]!.disposition, "blocked")
+    assert.match(above.items[0]!.reason!, /Member.*above/)
+    await look([])
+    const below = await t.action(api.templates.preview, target)
+    assert.deepEqual([below.items[0]!.disposition, below.warnings], ["create", []])
 })
 
 test("channel type mismatches, @everyone restrictions and duplicate remapped targets are blocked cleanly", async () => {

@@ -115,6 +115,48 @@ test("a cleanup command sent in a thread says which channels it works in and rea
         ),
     )
 })
+/** What NeonFlux answers to a command under the given permissions, and the changes it sent */
+const answer = async (content: string, setup: Parameters<typeof platform>[1], r = remote()) => {
+    const reply = await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(options(r.store)),
+                    p = platform(bot, setup)
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: bot.fixtures.user({ bot: false, system: false }) })
+                yield* bot.ready()
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
+                const sent = yield* p.replies.next()
+                yield* bot.idle()
+                return (sent.body as { content: string }).content
+            }),
+        ),
+    )
+    return { reply, changes: r.calls.length }
+}
+test("a refused cleanup command names the missing permission and who lacks it", async () => {
+    const configure = `!cleanup configure <#${f.ids.channel}> 7d`,
+        readable = Permissions.ViewChannel | Permissions.SendMessages | Permissions.ReadMessageHistory
+    const bot = await answer(configure, { botPermissions: readable })
+    assert.match(bot.reply, /Manage messages/)
+    assert.match(bot.reply, /NeonFlux role/)
+    assert.doesNotMatch(bot.reply, /history/)
+    const member = await answer(configure, { actorOwner: false, actorPermissions: Permissions.ViewChannel })
+    assert.match(member.reply, /owner and Administrators/)
+    assert.deepEqual([bot.changes, member.changes], [0, 0])
+})
+test("turning cleanup on in a channel says when cleanup itself is still off", async () => {
+    const enable = `!cleanup enable <#${f.ids.channel}> confirm`
+    assert.match((await answer(enable, {})).reply, /!cleanup module on/)
+    const r = remote()
+    r.settings = { ...r.settings, enabled: true }
+    r.store.query = (input) =>
+        Effect.succeed(
+            input.operation.type === "settings"
+                ? { type: "settings", settings: r.settings }
+                : { type: "policies", policies: r.policies },
+        )
+    assert.doesNotMatch((await answer(enable, {}, r)).reply, /module on/)
+})
 test("gateway cleanup namespace warns before explicit enable and preserves mention suppression", async () => {
     const r = remote()
     await Effect.runPromise(
@@ -143,7 +185,7 @@ test("gateway cleanup namespace warns before explicit enable and preserves menti
                 yield* p.replies.next()
                 yield* bot.idle()
                 // The policy revision comes from the list read right before the write
-                assert.deepEqual(r.queries, [{ type: "list" }])
+                assert.deepEqual(r.queries[0], { type: "list" })
                 assert.equal(r.calls.length, 1)
                 assert.deepEqual(r.calls[0]!.operation, {
                     type: "enable",
@@ -485,7 +527,7 @@ test("a stopped channel with every count and message state stays a short summary
                 assert.equal(
                     summary.description,
                     [
-                        `<#${f.ids.channel}>: On, but stopped because the channel's messages could not be read. It tries again shortly`,
+                        `<#${f.ids.channel}>: On, but stopped because the channel's messages could not be read. It tries again on its own`,
                         `Running, started ${ago(T)} and now in <#${id("8000000000000000", 99)}>. So far: 1100 deleted, 300 kept, 40 already gone, 20 failed, 30 not confirmed, 10 cancelled`,
                         `${hint}. See them with ${messages}`,
                     ].join("\n"),
@@ -594,7 +636,7 @@ test("module and policy cards show a limit only once it is 80% used", async () =
                 })
                 const busy = (yield* send(`!cleanup show <#${f.ids.channel}>`)).embeds![0]!
                 assert.deepEqual(fields(busy), [
-                    ["Status", "On, stopped because the permissions could not be confirmed. It tries again shortly"],
+                    ["Status", "On, stopped because the permissions could not be confirmed. It tries again on its own"],
                     ["Deletes messages older than", "1 day"],
                     ["Owner", `<@${f.ids.user}>`],
                     ["Next check", at(T)],

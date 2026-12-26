@@ -20,13 +20,16 @@ import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { cleanupAdmin, cleanupAuthority, cleanupAutomation } from "./cleanupStore.ts"
 import {
+    metadataAbout,
     metadataContext,
+    metadataCovers,
     metadataNumber,
     metadataPresentation,
     metadataSourceKey,
     METADATA_CAPACITY,
     METADATA_DAY,
     METADATA_RETENTION,
+    METADATA_SAME_CHANGE_MS,
 } from "./metadataLogsDomain.ts"
 import { canonicalJson, decode, fail, integer, type AuditActor } from "./validation.ts"
 import { auditedChange, type RecordAuditOptions } from "./auditLog.ts"
@@ -163,6 +166,16 @@ export async function metadataState(ctx: MutationCtx, serverId: string) {
         receipts: 0,
     })
     return (await ctx.db.get(id))!
+}
+/** The channels the security events reach, which alerts are among */
+export function securityLogChannels(logs: MetadataLogsSettings | null): string[] {
+    if (!logs?.enabled) return []
+    const types: readonly string[] = metadataTypes.security
+    const channels = [
+        ...logs.routes.filter((route) => route.category === "security"),
+        ...logs.eventRoutes.filter((route) => types.includes(route.eventType)),
+    ].flatMap((route) => (route.enabled && route.channelId ? [route.channelId] : []))
+    return [...new Set(channels)]
 }
 export function publicMetadataSettings(row: Doc<"metadataLogSettings"> | null): MetadataLogsSettings {
     const { routes, eventRoutes } = normalizeMetadataRoutes(row?.routes, row?.eventRoutes)
@@ -457,7 +470,20 @@ export async function removeMetadataAuthor(ctx: MutationCtx, link: Doc<"metadata
             details: rest.length ? { ...details, authors: rest } : undefined,
         } as MetadataLogsEvent
         if (!event.details) delete (event as { details?: unknown }).details
-        await ctx.db.patch(row._id, { event, presentation: metadataPresentation(row.recordNo, event, row.serverId) })
+        const presentation = metadataPresentation(row.recordNo, event, row.serverId),
+            // The stored posts show what the record shows, so they leave the member out too
+            shown = <D extends NonNullable<typeof row.delivery>>(delivery: D): D =>
+                delivery.grant ? { ...delivery, grant: { ...delivery.grant, embed: presentation.embed } } : delivery
+        await ctx.db.patch(row._id, {
+            event,
+            presentation,
+            ...(row.delivery ? { delivery: shown(row.delivery) } : {}),
+        })
+        const attempts = await ctx.db
+            .query("metadataLogAttempts")
+            .withIndex("by_binding", (q) => q.eq("serverId", row.serverId).eq("recordNo", row.recordNo))
+            .take(3)
+        for (const attempt of attempts) await ctx.db.patch(attempt._id, { delivery: shown(attempt.delivery) })
     }
     await ctx.db.delete(link._id)
     return true
@@ -489,12 +515,62 @@ export const metadataMessagesRouted = (state: {
             (state.eventRoutes.find((r) => r.eventType === type) ?? state.routes.find((r) => r.category === "messages"))
                 ?.enabled,
     )
+/**
+ * Pairs a new record with one about the same change in the same log channel, so the change posts once, with who did it. Records are
+ * paired one for one, and only with a stored record that shows everything the other does, so a change without its audit entry, or
+ * whose entry comes late, still posts
+ */
+async function coverMetadata(ctx: MutationCtx, row: Doc<"metadataLogRecords">, own: boolean) {
+    if (!row.aboutId || !row.delivery) return
+    const event = row.event as MetadataLogsEvent,
+        delivery = row.delivery as MetadataLogsDelivery
+    const others = await ctx.db
+        .query("metadataLogRecords")
+        .withIndex("by_about", (q) =>
+            q
+                .eq("serverId", row.serverId)
+                .eq("aboutId", row.aboutId)
+                .gte("admittedAt", row.admittedAt - METADATA_SAME_CHANGE_MS),
+        )
+        .take(20)
+    const now = Date.now(),
+        cover = async (covered: Doc<"metadataLogRecords">, by: number) => {
+            const d = covered.delivery as MetadataLogsDelivery
+            await metadataDelivery(ctx, covered, {
+                ...d,
+                coveredBy: by,
+                ...(d.state === "queued" && d.claimedAt === undefined
+                    ? { state: "cancelled" as const, noDispatch: true as const, nextCheckAt: now, finishedAt: now }
+                    : {}),
+            })
+        }
+    let covers = false,
+        coveredBy = false
+    for (const other of others) {
+        if (other._id === row._id || other.delivery?.channelId !== delivery.channelId) continue
+        const otherEvent = other.event as MetadataLogsEvent
+        if (
+            !covers &&
+            other.delivery.coveredBy === undefined &&
+            metadataCovers(event, otherEvent, other.own === true)
+        ) {
+            covers = true
+            await ctx.db.patch(row._id, { covers: other.recordNo })
+            await cover(other, row.recordNo)
+        } else if (!coveredBy && other.covers === undefined && metadataCovers(otherEvent, event, own)) {
+            coveredBy = true
+            await ctx.db.patch(other._id, { covers: row.recordNo })
+            await cover((await ctx.db.get(row._id))!, other.recordNo)
+        }
+    }
+}
 export async function admitMetadata(
     ctx: MutationCtx,
     serverId: string,
     event: MetadataLogsEvent,
     forceEnabled = false,
     fallbackDestination?: MetadataFallbackDestination,
+    own = false,
 ): Promise<import("@neonflux/contracts/metadata-logs").MetadataLogsAdmitResult> {
     const old = await ctx.db
         .query("metadataLogRecords")
@@ -601,7 +677,8 @@ export async function admitMetadata(
         state: "queued",
         nextCheckAt: now,
     }
-    const member = recordMember(event)
+    const member = recordMember(event),
+        aboutId = metadataAbout(event)
     const id = await ctx.db.insert("metadataLogRecords", {
         serverId,
         recordNo,
@@ -614,6 +691,8 @@ export async function admitMetadata(
         delivery,
         actionable: true,
         nextCheckAt: now,
+        ...(aboutId ? { aboutId } : {}),
+        ...(own ? { own } : {}),
     })
     for (const author of event.details?.authors ?? [])
         await ctx.db.insert("metadataLogAuthors", { serverId, recordNo, userId: author.userId, count: author.count })
@@ -625,6 +704,7 @@ export async function admitMetadata(
         queued: state.queued + 1,
         ...(event.category === "operations" ? { operationNextAt: now + 60000 } : {}),
     })
+    await coverMetadata(ctx, (await ctx.db.get(id))!, own)
     return { admitted: true, duplicate: false, record: publicMetadataRecord((await ctx.db.get(id))!) }
 }
 // Reads the settings rows' counts instead of counting tickets and cases

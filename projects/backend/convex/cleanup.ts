@@ -183,14 +183,24 @@ export async function applyCleanupManagement(
     const channelId = raw.channelId
     if (raw.type === "policy-delete") {
         const policy = await cleanupPolicy(ctx, identity.serverId, channelId, raw.expectedRevision)
-        if (policy.enabled || policy.sweepNo !== undefined) fail(409, "Disable and settle the cleanup policy first")
+        if (policy.enabled || policy.sweepNo !== undefined)
+            fail(
+                409,
+                `Cleanup is still on in this channel. Turn it off first, in chat with !cleanup disable <#${channelId}>`,
+                "REFUSED",
+            )
         const active = await ctx.db
             .query("cleanupTargets")
             .withIndex("by_channel_active", (q) =>
                 q.eq("serverId", identity.serverId).eq("channelId", channelId).eq("active", true),
             )
             .first()
-        if (active) fail(409, "Unsettled cleanup evidence preserved")
+        if (active)
+            fail(
+                409,
+                "A deletion in this channel is not confirmed yet. Remove its cleanup again in a few minutes",
+                "REFUSED",
+            )
         await ctx.db.delete(policy._id)
         await cleanupCount(ctx, identity.serverId, "policies", -1)
         return { duplicate: false, type: "forgotten", removed: 1, complete: true }
@@ -286,7 +296,12 @@ async function resetCleanupPolicies(ctx: MutationCtx, serverId: string, revision
         // A sweep started since the switch already runs under it
         if (sweep?.moduleRevision === revision) continue
         if (sweep) await cancelCleanupSweep(ctx, sweep)
-        await ctx.db.patch(policy._id, { sweepNo: undefined, nextCheckAt: Date.now(), blockedReason: undefined })
+        await ctx.db.patch(policy._id, {
+            sweepNo: undefined,
+            nextCheckAt: Date.now(),
+            blockedReason: undefined,
+            tries: undefined,
+        })
     }
     if (policies.length === MODULE_BATCH)
         await ctx.scheduler.runAfter(0, internal.cleanup.resetPolicies, {

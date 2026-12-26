@@ -128,9 +128,17 @@ export function packMetadataLogBatches(records: readonly MetadataLogsRecord[]): 
     return groups
 }
 
+/** Why nothing can be posted in a log channel for now, or undefined when the failure says nothing about the channel */
+export function metadataChannelWait(cause: Cause.Cause<unknown>): "permission" | "unavailable" | undefined {
+    const error = Cause.squash(cause)
+    if (error instanceof MetadataLogHandlingError && error.stage === "authority") return "permission"
+    if (error instanceof MetadataLogPermissionError) return error.stage === "forbidden" ? "permission" : "unavailable"
+    return undefined
+}
+
 /**
- * Reserve, claim once, send and record the outcome. A lost claim response never sends. When Fluxer answers that the log channel does
- * not exist, the post fails unsent for good instead of waiting for its next try
+ * Reserve and claim once in one call, send and record the outcome. A lost claim response never sends. When Fluxer answers that the
+ * log channel does not exist, the post fails unsent for good instead of waiting for its next try
  */
 export function executeMetadataLogRecord(
     store: MetadataLogsStore,
@@ -164,17 +172,16 @@ export function executeMetadataLogRecord(
         }
         const { context } = read
         if (!context.botAuthorized) return yield* Effect.fail(new MetadataLogHandlingError({ stage: "authority" }))
-        const reserved = yield* store.work({
+        const claimToken = randomBytes(16).toString("hex")
+        const claim = yield* store.work({
             serverId,
-            operation: { type: "reserve", binding: metadataLogBinding(delivery), context },
+            operation: { type: "reserve", binding: metadataLogBinding(delivery), context, claimToken },
         })
-        if (reserved.type === "record") return { attempted: false, sent: false }
-        if (reserved.type !== "reserved") return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
-        const grant = reserved.grant,
-            binding = metadataLogBinding(grant),
-            claimToken = randomBytes(16).toString("hex")
-        const claim = yield* store.work({ serverId, operation: { type: "claim", binding, context, claimToken } })
-        if (claim.type !== "claimed" || !claim.claimed) return { attempted: false, sent: false }
+        if (claim.type === "record" || (claim.type === "claimed" && !claim.claimed))
+            return { attempted: false, sent: false }
+        if (claim.type !== "claimed") return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
+        const grant = claim.grant,
+            binding = metadataLogBinding(grant)
         const startedAt = yield* Clock.currentTimeMillis
         if (startedAt >= grant.dispatchExpiresAt) {
             // This invocation owns the claim but has not called the provider. Never replay this claim.
@@ -219,9 +226,9 @@ export function executeMetadataLogRecord(
 }
 
 /**
- * Reserves, atomically claims, and delivers 2..10 embeds targeting one channel in a single Fluxer POST.
- * Falls back cleanly to single-embed delivery on reservation shortfall, route drift before claim,
- * or Fluxer 400 invalidFormBody, while preserving at-most-once uncertainty after wire dispatch
+ * Reserves and claims in one call, and delivers 2..10 embeds targeting one channel in a single Fluxer POST.
+ * Falls back cleanly to single-embed delivery on reservation shortfall or Fluxer 400 invalidFormBody,
+ * while preserving at-most-once uncertainty after wire dispatch
  */
 export function executeMetadataLogBatch(
     store: MetadataLogsStore,
@@ -258,37 +265,19 @@ export function executeMetadataLogBatch(
             .filter((b): b is ReturnType<typeof metadataLogBinding> => b !== undefined)
         if (bindings.length < 2) return { attempted: 0, sent: 0, fallback: [...records] }
 
-        const reserved = yield* store.work({
-            serverId,
-            operation: { type: "reserve-batch", channelId, bindings, context },
-        })
-        if (reserved.type !== "reserved-batch")
-            return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
-        if (reserved.grants.length < 2) {
-            // Fewer than two records remained eligible for batching; let caller deliver each via single-record path
-            return { attempted: 0, sent: 0, fallback: [...records] }
-        }
-        const batchId = reserved.batchId,
-            claimToken = randomBytes(16).toString("hex"),
-            grantBindings = reserved.grants.map((grant) => metadataLogBinding(grant))
+        const claimToken = randomBytes(16).toString("hex")
         const claimed = yield* store.work({
             serverId,
-            operation: { type: "claim-batch", channelId, batchId, bindings: grantBindings, context, claimToken },
+            operation: { type: "reserve-batch", channelId, bindings, context, claimToken },
         })
-        if (claimed.type !== "claimed-batch")
+        // Fewer than two records remained eligible for batching; let caller deliver each via single-record path
+        if (claimed.type === "reserved-batch" && claimed.grants.length < 2)
+            return { attempted: 0, sent: 0, fallback: [...records] }
+        if (claimed.type !== "claimed-batch" || !claimed.claimed)
             return yield* Effect.fail(new MetadataLogHandlingError({ stage: "response" }))
-        const skippedSet = new Set(reserved.skipped)
-        if (!claimed.claimed) {
-            // Drift detected before any Fluxer send; released siblings return to single-record path with fresh bindings
-            const stale = new Set(claimed.staleRecordNos)
-            const released =
-                claimed.records ?? records.filter((r) => !stale.has(r.recordNo) && !skippedSet.has(r.recordNo))
-            return {
-                attempted: 0,
-                sent: 0,
-                fallback: [...released, ...records.filter((r) => skippedSet.has(r.recordNo))],
-            }
-        }
+        const batchId = claimed.batchId,
+            grantBindings = claimed.grants.map((grant) => metadataLogBinding(grant)),
+            skippedSet = new Set(claimed.skipped)
         const startedAt = yield* Clock.currentTimeMillis
         if (claimed.grants.some((grant) => startedAt >= grant.dispatchExpiresAt)) {
             yield* store.work({

@@ -16,20 +16,25 @@ import { moderationActor } from "./moderation.ts"
 import { memberFacts } from "./member-evidence.ts"
 
 export class MetadataLogPermissionError extends Data.TaggedError("MetadataLogPermissionError")<{
-    readonly stage: "identity" | "member" | "channel" | "channelType" | "authority" | "private" | "missing"
+    readonly stage:
+        "identity" | "member" | "channel" | "channelType" | "authority" | "private" | "missing" | "forbidden"
 }> {}
 /**
- * Stage missing means Fluxer answered that the channel does not exist. A timeout, rate limit, server error or any other failed read
- * stays an authority failure, which delivery tries again later
+ * Stage missing means Fluxer answered that the channel does not exist, and forbidden that NeonFlux may not see it. A timeout, rate
+ * limit, server error or any other failed read stays an authority failure, which delivery tries again later
  */
 const permissionFailure = (error: unknown) =>
     error instanceof MetadataLogPermissionError
         ? error
         : new MetadataLogPermissionError({
               stage:
-                  error instanceof SafetyPermissionError && error.operation === "channel" && error.notFound
-                      ? "missing"
-                      : "authority",
+                  !(error instanceof SafetyPermissionError) || error.operation !== "channel"
+                      ? "authority"
+                      : error.notFound
+                        ? "missing"
+                        : error.status === 403
+                          ? "forbidden"
+                          : "authority",
           })
 /** Inspect registered guild destinations, including category parents, without asserting delivery eligibility */
 export function readMetadataDestinationEvidence(client: Client, serverId: string, actorId: string, channelId: string) {

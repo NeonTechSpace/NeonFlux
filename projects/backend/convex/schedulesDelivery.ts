@@ -37,7 +37,9 @@ async function available(ctx: MutationCtx, row: Doc<"scheduleDeliveries">, now: 
         return "skipped" as const
     }
     if (civilDayEnded(row.dueAt, row.zone, now)) {
-        await closeScheduleDelivery(ctx, row, "skipped", "late-window", now)
+        // A post that waited all day for a permission or its channel names that, since a later date meets the same problem
+        const reason = row.state === "blocked" && row.reason ? row.reason : "late-window"
+        await closeScheduleDelivery(ctx, row, "skipped", reason, now)
         return "skipped" as const
     }
     if (attempt && now >= attempt.dispatchExpiresAt) {

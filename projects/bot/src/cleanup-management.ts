@@ -17,6 +17,7 @@ import { cleanupCritical, cleanupHelp, type CleanupCommand } from "./cleanup-com
 import { fetchCleanupHistory } from "./cleanup-evidence.ts"
 import { CleanupPermissionError, readCleanupContext } from "./cleanup-permissions.ts"
 import { refusedReason } from "./backend-http.ts"
+import { fixSentence, labelList } from "./permission-fix.ts"
 import { CleanupStoreError, type CleanupStore } from "./cleanup-store.ts"
 import { CleanupHandlingError } from "./cleanup.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -27,7 +28,7 @@ import { ago, at, code, duration, onOff, replyCard, replyText, type Card } from 
 type Status = Extract<CleanupQueryResult, { type: "status" }>
 /** Cleanup channels per !cleanup list page */
 const LIST_PAGE = 10
-// Why the worker stopped on a channel. It tries the channel again within a minute
+// Why the worker stopped on a channel. It tries the channel again, later after each failure in a row
 const blockedWords: Record<string, string> = {
     authority: "the permissions could not be confirmed",
     history: "the channel's messages could not be read",
@@ -38,13 +39,27 @@ const blockedWords: Record<string, string> = {
 const used = (count: number, limit: number) => (count >= limit * 0.8 ? `${count} of ${limit}` : String(count))
 const stopped = (p: CleanupPolicy) =>
     p.enabled && p.blockedReason
-        ? `stopped because ${blockedWords[p.blockedReason] ?? "of an error"}. It tries again shortly`
+        ? `stopped because ${blockedWords[p.blockedReason] ?? "of an error"}. It tries again on its own`
         : undefined
+/** NeonFlux turned the channel's cleanup off itself */
+const gone = (p: CleanupPolicy) => !p.enabled && p.blockedReason === "channel"
+const goneWords = "Off, because the channel is gone or NeonFlux may not see it"
+/** What a member who may not use a cleanup command, or whose channel lacks a permission, is told */
+function permissionRefusal(error: CleanupPermissionError, channelId: string) {
+    if (error.stage === "administrator") return "Only the server owner and Administrators can use cleanup commands"
+    if (error.stage === "channelType")
+        return "Use a text or announcement channel for this command. A thread, forum post or voice channel does not work"
+    if (error.lacking)
+        return error.lacking.who === "bot"
+            ? `${fixSentence({ permissions: error.lacking.permissions, channelId })}. Nothing was changed`
+            : `You need ${labelList(error.lacking.permissions)} in ${format.channelMention(channelId)} for that. Nothing was changed`
+    return "NeonFlux couldn't check your permissions or its own, so nothing was changed. Try again in a moment"
+}
 const policyCard = (p: CleanupPolicy): Card => ({
     title: "Cleanup channel",
     description: format.channelMention(p.channelId),
     fields: [
-        ["Status", stopped(p) ? `On, ${stopped(p)}` : onOff(p.enabled)],
+        ["Status", stopped(p) ? `On, ${stopped(p)}` : gone(p) ? goneWords : onOff(p.enabled)],
         ["Deletes messages older than", duration(p.ageMs / 1000)],
         ["Owner", format.userMention(p.ownerId)],
         ...(p.enabled && p.nextCheckAt ? [["Next check", at(p.nextCheckAt)] as const] : []),
@@ -117,7 +132,9 @@ function statusCard({ settings, policy: p, sweep, targets }: Status, messages: s
                 ? `${where}: On, but ${stopped(p)}`
                 : p.enabled
                   ? `${where}: On, deletes messages older than ${age}`
-                  : `${where}: Off. When on, it deletes messages older than ${age}`,
+                  : gone(p)
+                    ? `${where}: ${goneWords}`
+                    : `${where}: Off. When on, it deletes messages older than ${age}`,
             ...(!settings.enabled ? ["Cleanup is off for the whole server"] : []),
             lastRun(sweep),
         ].join("\n"),
@@ -160,13 +177,14 @@ export function handleCleanupCommand(
             return
         }
         const channelId = "channelId" in command && command.channelId ? command.channelId : message.channelId
-        const fresh = (destructive = !cleanupCritical(command)) =>
+        // The switch for the server is not about the channel it is sent in
+        const fresh = (destructive = command.type !== "module" && !cleanupCritical(command)) =>
             command.type === "delete"
                 ? readCleanupContext(client, serverId, message.author.id, channelId, false).pipe(
-                      Effect.catch(() =>
+                      Effect.catch((error) =>
                           channelId !== message.channelId
                               ? readCleanupContext(client, serverId, message.author.id, message.channelId, false)
-                              : Effect.fail(new CleanupPermissionError({ stage: "authority" })),
+                              : Effect.fail(error),
                       ),
                   )
                 : readCleanupContext(client, serverId, message.author.id, channelId, destructive)
@@ -195,7 +213,7 @@ export function handleCleanupCommand(
                     shown
                         .map(
                             (p) =>
-                                `${format.channelMention(p.channelId)}: ${onOff(p.enabled)}${stopped(p) ? ", stopped" : ""}, deletes messages older than ${duration(p.ageMs / 1000)}`,
+                                `${format.channelMention(p.channelId)}: ${gone(p) ? goneWords : `${onOff(p.enabled)}${stopped(p) ? ", stopped" : ""}, deletes messages older than ${duration(p.ageMs / 1000)}`}`,
                         )
                         .join("\n") || "No cleanup channels yet",
                 ...(page < pages ? { fields: [["Next", code(`${start} next`)]] } : {}),
@@ -306,6 +324,17 @@ export function handleCleanupCommand(
         })
         if (result.duplicate) return
         if (worker) yield* worker.notify()
+        // A channel turned on does nothing while cleanup itself is off, which the answer to the change does not say
+        const settings =
+            command.type === "enable"
+                ? yield* store
+                      .query({ serverId, context: staff, operation: { type: "settings" } })
+                      .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                : undefined
+        const moduleOff =
+            settings?.type === "settings" && !settings.settings.enabled
+                ? `. It deletes nothing until cleanup itself is on: ${prefix}cleanup module on`
+                : ""
         if (result.type === "settings") yield* reply(`Cleanup is now ${onOff(result.settings.enabled).toLowerCase()}`)
         else if (result.type === "forgotten") yield* reply(`Cleanup rule for ${where} deleted`)
         else if (result.type === "policy")
@@ -317,7 +346,7 @@ export function handleCleanupCommand(
                       ? command.kind === "author"
                           ? `Messages by ${command.ids.length === 1 ? format.userMention(command.ids[0]!) : `${command.ids.length} authors`} ${command.add ? "now stay" : "no longer stay"} in ${where}`
                           : `${command.ids.length === 1 ? "That message" : `${command.ids.length} messages`} ${command.add ? (command.ids.length === 1 ? "now stays" : "now stay") : command.ids.length === 1 ? "no longer stays" : "no longer stay"} in ${where}`
-                      : `Cleanup is now ${onOff(result.policy.enabled).toLowerCase()} in ${where}`,
+                      : `Cleanup is now ${onOff(result.policy.enabled).toLowerCase()} in ${where}${moduleOff}`,
             )
     }).pipe(
         Effect.catch((error) =>
@@ -329,9 +358,12 @@ export function handleCleanupCommand(
                               : error.status === 403
                                 ? "Your staff role, channel access or a security setting does not allow this cleanup command"
                                 : `The cleanup change could not be confirmed. Check ${code(`${prefix}cleanup status`)} before another command`))
-                    : error instanceof CleanupPermissionError && error.stage === "channelType"
-                      ? "Use a text or announcement channel for this command. A thread, forum post or voice channel does not work"
-                      : "NeonFlux couldn't check your permissions or the channel's messages, so nothing was deleted",
+                    : error instanceof CleanupPermissionError
+                      ? permissionRefusal(
+                            error,
+                            "channelId" in command && command.channelId ? command.channelId : context.message.channelId,
+                        )
+                      : "NeonFlux couldn't check the channel or its messages, so nothing was deleted. Try again in a moment",
             ),
         ),
     )

@@ -1,8 +1,9 @@
 import { isName } from "@neonflux/contracts/common"
 import type { PublishingDraftEdit, PublishingQueryRequest } from "@neonflux/contracts/publishing"
-import type { PublishingKind } from "@neonflux/contracts/publishing-base"
+import { PublishingEmbed, type PublishingKind } from "@neonflux/contracts/publishing-base"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument } from "./command-arguments.ts"
+import { Schema } from "effect"
+import { argument, typedText } from "./command-arguments.ts"
 import { parseScheduleCommand, type ScheduleCommand } from "./schedule-command.ts"
 
 export type PublishingCommand =
@@ -26,9 +27,11 @@ export type PublishingCommand =
     | { type: "reconcile"; postNo: number }
     | { type: "forget"; postNo: number }
     | { type: "resolve"; postNo: number; outcome: "sent" | "failed"; messageId?: string }
+/** The one form of a time an embed takes: The date, the time and its zone, where Z is UTC */
+const TIMESTAMP_EXAMPLE = "2026-01-31T18:00:00Z"
 export const publishingHelp = [
     "!publish create <name>: Start a draft",
-    '!publish set <name> content|title|description "text": Write the draft',
+    "!publish set <name> content|title|description <text>: Write the draft",
     "!publish preview <name>: See the draft here",
     "!publish send <name> #channel: Post the draft",
     "!publish edit <post-number> <name>: Update a sent post from a draft",
@@ -43,7 +46,7 @@ export const publishingHelpAll = [
     "!publish clone <name> <new-name>: Copy a draft",
     "!publish template create|show|delete|preview|clone|list ...: The same commands for reusable templates",
     "!publish template clone <name> <new-name> draft: Start a draft from a template",
-    '!publish set <name> url|timestamp "value" | color #RRGGBB: Its link, time or color',
+    `!publish set <name> url <link> | timestamp ${TIMESTAMP_EXAMPLE} | color #RRGGBB: Its link, time or color`,
     '!publish set <name> author "name" ["URL"|none] ["icon URL"|none]: Its author line',
     '!publish set <name> footer "text" ["icon URL"]: Its footer',
     '!publish set <name> image|thumbnail "URL" ["description"]: Its pictures',
@@ -72,7 +75,11 @@ const url = (value: string | undefined) => {
     }
 }
 
-export function parsePublishingCommand(input: readonly string[]): PublishingCommand | { error: string } {
+/** source is the command as typed after the prefix, whose text at the end needs no quotes */
+export function parsePublishingCommand(
+    input: readonly string[],
+    source?: string,
+): PublishingCommand | { error: string } {
     if (input[0]?.toLowerCase() === "schedule")
         return { type: "schedule", command: parseScheduleCommand(input.slice(1)) }
     const args = [...input]
@@ -138,10 +145,19 @@ export function parsePublishingCommand(input: readonly string[]): PublishingComm
     }
     if (verb === "set" && name && field) {
         const value = args[2]
+        if (value !== undefined && (field === "content" || field === "title" || field === "description")) {
+            const text = typedText(input, kind === "template" ? 4 : 3, source)
+            edit =
+                field === "content"
+                    ? { type: "content", content: text }
+                    : { type: "embed-property", field, value: text }
+        }
+        if (field === "timestamp" && !(args.length === 3 && Schema.is(PublishingEmbed)({ timestamp: value })))
+            return {
+                error: `Write the time with its zone in one word, such as ${TIMESTAMP_EXAMPLE}, where Z is UTC, or 2026-01-31T18:00:00+01:00`,
+            }
         if (value !== undefined && args.length === 3) {
-            if (field === "content") edit = { type: "content", content: value }
-            if (field === "title" || field === "description" || field === "timestamp")
-                edit = { type: "embed-property", field, value }
+            if (field === "timestamp") edit = { type: "embed-property", field, value }
             if (field === "url" && url(value)) edit = { type: "embed-property", field, value }
             if (field === "color" && /^#[0-9a-f]{6}$/i.test(value))
                 edit = { type: "embed-property", field, value: parseInt(value.slice(1), 16) }

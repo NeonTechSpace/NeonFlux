@@ -48,7 +48,12 @@ import {
 import { decode, fail, requireId, requireServer, fresh, integer, source } from "./validation.ts"
 import { livePanelPost, protectedPanelPost } from "./rolesStore.ts"
 import { requireAdministrator } from "./moderationStore.ts"
-import { claimEventPublishing, eventPublishingFence, syncEventPublishing } from "./eventsStore.ts"
+import {
+    claimEventPublishing,
+    eventPublishingFence,
+    forgetReminderMentions,
+    syncEventPublishing,
+} from "./eventsStore.ts"
 import { claimSchedulePublishing, schedulePublishingFence, syncSchedulePublishing } from "./schedulesStore.ts"
 import { claimMilestonePublishing, milestonePublishingFence, syncMilestonePublishing } from "./milestonesStore.ts"
 import { suggestionPublishingFence, syncSuggestionPublishing } from "./suggestionsStore.ts"
@@ -353,6 +358,15 @@ export async function forgetConsumerPost(ctx: MutationCtx, row: Doc<"publishingP
     )
         fail(409, "Unresolved event publication preserved")
     await ctx.db.delete(row._id)
+}
+/** Deletes the post and attempt of a send that never reached Fluxer, once its feature queued it again */
+export async function dropUndispatchedPost(ctx: MutationCtx, attempt: Doc<"publishingAttempts">) {
+    const row = await ctx.db
+        .query("publishingPosts")
+        .withIndex("by_server_post", (q) => q.eq("serverId", attempt.serverId).eq("postNo", attempt.postNo))
+        .unique()
+    if (row?.attemptId === attempt._id) await ctx.db.delete(row._id)
+    await ctx.db.delete(attempt._id)
 }
 export async function retireSuggestionPost(
     ctx: MutationCtx,
@@ -909,6 +923,26 @@ export const reconcile = serviceMutation({
         return reconcilePublishing(ctx, row, attempt, input.observation)
     },
 })
+/** A scheduled or celebration post or a reminder read back after an unknown outcome is listed as sent */
+async function confirmDelivery(ctx: MutationCtx, attempt: Doc<"publishingAttempts">) {
+    const consumer = attempt.consumer
+    if (consumer?.type === "schedule") {
+        const id = ctx.db.normalizeId("scheduleDeliveries", consumer.deliveryId),
+            row = id ? await ctx.db.get(id) : null
+        if (row?.state === "uncertain" && row.attemptId === attempt._id) await ctx.db.patch(row._id, { state: "sent" })
+    } else if (consumer?.type === "milestone") {
+        const id = ctx.db.normalizeId("milestoneDeliveries", consumer.deliveryId),
+            row = id ? await ctx.db.get(id) : null
+        if (row?.state === "uncertain" && row.attemptId === attempt._id) await ctx.db.patch(row._id, { state: "sent" })
+    } else if (consumer?.type === "event" && consumer.deliveryId) {
+        const id = ctx.db.normalizeId("eventDeliveries", consumer.deliveryId),
+            row = id ? await ctx.db.get(id) : null
+        if (row?.state === "uncertain" && row.attemptId === attempt._id) {
+            await ctx.db.patch(row._id, { state: "sent" })
+            await forgetReminderMentions(ctx, attempt._id)
+        }
+    }
+}
 export async function reconcilePublishing(
     ctx: MutationCtx,
     row: Doc<"publishingPosts">,
@@ -964,6 +998,7 @@ export async function reconcilePublishing(
                     updatedAt: now,
                 })
                 await syncPanelPost(ctx, attempt)
+                await confirmDelivery(ctx, attempt)
             }
             // A card read back after an unknown outcome lets its giveaway go on
             if (intended) await syncGiveawayPublishing(ctx, attempt, "sent")

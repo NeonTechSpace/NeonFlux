@@ -12,6 +12,8 @@ export const STICKY_LIMIT = 5,
 const content = Str(2000).check(Schema.makeFilter((value: string) => value.trim() !== ""))
 const interval = Int(STICKY_MIN_INTERVAL, STICKY_MAX_INTERVAL)
 
+export const StickyProblem = Schema.Literals(["channel", "permission"])
+export type StickyProblem = typeof StickyProblem.Type
 /** One bot message kept at the bottom of a channel. messageId is the copy the bot posted last, null before its first post */
 export const StickyMessage = Schema.Struct({
     channelId: Id,
@@ -20,6 +22,8 @@ export const StickyMessage = Schema.Struct({
     messageId: Schema.NullOr(Id),
     revision: Int(1),
     updatedAt: Millis,
+    /** Why it stopped: Fluxer says the channel does not exist, or NeonFlux may not post there. Saving it again starts it */
+    problem: Schema.optionalKey(StickyProblem),
 })
 export type StickyMessage = typeof StickyMessage.Type
 /** Set creates a sticky or changes its text or interval. A new sticky needs text and starts with a 30 second interval */
@@ -51,14 +55,18 @@ export const StickyListRequest = Schema.Struct({ serverId: Id })
 export type StickyListRequest = typeof StickyListRequest.Type
 export const StickyListResult = Schema.Struct({ stickies: List(StickyMessage, STICKY_LIMIT) })
 export type StickyListResult = typeof StickyListResult.Type
-/** Records a new copy only while the sticky still has this revision and previous copy, so of two racing reposts exactly one is kept */
+/**
+ * Records a new copy only while the sticky still has this revision and previous copy, so of two racing reposts exactly one is kept.
+ * With a problem instead of a copy, Fluxer refused the repost for a reason that stays, and the sticky stops
+ */
 export const StickyPostedRequest = Schema.Struct({
     serverId: Id,
     channelId: Id,
     revision: Int(1),
     previousMessageId: Schema.NullOr(Id),
-    messageId: Id,
-})
+    messageId: Schema.optionalKey(Id),
+    problem: Schema.optionalKey(StickyProblem),
+}).check(Schema.makeFilter((value) => (value.messageId === undefined) !== (value.problem === undefined)))
 export type StickyPostedRequest = typeof StickyPostedRequest.Type
 export const StickyPostedResult = Schema.Union([
     Schema.Struct({ accepted: Schema.Literal(true), sticky: StickyMessage }),

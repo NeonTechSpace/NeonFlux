@@ -788,6 +788,78 @@ test("after the channel's empty page the sweep reads each active thread created 
     assert.equal(saved.sweep!.state, "complete")
 })
 
+test("a thread deleted while a sweep reads it is left behind, and the sweep goes on and completes", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    const snowflake = (at: number, offset: bigint) => (((BigInt(at) - 1420070400000n) << 22n) + offset).toString(),
+        deleted = snowflake(f.now() - 7200000, 7n),
+        next = snowflake(f.now() - 7200000, 8n),
+        row = f.message(f.now() - 3600001, next)
+    const pass = (gone: boolean, pages: number) =>
+        withNative(f, ({ Effect }, bot) =>
+            Effect.gen(function* () {
+                const thread = (id: string) => bot.fixtures.thread({ id, guild_id: "1", parent_id: "30" })
+                bot.rest.respond("GET /guilds/1/threads/active", {
+                    body: { threads: [...(gone ? [] : [thread(deleted)]), thread(next)], members: [] },
+                })
+                bot.rest.respond(
+                    `GET /channels/${deleted}`,
+                    gone ? { status: 404, body: { code: "UNKNOWN_CHANNEL" } } : { body: thread(deleted) },
+                )
+                bot.rest.respond(`GET /channels/${next}`, { body: thread(next) })
+                nativeMessages(f, bot, [row])
+                yield* processCleanupPass(stopAfter(Effect, f.store, pages), "1", bot.client)
+            }),
+        )
+    await pass(false, 1)
+    assert.equal((await f.status()).sweep!.threadId, deleted)
+    f.advance(60000)
+    await pass(true, 10)
+    const saved = await f.status()
+    assert.equal(saved.sweep!.state, "complete")
+    assert.equal(saved.policy.blockedReason, undefined)
+    assert.deepEqual(
+        saved.targets.map((target) => [target.messageId, target.state]),
+        [[row.messageId, "deleted"]],
+    )
+})
+test("cleanup of a channel Fluxer no longer shows turns off with one note, while a failed read only waits", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    const pass = (answer: Record<string, unknown>) =>
+        withNative(f, ({ Effect }, bot) =>
+            Effect.gen(function* () {
+                bot.rest.respond("GET /channels/30", answer)
+                bot.rest.respond("GET /guilds/1/channels", {
+                    body: [
+                        bot.fixtures.channel({
+                            id: "31",
+                            guild_id: "1",
+                            type: 0,
+                            // Everyone may send there
+                            permission_overwrites: [{ id: "1", type: 0, allow: "2048", deny: "0" }],
+                        }),
+                    ],
+                })
+                const notes = bot.rest.respond("POST /channels/31/messages", { body: bot.fixtures.message() })
+                yield* processCleanupPass(f.store, "1", bot.client)
+                f.advance(60000)
+                yield* processCleanupPass(f.store, "1", bot.client)
+                return notes.requests().length
+            }).pipe(Effect.tap((notes: number) => Effect.sync(() => void posted.push(notes)))),
+        )
+    const posted: number[] = []
+    // A retry wait past the read's deadline makes the SDK return the failure at once instead of retrying
+    await pass({ status: 503, body: { message: "Synthetic unavailable", retry_after: 120 } })
+    assert.equal((await f.status()).policy.enabled, true)
+    f.advance(3600000)
+    await pass({ status: 404, body: { code: "UNKNOWN_CHANNEL", message: "Unknown Channel" } })
+    const { policy } = await f.status()
+    assert.equal(policy.enabled, false)
+    assert.equal(policy.blockedReason, "channel")
+    assert.deepEqual(posted, [0, 1])
+})
+
 for (const malformed of ["duplicate", "unordered", "wrong-channel", "cursor-stall"] as const)
     test(`actual ${malformed} history blocks visibly without destructive dispatch`, async (t) => {
         const f = await fixture(t)

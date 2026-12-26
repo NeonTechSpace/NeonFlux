@@ -47,14 +47,37 @@ export interface TemplateGuildRole {
     managed: boolean
 }
 
-export interface EvaluateTemplatePlanInput {
+/** Settings one query compares and one mutation writes, so neither runs near Convex's one second */
+export const TEMPLATE_COMPARE_ITEMS = 60
+export const TEMPLATE_WRITE_ITEMS = 25
+
+/** A decoded settings file with its settings in the order they are copied */
+export interface PreparedTemplate {
+    sourceServerId: string
+    items: BackupConfigObject[]
+    mapping: TemplateMapping
+    /** The names the file gives its roles and channels, for what the comparison says about them */
+    names: { roles: Record<string, string>; channels: Record<string, string> }
+}
+
+/** What the settings of the parts before mean for the next ones */
+export interface TemplatePlanCarry {
+    staffRoleIds: string[]
+    safeRoleIds: string[]
+    seen: string[]
+    planned: BackupConfigObject[]
+    creates: BackupConfigObject[]
+}
+
+export interface EvaluateTemplatePartInput extends Pick<PreparedTemplate, "mapping" | "names"> {
     serverId: string
     ownerId: string
-    isOwner: boolean
-    template: unknown
-    mapping: unknown
+    items: readonly BackupConfigObject[]
     guildChannels: readonly TemplateGuildChannel[]
     guildRoles: readonly TemplateGuildRole[]
+    /** The roles above NeonFlux, or undefined when only the member's own sign-in could be read */
+    higherRoleIds?: readonly string[] | undefined
+    carry?: TemplatePlanCarry | undefined
     now?: number
 }
 
@@ -64,9 +87,13 @@ export interface TemplatePlannedWrite {
     changes: ValueChange[]
 }
 
-export interface EvaluatedTemplatePlan {
-    preview: TemplatePreviewResult
+export interface EvaluatedTemplatePart {
+    items: TemplatePreviewItem[]
+    warnings: string[]
     writes: TemplatePlannedWrite[]
+    /** Changes when a stored setting, the staff roles or a planned write of this part would differ */
+    digest: string
+    carry: TemplatePlanCarry
 }
 
 const TEMPLATE_RELOAD_FAMILY: Partial<Record<BackupConfigFamily, string>> = {
@@ -93,6 +120,7 @@ const TEMPLATE_RELOAD_FAMILY: Partial<Record<BackupConfigFamily, string>> = {
     onboarding: "onboarding",
     lockdown: "lockdown",
     antinuke: "antinuke",
+    voiceGenerator: "voiceGenerator",
 }
 
 /** Maps a backup configuration family to the bot runtime reload family name, when the bot caches it */
@@ -101,11 +129,16 @@ export function templateReloadFamily(family: BackupConfigFamily): string | undef
 }
 
 /** Converts live Fluxer guild roles into role snapshots for owner-verified template role checks */
-export function templateRoleSnapshots(serverId: string, guildRoles: readonly TemplateGuildRole[]): RolesRoleSnapshot[] {
+export function templateRoleSnapshots(
+    serverId: string,
+    guildRoles: readonly TemplateGuildRole[],
+    higherRoleIds: readonly string[] = [],
+): RolesRoleSnapshot[] {
+    const higher = new Set(higherRoleIds)
     return guildRoles.map((role) => ({
         roleId: role.id,
         permissions: role.permissions,
-        botCanManage: !role.managed && role.id !== serverId,
+        botCanManage: !role.managed && role.id !== serverId && !higher.has(role.id),
         actorCanManage: !role.managed && role.id !== serverId,
     }))
 }
@@ -125,6 +158,12 @@ export function channelKindCompatible(
             return channelType === ChannelType.Forum || channelType === ChannelType.Media
         case "text":
             return channelType === ChannelType.Text || channelType === ChannelType.Announcement
+        case "post":
+            return (
+                channelType === ChannelType.Text ||
+                channelType === ChannelType.Announcement ||
+                channelType === ChannelType.Forum
+            )
         case "any":
             return family === "counter" ? true : channelType !== ChannelType.Category
     }
@@ -140,6 +179,8 @@ function channelKindLabel(kind: TemplateChannelUsageKind): string {
             return "forum"
         case "text":
             return "text"
+        case "post":
+            return "text, announcement or forum"
         case "any":
             return "non-category"
     }
@@ -210,6 +251,8 @@ async function validateTargetReferences(
         if (ref.safeRole) {
             if (ref.id === serverId) return "Members cannot get @everyone from a self-service role setting"
             if (targetRole.managed) return `Role ${targetRole.name} is managed by an integration and cannot be assigned`
+            if (roleSnapshots.some((role) => role.roleId === ref.id && !role.botCanManage))
+                return `NeonFlux cannot give the role ${targetRole.name}, because it is above NeonFlux's own role. Move the NeonFlux role above it in Fluxer first`
             try {
                 safeRole(serverId, ref.id, roleSnapshots, staffList, true)
             } catch {
@@ -246,54 +289,73 @@ async function validateTargetReferences(
     return null
 }
 
-/**
- * Evaluates a portable settings template against a target server's live Fluxer catalog and current Convex settings,
- * producing an immutable preview result, deterministic previewToken and ordered write plan
- */
-export async function evaluateTemplatePlan(
-    ctx: ReadCtx,
-    input: EvaluateTemplatePlanInput,
-): Promise<EvaluatedTemplatePlan> {
-    const { serverId, ownerId, isOwner, guildChannels, guildRoles } = input
-    const now = input.now ?? Date.now()
-    requireServer(serverId)
-
-    let serializedTemplate: string
+/** Reads a settings file and its mapping once, before any part of it is compared or written */
+export function prepareTemplate(rawTemplate: unknown, rawMapping: unknown): PreparedTemplate {
+    let serialized: string
     try {
-        serializedTemplate = JSON.stringify(input.template)
+        serialized = JSON.stringify(rawTemplate)
     } catch {
         fail(400, "Invalid settings template")
     }
-    if (typeof serializedTemplate !== "string") fail(400, "Invalid settings template")
-    if (new TextEncoder().encode(serializedTemplate).length > TEMPLATE_MAX_BYTES)
+    if (typeof serialized !== "string") fail(400, "Invalid settings template")
+    if (new TextEncoder().encode(serialized).length > TEMPLATE_MAX_BYTES)
         fail(413, "Settings template exceeds maximum size limit")
+    const template = decode(SettingsTemplateFile, rawTemplate, "Invalid settings template")
+    return {
+        sourceServerId: template.sourceServerId,
+        items: orderTemplateItems(template.items),
+        mapping: decode(TemplateMapping, rawMapping, "Invalid template mapping"),
+        names: {
+            roles: Object.fromEntries(template.roles.map((role) => [role.id, role.name])),
+            channels: Object.fromEntries(template.channels.map((channel) => [channel.id, channel.name])),
+        },
+    }
+}
+const listed = (items: readonly string[]) =>
+    items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+/** The roles and channels of the other server by name, such as the role Helper and the channel #news */
+function namedReferences(names: PreparedTemplate["names"], roles: readonly string[], channels: readonly string[]) {
+    return listed([
+        ...roles.map((id) => `the role ${names.roles[id] ?? id}`),
+        ...channels.map((id) => `the channel #${names.channels[id] ?? id}`),
+    ])
+}
+// The parts after need the names of drafts already planned, never their texts
+const compact = (item: BackupConfigObject): BackupConfigObject =>
+    item.family === "draft" ? ({ ...item, value: { ...item.value, content: {} } } as BackupConfigObject) : item
 
-    const template = decode(SettingsTemplateFile, input.template, "Invalid settings template")
-    const mapping = decode(TemplateMapping, input.mapping, "Invalid template mapping")
-    const orderedItems = orderTemplateItems(template.items)
+/**
+ * Compares a part of a settings file with a server's live Fluxer catalog and current Convex settings, and plans its writes in
+ * order. carry holds what the parts before decided, which a write leaves in the server's settings instead
+ */
+export async function evaluateTemplatePart(
+    ctx: ReadCtx,
+    input: EvaluateTemplatePartInput,
+): Promise<EvaluatedTemplatePart> {
+    const { serverId, ownerId, guildChannels, guildRoles, mapping, names, carry } = input
+    const now = input.now ?? Date.now()
+    requireServer(serverId)
 
     const channelById = new Map(guildChannels.map((channel) => [channel.id, channel]))
     const roleById = new Map(guildRoles.map((role) => [role.id, role]))
-    const roleSnapshots = templateRoleSnapshots(serverId, guildRoles)
+    const roleSnapshots = templateRoleSnapshots(serverId, guildRoles, input.higherRoleIds)
     const selectedFamilies = mapping.families ? new Set(mapping.families) : null
 
     const policy = await rolePolicy(ctx, serverId)
-    const effectiveStaffRoleIds = new Set(policy.staffRoleIds)
-    const plannedSafeRoleIds = new Set<string>()
-    const seenTargetKeys = new Set<string>()
+    const effectiveStaffRoleIds = new Set([...policy.staffRoleIds, ...(carry?.staffRoleIds ?? [])])
+    const plannedSafeRoleIds = new Set<string>(carry?.safeRoleIds)
+    const seenTargetKeys = new Set<string>(carry?.seen)
     const rowsOf = new Map<BackupConfigFamily, Awaited<ReturnType<typeof backupConfigRows>>>()
 
-    const planned: BackupConfigObject[] = []
-    const plannedCreates: BackupConfigObject[] = []
+    const planned: BackupConfigObject[] = [...(carry?.planned ?? [])]
+    const plannedCreates: BackupConfigObject[] = [...(carry?.creates ?? [])]
     const writes: TemplatePlannedWrite[] = []
     const previewItems: TemplatePreviewItem[] = []
     const warningSet = new Set<string>()
     const currentHashes: Array<{ family: BackupConfigFamily; sourceId: string; targetId: string; hash: string }> = []
-    const summary = { create: 0, update: 0, unchanged: 0, blocked: 0, skipped: 0 }
 
-    for (const item of orderedItems) {
+    for (const item of input.items) {
         if (selectedFamilies && !selectedFamilies.has(item.family)) {
-            summary.skipped++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -306,22 +368,16 @@ export async function evaluateTemplatePlan(
 
         const rewrite = rewriteTemplateConfig(item, mapping, ownerId)
         if (rewrite.missingRoles.length > 0 || rewrite.missingChannels.length > 0) {
-            const parts: string[] = []
-            if (rewrite.missingRoles.length > 0) parts.push(`unmapped roles: ${rewrite.missingRoles.join(", ")}`)
-            if (rewrite.missingChannels.length > 0)
-                parts.push(`unmapped channels: ${rewrite.missingChannels.join(", ")}`)
-            summary.blocked++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
                 targetId: item.sourceId,
                 disposition: "blocked",
-                reason: `Missing target mapping for ${parts.join(" and ")}`,
+                reason: `This setting does not work without ${namedReferences(names, rewrite.missingRoles, rewrite.missingChannels)}. Choose what to use instead`,
             })
             continue
         }
         if (rewrite.conflicts.length > 0 || !rewrite.item) {
-            summary.blocked++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -339,7 +395,6 @@ export async function evaluateTemplatePlan(
         try {
             rewritten = backupConfig(rewrite.item)
         } catch (error) {
-            summary.blocked++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -352,7 +407,6 @@ export async function evaluateTemplatePlan(
 
         const targetKey = `${rewritten.family}:${rewritten.sourceId}`
         if (seenTargetKeys.has(targetKey)) {
-            summary.blocked++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -388,7 +442,6 @@ export async function evaluateTemplatePlan(
             plannedSafeRoleIds,
         )
         if (refRefusal) {
-            summary.blocked++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -411,7 +464,6 @@ export async function evaluateTemplatePlan(
             currentNormalized !== null &&
             (canonicalBackupJson(currentNormalized) === canonicalBackupJson(targetNormalized) || changes.length === 0)
         if (isUnchanged) {
-            summary.unchanged++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -445,7 +497,6 @@ export async function evaluateTemplatePlan(
             backupImports.backupCleanupExclusions(effectiveTarget, planned, rows)
 
         if (refusal) {
-            summary.blocked++
             previewItems.push({
                 family: item.family,
                 sourceId: item.sourceId,
@@ -457,7 +508,6 @@ export async function evaluateTemplatePlan(
         }
 
         const disposition: "create" | "update" = current.value === null ? "create" : "update"
-        summary[disposition]++
         planned.push(effectiveTarget)
         if (backupTakesPlace(effectiveTarget, current.row)) plannedCreates.push(effectiveTarget)
 
@@ -475,10 +525,20 @@ export async function evaluateTemplatePlan(
             effectiveTarget.family === "cleanup" ? await backupImports.backupRetainedPolicies(ctx, serverId) : []
         const itemWarnings = [
             backupImports.backupWarning(effectiveTarget, current.value, retained, rewritten, current.row),
+            rewrite.leftOutRoles.length || rewrite.leftOutChannels.length
+                ? `Copied without ${namedReferences(names, rewrite.leftOutRoles, rewrite.leftOutChannels)}`
+                : null,
             ...crossServerWarnings(effectiveTarget, current.value),
         ].filter((entry): entry is string => Boolean(entry))
+        if (
+            input.higherRoleIds === undefined &&
+            extractTemplateReferences(effectiveTarget).roles.some((role) => role.safeRole || role.listed)
+        )
+            warningSet.add(
+                "NeonFlux could not check whether its own role is above the roles it gives. A role above it is never given",
+            )
         const uniqueItemWarnings = [...new Set(itemWarnings)]
-        for (const text of uniqueItemWarnings) warningSet.add(text)
+        for (const text of uniqueItemWarnings) if (!text.startsWith("Copied without ")) warningSet.add(text)
         const warning = uniqueItemWarnings.length > 0 ? uniqueItemWarnings.join(". ") : undefined
 
         writes.push({
@@ -496,40 +556,58 @@ export async function evaluateTemplatePlan(
         })
     }
 
-    const liveRolePermissions = [...guildRoles]
-        .sort((a, b) => a.id.localeCompare(b.id))
-        .map((role) => [role.id, role.permissions, role.managed])
-    const liveChannelTypes = [...guildChannels]
-        .sort((a, b) => a.id.localeCompare(b.id))
-        .map((channel) => [channel.id, channel.type])
+    return {
+        items: previewItems,
+        warnings: [...warningSet],
+        writes,
+        digest: await backupHash({
+            currentHashes,
+            policyStaffRoleIds: [...policy.staffRoleIds].sort(),
+            dispositions: previewItems.map((entry) => [entry.disposition, entry.targetId, entry.reason ?? null]),
+            desiredTargets: writes.map((write) => write.item),
+        }),
+        carry: {
+            staffRoleIds: [...effectiveStaffRoleIds],
+            safeRoleIds: [...plannedSafeRoleIds],
+            seen: [...seenTargetKeys],
+            planned: planned.map(compact),
+            creates: plannedCreates.map(compact),
+        },
+    }
+}
+
+/** The whole comparison from its parts, with the token that a copy must still match */
+export async function templatePreview(input: {
+    serverId: string
+    isOwner: boolean
+    template: PreparedTemplate
+    guildChannels: readonly TemplateGuildChannel[]
+    guildRoles: readonly TemplateGuildRole[]
+    parts: readonly Pick<EvaluatedTemplatePart, "items" | "warnings" | "digest">[]
+}): Promise<TemplatePreviewResult> {
+    const { serverId, template, guildRoles, guildChannels, parts } = input
+    const items = parts.flatMap((part) => part.items),
+        summary = { create: 0, update: 0, unchanged: 0, blocked: 0, skipped: 0 }
+    for (const item of items) summary[item.disposition]++
     const previewToken = await backupHash({
         serverId,
-        templateItems: orderedItems,
-        mapping,
-        currentHashes,
-        policyStaffRoleIds: [...policy.staffRoleIds].sort(),
-        liveRolePermissions,
-        liveChannelTypes,
-        dispositions: previewItems.map((entry) => ({
-            family: entry.family,
-            sourceId: entry.sourceId,
-            targetId: entry.targetId,
-            disposition: entry.disposition,
-            reason: entry.reason ?? null,
-        })),
-        desiredTargets: writes.map((write) => write.item),
+        templateItems: template.items,
+        mapping: template.mapping,
+        liveRolePermissions: [...guildRoles]
+            .sort((a, b) => a.id.localeCompare(b.id))
+            .map((role) => [role.id, role.permissions, role.managed]),
+        liveChannelTypes: [...guildChannels]
+            .sort((a, b) => a.id.localeCompare(b.id))
+            .map((channel) => [channel.id, channel.type]),
+        parts: parts.map((part) => part.digest),
     })
-
     return {
-        preview: {
-            previewToken,
-            sourceServerId: template.sourceServerId,
-            targetServerId: serverId,
-            canApply: isOwner,
-            summary,
-            warnings: [...warningSet],
-            items: previewItems,
-        },
-        writes,
+        previewToken,
+        sourceServerId: template.sourceServerId,
+        targetServerId: serverId,
+        canApply: input.isOwner,
+        summary,
+        warnings: [...new Set(parts.flatMap((part) => part.warnings))],
+        items,
     }
 }

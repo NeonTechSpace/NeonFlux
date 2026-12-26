@@ -41,7 +41,7 @@ export const admit = serviceMutation({
     handler: async (ctx, { request }): Promise<MetadataLogsAdmitResult> => {
         const input = decode(MetadataLogsAdmitRequest, request),
             serverId = input.serverId
-        return admitMetadata(ctx, serverId, metadataEvent(input.event))
+        return admitMetadata(ctx, serverId, metadataEvent(input.event), false, undefined, input.own === true)
     },
 })
 

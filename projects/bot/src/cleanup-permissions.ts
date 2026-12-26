@@ -14,7 +14,10 @@ import { moderationActor } from "./moderation.ts"
 import { memberFacts } from "./member-evidence.ts"
 
 export class CleanupPermissionError extends Data.TaggedError("CleanupPermissionError")<{
-    readonly stage: "identity" | "member" | "channel" | "channelType" | "authority"
+    /** With administrator, the member is neither the owner nor an Administrator */
+    readonly stage: "identity" | "member" | "channel" | "channelType" | "authority" | "administrator"
+    /** The permissions NeonFlux or the member lacks in the channel */
+    readonly lacking?: { readonly who: "bot" | "member"; readonly permissions: readonly string[] }
 }> {}
 export function readCleanupContext(
     client: Client,
@@ -26,8 +29,9 @@ export function readCleanupContext(
 ) {
     return Effect.gen(function* () {
         const authority = yield* readSafetyAuthority(client, serverId, actorId, { channelId })
-        if ((!automation && !authority.isOwner && !authority.isAdmin) || !authority.channel)
-            return yield* Effect.fail(new CleanupPermissionError({ stage: "authority" }))
+        if (!automation && !authority.isOwner && !authority.isAdmin)
+            return yield* Effect.fail(new CleanupPermissionError({ stage: "administrator" }))
+        if (!authority.channel) return yield* Effect.fail(new CleanupPermissionError({ stage: "authority" }))
         if (authority.channel.type !== ChannelType.Text && authority.channel.type !== ChannelType.Announcement)
             return yield* Effect.fail(new CleanupPermissionError({ stage: "channelType" }))
         const actor = yield* readNativeAccount(client, actorId)
@@ -94,7 +98,19 @@ export function readCleanupContext(
         const refused = automation
             ? botKind !== "bot" || !botAuthorized
             : actorKind !== "human" || botKind !== "bot" || (destructive && (!actorAuthorized || !botAuthorized))
-        if (refused) return yield* Effect.fail(new CleanupPermissionError({ stage: "authority" }))
+        if (refused) {
+            const missing = (value: bigint) =>
+                requiredPermissions.filter((permission) => !permissionBits.has(value, permission))
+            const [who, permissions] = missing(bits.bot).length
+                ? (["bot", missing(bits.bot)] as const)
+                : (["member", missing(bits.actor)] as const)
+            return yield* Effect.fail(
+                new CleanupPermissionError({
+                    stage: "authority",
+                    ...(permissions.length ? { lacking: { who, permissions } } : {}),
+                }),
+            )
+        }
         return context
     })
 }

@@ -230,6 +230,13 @@ async function observe(
         })
         return { type: "progress", recorded: true }
     }
+    // A post still on its way was read before this number, and one that changed a moment ago waits out its minute
+    if (op.again && op.context && op.count !== row.count) {
+        const attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null,
+            onItsWay = attempt?.outcome === "pending" && !row.removeWanted,
+            allowedAt = row.state === "sent" && row.countAt !== undefined ? row.countAt + BOARD_COUNT_MS : 0
+        if (onItsWay || allowedAt > now) return { ...none, againAt: onItsWay ? now + BOARD_COUNT_MS : allowedAt }
+    }
     // Only a standing post changes, at most once a minute. A card that moved with its board's old channel keeps its last count
     if (
         row.state !== "sent" ||

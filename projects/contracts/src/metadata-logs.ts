@@ -208,6 +208,18 @@ export const metadataChangedFields = {
     voice: ["muted", "deafened"],
 } as const
 /** Every audit action Fluxer lists */
+/** What people read for a category, in replies and on the dashboard */
+export const metadataCategoryLabels: Record<(typeof metadataCategories)[number], string> = {
+    membership: "Members",
+    resources: "Server",
+    messages: "Messages",
+    audit: "Audit log",
+    settings: "Bot Config",
+    operations: "Bot Health",
+    security: "Security",
+    moderation: "Moderation",
+    voice: "Voice",
+}
 export const metadataAuditActions = [
     1, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62, 72,
     73, 74, 75, 83, 84, 85, 90, 91, 92, 110, 111, 112,
@@ -372,7 +384,14 @@ export const MetadataLogsDashboardScope = Schema.Literals([
     "links",
 ])
 export const MetadataLogsDashboardSettingScope = Schema.Literals(["general", "responses"])
-export const MetadataLogsOutcome = Schema.Literals(["observed", "accepted", "failed", "disconnected", "reconnected"])
+export const MetadataLogsOutcome = Schema.Literals([
+    "observed",
+    "accepted",
+    "failed",
+    "uncertain",
+    "disconnected",
+    "reconnected",
+])
 export const MetadataLogsEventType = Schema.Literals(metadataEventTypes)
 export const MetadataLogsSource = Schema.Union([
     Schema.Struct({ kind: Schema.Literal("audit"), auditEntryId: Id }),
@@ -731,6 +750,8 @@ export const MetadataLogsDelivery = Schema.Struct({
     resolution: Schema.optionalKey(Schema.Literals(["match", "absent"])),
     /** Fluxer answered that the log channel does not exist, so this post failed unsent and is never tried again */
     problem: Schema.optionalKey(Schema.Literal("channel")),
+    /** The record in the same channel that shows the same change and who made it, so this one needs no post */
+    coveredBy: Schema.optionalKey(Int(1)),
     batchId: Schema.optionalKey(BatchId),
     embedIndex: Schema.optionalKey(Int(0, METADATA_MAX_BATCH_EMBEDS - 1)),
     batchSize: Schema.optionalKey(Int(1, METADATA_MAX_BATCH_EMBEDS)),
@@ -849,7 +870,11 @@ export const MetadataLogsWorkResult = Schema.Union([
         grants: array(MetadataLogsGrant, METADATA_MAX_BATCH_EMBEDS),
         staleRecordNos: array(Int(1), METADATA_MAX_BATCH_EMBEDS),
         records: Schema.optionalKey(array(MetadataLogsRecord, METADATA_MAX_BATCH_EMBEDS)),
+        /** With a claim made by reserve-batch: The posts that did not fit or changed meanwhile */
+        skipped: Schema.optionalKey(array(Int(1), METADATA_MAX_BATCH_EMBEDS)),
     }),
+    /** first is true when the channel worked until now, so staff are told once */
+    Schema.Struct({ type: Schema.Literal("channel-wait"), first: Schema.Boolean }),
     Schema.Struct({
         type: Schema.Literal("outcome-batch"),
         batchId: BatchId,
@@ -1003,7 +1028,12 @@ export const MetadataLogsManageRequest = Schema.Struct({
     context: MetadataLogsContext,
     operation: MetadataLogsManageOperation,
 })
-export const MetadataLogsAdmitRequest = Schema.Struct({ serverId: Id, event: MetadataLogsEventInput })
+export const MetadataLogsAdmitRequest = Schema.Struct({
+    serverId: Id,
+    event: MetadataLogsEventInput,
+    /** The audit entry is about something NeonFlux itself did, which a moderation case may already show */
+    own: Schema.optionalKey(Schema.Literal(true)),
+})
 export const MetadataLogsQueryOperation = Schema.Union([
     Schema.Struct({ type: Schema.Literal("settings") }),
     Schema.Struct({ type: Schema.Literal("list"), beforeRecordNo: Schema.optionalKey(Int(1)) }),
@@ -1023,7 +1053,13 @@ export const MetadataLogsWorkOperation = Schema.Union([
     Schema.Struct({ type: Schema.Literal("discover"), cursor: Schema.optionalKey(Str(8192)) }),
     /** Whether the server's message events reach a log channel, which the bot asks when the server starts so it keeps message text at once */
     Schema.Struct({ type: Schema.Literal("messages") }),
-    Schema.Struct({ type: Schema.Literal("reserve"), binding: MetadataLogsBinding, context: MetadataLogsContext }),
+    // With a claim token the reservation is claimed in the same call, which answers as a claim does
+    Schema.Struct({
+        type: Schema.Literal("reserve"),
+        binding: MetadataLogsBinding,
+        context: MetadataLogsContext,
+        claimToken: Schema.optionalKey(ClaimToken),
+    }),
     Schema.Struct({
         type: Schema.Literal("claim"),
         binding: MetadataLogsBinding,
@@ -1034,6 +1070,14 @@ export const MetadataLogsWorkOperation = Schema.Union([
     Schema.Struct({
         type: Schema.Literals(["defer", "destination-missing"]),
         binding: MetadataLogsBinding,
+    }),
+    /** Nothing can be posted in a log channel for now, as the check for one of its posts showed. Every post of the channel waits */
+    Schema.Struct({
+        type: Schema.Literal("channel-wait"),
+        channelId: Id,
+        recordNo: Int(1),
+        /** NeonFlux may not post there, or Fluxer did not answer the check */
+        reason: Schema.Literals(["permission", "unavailable"]),
     }),
     Schema.Struct({
         type: Schema.Literal("outcome"),
@@ -1051,6 +1095,7 @@ export const MetadataLogsWorkOperation = Schema.Union([
         channelId: Id,
         bindings: batchBindings,
         context: MetadataLogsContext,
+        claimToken: Schema.optionalKey(ClaimToken),
     }),
     Schema.Struct({
         type: Schema.Literal("claim-batch"),
@@ -1251,7 +1296,13 @@ export function metadataLogContent(
             ...(d.caseNo !== undefined ? [`Case: #${d.caseNo}`] : []),
             ...(d.appealNo !== undefined ? [`Appeal: #${d.appealNo}`] : []),
             ...(d.action ? [`Action: ${d.action}${d.origin ? ` (${d.origin})` : ""}`] : []),
-            ...(event.outcome ? [`Outcome: ${event.outcome}`] : []),
+            ...(event.outcome
+                ? [
+                      event.outcome === "uncertain"
+                          ? `Outcome: not confirmed, which mod recover ${d.caseNo ?? "with the case number"} checks`
+                          : `Outcome: ${event.outcome}`,
+                  ]
+                : []),
             ...(ids.length ? [`Member: ${ids.map(user).join(", ")}`] : []),
             ...(event.channelId ? [`Channel: ${channel(event.channelId)}`] : []),
             `By: ${event.actor.kind === "unknown" ? "Auto-moderation" : `${user(event.actor.userId)}${d.viaRight ? ` (${d.viaRight} right)` : ""}`}`,
@@ -1295,7 +1346,6 @@ export function metadataLogContent(
     const antiNukeRecord = type === "lockdown-change" || type === "anti-nuke-incident"
     const ownRecord = antiNukeRecord || type === "jail-change" || type === "bot-rights"
     const head = [
-        `Event: ${type} (${event.category})`,
         `By: ${event.actor.kind === "unknown" ? (antiNukeRecord ? "Anti-nuke" : ownRecord ? "NeonFlux" : "Unknown") : user(event.actor.userId)}`,
         ...(d.authorId ? [`Author: ${user(d.authorId)}`] : []),
         ...(d.webhookId
@@ -1317,11 +1367,7 @@ export function metadataLogContent(
             ? [`Earlier values: Unavailable, NeonFlux had not seen this ${earlierOf[type]} since it started`]
             : []),
     ]
-    const tail = [
-        `Source: ${ownRecord ? "NeonFlux" : metadataSources[event.source.kind]}`,
-        `When: <t:${Math.floor(event.observedAt / 1000)}:f>`,
-        ...notes,
-    ]
+    const tail = [`When: <t:${Math.floor(event.observedAt / 1000)}:f>`, ...notes]
     // Text blocks, each with its label. Absent text is unknown, empty text is known to be empty. A zero-width space follows
     // every backtick that another follows, so no run of backticks inside can end its block
     const blocks: { label: string; text: string }[] = [],

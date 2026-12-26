@@ -27,6 +27,10 @@ export {
 } from "@neonflux/contracts/cleanup"
 /** How long a channel whose sweep reached its end waits before the next sweep. The shortest age is an hour */
 export const CLEANUP_REST_MS = 15 * 60000
+/** How long a channel that could not be cleaned waits, longer after each try in a row */
+export const CLEANUP_RETRY_WAITS = [60000, 5 * 60000, 15 * 60000, 30 * 60000]
+/** Threads whose kept messages a policy remembers. Further ones are read whole in each sweep */
+export const CLEANUP_READ_THREADS = 200
 export const advanceCleanup = (value: number) => integer(value + 1, 1, Number.MAX_SAFE_INTEGER)
 type ExclusionLists = { excludedAuthorIds: readonly string[]; excludedMessageIds: readonly string[] }
 const exclusions = (x: ExclusionLists | null) => (x ? x.excludedAuthorIds.length + x.excludedMessageIds.length : 0)

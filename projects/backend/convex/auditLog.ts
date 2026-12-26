@@ -9,6 +9,7 @@ import type {
     DashboardAuditKind,
     DashboardAuditPage,
     DashboardAuditSource,
+    DashboardRequestSubject,
     DashboardTimelineAuditEntry,
     DashboardTimelineCaseEntry,
     DashboardTimelineEntry,
@@ -18,7 +19,7 @@ import { dashboardSession } from "./dashboard.ts"
 import { projectAuditForFluxer, redactAuditChanges, redactAuditEntry, redactSecretString } from "./auditRedactor.ts"
 import { metadataEvent } from "./metadataLogsDomain.ts"
 import { admitMetadata, type MetadataFallbackDestination } from "./metadataLogsStore.ts"
-import { fail, isId, type AuditActor, type LegacyAuditSource } from "./validation.ts"
+import { fail, integer, isId, type AuditActor, type LegacyAuditSource } from "./validation.ts"
 import { entryName, valueDiff, type ValueChange } from "./valueDiff.ts"
 import { ringWork } from "./workSignal.ts"
 
@@ -344,12 +345,10 @@ export const auditChanges = (before: unknown, after: unknown): ValueChange[] =>
         path: change.path.replace(/^settings\./, ""),
     }))
 
-/** The operation's type and the item it names, such as "rule-update spam" */
-export function operationLabel(operation: unknown): string {
-    const op = record(operation)
-    if (op.operation !== undefined) return operationLabel(op.operation)
+/** The item an operation names, such as a rule's name. A member comes last, and only when the reader may know who it was */
+function operationItem(op: Record<string, unknown>, members: boolean) {
     const named = { ...record(op.definition), ...record(op.rule), ...op }
-    const target = [
+    return [
         "youtubeChannelId",
         "twitchChannelId",
         "accountId",
@@ -363,16 +362,34 @@ export function operationLabel(operation: unknown): string {
         "giveawayNo",
         "suggestionNo",
         "postNo",
-        "userId",
+        ...(members ? ["userId"] : []),
     ]
         .map((key) => named[key])
         .find(
             (item): item is string | number =>
                 typeof item === "number" || (typeof item === "string" && item.length > 0 && item.length <= 40),
         )
+}
+/** The operation's type and the item it names, such as "rule-update spam" */
+export function operationLabel(operation: unknown, members = true): string {
+    const op = record(operation)
+    if (op.operation !== undefined) return operationLabel(op.operation, members)
+    const target = operationItem(op, members)
     return [typeof op.type === "string" ? op.type : "change", ...(target === undefined ? [] : [String(target)])].join(
         " ",
     )
+}
+/** What a request was about, for a list that every manager reads */
+export function requestSubject(operation: unknown): DashboardRequestSubject {
+    const op = record(operation)
+    if (op.operation !== undefined) return requestSubject(op.operation)
+    const item = operationItem(op, false),
+        fields = Object.keys(record(op.patch))
+    return {
+        type: typeof op.type === "string" ? op.type : "change",
+        ...(item === undefined ? {} : { item }),
+        ...(fields.length ? { fields } : {}),
+    }
 }
 
 // Operations whose effect lives outside the stored snapshot (such as Fluxer role order or an explicit reset) still record an entry
@@ -414,7 +431,8 @@ export async function auditedChange<T>(
                 {
                     kind: "setting",
                     feature,
-                    setting: operationLabel(operation),
+                    // Every manager reads the log, and who lost their staff rights is only for staff
+                    setting: operationLabel(operation, feature !== "rights"),
                     summary: describeChange(before, after),
                     changes,
                 },
@@ -435,6 +453,10 @@ function maskLegacyPrivateSummary(row: Doc<"auditLogEntries">): string {
     return scrubbed
 }
 
+/** What an entry changed. Entries on staff rights named the member before the log left that out */
+export const publicAuditSetting = (row: Doc<"auditLogEntries">) =>
+    row.feature === "rights" ? row.setting.replace(/^clear \d+$/, "clear") : redactSecretString(row.setting)
+
 function publicAuditEntry(row: Doc<"auditLogEntries">): DashboardAuditEntry {
     return {
         id: row._id,
@@ -443,7 +465,7 @@ function publicAuditEntry(row: Doc<"auditLogEntries">): DashboardAuditEntry {
         actorId: row.actorId,
         ...(row.actorName ? { actorName: row.actorName } : {}),
         feature: row.feature as DashboardAuditFeature,
-        setting: redactSecretString(row.setting),
+        setting: publicAuditSetting(row),
         summary: maskLegacyPrivateSummary(row),
         ...(row.detail ? { detail: true as const } : {}),
         createdAt: row.createdAt,
@@ -481,7 +503,8 @@ const TIMELINE_SCAN_LIMIT = 64
 const TIMELINE_MAX_CHUNKS = 4
 
 interface TimelineCursor {
-    a?: { t: number; id: string }
+    /** The last audit entry read: Its time, its ID and when it was stored, which tells entries of one moment apart */
+    a?: { t: number; id: string; at?: number }
     c?: { t: number; no: number }
 }
 
@@ -505,6 +528,7 @@ function parseTimelineCursor(raw: string | null): TimelineCursor {
             out.a = {
                 t: (obj.a as { t: number }).t,
                 id: (obj.a as { id: string }).id,
+                ...(typeof (obj.a as { at?: unknown }).at === "number" ? { at: (obj.a as { at: number }).at } : {}),
             }
         }
         if (obj.c !== undefined) {
@@ -554,6 +578,54 @@ function maskedTimelineCase(row: Doc<"moderationCases">): DashboardTimelineCaseE
 }
 
 /**
+ * The next entries after a cursor, newest first. A change of many settings stores all its entries with one time, so entries of the
+ * cursor's own time go on by when they were stored, and then come the ones before that time
+ */
+async function readAuditEntries(
+    ctx: QueryCtx,
+    serverId: string,
+    feature: string | undefined,
+    after: TimelineCursor["a"],
+) {
+    const entries = () => ctx.db.query("auditLogEntries")
+    if (!after)
+        return feature === undefined
+            ? entries()
+                  .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
+                  .order("desc")
+                  .take(TIMELINE_SCAN_LIMIT)
+            : entries()
+                  .withIndex("by_server_feature_created", (q) => q.eq("serverId", serverId).eq("feature", feature))
+                  .order("desc")
+                  .take(TIMELINE_SCAN_LIMIT)
+    const id = after.at === undefined ? ctx.db.normalizeId("auditLogEntries", after.id) : null,
+        // A page opened before cursors held it reads it from the entry
+        at = after.at ?? (id ? (await ctx.db.get(id))?._creationTime : undefined) ?? 0
+    const tied = await (
+        feature === undefined
+            ? entries().withIndex("by_server_created", (q) =>
+                  q.eq("serverId", serverId).eq("createdAt", after.t).lt("_creationTime", at),
+              )
+            : entries().withIndex("by_server_feature_created", (q) =>
+                  q.eq("serverId", serverId).eq("feature", feature).eq("createdAt", after.t).lt("_creationTime", at),
+              )
+    )
+        .order("desc")
+        .take(TIMELINE_SCAN_LIMIT)
+    if (tied.length === TIMELINE_SCAN_LIMIT) return tied
+    const older = await (
+        feature === undefined
+            ? entries().withIndex("by_server_created", (q) => q.eq("serverId", serverId).lt("createdAt", after.t))
+            : entries().withIndex("by_server_feature_created", (q) =>
+                  q.eq("serverId", serverId).eq("feature", feature).lt("createdAt", after.t),
+              )
+    )
+        .order("desc")
+        .take(TIMELINE_SCAN_LIMIT - tied.length)
+    return [...tied, ...older]
+}
+
+/**
  * Reactive unified dashboard timeline: K-way merges auditLogEntries and strictly masked moderationCases newest-first
  * with bounded reads and composite cursor pagination. Unmasking happens only through bot-verified privateData.view
  */
@@ -566,23 +638,34 @@ export const timeline = query({
         ),
         source: v.optional(v.string()),
         feature: v.optional(v.string()),
+        /** Entries from before this time. A cursor already lies before it */
+        until: v.optional(v.number()),
         cursor: v.union(v.string(), v.null()),
     },
     handler: async (
         ctx,
-        { sessionToken, serverId, stream = "all", source, feature, cursor },
+        { sessionToken, serverId, stream = "all", source, feature, until, cursor },
     ): Promise<DashboardTimelinePage> => {
         await dashboardSession(ctx, sessionToken, serverId)
         if (feature !== undefined && !/^[a-z-]{1,32}$/.test(feature)) fail(400, "Invalid audit feature")
         if (source !== undefined && !VALID_AUDIT_SOURCES.has(source)) fail(400, "Invalid audit source")
-        const cur = parseTimelineCursor(cursor)
+        const cur: TimelineCursor =
+            cursor === null && until !== undefined
+                ? {
+                      a: { t: integer(until, 1, Number.MAX_SAFE_INTEGER) - 1, id: "", at: Number.MAX_SAFE_INTEGER },
+                      c: { t: until - 1, no: Number.MAX_SAFE_INTEGER },
+                  }
+                : parseTimelineCursor(cursor)
         const wantAudit = stream !== "moderation"
         const wantCases =
             (stream === "all" || stream === "moderation") &&
             (feature === undefined || feature === "moderation") &&
             (source === undefined || source === "chat" || source === "system")
 
-        const auditItems: Array<{ entry: DashboardTimelineAuditEntry; cursorKey: { t: number; id: string } }> = []
+        const auditItems: Array<{
+            entry: DashboardTimelineAuditEntry
+            cursorKey: NonNullable<TimelineCursor["a"]>
+        }> = []
         let auditHasMore = false
         let auditExhausted = !wantAudit
         let auditScanCursor = cur.a
@@ -593,60 +676,19 @@ export const timeline = query({
                 chunk < TIMELINE_MAX_CHUNKS && auditItems.length <= AUDIT_PAGE_SIZE && !exhausted;
                 chunk++
             ) {
-                const rawAudit =
-                    feature !== undefined
-                        ? auditScanCursor
-                            ? await ctx.db
-                                  .query("auditLogEntries")
-                                  .withIndex("by_server_feature_created", (q) =>
-                                      q
-                                          .eq("serverId", serverId)
-                                          .eq("feature", feature)
-                                          .lte("createdAt", auditScanCursor!.t),
-                                  )
-                                  .order("desc")
-                                  .take(TIMELINE_SCAN_LIMIT)
-                            : await ctx.db
-                                  .query("auditLogEntries")
-                                  .withIndex("by_server_feature_created", (q) =>
-                                      q.eq("serverId", serverId).eq("feature", feature),
-                                  )
-                                  .order("desc")
-                                  .take(TIMELINE_SCAN_LIMIT)
-                        : auditScanCursor
-                          ? await ctx.db
-                                .query("auditLogEntries")
-                                .withIndex("by_server_created", (q) =>
-                                    q.eq("serverId", serverId).lte("createdAt", auditScanCursor!.t),
-                                )
-                                .order("desc")
-                                .take(TIMELINE_SCAN_LIMIT)
-                          : await ctx.db
-                                .query("auditLogEntries")
-                                .withIndex("by_server_created", (q) => q.eq("serverId", serverId))
-                                .order("desc")
-                                .take(TIMELINE_SCAN_LIMIT)
+                const rawAudit = await readAuditEntries(ctx, serverId, feature, auditScanCursor)
                 if (rawAudit.length < TIMELINE_SCAN_LIMIT) exhausted = true
-                const sortedAudit = [...rawAudit].sort((a, b) =>
-                    b.createdAt !== a.createdAt ? b.createdAt - a.createdAt : b._id.localeCompare(a._id),
-                )
                 let progressed = false
-                for (const row of sortedAudit) {
-                    if (
-                        auditScanCursor &&
-                        (row.createdAt > auditScanCursor.t ||
-                            (row.createdAt === auditScanCursor.t && String(row._id) >= auditScanCursor.id))
-                    )
-                        continue
+                for (const row of rawAudit) {
                     progressed = true
-                    auditScanCursor = { t: row.createdAt, id: String(row._id) }
+                    auditScanCursor = { t: row.createdAt, id: String(row._id), at: row._creationTime }
                     const rowStream: "config" | "governance" = row.kind === "setting" ? "config" : "governance"
                     if (stream !== "all" && rowStream !== stream) continue
                     const normalizedSource = normalizeAuditSource(row.source)
                     if (source !== undefined && normalizedSource !== source) continue
                     auditItems.push({
                         entry: { ...publicAuditEntry(row), stream: rowStream },
-                        cursorKey: { t: row.createdAt, id: String(row._id) },
+                        cursorKey: auditScanCursor,
                     })
                     if (auditItems.length > AUDIT_PAGE_SIZE) break
                 }
@@ -780,7 +822,7 @@ export async function readAuditEntryForServer(
         found = id ? await ctx.db.get(id) : null
     if (!found || found.serverId !== serverId) return null
     if (options?.excludePrivate && (found.kind === "private-data-viewed" || found.feature === "private-data"))
-        fail(403, "That audit entry is blocked over MCP")
+        fail(403, "That audit entry is blocked for AI access")
     if (!found.detail) return null
     const detail = await ctx.db
         .query("auditLogChanges")

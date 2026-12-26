@@ -158,7 +158,7 @@ export function handleSidebarCommand(
                           ],
                       ],
                   })
-                : reply("The dashboard link channel was deleted. Use !sidebar remove, then !sidebar add")
+                : reply("The dashboard link channel was deleted. Send !sidebar add for a new one, or !sidebar remove")
             return
         }
         if (command.type === "remove") {
@@ -175,9 +175,18 @@ export function handleSidebarCommand(
             yield* reply(missingWebsite)
             return
         }
+        // Someone may have deleted the link channel by hand, which leaves the link NeonFlux remembers without one
+        const deleted =
+            !!link &&
+            (yield* client.channels.fetch(link.channelId, { timeoutMs: 5000 }).pipe(notFoundToUndefined("channel"))) ===
+                undefined
         if (command.type === "set") {
-            if (!link) {
-                yield* reply("This server has no dashboard link. Add one with !sidebar add")
+            if (!link || deleted) {
+                yield* reply(
+                    deleted
+                        ? "The dashboard link channel was deleted, so there is nothing to rename. Make a new one with !sidebar add"
+                        : "This server has no dashboard link. Add one with !sidebar add",
+                )
                 return
             }
             yield* renameLink(client, serverId, config.websiteUrl, link.channelId, command.name, multi)
@@ -185,7 +194,7 @@ export function handleSidebarCommand(
             yield* reply(`Dashboard link ${format.channelMention(link.channelId)} renamed to ${command.name}`)
             return
         }
-        if (link) {
+        if (link && !deleted) {
             yield* reply(
                 `This server already has a dashboard link, ${format.channelMention(link.channelId)}. Use !sidebar set "name" or !sidebar remove`,
             )
@@ -196,7 +205,8 @@ export function handleSidebarCommand(
             return
         }
         const created = yield* createLink(client, serverId, config.websiteUrl, command.name, command.categoryId, multi)
-        yield* manage({ type: "add", channelId: created.id, name: command.name }).pipe(
+        yield* (deleted ? manage({ type: "remove" }) : Effect.void).pipe(
+            Effect.andThen(manage({ type: "add", channelId: created.id, name: command.name })),
             Effect.tapError(() => undoLink(client, created.id)),
         )
         yield* reply(

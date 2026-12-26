@@ -64,7 +64,8 @@ export const TemplateMapping = Schema.Struct({
 })
 export type TemplateMapping = typeof TemplateMapping.Type
 
-export type TemplateChannelUsageKind = "category" | "text" | "voice" | "forum" | "any"
+/** post is a channel for posts: A text, announcement or forum channel */
+export type TemplateChannelUsageKind = "category" | "text" | "post" | "voice" | "forum" | "any"
 
 export interface TemplateRoleUsage {
     id: string
@@ -333,10 +334,11 @@ export function sanitizeTemplateConfig(item: BackupConfigObject): {
 
 const CHANNEL_KIND_SPECIFICITY: Record<TemplateChannelUsageKind, number> = {
     any: 0,
-    text: 1,
-    forum: 2,
-    voice: 3,
-    category: 4,
+    post: 1,
+    text: 2,
+    forum: 3,
+    voice: 4,
+    category: 5,
 }
 
 /** Extracts every role and channel ID referenced by one configuration item across all 46 configuration families */
@@ -431,7 +433,7 @@ export function extractTemplateReferences(item: BackupConfigObject): {
             addChannel(item.value.channelId, "text")
             break
         case "suggestions":
-            addChannel(item.value.channelId, "text")
+            addChannel(item.value.channelId, "post")
             break
         case "cleanupPolicy":
             addChannel(item.value.channelId, "text")
@@ -442,14 +444,19 @@ export function extractTemplateReferences(item: BackupConfigObject): {
             for (const id of item.value.messageChannelIds) addChannel(id, "any")
             for (const id of item.value.excludedChannelIds) addChannel(id, "any")
             break
-        case "event":
         case "schedule":
         case "sticky":
+            addChannel(item.value.channelId, "text")
+            break
         case "youtube":
         case "twitch":
         case "feeds":
+            addChannel(item.value.channelId, "post")
+            addRole(item.value.roleId)
+            break
+        case "event":
         case "showcase":
-            addChannel(item.value.channelId, "text")
+            addChannel(item.value.channelId, "post")
             break
         case "counter":
             addChannel(item.value.channelId, "any")
@@ -554,14 +561,19 @@ export function extractAllTemplateReferences(items: readonly BackupConfigObject[
 
 export interface RewriteTemplateResult {
     item?: BackupConfigObject
+    /** Without these the setting cannot work, or would reach more members or channels than before, so it is not copied */
     missingRoles: string[]
     missingChannels: string[]
+    /** Left out of the copied setting, which works without them */
+    leftOutRoles: string[]
+    leftOutChannels: string[]
     conflicts: string[]
 }
 
 /**
  * Rewrites all role and channel IDs in a configuration item using mapping, strips any personal fields for defense in depth,
- * binds route/policy ownerId to targetOwnerId, recomputes sourceId and detects mapping collisions
+ * binds route/policy ownerId to targetOwnerId, recomputes sourceId and detects mapping collisions. A role or channel without a
+ * mapping is left out where the setting works without it
  */
 export function rewriteTemplateConfig(
     rawItem: BackupConfigObject,
@@ -571,7 +583,13 @@ export function rewriteTemplateConfig(
     const sanitized = sanitizeTemplateConfig(rawItem).item
     const missingRoles = new Set<string>()
     const missingChannels = new Set<string>()
+    const leftOutRoles = new Set<string>()
+    const leftOutChannels = new Set<string>()
     const conflicts: string[] = []
+    const target = (ids: Readonly<Record<string, string>>, id: string) => {
+        const mapped = ids[id]
+        return mapped && isId(mapped) ? mapped : undefined
+    }
 
     const mapRole = (id: string): string => {
         const mapped = mapping.roles[id]
@@ -582,8 +600,19 @@ export function rewriteTemplateConfig(
         return mapped
     }
     const mapRoleOptional = (id: string | undefined): string | undefined => (id === undefined ? undefined : mapRole(id))
-    const mapRoleNullable = (id: string | null): string | null => (id === null ? null : mapRole(id))
-    const mapRoles = (ids: readonly string[]): string[] => dedupe(ids.map(mapRole))
+    const roleOrNull = (id: string | null): string | null => {
+        const mapped = id === null ? undefined : target(mapping.roles, id)
+        if (id !== null && !mapped) leftOutRoles.add(id)
+        return mapped ?? null
+    }
+    /** A list the setting works without, such as exceptions */
+    const mapRoles = (ids: readonly string[]): string[] => dedupe(ids.flatMap((id) => roleOrNull(id) ?? []))
+    /** A list the setting is limited to. Emptied, it would mean everyone, so then its roles are missing */
+    const limitRoles = (ids: readonly string[]): string[] => {
+        const mapped = mapRoles(ids)
+        if (!mapped.length) for (const id of ids) missingRoles.add(id)
+        return mapped
+    }
 
     const mapChannel = (id: string): string => {
         const mapped = mapping.channels[id]
@@ -595,25 +624,35 @@ export function rewriteTemplateConfig(
     }
     const mapChannelOptional = (id: string | undefined): string | undefined =>
         id === undefined ? undefined : mapChannel(id)
-    const mapChannelNullable = (id: string | null): string | null => (id === null ? null : mapChannel(id))
-    const mapChannels = (ids: readonly string[]): string[] => dedupe(ids.map(mapChannel))
+    const channelOrNull = (id: string | null): string | null => {
+        const mapped = id === null ? undefined : target(mapping.channels, id)
+        if (id !== null && !mapped) leftOutChannels.add(id)
+        return mapped ?? null
+    }
+    /** A list the setting works without, such as exceptions */
+    const mapChannels = (ids: readonly string[]): string[] => dedupe(ids.flatMap((id) => channelOrNull(id) ?? []))
+    /** A list the setting is limited to. Emptied, it would mean every channel, so then its channels are missing */
+    const limitChannels = (ids: readonly string[]): string[] => {
+        const mapped = mapChannels(ids)
+        if (!mapped.length) for (const id of ids) missingChannels.add(id)
+        return mapped
+    }
 
     let rewritten: BackupConfigObject
 
     switch (sanitized.family) {
         case "moderation": {
-            const v = sanitized.value
-            const privateDataRoleId = mapRoleOptional(v.privateDataRoleId)
+            const v = sanitized.value,
+                { privateDataRoleId: _privateDataRoleId, ...rest } = v
+            const privateDataRoleId = v.privateDataRoleId === undefined ? undefined : roleOrNull(v.privateDataRoleId)
             const probationExemptRoleIds =
                 v.probationExemptRoleIds !== undefined ? mapRoles(v.probationExemptRoleIds) : undefined
             rewritten = {
                 ...sanitized,
                 value: {
-                    ...v,
-                    logChannelId: mapChannelNullable(v.logChannelId),
-                    ...(v.reportChannelId !== undefined
-                        ? { reportChannelId: mapChannelNullable(v.reportChannelId) }
-                        : {}),
+                    ...rest,
+                    logChannelId: channelOrNull(v.logChannelId),
+                    ...(v.reportChannelId !== undefined ? { reportChannelId: channelOrNull(v.reportChannelId) } : {}),
                     honeypotChannelIds: mapChannels(v.honeypotChannelIds),
                     staffRoleIds: {
                         moderation: mapRoles(v.staffRoleIds.moderation),
@@ -623,7 +662,7 @@ export function rewriteTemplateConfig(
                         appeals: mapRoles(v.staffRoleIds.appeals),
                     },
                     ...(probationExemptRoleIds !== undefined ? { probationExemptRoleIds } : {}),
-                    ...(privateDataRoleId !== undefined ? { privateDataRoleId } : {}),
+                    ...(privateDataRoleId ? { privateDataRoleId } : {}),
                 },
             }
             break
@@ -634,8 +673,8 @@ export function rewriteTemplateConfig(
                 ...sanitized,
                 value: {
                     ...v,
-                    roleIds: mapRoles(v.roleIds),
-                    channelIds: mapChannels(v.channelIds),
+                    roleIds: limitRoles(v.roleIds),
+                    channelIds: limitChannels(v.channelIds),
                 },
             }
             break
@@ -646,7 +685,7 @@ export function rewriteTemplateConfig(
                 ...sanitized,
                 value: {
                     ...v,
-                    channelIds: mapChannels(v.channelIds),
+                    channelIds: limitChannels(v.channelIds),
                     exemptChannelIds: mapChannels(v.exemptChannelIds),
                     exemptRoleIds: mapRoles(v.exemptRoleIds),
                 },
@@ -667,7 +706,14 @@ export function rewriteTemplateConfig(
         case "panel": {
             const v = sanitized.value
             const seenRoleIds = new Set<string>()
-            const mappings = v.mappings.map((entry) => {
+            // A reaction goes with its role, and with a role it asks for, since nobody could hold that one here
+            const kept = v.mappings.filter((entry) => {
+                const absent = [entry.roleId, ...entry.prerequisiteRoleIds].filter((id) => !target(mapping.roles, id))
+                for (const id of absent) leftOutRoles.add(id)
+                return !absent.length
+            })
+            if (!kept.length) for (const entry of v.mappings) mapRole(entry.roleId)
+            const mappings = kept.map((entry) => {
                 const roleId = mapRole(entry.roleId)
                 const prerequisiteRoleIds = mapRoles(entry.prerequisiteRoleIds)
                 const exclusionRoleIds = mapRoles(entry.exclusionRoleIds)
@@ -687,9 +733,12 @@ export function rewriteTemplateConfig(
         }
         case "greetings": {
             const v = sanitized.value
-            const mapRoute = <R extends { channelId?: string }>(route: R): R => {
-                const channelId = mapChannelOptional(route.channelId)
-                return channelId !== undefined ? { ...route, channelId } : route
+            // A greeting without its channel stays off
+            const mapRoute = <R extends { channelId?: string; enabled: boolean }>(route: R): R => {
+                const { channelId: from, ...rest } = route,
+                    channelId = from === undefined ? undefined : channelOrNull(from)
+                if (channelId) return { ...route, channelId }
+                return channelId === null ? ({ ...rest, enabled: false } as R) : route
             }
             rewritten = {
                 ...sanitized,
@@ -710,7 +759,7 @@ export function rewriteTemplateConfig(
                 ...sanitized,
                 value: {
                     ...v,
-                    parentId: mapChannelNullable(v.parentId),
+                    parentId: channelOrNull(v.parentId),
                     supportRoleIds: mapRoles(v.supportRoleIds),
                 },
             }
@@ -719,18 +768,17 @@ export function rewriteTemplateConfig(
         case "leveling": {
             const v = sanitized.value
             const seenRoleIds = new Set<string>()
-            const mappings = v.mappings.map((entry) => {
-                const roleId = mapRole(entry.roleId)
+            const mappings = v.mappings.flatMap((entry) => {
+                const roleId = roleOrNull(entry.roleId)
+                if (!roleId) return []
                 if (seenRoleIds.has(roleId))
                     conflicts.push(`Leveling rewards map two levels to the same target role ${roleId}`)
                 seenRoleIds.add(roleId)
                 return { ...entry, roleId }
             })
-            const onlyChannelIds = v.onlyChannelIds !== undefined ? mapChannels(v.onlyChannelIds) : undefined
+            const onlyChannelIds = v.onlyChannelIds !== undefined ? limitChannels(v.onlyChannelIds) : undefined
             const levelUp =
-                v.levelUp !== undefined
-                    ? { ...v.levelUp, channelId: mapChannelNullable(v.levelUp.channelId) }
-                    : undefined
+                v.levelUp !== undefined ? { ...v.levelUp, channelId: channelOrNull(v.levelUp.channelId) } : undefined
             rewritten = {
                 ...sanitized,
                 value: {
@@ -776,16 +824,21 @@ export function rewriteTemplateConfig(
         }
         case "metadata": {
             const v = sanitized.value
-            const mapDest = <R extends { channelId?: string; ownerId?: string }>(route: R): R => {
-                if (route.channelId === undefined) return route
-                return { ...route, channelId: mapChannel(route.channelId), ownerId: targetOwnerId }
+            // A category without its channel stops posting, and an event without its own channel follows its category again
+            const mapDest = <R extends { channelId?: string; ownerId?: string; enabled: boolean }>(route: R): R => {
+                const { channelId: from, ownerId: _ownerId, ...rest } = route
+                if (from === undefined) return route
+                const channelId = channelOrNull(from)
+                return channelId ? { ...route, channelId, ownerId: targetOwnerId } : ({ ...rest, enabled: false } as R)
             }
             rewritten = {
                 ...sanitized,
                 value: {
                     ...v,
                     routes: v.routes.map(mapDest),
-                    eventRoutes: v.eventRoutes.map(mapDest),
+                    eventRoutes: v.eventRoutes
+                        .map((route) => ({ from: route, to: mapDest(route) }))
+                        .flatMap(({ from, to }) => (from.channelId && !to.channelId ? [] : [to])),
                     messageChannelIds: mapChannels(v.messageChannelIds),
                     excludedChannelIds: mapChannels(v.excludedChannelIds),
                 },
@@ -793,13 +846,22 @@ export function rewriteTemplateConfig(
             break
         }
         case "event":
-        case "schedule":
-        case "youtube":
-        case "twitch":
-        case "feeds": {
+        case "schedule": {
             rewritten = {
                 ...sanitized,
                 value: { ...sanitized.value, channelId: mapChannel(sanitized.value.channelId) },
+            } as BackupConfigObject
+            break
+        }
+        case "youtube":
+        case "twitch":
+        case "feeds": {
+            // Alerts work without the role they mention, so a role without a mapping is left out
+            const { roleId: mentioned, ...value } = sanitized.value,
+                roleId = roleOrNull(mentioned ?? null)
+            rewritten = {
+                ...sanitized,
+                value: { ...value, channelId: mapChannel(value.channelId), ...(roleId ? { roleId } : {}) },
             } as BackupConfigObject
             break
         }
@@ -840,14 +902,14 @@ export function rewriteTemplateConfig(
         }
         case "showcase": {
             const v = sanitized.value
-            rewritten = { ...sanitized, value: { ...v, channelId: mapChannelNullable(v.channelId) } }
+            rewritten = { ...sanitized, value: { ...v, channelId: channelOrNull(v.channelId) } }
             break
         }
         case "commandRule": {
             const v = sanitized.value
             rewritten = {
                 ...sanitized,
-                value: { ...v, channelIds: mapChannels(v.channelIds), roleIds: mapRoles(v.roleIds) },
+                value: { ...v, channelIds: limitChannels(v.channelIds), roleIds: limitRoles(v.roleIds) },
             }
             break
         }
@@ -857,7 +919,7 @@ export function rewriteTemplateConfig(
             rewritten = {
                 ...sanitized,
                 sourceId: channelId,
-                value: { ...v, channelId, categoryId: mapChannelNullable(v.categoryId) },
+                value: { ...v, channelId, categoryId: channelOrNull(v.categoryId) },
             }
             break
         }
@@ -867,8 +929,8 @@ export function rewriteTemplateConfig(
                 ...sanitized,
                 value: {
                     ...v,
-                    channelId: mapChannelNullable(v.channelId),
-                    generatorChannelId: mapChannelNullable(v.generatorChannelId),
+                    channelId: channelOrNull(v.channelId),
+                    generatorChannelId: channelOrNull(v.generatorChannelId),
                 },
             }
             break
@@ -876,8 +938,9 @@ export function rewriteTemplateConfig(
         case "rolepicker": {
             const v = sanitized.value
             const ownerMenu = new Map<string, string>()
-            const menus = v.menus.map((menu) => {
+            const menus = v.menus.flatMap((menu) => {
                 const roleIds = mapRoles(menu.roleIds)
+                if (menu.roleIds.length && !roleIds.length) return []
                 for (const roleId of roleIds) {
                     const prev = ownerMenu.get(roleId)
                     if (prev && prev !== menu.name)
@@ -895,7 +958,7 @@ export function rewriteTemplateConfig(
                 ...sanitized,
                 value: {
                     ...v,
-                    allowRoleIds: mapRoles(v.allowRoleIds),
+                    allowRoleIds: limitRoles(v.allowRoleIds),
                     blockRoleIds: mapRoles(v.blockRoleIds),
                     allowUserIds: [],
                     blockUserIds: [],
@@ -906,8 +969,9 @@ export function rewriteTemplateConfig(
         case "temproles": {
             const v = sanitized.value
             const seen = new Set<string>()
-            const roles = v.roles.map((entry) => {
-                const roleId = mapRole(entry.roleId)
+            const roles = v.roles.flatMap((entry) => {
+                const roleId = roleOrNull(entry.roleId)
+                if (!roleId) return []
                 if (seen.has(roleId))
                     conflicts.push(`Temporary role defaults map two source roles onto target role ${roleId}`)
                 seen.add(roleId)
@@ -922,10 +986,12 @@ export function rewriteTemplateConfig(
                 ...sanitized,
                 value: {
                     ...v,
-                    completionRoleId: mapRoleNullable(v.completionRoleId),
-                    steps: v.steps.map((step) =>
-                        step.type === "link" ? { ...step, channelId: mapChannel(step.channelId) } : step,
-                    ),
+                    completionRoleId: roleOrNull(v.completionRoleId),
+                    steps: v.steps.flatMap((step): (typeof v.steps)[number][] => {
+                        if (step.type !== "link") return [step]
+                        const channelId = channelOrNull(step.channelId)
+                        return channelId ? [{ ...step, channelId }] : []
+                    }),
                 },
             }
             break
@@ -942,7 +1008,7 @@ export function rewriteTemplateConfig(
                 value: {
                     ...v,
                     forumIds: mapChannels(v.forumIds),
-                    guardChannelId: mapChannelNullable(v.guardChannelId),
+                    guardChannelId: channelOrNull(v.guardChannelId),
                 },
             }
             break
@@ -973,6 +1039,8 @@ export function rewriteTemplateConfig(
         return {
             missingRoles: [...missingRoles],
             missingChannels: [...missingChannels],
+            leftOutRoles: [],
+            leftOutChannels: [],
             conflicts,
         }
     }
@@ -982,6 +1050,8 @@ export function rewriteTemplateConfig(
         item: { ...rewritten, sourceId } as BackupConfigObject,
         missingRoles: [],
         missingChannels: [],
+        leftOutRoles: [...leftOutRoles],
+        leftOutChannels: [...leftOutChannels],
         conflicts: [],
     }
 }

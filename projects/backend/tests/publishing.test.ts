@@ -187,7 +187,9 @@ test("Public rich drafts default omitted color only after pruning and retain ide
         { title: "Title", color: 4023992 },
     ].entries()) {
         const draft = await f.edit(await f.create(`canonical-${index}`), { type: "embed", embed })
-        assert.deepEqual(draft.content.embed, embed)
+        // Clearing an embed's last part leaves none, since Fluxer would post an empty one as an empty box
+        const shown = "title" in embed && embed.title === "Title"
+        assert.deepEqual(draft.content.embed, shown ? embed : undefined)
         const expected =
             "title" in embed && embed.title === "Title"
                 ? { content: "", embed: { title: "Title", color: "color" in embed ? embed.color : 0 } }
@@ -352,7 +354,7 @@ test("Incomplete draft storage preserves authored values but blank preview or se
     const f = fixture(ctx)
     const empty = await f.create()
     const withEmbed = await f.edit(empty, { type: "embed", embed: {} })
-    assert.deepEqual(withEmbed.content, { content: "", embed: {} })
+    assert.deepEqual(withEmbed.content, { content: "" })
     assert.deepEqual(withEmbed.canonicalContent, { content: "" })
     await status(
         await f.manage({

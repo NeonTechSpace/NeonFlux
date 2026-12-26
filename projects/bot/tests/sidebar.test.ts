@@ -174,6 +174,24 @@ test("a manager creates a link channel that opens the server's dashboard page, r
     )
 })
 
+test("an add after the link channel was deleted by hand makes a new link, and a rename says that the channel is gone", async () => {
+    await run(websiteUrl, (bot, native, memory) =>
+        Effect.gen(function* () {
+            yield* say(bot, adminId, "!sidebar add")
+            yield* bot.idle()
+            const first = memory.link()!.channelId
+            bot.rest.respond(`GET /channels/${first}`, { status: 404, body: { code: "UNKNOWN_CHANNEL" } })
+            yield* say(bot, adminId, '!sidebar set "Home"')
+            yield* bot.idle()
+            assert.match(native.replies().at(-1)!, /deleted/)
+            assert.equal(native.edit.requests().length, 0)
+            yield* say(bot, adminId, "!sidebar add")
+            yield* bot.idle()
+            assert.equal(native.create.requests().length, 2)
+            assert.notEqual(memory.link()!.channelId, first)
+        }),
+    )
+})
 test("an add with only a category gives the default name inside that category", () => {
     for (const category of [categoryId, `<#${categoryId}>`])
         assert.deepEqual(parseSidebarCommand(["add", category]), { type: "add", name: sidebarDefaultName, categoryId })

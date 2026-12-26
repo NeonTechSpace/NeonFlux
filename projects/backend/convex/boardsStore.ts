@@ -69,13 +69,24 @@ async function releaseBoardPost(ctx: MutationCtx, row: Doc<"boardEntries">) {
     if (row.postNo === undefined) return
     const post = await publishingPost(ctx, row.serverId, row.postNo)
     if (post) await ctx.db.delete(post._id)
-    const attempts = await ctx.db
-        .query("publishingAttempts")
-        .withIndex("by_server_post", (q) => q.eq("serverId", row.serverId).eq("postNo", row.postNo!))
-        .take(256)
-    for (const attempt of attempts)
-        if (attempt.outcome !== "pending" && !attempt.unresolved) await ctx.db.delete(attempt._id)
+    await releaseBoardAttempts(ctx, row.serverId, row.postNo)
 }
+/** Attempts one transaction removes. A post whose number changed more often goes on in further ones, so none of its text stays */
+const BOARD_ATTEMPT_BATCH = 256
+async function releaseBoardAttempts(ctx: MutationCtx, serverId: string, postNo: number) {
+    const attempts = await ctx.db
+            .query("publishingAttempts")
+            .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", postNo))
+            .take(BOARD_ATTEMPT_BATCH),
+        settled = attempts.filter((attempt) => attempt.outcome !== "pending" && !attempt.unresolved)
+    for (const attempt of settled) await ctx.db.delete(attempt._id)
+    if (attempts.length === BOARD_ATTEMPT_BATCH && settled.length)
+        await ctx.scheduler.runAfter(0, internal.boardsStore.releaseAttempts, { serverId, postNo })
+}
+export const releaseAttempts = internalMutation({
+    args: { serverId: v.string(), postNo: v.number() },
+    handler: (ctx, { serverId, postNo }) => releaseBoardAttempts(ctx, serverId, postNo),
+})
 async function countPosted(ctx: MutationCtx, boardId: Id<"boards">, change: number) {
     const board = await ctx.db.get(boardId)
     if (board) await ctx.db.patch(board._id, { posted: Math.max(board.posted + change, 0) })

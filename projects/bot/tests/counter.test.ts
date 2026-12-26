@@ -404,6 +404,52 @@ test("a gone channel found by the read turns its counter off without a rename", 
         }),
     ))
 
+test("a counter of a deleted role turns off with a note, alone or beside another role's, and renames nothing to zero", () =>
+    run(
+        Effect.gen(function* () {
+            for (const others of [
+                [],
+                [counter("5002", { kind: "role", roleId: "41", template: "Helpers: {count}" })],
+            ]) {
+                const { r, bot, serverId } = yield* started({
+                    enabled: true,
+                    counters: [counter("5001", { kind: "role", roleId: "40", template: "Mods: {count}" }), ...others],
+                })
+                platform(bot, { moreRoles: [{ id: "41", position: 1 }] })
+                // Fluxer's search finds nobody with a role that is gone, and its counts leave the role out
+                bot.rest.respond("POST /guilds/:id/members-search", {
+                    body: {
+                        guild_id: serverId,
+                        members: [],
+                        page_result_count: 0,
+                        total_result_count: 0,
+                        indexing: false,
+                    },
+                })
+                bot.rest.respond("GET /guilds/:id/roles/member-counts", { body: { "41": 7 } })
+                bot.rest.respond("GET /guilds/:id/channels", { body: [bot.fixtures.channel({ type: 0 })] })
+                for (const id of ["5001", "5002"])
+                    bot.rest.respond(`GET /channels/${id}`, { body: channelOf(bot, id, "Mods: 3") })
+                const renames = bot.rest.respond("PATCH /channels/:id", (request) => ({
+                    body: channelOf(bot, "5002", (request.body as { name: string }).name),
+                }))
+                const notes = bot.rest.respond("POST /channels/:id/messages", {
+                    body: bot.fixtures.message({ content: "note" }),
+                })
+                yield* bot.ready()
+                yield* settle(bot)
+                yield* toNextCheck(bot, serverId, true)
+                assert.deepEqual(r.blocked, [{ channelId: "5001", reason: "role" }])
+                assert.deepEqual(
+                    renames.requests().map((request) => (request.body as { name: string }).name),
+                    others.length ? ["Helpers: 7"] : [],
+                )
+                assert.equal(notes.requests().length, 1)
+                yield* toNextCheck(bot, serverId, false)
+                assert.equal(r.blocked.length, 1)
+            }
+        }),
+    ))
 test("a rename with an unknown outcome shows as not confirmed, and the next check reads the channel before anything is sent", () =>
     run(
         Effect.gen(function* () {

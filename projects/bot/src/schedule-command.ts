@@ -30,20 +30,16 @@ const source = (args: readonly string[]): ScheduleSource | undefined =>
         ? { kind: args[0] as PublishingKind, name: name(args[1])! }
         : undefined
 function calendar(args: readonly string[]): SchedulePlan | undefined {
-    if (
-        !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(args[0] ?? "") ||
-        !args[1] ||
-        args[1].length > 128 ||
-        !["reject", "earlier", "later"].includes(args[2]!)
-    )
-        return undefined
-    const recurrence: CivilRecurrence | undefined =
-        args.length === 3 ? { type: "none" } : repeatArguments(args.slice(3))
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(args[0] ?? "") || !args[1] || args[1].length > 128) return undefined
+    // Only a time that a clock change skips or repeats needs the word, and without it such a time is refused with the reason
+    const fold = ["reject", "earlier", "later"].includes(args[2]!) ? (args[2] as CivilFoldPolicy) : undefined,
+        repeat = args.slice(fold ? 3 : 2)
+    const recurrence: CivilRecurrence | undefined = repeat.length ? repeatArguments(repeat) : { type: "none" }
     if (!recurrence) return undefined
-    return { localMinute: args[0]!, zone: args[1], fold: args[2] as CivilFoldPolicy, recurrence }
+    return { localMinute: args[0]!, zone: args[1], fold: fold ?? "reject", recurrence }
 }
 export const scheduleHelp = [
-    "!publish schedule create <name> draft|template <source> #channel YYYY-MM-DDTHH:mm <zone> reject: Plan a post",
+    "!publish schedule create <name> draft|template <source> #channel YYYY-MM-DDTHH:mm <zone>: Plan a post",
     "!publish schedule list [next]: Your schedules",
     "!publish schedule show <name>: One schedule in short",
     "!publish schedule enable|disable <name>: Start or pause a schedule. New ones start paused",
@@ -53,16 +49,16 @@ export const scheduleHelp = [
 ].join("\n")
 /** The forms !publish schedule help leaves out, listed by !publish schedule help all */
 export const scheduleHelpAll = [
-    "!publish schedule create <name> draft|template <source> #channel YYYY-MM-DDTHH:mm <zone> reject daily|weekly <every> [<dates>|until YYYY-MM-DD|ongoing]: Repeat a post, with no end unless you give one",
+    "!publish schedule create <name> draft|template <source> #channel YYYY-MM-DDTHH:mm <zone> daily|weekly <every> [<dates>|until YYYY-MM-DD|ongoing]: Repeat a post, with no end unless you give one",
     "!publish schedule update <name> content draft|template <source>: Replace its content",
-    "!publish schedule update <name> time YYYY-MM-DDTHH:mm <zone> reject [daily|weekly <every> [<dates>|until YYYY-MM-DD|ongoing]]: Change its time",
+    "!publish schedule update <name> time YYYY-MM-DDTHH:mm <zone> [daily|weekly <every> [<dates>|until YYYY-MM-DD|ongoing]]: Change its time",
     "!publish schedule update <name> destination #channel: Change its channel",
     "!publish schedule dates <name> [next]: Its upcoming dates",
     "!publish schedule preview <name>: The post it sends",
     "!publish schedule status [<name> [next]]: Whether scheduled posts are on, or one schedule's posts",
     "!publish schedule reconcile <name> <post-number>: Check a post that was not confirmed",
     "!publish schedule forget <name> [date-number ...] [confirm]: Remove finished dates. Messages stay",
-    "Use earlier or later in place of reject to pick the time a clock change repeats",
+    "Write earlier or later after the zone to pick one of the two times when a clock change repeats an hour",
 ]
 export function scheduleCritical(command: ScheduleCommand | { error: string }) {
     return (

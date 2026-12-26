@@ -100,6 +100,9 @@ export type PublishingKind = typeof PublishingKind.Type
 export const PublishingOutcome = Schema.Literals(["pending", "sent", "failed", "uncertain"])
 export type PublishingOutcome = typeof PublishingOutcome.Type
 
+/** Whether an embed holds nothing at all, as after its last part was cleared. Fluxer would post it as an empty box */
+export const emptyPublishingEmbed = (embed: PublishingEmbed) =>
+    canonicalPublishingContent({ content: "", embed }).embed === undefined
 /** Content as Fluxer stores it: trimmed text, absolute URLs, ISO timestamps and an embed color */
 export function canonicalPublishingContent(value: PublishingContent): PublishingContent {
     const result: PublishingContent = { content: visibleText(value.content) }

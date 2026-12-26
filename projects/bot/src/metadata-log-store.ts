@@ -171,8 +171,13 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                                     (r.delivery.state === "failed" && r.delivery.noDispatch === true)),
                         )
                     )
+                if (op.type === "channel-wait") return v.type === "channel-wait"
                 if (op.type === "reserve-batch") {
-                    if (v.type !== "reserved-batch") return false
+                    if (
+                        v.type !== "reserved-batch" &&
+                        !(v.type === "claimed-batch" && op.claimToken && v.claimed && v.grants.length >= 2)
+                    )
+                        return false
                     const byNo = new Map(op.bindings.map((b) => [b.recordNo, b]))
                     return (
                         v.grants.every((g, index) => {
@@ -191,7 +196,7 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                                 g.embedIndex === index &&
                                 g.batchSize === v.grants.length
                             )
-                        }) && v.skipped.every((recordNo) => byNo.has(recordNo))
+                        }) && (v.skipped ?? []).every((recordNo) => byNo.has(recordNo))
                     )
                 }
                 if (op.type === "claim-batch") {
@@ -238,7 +243,8 @@ export function createMetadataLogsStore(config: BackendConfig): MetadataLogsStor
                         (op.type !== "destination-missing" || v.record.delivery.problem === "channel")
                     )
                 if (
-                    v.type !== (op.type === "reserve" ? "reserved" : "claimed") ||
+                    (v.type !== (op.type === "reserve" ? "reserved" : "claimed") &&
+                        !(op.type === "reserve" && op.claimToken && v.type === "claimed" && v.claimed)) ||
                     !("grant" in v) ||
                     !("context" in op) ||
                     !("binding" in op)

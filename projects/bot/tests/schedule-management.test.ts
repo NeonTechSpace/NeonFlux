@@ -538,10 +538,10 @@ test("DEFCON recovery keeps status/disable/cancel/forget while future activation
                         .slice(-4)
                         .every((c) => (c.input as ModerationGateRequest).command === "critical"),
                 )
-                const count = p.replies.requests().length
+                const count = remote.calls.length
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!publish schedule enable news" }))
                 yield* bot.idle()
-                assert.equal(p.replies.requests().length, count)
+                assert.equal(remote.calls.length, count, "Nothing is read or written for it")
             }),
         ),
     )

@@ -14,6 +14,7 @@ import type {
     VoiceStateSnapshot,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
+import { READ_AGAIN_MS } from "./contained.ts"
 import type { MetadataLogsStore } from "./metadata-log-store.ts"
 import {
     createMetadataObservationSession,
@@ -215,6 +216,9 @@ export function createMetadataGatewayAdmission(
         generation = 0,
         // The client of the last event or read, whose message memory a recheck updates
         known: Client | undefined,
+        // When a voice event may ask for the missing routing again, later after each try
+        routingAskAt = 0,
+        routingTries = 0,
         // What the last answer said of message events and webhook posts. Unknown until one answers, so a webhook's edit or
         // deletion asks once and then costs nothing while message events are not logged
         messagesLogged: boolean | undefined,
@@ -260,6 +264,15 @@ export function createMetadataGatewayAdmission(
             }
             if (failed === "forget") messageRevisionsOf(client).keepText(serverId, false)
             return false
+        })
+
+    // Voice events are dropped while the routing is unknown, so after a failed first read they ask for it themselves. A server
+    // where nobody joins a voice channel asks for nothing
+    const readMissingRouting = (client: Client, now: number) =>
+        Effect.suspend(() => {
+            if (routing || now < routingAskAt) return Effect.void
+            routingAskAt = now + READ_AGAIN_MS[Math.min(routingTries++, READ_AGAIN_MS.length - 1)]!
+            return Effect.asVoid(readMessages(client, "keep"))
         })
 
     const refreshIfStale = (client: Client, now: number) =>
@@ -365,7 +378,8 @@ export function createMetadataGatewayAdmission(
                     ? yield* readChannelParent(client, projected.channelId)
                     : undefined
             const event = parentChannelId ? { ...projected, parentChannelId } : projected
-            const result = yield* store.admit({ serverId, event })
+            const own = audit !== undefined && botId !== undefined && audit.userId === botId
+            const result = yield* store.admit({ serverId, event, ...(own ? { own } : {}) })
             // The process keeps this server's message text only while its message events reach a log channel, which
             // an admitted message event proves. An answer to an admission sent before a later recheck says nothing about
             // the settings the recheck follows, so it leaves the memory to the recheck's read
@@ -380,7 +394,8 @@ export function createMetadataGatewayAdmission(
                     // while it keeps the server's text
                     if (name === "messageUpdate") memory.created(payload as Message)
                 }
-                yield* notify()
+                // Another record may already show the change, and then nothing waits to be posted
+                if (result.record.delivery?.state !== "cancelled") yield* notify()
             } else if (webhookKey && result.reason === "excluded" && asked === generation) {
                 remember(excludedWebhookChannels, webhookKey, true)
             } else if (result.reason === "unrouted" && asked === generation) {
@@ -466,6 +481,7 @@ export function createMetadataGatewayAdmission(
             const now = yield* Clock.currentTimeMillis
             if (now < offUntil) return
             yield* refreshIfStale(client, now)
+            yield* readMissingRouting(client, now)
             // Opt-in voice: zero RAM and zero Convex calls while voice is unrouted
             if (!routing || !isVoiceRouted(routing)) {
                 if (voiceStates.size > 0) voiceStates.clear()
@@ -531,7 +547,7 @@ export function createMetadataGatewayAdmission(
                 pruneStagesBefore(receipt)
             }),
         // At a server's start the first edit already shows its earlier text where message events are logged and caches the routing manifest.
-        // A failed read keeps nothing, and the first admitted message event starts keeping it
+        // A failed read keeps nothing. The first admitted message event starts keeping text, and the next voice event asks again
         start: (client: Client) => Effect.asVoid(readMessages(client, "forget")),
         // A logs change ends the pauses at once and asks the backend again for the updated routing manifest. Text kept
         // before stays unless the answer says they are not. After a failed read the next event asks again
@@ -539,6 +555,8 @@ export function createMetadataGatewayAdmission(
             Effect.suspend(() => {
                 offUntil = 0
                 messagesOffUntil = 0
+                routingAskAt = 0
+                routingTries = 0
                 generation++
                 excludedWebhookChannels.clear()
                 if (!known) return Effect.void

@@ -50,6 +50,25 @@ test("sticky, dashboard link and member list adapters round trip through the rea
         "70",
     )
     await f.reject(sticky.manage({ ...chat(), operation: { type: "remove", channelId: "50" } }), StickyStoreError, 404)
+    // A repost Fluxer refuses for good stops the sticky, and saving it again starts it
+    const refused = (
+        await run(sticky.manage({ ...chat(), operation: { type: "set", channelId: "51", content: " Rules " } }))
+    ).sticky
+    assert.equal(refused.content, "Rules")
+    const stopped = await run(
+        sticky.posted({
+            serverId: "1",
+            channelId: "51",
+            revision: refused.revision,
+            previousMessageId: null,
+            problem: "permission",
+        }),
+    )
+    assert.equal(stopped.sticky.problem, "permission")
+    const started = await run(
+        sticky.manage({ ...chat(), operation: { type: "set", channelId: "51", intervalSeconds: 60 } }),
+    )
+    assert.equal(started.sticky.problem, undefined)
 
     assert.equal(
         (await run(sidebar.manage({ ...chat(), operation: { type: "add", channelId: "60", name: "Dashboard" } }))).link

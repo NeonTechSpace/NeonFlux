@@ -1,10 +1,13 @@
-import type { CleanupWorkCursor } from "@neonflux/contracts/cleanup"
-import type { Client } from "@neontechspace/fluxerly/effect"
+import type { CleanupPolicy, CleanupWorkCursor } from "@neonflux/contracts/cleanup"
+import { errors, format, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import { CleanupHandlingError, cleanupBatchable, processCleanupBatch, processCleanupTarget } from "./cleanup.ts"
 import { fetchCleanupHistory, nextCleanupThread } from "./cleanup-evidence.ts"
 import { readCleanupAutomationContext } from "./cleanup-permissions.ts"
 import { cleanupSweepBinding, type CleanupStore } from "./cleanup-store.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { postServerNote } from "./install-note.ts"
+import { SafetyPermissionError } from "./safety-permissions.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 
 /** Pages one pass deletes, and the most of them one channel takes, so other channels take turns and a stopped pass loses little */
@@ -15,6 +18,39 @@ export function processCleanupPass(store: CleanupStore, serverId: string, client
         const discovery = yield* store.work({ serverId, operation: { type: "list", ...(cursor ? { cursor } : {}) } })
         if (discovery.type !== "policies" || discovery.policies.length > 20)
             return yield* Effect.fail(new CleanupHandlingError({ stage: "response" }))
+        // Waits longer after each failure in a row. A channel Fluxer says does not exist, its answer for a hidden one too, turns its
+        // cleanup off once and tells staff
+        const postpone = (
+            policy: CleanupPolicy,
+            stage: "authority" | "history" | "malformed" | "target",
+            cause: Cause.Cause<unknown>,
+        ) =>
+            Effect.gen(function* () {
+                const error = Cause.squash(cause),
+                    gone =
+                        stage === "authority" &&
+                        error instanceof SafetyPermissionError &&
+                        error.operation === "channel" &&
+                        error.notFound === true
+                const result = yield* store.work({
+                    serverId,
+                    operation: {
+                        type: "defer",
+                        channelId: policy.channelId,
+                        expectedRevision: policy.revision,
+                        reason: gone ? "channel" : stage,
+                    },
+                })
+                if (gone && result.type === "progress" && result.recorded)
+                    yield* postServerNote(
+                        client,
+                        serverId,
+                        withPrefix(
+                            `Cleanup is turned off in ${format.channelMention(policy.channelId)} (${policy.channelId}), because the channel is gone or NeonFlux may not see it. Turn it on again once NeonFlux can, or remove it with !cleanup delete ${policy.channelId} confirm`,
+                            replyPrefix(serverId, serverId),
+                        ),
+                    )
+            }).pipe(Effect.catch(() => Effect.void))
         let considered = 0,
             pages = 0,
             attempted = 0,
@@ -48,6 +84,7 @@ export function processCleanupPass(store: CleanupStore, serverId: string, client
                         targets = start.targets
                     if (!page) {
                         stage = "history"
+                        // A thread deleted since the sweep reached it has no messages left, so the sweep goes on after it
                         const messages = start.sweep.threadId
                             ? yield* fetchCleanupHistory(
                                   client,
@@ -55,6 +92,10 @@ export function processCleanupPass(store: CleanupStore, serverId: string, client
                                   start.sweep.threadId,
                                   start.sweep.before,
                                   policy.channelId,
+                              ).pipe(
+                                  Effect.catch((error) =>
+                                      errors.isNotFound(error) ? Effect.succeed([]) : Effect.fail(error),
+                                  ),
                               )
                             : yield* fetchCleanupHistory(client, serverId, policy.channelId, start.sweep.before)
                         stage = "malformed"
@@ -126,19 +167,7 @@ export function processCleanupPass(store: CleanupStore, serverId: string, client
                 }
             }).pipe(
                 Effect.catchCause((cause) =>
-                    Cause.hasInterrupts(cause)
-                        ? Effect.failCause(cause)
-                        : store
-                              .work({
-                                  serverId,
-                                  operation: {
-                                      type: "defer",
-                                      channelId: policy.channelId,
-                                      expectedRevision: policy.revision,
-                                      reason: stage,
-                                  },
-                              })
-                              .pipe(Effect.catch(() => Effect.void)),
+                    Cause.hasInterrupts(cause) ? Effect.failCause(cause) : postpone(policy, stage, cause),
                 ),
             )
         }

@@ -383,11 +383,20 @@ export function handleScheduleCommand(
                     : "Schedules are off. Schedules and past posts are kept",
             )
         // A new schedule shows its whole detail, and a change to one names what changed
-        else if (result.type === "schedule")
+        else if (result.type === "schedule") {
+            // A schedule turned on posts nothing while scheduled posts themselves are off, which the answer to the change does not say
+            const module =
+                command.type === "enable"
+                    ? yield* query({ type: "settings" }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+                    : undefined
+            const moduleOff =
+                module?.type === "settings" && !module.settings.enabled
+                    ? `. Nothing is posted until scheduled posts themselves are on: ${code(`${prefix}publish schedule module on`)}`
+                    : ""
             yield* command.type === "create"
                 ? card(scheduleDetail(result.schedule, prefix, yield* Clock.currentTimeMillis))
-                : reply(scheduleChange(command.type, result.schedule))
-        else if (result.type === "reconciled")
+                : reply(`${scheduleChange(command.type, result.schedule)}${moduleOff}`)
+        } else if (result.type === "reconciled")
             yield* reply(
                 checkedPost(
                     result.post,
@@ -406,12 +415,14 @@ export function handleScheduleCommand(
                 const fix =
                     error instanceof ComposerPermissionError && error.stage === "administrator"
                         ? "Only the server owner or an Administrator can manage scheduled messages in chat"
-                        : chosen && !(error instanceof SchedulesStoreError || error instanceof PublishingStoreError)
-                          ? yield* channelFix(context.client, config.serverId, context.message.author.id, chosen, {
-                                permissions: Permissions.ViewChannel,
-                                member: "actor",
-                            })
-                          : undefined
+                        : error instanceof ComposerPermissionError && error.stage === "destination" && !chosen
+                          ? "Use a text or announcement channel for this command. A thread, forum post or voice channel does not work"
+                          : chosen && !(error instanceof SchedulesStoreError || error instanceof PublishingStoreError)
+                            ? yield* channelFix(context.client, config.serverId, context.message.author.id, chosen, {
+                                  permissions: Permissions.ViewChannel,
+                                  member: "actor",
+                              })
+                            : undefined
                 yield* reply(
                     error instanceof SchedulesStoreError
                         ? withPrefix(schedulesErrorMessage(error), prefix)

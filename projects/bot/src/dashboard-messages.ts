@@ -24,6 +24,13 @@ export function processDashboardMessagesPass(config: BotConfig, client: Client, 
             Effect.flatMap(Schema.decodeUnknownEffect(DashboardMessageReadyResult)),
         )
         for (const job of ready.jobs) {
+            const channelReason = channelFix(client, serverId, job.actorId, job.channelId, {
+                permissions:
+                    Permissions.ViewChannel |
+                    Permissions.SendMessages |
+                    (job.content.embed ? Permissions.EmbedLinks : 0n),
+                member: "actor",
+            })
             yield* Effect.gen(function* () {
                 // Existing attempts are observed, never reserved or dispatched again after restart
                 if (job.state === "reserved") {
@@ -69,33 +76,30 @@ export function processDashboardMessagesPass(config: BotConfig, client: Client, 
                     serverId,
                     ...initial.dashboardContext,
                 }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(reserveResult)))
-                if (reserved.grant)
-                    yield* performPublishingGrant(
-                        publishing,
-                        serverId,
-                        job.actorId,
-                        client,
-                        reserved.grant,
-                        undefined,
-                        fresh,
-                    )
-                yield* request("/dashboard-messages/complete", { serverId, jobId: job.id }).pipe(
-                    Effect.flatMap(Schema.decodeUnknownEffect(DashboardMessageCompleteResult)),
-                )
+                const done = reserved.grant
+                    ? yield* performPublishingGrant(
+                          publishing,
+                          serverId,
+                          job.actorId,
+                          client,
+                          reserved.grant,
+                          undefined,
+                          fresh,
+                      )
+                    : undefined
+                const reason =
+                    done?.outcome === "failed" || done?.refused ? (done.reason ?? (yield* channelReason)) : undefined
+                yield* request("/dashboard-messages/complete", {
+                    serverId,
+                    jobId: job.id,
+                    ...(reason ? { reason } : {}),
+                }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(DashboardMessageCompleteResult)))
             }).pipe(
                 Effect.catchCause((cause) =>
                     Cause.hasInterrupts(cause)
                         ? Effect.failCause(cause)
                         : Effect.gen(function* () {
-                              const reason =
-                                  causeFix(cause, job.channelId).reason ??
-                                  (yield* channelFix(client, serverId, job.actorId, job.channelId, {
-                                      permissions:
-                                          Permissions.ViewChannel |
-                                          Permissions.SendMessages |
-                                          (job.content.embed ? Permissions.EmbedLinks : 0n),
-                                      member: "actor",
-                                  }))
+                              const reason = causeFix(cause, job.channelId).reason ?? (yield* channelReason)
                               yield* request("/dashboard-messages/fail", {
                                   serverId,
                                   jobId: job.id,

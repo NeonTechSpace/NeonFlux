@@ -54,7 +54,7 @@ export const Board = Schema.Struct({
     createdAt: Millis,
 })
 export type Board = typeof Board.Type
-/** enabled is the feature's switch. A server without a row has it on, so a first board works at once */
+/** enabled is the feature's switch, which starts off */
 export const BoardView = Schema.Struct({ enabled: Schema.Boolean, boards: List(Board, BOARD_LIMIT) })
 export type BoardView = typeof BoardView.Type
 /** add makes a board. set changes what it names and turns a stopped board back on. ignore adds or removes one ignored channel */
@@ -75,6 +75,8 @@ export const BoardOperation = Schema.Union([
         threshold: Schema.optionalKey(BoardThreshold),
         selfReactions: Schema.optionalKey(Schema.Boolean),
         bots: Schema.optionalKey(Schema.Boolean),
+        /** The whole list of channels the board leaves out */
+        ignoredChannelIds: Schema.optionalKey(ignored),
     }),
     Schema.Struct({ type: Schema.Literal("ignore"), name: Name, channelId: Id, ignored: Schema.Boolean }),
     Schema.Struct({ type: Schema.Literal("remove"), name: Name }),
@@ -150,6 +152,8 @@ export const BoardWorkOperation = Schema.Union([
         sourceAt: Millis,
         count: Int(0),
         context: Schema.optionalKey(BoardDeliveryContext),
+        /** The bot can check again later, so the answer says when a changed number may be posted */
+        again: Schema.optionalKey(Schema.Literal(true)),
     }),
     Schema.Struct({ type: Schema.Literal("list") }),
     Schema.Struct({
@@ -202,6 +206,8 @@ export const BoardWorkResult = Schema.Union([
         type: Schema.Literal("progress"),
         recorded: Schema.Boolean,
         cursor: Schema.optionalKey(Schema.String),
+        /** When a number that could not be posted yet may be, for a report that asked */
+        againAt: Schema.optionalKey(Millis),
     }),
 ])
 export type BoardWorkResult = typeof BoardWorkResult.Type

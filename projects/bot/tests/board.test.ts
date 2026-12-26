@@ -290,6 +290,7 @@ test("At the threshold, the author's reaction and bots do not count unless a boa
                 authorId: author,
                 sourceAt: now - 60000,
                 count: 3,
+                again: true,
                 context: {
                     originServerId: f.ids.guild,
                     observedAt: now + 2 * BOARD_WAIT_MS,
@@ -406,6 +407,38 @@ test("A message with a record waits a minute and reports any count, a removed re
             yield* bot.emit("MESSAGE_DELETE", { id: MESSAGE, channel_id: f.ids.channel, guild_id: f.ids.guild })
             yield* settle(bot)
             assert.deepEqual(ops, [], "the record is forgotten, so a repeated event asks nothing")
+        }),
+    ))
+
+test("Reactions right after a post reach its number without another reaction", () =>
+    run(
+        Effect.gen(function* () {
+            // The backend's rule for a standing post: Its number changes at most once a minute
+            let shown = 3,
+                changedAt = now + 55000
+            const { bot, ops } = yield* started({ enabled: true, boards: [board()] }, (op) => {
+                if (op.type === "index") return { type: "index", entries: [{ name: "stars", messageId: MESSAGE }] }
+                if (op.type !== "observe") return undefined
+                const at = op.context!.observedAt
+                if (op.count === shown) return { type: "progress", recorded: false }
+                if (at - changedAt < 60000) return { type: "progress", recorded: false, againAt: changedAt + 60000 }
+                shown = op.count
+                changedAt = at
+                return { type: "progress", recorded: false }
+            })
+            messageRoute(bot, 12)
+            reactorsRoute(bot, [])
+            yield* react(bot)
+            yield* wait(bot, BOARD_COUNT_WAIT_MS)
+            assert.equal(shown, 3)
+            yield* wait(bot, BOARD_COUNT_WAIT_MS)
+            assert.equal(shown, 12)
+            yield* wait(bot, 10 * BOARD_COUNT_WAIT_MS)
+            assert.equal(
+                types(ops).filter((type) => type === "observe").length,
+                2,
+                "A number that is right ends the checks",
+            )
         }),
     ))
 

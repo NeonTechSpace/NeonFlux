@@ -137,6 +137,54 @@ async function deliverySettings(ctx: MutationCtx, serverId: string) {
     if ((await readSettings(ctx, serverId))?.config.defcon === 1) return null
     return readMetadataSettings(ctx, serverId)
 }
+/** How long a channel NeonFlux may not post in waits for its next check, longer after each one */
+export const METADATA_BLOCKED_WAITS = [60000, 5 * 60000, 15 * 60000, 30 * 60000]
+/** How long posts wait after Fluxer did not answer the check of their channel, longer after each one */
+const METADATA_UNAVAILABLE_WAITS = [60000, 2 * 60000, 5 * 60000]
+const blockedChannel = (settings: Doc<"metadataLogSettings">, channelId: string) =>
+    settings.blockedChannels?.find((entry) => entry.channelId === channelId)
+/**
+ * Decides per found post whether its channel is waiting, and until when the post waits. One post of the channel is due at the
+ * channel's next check. The others wait like posts of a route that is off, so they are not found again until the channel works
+ */
+function blockedWait(ctx: MutationCtx, settings: Doc<"metadataLogSettings">, now: number) {
+    const standing = new Map<string, number>()
+    return async (row: Doc<"metadataLogRecords">) => {
+        const channelId = row.delivery!.channelId,
+            entry = blockedChannel(settings, channelId)
+        if (!entry || entry.nextAt <= now) return undefined
+        let recordNo = standing.get(channelId)
+        if (recordNo === undefined) {
+            const post =
+                entry.recordNo === row.recordNo
+                    ? row
+                    : await ctx.db
+                          .query("metadataLogRecords")
+                          .withIndex("by_number", (q) => q.eq("serverId", row.serverId).eq("recordNo", entry.recordNo))
+                          .unique()
+            // The post that stood for the channel may be gone, and then this one takes its place
+            recordNo = post?.actionable && post.delivery?.channelId === channelId ? entry.recordNo : row.recordNo
+            standing.set(channelId, recordNo)
+            if (recordNo !== entry.recordNo) {
+                settings.blockedChannels = settings.blockedChannels!.map((other) =>
+                    other.channelId === channelId ? { ...other, recordNo: row.recordNo } : other,
+                )
+                await ctx.db.patch(settings._id, { blockedChannels: settings.blockedChannels })
+            }
+        }
+        return row.recordNo === recordNo ? entry.nextAt : row.expiresAt
+    }
+}
+/** A channel that had to wait works again, or is gone, so its posts are due at once */
+async function channelAnswered(
+    ctx: MutationCtx,
+    settings: Doc<"metadataLogSettings"> | null,
+    serverId: string,
+    channelId: string,
+) {
+    if (settings && blockedChannel(settings, channelId) && (await wakeMetadataDeliveries(ctx, serverId)))
+        await ringWork(ctx)
+}
 /** Records one wake transaction reads */
 export const METADATA_WAKE_BATCH = 100
 // A post found while DEFCON 1 holds delivery, or while logging or its route is off, waits with its record's expiry as its next
@@ -144,14 +192,16 @@ export const METADATA_WAKE_BATCH = 100
 const parked = (row: Doc<"metadataLogRecords">, now: number) =>
     row.actionable && row.nextCheckAt === row.expiresAt && row.nextCheckAt > now
 /**
- * Makes the posts that waited while DEFCON 1 held delivery, or while logging or their route was off, due again once DEFCON allows
- * delivery and both are on. Each transaction reads one batch of records in number order and schedules the next, so a full store
- * stays within Convex's transaction limits
+ * Makes the posts that waited while DEFCON 1 held delivery, or while logging, their route or their channel did not work, due again
+ * once DEFCON allows delivery and both are on. Channels that had to wait are checked anew. Each transaction reads one batch of
+ * records in number order and schedules the next, so a full store stays within Convex's transaction limits
  */
 export async function wakeMetadataDeliveries(ctx: MutationCtx, serverId: string, afterRecordNo = 0) {
     const settings = await deliverySettings(ctx, serverId),
         now = Date.now()
     if (!settings?.enabled) return 0
+    if (afterRecordNo === 0 && settings.blockedChannels?.length)
+        await ctx.db.patch(settings._id, { blockedChannels: undefined })
     const rows = await ctx.db
         .query("metadataLogRecords")
         .withIndex("by_number", (q) => q.eq("serverId", serverId).gt("recordNo", afterRecordNo))
@@ -195,7 +245,8 @@ export const work = serviceMutation({
                     q.eq("serverId", serverId).eq("actionable", true).lte("nextCheckAt", throughAt),
                 )
                 .paginate({ numItems: METADATA_WORK_PAGE, cursor: walk ? walk[2]! : null })
-            const records = []
+            const records = [],
+                channelWait = settings ? blockedWait(ctx, settings, now) : undefined
             for (const record of page.page) {
                 const row = await settleMetadataReservation(ctx, record)
                 if (
@@ -216,8 +267,9 @@ export const work = serviceMutation({
                     row.actionable &&
                     (row.delivery?.state === "queued" || (row.delivery?.state === "failed" && row.delivery.noDispatch))
                 ) {
-                    if (metadataDeliveryOpen(settings, row)) records.push(publicMetadataRecord(row))
-                    else await ctx.db.patch(row._id, { nextCheckAt: row.expiresAt })
+                    const waitsUntil = metadataDeliveryOpen(settings, row) ? await channelWait?.(row) : row.expiresAt
+                    if (waitsUntil === undefined) records.push(publicMetadataRecord(row))
+                    else await ctx.db.patch(row._id, { nextCheckAt: waitsUntil })
                 }
             }
             return {
@@ -243,11 +295,44 @@ export const work = serviceMutation({
                 disabledEvents: settings.eventRoutes.filter((route) => !route.enabled).map((route) => route.eventType),
             }
         }
+        if (op.type === "channel-wait") {
+            const channelId = requireId(op.channelId),
+                settings = await readMetadataSettings(ctx, serverId),
+                old = settings && blockedChannel(settings, channelId)
+            if (!settings || (old && old.nextAt > now)) return { type: "channel-wait", first: false }
+            // A check Fluxer did not answer says nothing new about a channel NeonFlux could not post in before
+            const reason = old?.reason === "permission" ? old.reason : op.reason,
+                tries = old && old.reason === reason ? old.tries + 1 : 1,
+                waits = reason === "permission" ? METADATA_BLOCKED_WAITS : METADATA_UNAVAILABLE_WAITS,
+                nextAt = now + waits[Math.min(tries, waits.length) - 1]!
+            const routed = new Set(
+                [...settings.routes, ...settings.eventRoutes].flatMap((route) => route.channelId ?? []),
+            )
+            settings.blockedChannels = [
+                ...(settings.blockedChannels ?? []).filter(
+                    (entry) => entry.channelId !== channelId && routed.has(entry.channelId),
+                ),
+                { channelId, reason, since: old?.since ?? now, tries, nextAt, recordNo: op.recordNo },
+            ]
+            await ctx.db.patch(settings._id, { blockedChannels: settings.blockedChannels })
+            const waitsUntil = blockedWait(ctx, settings, now),
+                due = await ctx.db
+                    .query("metadataLogRecords")
+                    .withIndex("by_work", (q) =>
+                        q.eq("serverId", serverId).eq("actionable", true).lte("nextCheckAt", now),
+                    )
+                    .take(METADATA_WORK_PAGE)
+            for (const row of due)
+                if (row.delivery?.channelId === channelId && row.delivery.state !== "reserved")
+                    await ctx.db.patch(row._id, { nextCheckAt: (await waitsUntil(row))! })
+            return { type: "channel-wait", first: reason === "permission" && old?.reason !== "permission" }
+        }
         if (op.type === "reserve-batch") {
             const context = cleanupContext(op.context),
                 settings = await deliverySettings(ctx, serverId)
             if (!settings?.enabled) fail(409, "Metadata delivery paused")
             await metadataAutomation(ctx, serverId, context, op.channelId)
+            await channelAnswered(ctx, settings, serverId, op.channelId)
             const batchId = createBatchId(),
                 skipped: number[] = [],
                 valid: Array<{
@@ -322,11 +407,14 @@ export const work = serviceMutation({
                     batchId,
                     embedIndex,
                     batchSize,
+                    ...(op.claimToken ? { claimedAt: now } : {}),
                 }
-                await saveAttempt(ctx, item.row, next)
-                await metadataDelivery(ctx, item.row, next, { claimToken: undefined })
+                await saveAttempt(ctx, item.row, next, op.claimToken)
+                await metadataDelivery(ctx, item.row, next, { claimToken: op.claimToken })
                 grants.push(grant)
             }
+            if (op.claimToken)
+                return { type: "claimed-batch", claimed: true, batchId, grants, staleRecordNos: [], skipped }
             return { type: "reserved-batch", batchId, grants, skipped }
         }
         if (op.type === "claim-batch") {
@@ -515,13 +603,19 @@ export const work = serviceMutation({
             // A reservation keeps its attempt, which now records that nothing was sent
             if (d.state === "reserved") await saveAttempt(ctx, row, next)
             await syncModerationCaseLogOutcome(ctx, row, "failed")
-            return { type: "record", record: await metadataDelivery(ctx, row, next) }
+            const record = await metadataDelivery(ctx, row, next)
+            await channelAnswered(ctx, await deliverySettings(ctx, serverId), serverId, d.channelId)
+            return { type: "record", record }
         }
         if (op.type === "reserve" || op.type === "claim") {
+            // The post was dropped after the bot found it, since another record shows the same change
+            if (d.state === "cancelled" && d.coveredBy !== undefined)
+                return { type: "record", record: publicMetadataRecord(row) }
             const context = cleanupContext(op.context),
                 settings = await gateMetadataDelivery(ctx, serverId, row)
             await metadataAutomation(ctx, serverId, context, d.channelId)
             if (op.type === "reserve") {
+                await channelAnswered(ctx, settings, serverId, d.channelId)
                 if (row.expiresAt <= now) fail(409, "Metadata observation expired")
                 if (d.state === "reserved" && (d.batchId !== undefined || d.grant?.batchId !== undefined))
                     fail(409, "Metadata batch reservation cannot be reserved singly")
@@ -531,8 +625,13 @@ export const work = serviceMutation({
                     d.claimedAt === undefined &&
                     d.grant.dispatchExpiresAt > now &&
                     d.moduleRevision === settings.revision
-                )
-                    return { type: "reserved", grant: d.grant }
+                ) {
+                    if (!op.claimToken) return { type: "reserved", grant: d.grant }
+                    const next = { ...d, claimedAt: now }
+                    await saveAttempt(ctx, row, next, op.claimToken)
+                    await metadataDelivery(ctx, row, next, { claimToken: op.claimToken })
+                    return { type: "claimed", claimed: true, grant: d.grant }
+                }
                 if (
                     d.state !== "queued" &&
                     !(d.state === "failed" && d.noDispatch && !d.problem && d.generation < METADATA_ATTEMPTS)
@@ -553,10 +652,11 @@ export const work = serviceMutation({
                     nextCheckAt: grant.dispatchExpiresAt + METADATA_SETTLE_MS + 1,
                     grant,
                     ...(d.batchDisabled ? { batchDisabled: true as const } : {}),
+                    ...(op.claimToken ? { claimedAt: now } : {}),
                 }
-                await saveAttempt(ctx, row, next)
-                await metadataDelivery(ctx, row, next, { claimToken: undefined })
-                return { type: "reserved", grant }
+                await saveAttempt(ctx, row, next, op.claimToken)
+                await metadataDelivery(ctx, row, next, { claimToken: op.claimToken })
+                return op.claimToken ? { type: "claimed", claimed: true, grant } : { type: "reserved", grant }
             }
             if (d.batchId !== undefined || d.grant?.batchId !== undefined)
                 fail(409, "Metadata batch reservation cannot be claimed singly")

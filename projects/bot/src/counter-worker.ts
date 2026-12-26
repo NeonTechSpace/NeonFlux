@@ -7,7 +7,7 @@ import {
 } from "@neonflux/contracts/counters"
 import { ChannelType, errors, format, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Effect, Fiber, Scope } from "effect"
-import { contained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, warnFailure } from "./contained.ts"
 import type { CounterStore } from "./counter-store.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { postServerNote } from "./install-note.ts"
@@ -30,7 +30,9 @@ export const counterChannel = (channel: { type: unknown } | undefined) =>
 export const counterProblemText = (problem: CounterProblem, channelId: string) =>
     problem === "channel"
         ? `NeonFlux cannot find ${format.channelMention(channelId)}. Remove the counter and add one for another channel`
-        : `NeonFlux lacks View channel or Manage channels in ${format.channelMention(channelId)}. Grant them`
+        : problem === "role"
+          ? `The role that ${format.channelMention(channelId)} counts was deleted. Remove the counter or add it again with another role`
+          : `NeonFlux lacks View channel or Manage channels in ${format.channelMention(channelId)}. Grant them`
 
 /** The reason on a counter's rename, which tells its audit entry from NeonFlux's other renames */
 export const COUNTER_AUDIT_REASON = "NeonFlux counter channel"
@@ -212,6 +214,14 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
     /** One counter, read once. Nothing is renamed while a count or the channel cannot be read, and a gone channel turns it off */
     const check = (client: Client, counter: Counter, counts: Map<string, CountRead>) =>
         Effect.gen(function* () {
+            // Fluxer's counts leave a deleted role out or show nobody in it, so the server's roles say whether it still exists
+            const { roleId } = counter,
+                roles = roleId
+                    ? yield* client.roles
+                          .getAllOrFetch(serverId, { timeoutMs: 5000 })
+                          .pipe(Effect.catch(() => Effect.succeed(undefined)))
+                    : undefined
+            if (roles?.length && !roles.some((role) => role.id === roleId)) return yield* stop(client, counter, "role")
             const count = yield* readCount(client, counter, counts)
             if (count === undefined) return {} as Outcome
             const name = renderCounter(counter.template, count)
@@ -269,6 +279,7 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
         view = yield* store.query({ serverId })
         yield* syncTimer
     })
+    const lastingRead = createLastingRead()
     const runtime = {
         serverId,
         start: (client: Client) =>
@@ -281,7 +292,7 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
                     }),
                 )
                 yield* Effect.forkIn(
-                    contained(load, "Counters could not be loaded. They wait for the next change"),
+                    lastingRead(load, "Counters could not be loaded. They are read again", started.scope),
                     started.scope,
                 )
             }),
@@ -294,9 +305,10 @@ export function createCounterRuntime(store: CounterStore, serverId: string) {
             }),
         /** After a dashboard change or a restored backup */
         reload: (client: Client) =>
-            contained(
+            lastingRead(
                 Effect.andThen(load, checkAll(client)),
-                "Counters could not be loaded. They wait for the next change",
+                "Counters could not be loaded. They are read again",
+                started?.scope,
             ),
         view: () => view,
         /** Whether a channel's last rename has an unknown outcome */

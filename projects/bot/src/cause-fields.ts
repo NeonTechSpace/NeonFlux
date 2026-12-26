@@ -208,6 +208,7 @@ export const stages: ReadonlySet<string> = new Set([
     "restore",
     "epoch",
     "expired",
+    "forbidden",
     "grant",
     "hierarchy",
     "history",

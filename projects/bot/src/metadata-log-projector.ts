@@ -464,6 +464,8 @@ export function projectMetadataEvent(
     // An update compared with the earlier copy, or one that says there was none
     const compared = (changes: Change[] | undefined): Details | undefined =>
         changes === undefined ? { earlierUnknown: true } : withChanges(changes)
+    // Fluxer also sends an update when only something logs do not name changed. A record of it would say nothing
+    const unchanged = (details: Details | undefined) => name.endsWith("Update") && details === undefined
     if (name === "guildAuditLogEntryCreate") {
         const action = value.actionType as (typeof metadataAuditActions)[number]
         if (!id(value.id) || !metadataAuditActions.includes(action)) return
@@ -501,6 +503,7 @@ export function projectMetadataEvent(
                       previous ? memberChanges(previous as GuildMember, value as unknown as GuildMember) : undefined,
                   )
                 : undefined
+        if (unchanged(details)) return
         const event = base(
             "membership",
             name === "guildMemberAdd" ? "member-add" : name === "guildMemberRemove" ? "member-remove" : "member-update",
@@ -539,6 +542,7 @@ export function projectMetadataEvent(
                           : undefined,
                   )
                 : undefined
+        if (unchanged(details)) return
         const event = base("resources", threads[name]!, [value.id], details)
         return event ? { ...event, parentChannelId: value.parentId } : undefined
     }
@@ -614,6 +618,7 @@ export function projectMetadataEvent(
                   : name === "guildUpdate"
                     ? compared(previous ? guildChanges(previous as Guild, current as Guild) : undefined)
                     : undefined
+        if (unchanged(details)) return
         return base("resources", resources[name]!, [value.id ?? value.roleId], details)
     }
     if (name === "guildRoleUpdateBulk" || name === "guildChannelUpdateBulk") {

@@ -55,6 +55,7 @@ function publicCatalog(snapshot: DashboardCatalogSnapshot): DashboardCatalog {
             hoist: role.hoist,
             hoistPosition: role.hoistPosition,
         })),
+        ...(snapshot.voiceRegions ? { voiceRegions: snapshot.voiceRegions } : {}),
     }
 }
 
@@ -87,7 +88,12 @@ export const request = mutation({
         const row = await rowOf(ctx, serverId, session.userId)
         const now = Date.now()
         if (row && row.state === "queued" && row.expiresAt > now) {
-            return { status: "queued", requestedAt: row.createdAt, expiresAt: row.expiresAt }
+            return {
+                status: "queued",
+                requestedAt: row.createdAt,
+                expiresAt: row.expiresAt,
+                remainingMs: row.expiresAt - now,
+            }
         }
         if (
             !force &&
@@ -124,7 +130,7 @@ export const request = mutation({
             })
         }
         await ringWork(ctx)
-        return { status: "queued", requestedAt: now, expiresAt: next.expiresAt }
+        return { status: "queued", requestedAt: now, expiresAt: next.expiresAt, remainingMs: CATALOG_JOB_MS }
     },
 })
 
@@ -205,6 +211,7 @@ export const readSnapshot = internalQuery({
                 permissions: role.permissions,
                 managed: role.managed === true,
             })),
+            ...(snapshot.higherRoleIds ? { higherRoleIds: snapshot.higherRoleIds } : {}),
         }
     },
 })

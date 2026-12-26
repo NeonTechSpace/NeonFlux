@@ -25,6 +25,7 @@ export const publicSticky = (row: Doc<"stickyMessages">): StickyMessage => ({
     messageId: row.messageId,
     revision: row.revision,
     updatedAt: row.updatedAt,
+    ...(row.problem ? { problem: row.problem } : {}),
 })
 export const readStickies = (ctx: Read, serverId: string) =>
     ctx.db
@@ -100,7 +101,7 @@ export async function applyStickyManagement(
         const id = await ctx.db.insert("stickyMessages", {
             serverId,
             channelId: op.channelId,
-            content: op.content,
+            content: op.content.trim(),
             intervalSeconds: op.intervalSeconds ?? STICKY_DEFAULT_INTERVAL,
             messageId: null,
             revision: 1,
@@ -110,7 +111,10 @@ export async function applyStickyManagement(
         return { type: "saved", sticky: publicSticky((await ctx.db.get(id))!) }
     }
     await ctx.db.patch(row._id, {
-        ...(op.content === undefined ? {} : { content: op.content }),
+        // Fluxer trims what is posted, so the saved text has to match it
+        ...(op.content === undefined ? {} : { content: op.content.trim() }),
+        problem: undefined,
+        problemAt: undefined,
         ...(op.intervalSeconds === undefined ? {} : { intervalSeconds: op.intervalSeconds }),
         revision: row.revision + 1,
         updatedAt: now,
@@ -123,11 +127,14 @@ export async function applyStickyManagement(
 export const posted = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<StickyPostedResult> => {
-        const { serverId, channelId, revision, previousMessageId, messageId } = decode(StickyPostedRequest, request)
+        const { serverId, channelId, revision, previousMessageId, messageId, problem } = decode(
+            StickyPostedRequest,
+            request,
+        )
         const row = await stickyRow(ctx, serverId, channelId)
         if (!row || row.revision !== revision || row.messageId !== previousMessageId)
             return { accepted: false, sticky: row ? publicSticky(row) : null }
-        await ctx.db.patch(row._id, { messageId })
+        await ctx.db.patch(row._id, messageId === undefined ? { problem, problemAt: Date.now() } : { messageId })
         return { accepted: true, sticky: publicSticky((await ctx.db.get(row._id))!) }
     },
 })

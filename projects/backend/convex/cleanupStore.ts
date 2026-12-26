@@ -1,5 +1,6 @@
 import type {
     CleanupContext,
+    CleanupCounts,
     CleanupPage,
     CleanupPolicy,
     CleanupSettings,
@@ -82,10 +83,11 @@ export async function cleanupPolicy(ctx: CleanupRead, serverId: string, channelI
 }
 export function publicCleanupPolicy(row: Doc<"cleanupPolicies">): CleanupPolicy {
     const { serverId, _id, _creationTime, acceptedCreatedAt, acceptedMessageId, ...value } = row
-    return value
+    const { tries, keptBefore, fullSweepAt, readThreads, ...policy } = value
+    return policy
 }
 export function publicCleanupSweep(row: Doc<"cleanupSweeps">): CleanupSweep {
-    const { serverId, _id, _creationTime, expiresAt, ...value } = row
+    const { serverId, _id, _creationTime, expiresAt, floor, atFloor, readThreads, ...value } = row
     return value
 }
 export function publicCleanupPage(row: Doc<"cleanupPages">): CleanupPage {
@@ -96,7 +98,7 @@ export function publicCleanupTarget(row: Doc<"cleanupTargets">): CleanupTarget {
     const { serverId, _id, _creationTime, active, replayBlocked, claimToken, absenceObservedAt, ...value } = row
     return value
 }
-const sweepBinding = (r: CleanupSweepBinding): CleanupSweepBinding => ({
+export const sweepBinding = (r: CleanupSweepBinding): CleanupSweepBinding => ({
     channelId: r.channelId,
     policyRevision: r.policyRevision,
     moduleRevision: r.moduleRevision,
@@ -276,6 +278,31 @@ export async function cleanupDisposition(
         return "retained-attempt"
     return null
 }
+/**
+ * The counts of the sweeps one transaction changes. Each sweep is read once and written once, by save at the end, however many of
+ * its messages the transaction handles
+ */
+export function cleanupTally(ctx: MutationCtx, serverId: string) {
+    const sweeps = new Map<number, { row: Doc<"cleanupSweeps">; counts: CleanupCounts }>()
+    return {
+        async count(sweepNo: number, change: (counts: { -readonly [K in keyof CleanupCounts]: number }) => void) {
+            let entry = sweeps.get(sweepNo)
+            if (!entry) {
+                const row = await readCleanupSweep(ctx, serverId, sweepNo)
+                if (!row) return
+                entry = { row, counts: { ...row.counts } }
+                sweeps.set(sweepNo, entry)
+            }
+            change(entry.counts)
+        },
+        async save() {
+            for (const { row, counts } of sweeps.values())
+                await ctx.db.patch(row._id, { counts, updatedAt: Date.now() })
+            sweeps.clear()
+        },
+    }
+}
+export type CleanupTally = ReturnType<typeof cleanupTally>
 export async function finishCleanupTarget(
     ctx: MutationCtx,
     row: Doc<"cleanupTargets">,
@@ -283,6 +310,7 @@ export async function finishCleanupTarget(
     noDispatch: boolean,
     reason?: string,
     callbackEvidence = true,
+    tally?: CleanupTally,
 ) {
     const now = Date.now(),
         unresolved = state === "uncertain" || (state === "failed" && !noDispatch),
@@ -297,9 +325,8 @@ export async function finishCleanupTarget(
         ...(reason ? { reason } : {}),
         expiresAt: now + CLEANUP_RETENTION,
     })
-    const sweep = await readCleanupSweep(ctx, row.serverId, row.sweepNo)
-    if (sweep) {
-        const counts = { ...sweep.counts }
+    const counted = tally ?? cleanupTally(ctx, row.serverId)
+    await counted.count(row.sweepNo, (counts) => {
         if (state === "deleted") counts.acknowledged++
         if (state === "absent") counts.observedAbsent++
         if (state === "skipped") counts.skipped++
@@ -307,14 +334,14 @@ export async function finishCleanupTarget(
         if (state === "cancelled") counts.cancelled++
         if (unresolved) counts.unresolved++
         if (callbackEvidence && row.claimedAt !== undefined && !noDispatch) counts.submitted++
-        await ctx.db.patch(sweep._id, { counts, updatedAt: now })
-    }
+    })
+    if (!tally) await counted.save()
     return (await ctx.db.get(row._id))!
 }
 // A reserved target is always claimed, so one whose window closed without an outcome may have been sent
-export async function ageCleanupTarget(ctx: MutationCtx, row: Doc<"cleanupTargets">) {
+export async function ageCleanupTarget(ctx: MutationCtx, row: Doc<"cleanupTargets">, tally?: CleanupTally) {
     if (row.state !== "reserved" || Date.now() <= row.grant!.dispatchExpiresAt + CLEANUP_SETTLE_MS) return row
-    return finishCleanupTarget(ctx, row, "uncertain", false, "operation-window-expired", false)
+    return finishCleanupTarget(ctx, row, "uncertain", false, "operation-window-expired", false, tally)
 }
 export async function cancelCleanupSweep(ctx: MutationCtx, sweep: Doc<"cleanupSweeps">) {
     if (sweep.state !== "active") return
@@ -383,5 +410,10 @@ export async function invalidateCleanupPolicy(ctx: MutationCtx, row: Doc<"cleanu
         sweepNo: undefined,
         nextCheckAt: Date.now(),
         blockedReason: undefined,
+        tries: undefined,
+        // Other settings may let kept messages go, so the next sweep reads all of them again
+        keptBefore: undefined,
+        fullSweepAt: undefined,
+        readThreads: undefined,
     })
 }

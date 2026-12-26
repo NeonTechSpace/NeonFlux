@@ -8,6 +8,7 @@ import { Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { StickyStoreError, type StickyStore } from "../src/sticky-store.ts"
+import { createStickyRuntime } from "../src/sticky-worker.ts"
 import { processDashboardConfigurationPass } from "../src/dashboard-configuration.ts"
 import { mockBackend } from "./backend-fake.ts"
 
@@ -49,9 +50,10 @@ function memoryStore(initial: StickyMessage[] = []) {
                     rows.delete(op.channelId)
                     return Effect.succeed({ type: "removed", sticky: row })
                 }
+                const { problem: _problem, ...kept } = row ?? {}
                 const next = row
                     ? {
-                          ...row,
+                          ...(kept as StickyMessage),
                           ...(op.content ? { content: op.content } : {}),
                           ...(op.intervalSeconds ? { intervalSeconds: op.intervalSeconds } : {}),
                           revision: row.revision + 1,
@@ -73,7 +75,10 @@ function memoryStore(initial: StickyMessage[] = []) {
                     rejectNext = false
                     return { accepted: false, sticky: row ?? null }
                 }
-                const next = { ...row, messageId: input.messageId }
+                const next: StickyMessage = {
+                    ...row,
+                    ...(input.problem ? { problem: input.problem } : { messageId: input.messageId! }),
+                }
                 rows.set(input.channelId, next)
                 return { accepted: true, sticky: next }
             }),
@@ -241,6 +246,74 @@ test("a busy channel gets at most one repost per interval, and the last message 
     )
 })
 
+test("a sticky Fluxer refuses for a reason that stays stops once, says why and starts again with a save", () =>
+    run([sticky({})], (bot, native, memory) =>
+        Effect.gen(function* () {
+            const answers = { 403: "MISSING_PERMISSIONS", 404: "UNKNOWN_CHANNEL" } as const,
+                notes = native.copies
+            bot.rest.respond("GET /guilds/:id/channels", {
+                body: [bot.fixtures.channel({ id: commandChannel, type: 0 })],
+            })
+            for (const [status, code] of Object.entries(answers)) {
+                const before = notes().length
+                const refused = bot.rest.respond(`POST /channels/${channelId}/messages`, {
+                    status: Number(status),
+                    body: { code, message: "Synthetic refusal" },
+                })
+                for (let i = 0; i < 4; i++) {
+                    yield* say(bot, memberId, "hello")
+                    yield* TestClock.adjust("1 minute")
+                    yield* bot.idle()
+                }
+                assert.equal(refused.requests().length, 1, "Nothing tries the refused post again")
+                assert.equal(memory.rows.get(channelId)!.problem, status === "403" ? "permission" : "channel")
+                assert.equal(notes().length, before + 1)
+                refused.remove()
+                yield* say(bot, adminId, "!sticky list", commandChannel)
+                yield* bot.idle()
+                yield* say(bot, adminId, `!sticky interval ${channelId} 30`, commandChannel)
+                yield* bot.idle()
+                assert.equal(memory.rows.get(channelId)!.problem, undefined)
+                assert.equal(notes().length, before + 2, "The save posts it again")
+            }
+        }),
+    ))
+test("a sticky text keeps its line breaks and no spaces around it", () =>
+    run([], (bot, native, memory) =>
+        Effect.gen(function* () {
+            yield* say(bot, adminId, `!sticky add ${channelId} First rule\nSecond rule`, commandChannel)
+            yield* bot.idle()
+            assert.equal(memory.rows.get(channelId)!.content, "First rule\nSecond rule")
+            yield* say(bot, adminId, `!sticky add ${channelId} "  Third rule "`, commandChannel)
+            yield* bot.idle()
+            assert.equal(memory.rows.get(channelId)!.content, "Third rule")
+        }),
+    ))
+test("the list and a save say what is true while the backend or the bill guard holds stickies back", async () => {
+    const f = createFixtures(),
+        memory = memoryStore([sticky({})])
+    let answers = false
+    const store: StickyStore = {
+        ...memory.store,
+        list: (input) =>
+            answers ? memory.store.list(input) : Effect.fail(new StickyStoreError({ operation: "list", status: 500 })),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    native = platform(bot),
+                    runtime = createStickyRuntime(store, f.ids.guild, Effect.succeed(false))
+                yield* runtime.start(bot.client)
+                assert.equal(yield* runtime.listed(), undefined)
+                answers = true
+                assert.equal((yield* runtime.listed())!.length, 1)
+                assert.equal(yield* runtime.saved(sticky({})), "paused")
+                assert.deepEqual(native.copies(), [])
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
 test("a save while a repost waits drops that repost, and the next message waits one interval from the save", async () => {
     await run([sticky()], (bot, native) =>
         Effect.gen(function* () {

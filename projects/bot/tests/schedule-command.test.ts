@@ -56,6 +56,22 @@ test("nested publishing parser names schedules and sources, binds recurrence wit
             recurrence: { type: "daily", interval: 2, count: 4 },
         },
     )
+    // Only a time a clock change repeats needs a word about it, so without one such a time is refused
+    for (const [tail, expected] of [
+        [[], { fold: "reject", recurrence: { type: "none" } }],
+        [["weekly", "1", "3"], { fold: "reject", recurrence: { type: "weekly", interval: 1, count: 3 } }],
+        [["earlier"], { fold: "earlier", recurrence: { type: "none" } }],
+        [["never"], undefined],
+    ] as const) {
+        const command = parseScheduleCommand(["update", "news", "time", "2026-10-24T12:00", "UTC", ...tail])
+        assert.deepEqual(
+            command,
+            expected
+                ? { type: "calendar", name: "news", localMinute: "2026-10-24T12:00", zone: "UTC", ...expected }
+                : command,
+        )
+        assert.equal("error" in command, !expected)
+    }
     // Without an end a repeat never ends, and it may end on a date or after any number of dates
     for (const [tail, recurrence] of [
         [["weekly", "1"], { type: "weekly", interval: 1 }],
@@ -128,7 +144,7 @@ test("nested publishing parser names schedules and sources, binds recurrence wit
         ["forget", "news", ...Array.from({ length: 21 }, (_, i) => String(i + 1))],
         ["update", "news", "content", "draft", "notice", "5"],
         ["create", "news", "draft", "notice", "2", "123456789012345681", "2026-10-24T12:00", "UTC", "reject"],
-        ["create", "news", "draft", "notice", "123456789012345681", "2026-10-24T12:00", "UTC"],
+        ["create", "news", "draft", "notice", "123456789012345681", "2026-10-24T12:00"],
         ["update", "news", "time", "2026-10-24T12:00", "UTC", "reject", "daily", "0", "26"],
         ["update", "news", "time", "2026-10-24T12:00", "UTC", "reject", "daily", "1", "0"],
         ["update", "news", "time", "2026-10-24T12:00", "UTC", "reject", "daily", "1", "until", "soon"],

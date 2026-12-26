@@ -217,7 +217,7 @@ export function metadataPresentation(
 ): MetadataLogsPresentation {
     const notes = [
         ...(event.parentChannelId !== undefined ? [`Parent channel: <#${event.parentChannelId}>`] : []),
-        ...(event.type === "member-remove" ? ["Departure cause: Unknown"] : []),
+
         ...(securityNotes[event.type] ? [securityNotes[event.type]!] : []),
     ]
     const content = metadataContent(recordNo, event, serverId, notes)
@@ -251,6 +251,93 @@ export function metadataPresentation(
             color: metadataPalette[event.category][metadataTone(event)],
         },
     }
+}
+/** How close together Fluxer's event, its audit entry and a moderation case about one change arrive */
+export const METADATA_SAME_CHANGE_MS = 10000
+// The audit actions that record what an event of Fluxer's shows. Message events are not here, since only they show the text
+const eventAudits: Partial<Record<MetadataLogsEventType, readonly number[]>> = {
+    "member-remove": [AuditLogActions.MemberKick, AuditLogActions.MemberBanAdd],
+    "member-update": [AuditLogActions.MemberUpdate, AuditLogActions.MemberRoleUpdate],
+    "role-create": [AuditLogActions.RoleCreate],
+    "role-update": [AuditLogActions.RoleUpdate],
+    "role-delete": [AuditLogActions.RoleDelete],
+    "channel-create": [AuditLogActions.ChannelCreate],
+    "channel-update": [
+        AuditLogActions.ChannelUpdate,
+        AuditLogActions.ChannelOverwriteCreate,
+        AuditLogActions.ChannelOverwriteUpdate,
+        AuditLogActions.ChannelOverwriteDelete,
+    ],
+    "channel-delete": [AuditLogActions.ChannelDelete],
+    "thread-create": [AuditLogActions.ThreadCreate],
+    "thread-update": [AuditLogActions.ThreadUpdate],
+    "thread-delete": [AuditLogActions.ThreadDelete],
+    "stage-create": [AuditLogActions.StageInstanceCreate],
+    "stage-update": [AuditLogActions.StageInstanceUpdate],
+    "stage-delete": [AuditLogActions.StageInstanceDelete],
+    "server-update": [AuditLogActions.GuildUpdate],
+}
+const caseAudits: Record<string, number> = {
+    kick: AuditLogActions.MemberKick,
+    ban: AuditLogActions.MemberBanAdd,
+    unban: AuditLogActions.MemberBanRemove,
+    timeout: AuditLogActions.MemberUpdate,
+    untimeout: AuditLogActions.MemberUpdate,
+}
+const overwriteAudit = (action: number | undefined) =>
+    action === AuditLogActions.ChannelOverwriteCreate ||
+    action === AuditLogActions.ChannelOverwriteUpdate ||
+    action === AuditLogActions.ChannelOverwriteDelete
+// The names an audit entry gives the values that events show under a name of their own
+const auditFields: Record<string, readonly string[]> = {
+    nickname: ["nick"],
+    timeout: ["communication_disabled_until"],
+    muted: ["mute"],
+    deafened: ["deaf"],
+    icon: ["icon", "icon_hash", "unicode_emoji"],
+    banner: ["banner", "banner_hash"],
+    splash: ["splash", "splash_hash"],
+    slowmode: ["rate_limit_per_user"],
+    parent: ["parent_id"],
+    contentFilter: ["explicit_content_filter"],
+    notifications: ["default_message_notifications"],
+    owner: ["owner_id"],
+    systemChannel: ["system_channel_id"],
+    afkChannel: ["afk_channel_id"],
+    tags: ["applied_tags", "applied_tag_ids"],
+}
+const auditField = (field: string) =>
+    auditFields[field] ?? [field, field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)]
+/** What a record is about, for records whose change another record may show too */
+export function metadataAbout(event: MetadataLogsEvent): string | undefined {
+    if (event.type === "mod-case") return caseAudits[event.details?.action ?? ""] ? event.resourceIds[0] : undefined
+    if (event.type !== "audit-entry")
+        return eventAudits[event.type] && event.count === 1 ? event.resourceIds[0] : undefined
+    // A permission entry's target is the role or member it is for, and its details name the channel
+    if (overwriteAudit(event.auditAction))
+        return /^<#(\d+)>$/.exec(event.details?.changes?.find((c) => c.field === "channel_id")?.after ?? "")?.[1]
+    return Object.values(eventAudits).some((actions) => actions.includes(event.auditAction!)) ||
+        event.auditAction === AuditLogActions.MemberBanRemove
+        ? event.resourceIds[0]
+        : undefined
+}
+/**
+ * Whether a record about the same thing shows all that another one does and who did it: An audit entry with every value the event
+ * names, or a moderation case about what NeonFlux's own audit entry records
+ */
+export function metadataCovers(better: MetadataLogsEvent, other: MetadataLogsEvent, otherOwn: boolean) {
+    if (better.type === "mod-case")
+        return (
+            otherOwn &&
+            better.outcome !== "failed" &&
+            other.type === "audit-entry" &&
+            caseAudits[better.details?.action ?? ""] === other.auditAction
+        )
+    if (better.type !== "audit-entry" || better.actor.kind === "unknown") return false
+    if (!eventAudits[other.type]?.includes(better.auditAction!)) return false
+    if (overwriteAudit(better.auditAction)) return other.changedFields.every((field) => field === "overwrites")
+    const recorded = new Set(better.details?.changes?.map((change) => change.field))
+    return other.changedFields.every((field) => auditField(field).some((name) => recorded.has(name)))
 }
 export const metadataNumber = (value: unknown) => decode(Int(1), value)
 export const metadataIds = (value: unknown, max = 20): string[] =>

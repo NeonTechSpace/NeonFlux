@@ -10,7 +10,6 @@ import {
 import { ConvexError, v } from "convex/values"
 import { configuredServerScope } from "./serverScope.ts"
 import { isId } from "./validation.ts"
-import type { DashboardCatalog } from "../dashboard-contracts.js"
 
 type ObjectValue = Record<string, unknown>
 const row = (value: unknown): ObjectValue =>
@@ -41,10 +40,11 @@ function validatedFluxerApi(raw: string): string | undefined {
 function mapEdgeError(error: EdgeErrorResult): never {
     if (error.code === "http_error") {
         if (error.status === 401) throw unauthorized()
-        if (error.status === 403) throw denied()
+        // Fluxer names its reason. A network in front of it blocks with a 403 of its own, which says nothing about the person
+        if (error.status === 403 && error.providerCode) throw denied()
         throw unavailable()
     }
-    if (error.code === "response_too_large" || error.code === "invalid_input") throw denied()
+    if (error.code === "invalid_input") throw denied()
     throw unavailable()
 }
 
@@ -123,6 +123,8 @@ export interface ProviderGuildTemplateSnapshot {
         permissions: string
         managed: boolean
     }>
+    /** The roles NeonFlux cannot give because they rank above it, which only the bot can tell */
+    higherRoleIds?: readonly string[]
 }
 async function readProviderGuild(api: string, accessToken: string, serverId: string) {
     if (!accessToken.length || accessToken.length > 4096 || /\s/.test(accessToken) || !isId(serverId)) throw denied()
@@ -194,21 +196,6 @@ async function readProviderGuild(api: string, accessToken: string, serverId: str
     const serverName = typeof guild.name === "string" && guild.name.length <= 100 ? guild.name : undefined
     const ownerId = isId(guild.owner_id) ? guild.owner_id : undefined
     return { serverId, serverName, ownerId, channels, roles }
-}
-export async function providerCatalog(api: string, accessToken: string, serverId: string): Promise<DashboardCatalog> {
-    const guild = await readProviderGuild(api, accessToken, serverId)
-    return {
-        serverId: guild.serverId,
-        channels: guild.channels,
-        roles: guild.roles.map(({ id, name, position, hoist, hoistPosition }) => ({
-            id,
-            name,
-            position,
-            hoist,
-            hoistPosition,
-        })),
-        ...(guild.ownerId !== undefined ? { ownerId: guild.ownerId } : {}),
-    }
 }
 export async function providerGuildTemplateSnapshot(
     api: string,
