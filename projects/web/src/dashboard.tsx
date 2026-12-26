@@ -58,6 +58,7 @@ import {
     useSessionBootstrap,
     type SessionBootstrap,
 } from "./session"
+import { SignInCoverContext } from "./sign-in-cover"
 import { NamesContext, PowerSlotContext, reveal } from "./settings-form"
 import { ServerPicker } from "./server-picker"
 import { AccountContext, AreaNav, FeatureHead, FeatureNav, placeLink, TabStrip, TopBar, type Account } from "./shell"
@@ -174,7 +175,9 @@ function DashboardSession({
         [logoutError, setLogoutError] = useState(""),
         [hadSession, setHadSession] = useState(() => Boolean(session.data)),
         [revalidatingTab, setRevalidatingTab] = useState(false),
-        [hidingStaleReturn, setHidingStaleReturn] = useState(false)
+        [hidingStaleReturn, setHidingStaleReturn] = useState(false),
+        // The sign-in that was found too old although no event told of a return
+        [foundStale, setFoundStale] = useState(0)
     const hadSessionRef = useRef(Boolean(session.data))
     const signingOutRef = useRef(false)
     const hiddenAtRef = useRef<number | undefined>(undefined)
@@ -209,8 +212,19 @@ function DashboardSession({
     const verifyingReturn = hidingStaleReturn || (staleSession && session.isFetching)
     const activeSession = session.data ?? undefined
     // Nobody sees or uses the page until the check answered. It stays as it was below, so what was typed and the scroll position are kept
-    const covered = verifyingReturn || (session.isError && staleSession),
+    const slept = staleSession && foundStale === session.dataUpdatedAt,
+        covered = verifyingReturn || slept || (session.isError && staleSession),
         page = useRef<HTMLDivElement>(null)
+    // A computer that slept with the tab open ran no timers and tells nobody, so the time itself is looked at
+    useEffect(() => {
+        const timer = setInterval(() => {
+            if (Date.now() - updatedAtRef.current > SESSION_FRESH_MS) setFoundStale(updatedAtRef.current)
+        }, 1000)
+        return () => clearInterval(timer)
+    }, [])
+    useEffect(() => {
+        if (slept && document.visibilityState !== "hidden") void session.refetch({ cancelRefetch: false })
+    }, [slept])
     useIsomorphicLayoutEffect(() => {
         if (!covered) return
         const focused = document.activeElement as HTMLElement | null
@@ -383,33 +397,35 @@ function DashboardSession({
         return (
             <>
                 <div className="session-page" ref={page} inert={covered}>
-                    <AccountContext.Provider value={account}>
-                        <LoadAgainContext.Provider value={loadAgain}>
-                            <ManagedDashboard
-                                session={activeSession}
-                                client={client}
-                                clientManaged
-                                accessAvailable={!accessEnded && !revalidatingTab && !covered}
-                                refreshSession={checkAgain}
-                                refreshingSession={session.isFetching}
-                                clientFactory={clientFactory}
-                                catalogClock={catalogClock}
-                                location={location}
-                                navigate={navigate}
-                            />
-                        </LoadAgainContext.Provider>
-                    </AccountContext.Provider>
+                    <SignInCoverContext.Provider value={covered}>
+                        <AccountContext.Provider value={account}>
+                            <LoadAgainContext.Provider value={loadAgain}>
+                                <ManagedDashboard
+                                    session={activeSession}
+                                    client={client}
+                                    clientManaged
+                                    accessAvailable={!accessEnded && !revalidatingTab && !covered}
+                                    refreshSession={checkAgain}
+                                    refreshingSession={session.isFetching}
+                                    clientFactory={clientFactory}
+                                    catalogClock={catalogClock}
+                                    location={location}
+                                    navigate={navigate}
+                                />
+                            </LoadAgainContext.Provider>
+                        </AccountContext.Provider>
+                    </SignInCoverContext.Provider>
                 </div>
                 {covered && (
                     <div className="shell shell-lobby session-cover">
                         <TopBar />
                         <main className="lobby">
-                            {verifyingReturn ? (
-                                <SessionVerifyingCard />
-                            ) : (
+                            {session.isError && !verifyingReturn ? (
                                 <p role="alert" className="notice error">
                                     {checkProblem}
                                 </p>
+                            ) : (
+                                <SessionVerifyingCard />
                             )}
                         </main>
                     </div>

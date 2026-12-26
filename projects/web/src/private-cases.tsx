@@ -23,6 +23,7 @@ import { useAnimatedMount } from "./neonflux-art"
 import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
+import { useSignInCover } from "./sign-in-cover"
 import { localTime } from "./time"
 import { MemberPicker, useMemberSearch } from "./member-search"
 
@@ -186,6 +187,11 @@ function PrivateCases({ client, sessionToken, serverId, userId, connected = true
         [attempt, setAttempt] = useState(0),
         [rechecking, setRechecking] = useState(false),
         [recheckNotice, setRecheckNotice] = useState(0)
+    // What was written and which page is open stay, so a passed check brings both back
+    const covered = useSignInCover(() => {
+        setPage(undefined)
+        setStatus(undefined)
+    })
     const recheckPendingRef = useRef(false)
     const recheckNoticePresence = useAnimatedMount(recheckNotice > 0, 220)
     useEffect(() => {
@@ -269,7 +275,7 @@ function PrivateCases({ client, sessionToken, serverId, userId, connected = true
     // A view is asked for when it opens and again when the access check passed, so that shows the view at once.
     // The check row is deleted a few minutes later, which must not ask again and record a view nobody made
     useEffect(() => {
-        if (!access.data) {
+        if (!access.data || covered) {
             recheckPendingRef.current = false
             setLoadingView(false)
             setRechecking(false)
@@ -305,7 +311,7 @@ function PrivateCases({ client, sessionToken, serverId, userId, connected = true
         return () => {
             active = false
         }
-    }, [Boolean(access.data), viewKey, passKey, attempt])
+    }, [Boolean(access.data), covered, viewKey, passKey, attempt])
     const recheckAccess = () => {
         if (!connected || rechecking || recheckPendingRef.current) return
         recheckPendingRef.current = true

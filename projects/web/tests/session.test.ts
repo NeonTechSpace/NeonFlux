@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
+import type { ConvexReactClient } from "convex/react"
 import type { WebSession } from "../src/dashboard-api"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -17,6 +18,7 @@ const { render, fireEvent, cleanup, act } = await import("@testing-library/react
 const { focusManager, notifyManager, defaultScheduler } = await import("@tanstack/react-query")
 const { SessionProvider, SignIn, sessionBootstrapUpdatedAt, useSession } = await import("../src/session.tsx")
 const { Dashboard } = await import("../src/dashboard.tsx")
+await (await import("../src/dashboard-sections.tsx")).preloadMemberViews()
 // Node shares real locks between threads, which answer at their own time. Only the test about two tabs needs them, and it brings its own
 const withLocks = (locks: unknown) =>
     Object.defineProperty(globalThis.navigator, "locks", { value: locks, configurable: true })
@@ -148,9 +150,81 @@ test("coming back after a while covers the page until the sign-in is checked, an
     assert.equal(document.activeElement === before, true)
     await comeBack()
     assert.equal(checking(), true)
+    // Someone else signed in in another tab meanwhile, who gets a page of their own
+    answer(Response.json({ ...active, sessionToken: "other-session", user: { id: "2", name: "Another person" } }))
+    await until(() => ui.queryByRole("button", { name: "Account: Another person" }) !== null)
+    assert.deepEqual([before.isConnected, ui.container.innerHTML.includes("Synthetic manager")], [false, false])
+    await comeBack()
     answer(Response.json({ user: null }, { status: 401 }))
     await until(() => ui.queryByRole("heading", { name: "Sign in to NeonFlux" }) !== null)
-    assert.equal(ui.container.textContent?.includes("Synthetic manager"), false)
+    assert.equal(ui.container.textContent?.includes("Another person"), false)
+})
+
+test("a computer that slept with a private case open shows nothing of it on waking, not even when the sign-in check never answers", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+    notifyManager.setScheduler(queueMicrotask)
+    let now = 1_700_000_000_000,
+        calls = 0,
+        status = "ok"
+    context.mock.method(Date, "now", () => now)
+    const active = {
+        sessionToken: "synthetic-session",
+        convexUrl: "https://synthetic.invalid",
+        expiresAt: now + 300_000,
+        leaseRemainingMs: 300_000,
+        user: { id: "1", name: "Synthetic member" },
+        mode: "single",
+        servers: [],
+        memberServers: [{ id: "5", name: "Member server", icon: null, features: ["private"] }],
+    } satisfies WebSession
+    let answer: (response: Response) => void = () => {}
+    context.mock.method(globalThis, "fetch", () =>
+        calls++
+            ? new Promise<Response>((resolve) => {
+                  answer = resolve
+              })
+            : Promise.resolve(Response.json(active)),
+    )
+    const access = {
+        serverId: "5",
+        roleConfigured: true,
+        check: { state: "passed", requestedAt: now, checkedAt: now, validUntil: now + 120_000 },
+    }
+    let views = 0
+    const client = {
+        connectionState: () => ({ isWebSocketConnected: true, hasEverConnected: true, connectionRetries: 0 }),
+        subscribeToConnectionState: () => () => {},
+        close: async () => {},
+        watchQuery: () => ({ localQueryResult: () => access, onUpdate: () => () => {} }),
+        mutation: async () => {
+            views++
+            const appeal = { appealNo: 3, caseNo: 7, userId: "21", text: "Private words", createdAt: 1 }
+            return status === "ok"
+                ? { status, data: { type: "appeals", appeals: [{ ...appeal, status: "open", erased: false }] } }
+                : { status }
+        },
+    } as unknown as ConvexReactClient
+    const ui = render(
+        createElement(Dashboard, {
+            clientFactory: () => client,
+            location: { section: "private" },
+            navigate: () => {},
+        }),
+    )
+    const shown = () => ui.queryByText("Private words") !== null,
+        covered = () => ui.queryByText("Checking your sign-in…") !== null
+    await until(shown)
+    // The clock went on while no timer ran and the tab heard of nothing. The first timer to run finds out
+    now += 60 * 60 * 1000
+    await act(async () => context.mock.timers.tick(1000))
+    assert.deepEqual([shown(), covered(), calls, views], [false, true, 2, 1])
+    await act(async () => context.mock.timers.tick(60_000))
+    assert.deepEqual([shown(), covered(), views], [false, true, 1])
+    status = "checking"
+    answer(Response.json(active))
+    await until(() => !covered())
+    await act(async () => {})
+    assert.deepEqual([shown(), views], [false, 2])
 })
 
 test("a 503 with Retry-After retries across a multi-second token rotation without surfacing an error", async (context) => {

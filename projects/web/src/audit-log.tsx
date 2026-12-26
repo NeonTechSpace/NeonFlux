@@ -20,6 +20,7 @@ import { useAnimatedMount } from "./neonflux-art"
 import { Empty } from "./page-parts"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
+import { useSignInCover } from "./sign-in-cover"
 import { localTime } from "./time"
 
 /** Features the log can be filtered by, named as the navigation names them */
@@ -602,6 +603,7 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
         closeDrawerNow()
     }
 
+    useSignInCover(clearUnmasked)
     // Clear unmasked details if the active server changes
     useEffect(() => {
         prevServerIdRef.current = serverId
@@ -629,13 +631,16 @@ export function AuditLogSection({ client, sessionToken, serverId, userId, catalo
             return
         }
         if (check?.state === "passed" && check.validUntil !== undefined) {
-            const remaining = check.validUntil - Date.now()
-            if (remaining <= 0) {
+            const { validUntil } = check
+            if (Date.now() >= validUntil) {
                 clearUnmasked()
                 return
             }
-            const timer = setTimeout(() => clearUnmasked(), remaining)
-            return () => clearTimeout(timer)
+            // One timer for the whole time would run late on a computer that slept
+            const timer = setInterval(() => {
+                if (Date.now() >= validUntil) clearUnmasked()
+            }, 1000)
+            return () => clearInterval(timer)
         }
     }, [unmaskRequested, unmaskState, hasPrivateDetails, check?.state, check?.validUntil])
 

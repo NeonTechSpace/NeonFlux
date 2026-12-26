@@ -5,6 +5,7 @@ import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import type { SectionProps } from "./dashboard-sections"
 import { dmCommand } from "./dm-command"
 import { useLiveQuery } from "./live-query"
+import { useSignInCover } from "./sign-in-cover"
 
 const CHECKING_TIMEOUT_MS = 30_000
 
@@ -180,6 +181,8 @@ export function ServerExportSection({
         run.current = undefined
         setState({ phase: "idle" })
     }
+    // The finished file holds private data too
+    useSignInCover(cancel)
     return (
         <>
             <section className="panel sheet-stack" aria-labelledby="export-title">

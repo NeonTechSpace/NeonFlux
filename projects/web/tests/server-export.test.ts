@@ -11,6 +11,7 @@ import type {
     DashboardPrivateAccess,
 } from "@neonflux/backend/dashboard-contracts"
 import { ServerExportSection } from "../src/server-export.tsx"
+import { SignInCoverContext } from "../src/sign-in-cover.ts"
 import { auditFeatures } from "../src/audit-log.tsx"
 import { navigation } from "../src/dashboard-sections.tsx"
 
@@ -129,6 +130,39 @@ test("The owner exports after the live check, the export continues after a new c
     assert.deepEqual(file.levels, [{ userId: "21", xp: 400, level: 2 }])
     assert.ok(auditFeatures["export"])
     assert.ok(navigation.some(([group, items]) => group === "Run" && items.some(([id]) => id === "export")))
+})
+
+test("A finished file is gone after the sign-in cover, and is collected again only by a new start", async () => {
+    const revoked: string[] = []
+    Object.assign(URL, {
+        createObjectURL: () => "blob:synthetic-export",
+        revokeObjectURL: (url: string) => revoked.push(url),
+    })
+    const live = liveClient(
+        () => ({ status: "ok" }),
+        () => ({ status: "ok", page: { section: "levels", levels: [], cursor: null } }),
+    )
+    const page = (covered: boolean) =>
+        createElement(
+            SignInCoverContext,
+            { value: covered },
+            createElement(ServerExportSection, {
+                client: live.client,
+                sessionToken: "synthetic-session",
+                serverId: "2",
+            }),
+        )
+    const ui = render(page(false))
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Collect my data" }))
+    })
+    assert.ok(ui.getByRole("link", { name: /^Save neonflux-server-export/ }))
+    for (const covered of [true, false]) {
+        ui.rerender(page(covered))
+        assert.equal(ui.queryByRole("link", { name: /^Save/ }) === null, true)
+    }
+    assert.deepEqual(revoked, ["blob:synthetic-export"])
+    assert.equal(live.starts.length, 1)
 })
 
 test("Someone other than the owner is told that only the owner can export, and nothing is read", async () => {

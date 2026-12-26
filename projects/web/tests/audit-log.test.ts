@@ -16,6 +16,7 @@ import type {
     DashboardTimelineStream,
 } from "@neonflux/backend/dashboard-contracts"
 import { AuditLogSection, auditFeatures, auditSentence } from "../src/audit-log.tsx"
+import { SignInCoverContext } from "../src/sign-in-cover.ts"
 import { areas } from "../src/dashboard-location.ts"
 import type { SectionProps } from "../src/dashboard-sections.tsx"
 
@@ -227,7 +228,14 @@ function setup(options: SetupOptions = {}) {
         })
     }
 
-    return { ui: render(createElement(AuditLogSection, props)), asked, details, privateCalls, setAccess }
+    const section = (covered: boolean) =>
+            createElement(SignInCoverContext, { value: covered }, createElement(AuditLogSection, props)),
+        ui = render(section(false))
+    const cover = (covered: boolean) =>
+        act(async () => {
+            ui.rerender(section(covered))
+        })
+    return { ui, asked, details, privateCalls, setAccess, cover }
 }
 
 // Every event as its time, its sentence and the values under it
@@ -488,6 +496,49 @@ test("Masked moderation cases reveal details only after a live passed check, ope
     assert.equal(ui.queryByText(/Synthetic spam warning/), null)
     assert.equal(ui.queryByRole("region", { name: "Case 12 details" }), null)
     assert.ok(ui.getByText(/^Case 12$/))
+})
+
+test("Shown private cases are masked again under the sign-in cover, and on a computer that slept past the check", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval"] })
+    let now = Date.UTC(2026, 0, 2)
+    context.mock.method(Date, "now", () => now)
+    const passed = () => ({
+        serverId: "2",
+        roleConfigured: true,
+        check: { state: "passed" as const, requestedAt: now, checkedAt: now, validUntil: now + 120_000 },
+    })
+    const { ui, privateCalls, cover, setAccess } = setup({
+        includeCases: true,
+        access: passed(),
+        onPrivateView: () => ({
+            status: "ok",
+            data: {
+                type: "timeline-unmask",
+                cases: {
+                    "12": { caseNo: 12, reason: "Private words", correctionCount: 0, erased: false, voided: false },
+                },
+            },
+        }),
+    })
+    const show = () =>
+            act(async () => {
+                fireEvent.click(ui.getByRole("button", { name: "Show private cases" }))
+            }),
+        shown = () => ui.queryByText(/Private words/) !== null
+    await show()
+    assert.equal(shown(), true)
+    await cover(true)
+    assert.equal(shown(), false)
+    await cover(false)
+    assert.deepEqual([shown(), privateCalls.length], [false, 1], "only asking again shows them")
+    await show()
+    assert.equal(shown(), true)
+    // The clock went on without the timers
+    now += 60 * 60 * 1000
+    await act(async () => context.mock.timers.tick(1000))
+    assert.equal(shown(), false)
+    await setAccess(passed())
+    assert.equal(shown(), false)
 })
 
 test("Unauthorized manager unmask attempt shows a refusal alert and leaves cases masked", async () => {

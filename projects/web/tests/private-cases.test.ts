@@ -17,6 +17,7 @@ import { ServerDashboard } from "../src/dashboard.tsx"
 import { preloadMemberViews } from "../src/dashboard-sections.tsx"
 import { PrivateCasesSection } from "../src/private-cases.tsx"
 import { auditFeatures } from "../src/audit-log.tsx"
+import { SignInCoverContext } from "../src/sign-in-cover.ts"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -825,7 +826,7 @@ test("Try again on the cases page shows at once that it runs, until the live che
 /** Waiting appeals with a live check the test moves on, and the actions queued for them */
 async function appealsPage() {
     let access: DashboardPrivateAccess = { serverId: "2", roleConfigured: true, check: passed, actions: [] },
-        answer: DashboardPrivateResult["status"] = "ok"
+        answer: DashboardPrivateResult["status"] | "unreachable" = "ok"
     const listeners = new Set<() => void>(),
         queued: PrivateDataActionOperation[] = [],
         views: DashboardPrivateView[] = []
@@ -843,6 +844,7 @@ async function appealsPage() {
                 return { status: "queued", jobId: `job-${queued.length}` }
             }
             views.push(args.view)
+            if (answer === "unreachable") throw new Error("Synthetic outage")
             return answer === "ok"
                 ? { status: "ok", data: { type: "open-appeals", appeals: [1, 2, 3].map((no) => appealOf(no, no)) } }
                 : { status: answer }
@@ -853,7 +855,13 @@ async function appealsPage() {
             access = { ...access, ...next }
             listeners.forEach((listener) => listener())
         })
-    const ui = render(createElement(PrivateCasesSection, { client, sessionToken: "synthetic-session", serverId: "2" }))
+    const page = (covered: boolean) =>
+        createElement(
+            SignInCoverContext,
+            { value: covered },
+            createElement(PrivateCasesSection, { client, sessionToken: "synthetic-session", serverId: "2" }),
+        )
+    const ui = render(page(false))
     await act(async () => {})
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Waiting appeals" }))
@@ -887,9 +895,13 @@ async function appealsPage() {
                     }))
                     .reverse(),
             }),
-        answerWith: (status: DashboardPrivateResult["status"]) => {
+        answerWith: (status: typeof answer) => {
             answer = status
         },
+        cover: (covered: boolean) =>
+            act(async () => {
+                ui.rerender(page(covered))
+            }),
     }
 }
 
@@ -942,4 +954,35 @@ test("A loaded page stays dimmed while a new check runs, and nothing of it is le
         assert.equal(page.views.length, asked, "the answer of the check is enough")
         cleanup()
     }
+})
+
+test("After the sign-in cover nothing private shows before a new check passed, and what was written is there again then", async () => {
+    const page = await appealsPage(),
+        shown = () => page.ui.queryByText("Synthetic appeal 3") !== null
+    fireEvent.change(page.box(3), { target: { value: "Half an answer" } })
+    const asked = page.views.length
+    await page.cover(true)
+    assert.equal(shown(), false)
+    assert.equal(page.views.length, asked, "nobody looks, so no view is asked for or recorded")
+    page.answerWith("checking")
+    await page.cover(false)
+    assert.deepEqual([page.views.at(-1), shown()], [{ type: "open-appeals" }, false])
+    await page.publish({ check: { state: "queued", requestedAt: 5 } })
+    assert.equal(shown(), false)
+    page.answerWith("ok")
+    await page.publish({ check: { ...passed, checkedAt: 6 } })
+    assert.deepEqual([shown(), page.box(3).value], [true, "Half an answer"])
+    // The role is gone, the bot is offline, or the backend cannot be asked at all
+    for (const state of ["refused", "failed", "unreachable"] as const) {
+        await page.cover(true)
+        page.answerWith(state === "unreachable" ? state : "checking")
+        await page.cover(false)
+        if (state !== "unreachable") {
+            await page.publish({ check: { state: "queued", requestedAt: 7 } })
+            await page.publish({ check: { state, requestedAt: 7 } })
+        }
+        assert.equal(shown(), false, state)
+        assert.equal(page.ui.getAllByRole("alert").length, 1)
+    }
+    window.sessionStorage.clear()
 })
