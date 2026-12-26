@@ -177,13 +177,16 @@ test("The member view looks up roles once, then shows selections and pending, ap
         fireEvent.click(ui.getByRole("button", { name: "Claim Blue" }))
     })
     assert.deepEqual(live.requests.at(-1), { type: "claim", menu: "colors", roleId: "41" })
+    // The choice shows at once, and so does that it replaces the other one
+    assert.equal(ui.getByRole("button", { name: "Drop Blue" }).dataset.held, "true")
+    assert.ok(ui.getByRole("button", { name: "Claim Crimson" }))
     const claim = request("job2", "queued", { type: "claim", menu: "colors", roleId: "41" })
     await live.publish(
         member({ snapshot: snapshot(["40"]), requests: [claim, request("job1", "applied", { type: "lookup" })] }),
     )
-    // The role that is on its way shows it, and nothing reads as a problem
-    assert.equal(ui.getByRole("button", { name: "Claim Blue" }).dataset.busy, "true")
-    assert.equal((ui.getByRole("button", { name: "Claim Blue" }) as HTMLButtonElement).disabled, true)
+    // A role that is on its way can be clicked again, and nothing reads as a problem
+    assert.equal(ui.getByRole("button", { name: "Drop Blue" }).dataset.unsaved, "true")
+    assert.equal((ui.getByRole("button", { name: "Drop Blue" }) as HTMLButtonElement).disabled, false)
     assert.ok(ui.queryByRole("alert") === null)
     await live.publish(
         member({
@@ -191,7 +194,7 @@ test("The member view looks up roles once, then shows selections and pending, ap
             requests: [{ ...claim, state: "applied" }, request("job1", "applied", { type: "lookup" })],
         }),
     )
-    assert.ok(ui.getByRole("button", { name: "Drop Blue" }))
+    assert.equal(ui.getByRole("button", { name: "Drop Blue" }).dataset.unsaved, undefined)
     assert.ok(ui.queryByRole("alert") === null)
     await live.publish(
         member({
@@ -271,6 +274,78 @@ test("Rate limit and other refusals reach the member as clear errors", async () 
     })
     assert.deepEqual(live.requests, [{ type: "claim", menu: "colors", roleId: "40" }])
     assert.equal(ui.getByRole("alert").textContent, "Too many role requests. Wait a minute and try again")
+    // Nothing was changed, so the choice goes back
+    assert.ok(ui.getByRole("button", { name: "Claim Red" }))
+})
+
+test("Quick clicks on many roles all show and go out at once, a refused one goes back with its reason, and the last click on a role counts", async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => String(50 + index)),
+        menus = [
+            {
+                name: "games",
+                mode: "multi" as const,
+                roleIds: ids,
+                display: ids.map((roleId) => ({ roleId, name: `Game ${roleId}`, color: 0 })),
+            },
+        ],
+        live = liveClient(member({ menus, snapshot: snapshot([]) }))
+    const ui = render(
+        createElement(RolePickerMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    const button = (roleId: string) => ui.getByRole("button", { name: new RegExp(`Game ${roleId}$`) })
+    const held = () => ids.filter((roleId) => button(roleId).dataset.held)
+    await act(async () => {
+        for (const roleId of ids) fireEvent.click(button(roleId))
+    })
+    assert.deepEqual(held(), ids)
+    assert.deepEqual(
+        live.requests,
+        ids.map((roleId) => ({ type: "claim", menu: "games", roleId })),
+    )
+    // A second click while the first is on its way waits for it instead of getting lost
+    await act(async () => {
+        fireEvent.click(button("50"))
+    })
+    assert.equal(live.requests.length, 12)
+    assert.deepEqual(held(), ids.slice(1))
+    const rows = (state: (roleId: string) => RolePickerJob["state"]) =>
+        ids
+            .map((roleId, index) =>
+                request(
+                    `job${index + 1}`,
+                    state(roleId),
+                    { type: "claim", menu: "games", roleId },
+                    state(roleId) === "failed" ? "Fluxer refused" : undefined,
+                ),
+            )
+            .reverse()
+    await live.publish(
+        member({
+            menus,
+            snapshot: snapshot(["50"]),
+            requests: rows((roleId) => (roleId === "50" ? "applied" : roleId === "51" ? "failed" : "queued")),
+        }),
+    )
+    assert.deepEqual(live.requests.at(-1), { type: "drop", menu: "games", roleId: "50" })
+    assert.equal(ui.getByRole("alert").firstChild?.textContent, "Game 51 was not addedFluxer refused")
+    assert.deepEqual(held(), ids.slice(2))
+    // Everything the bot confirmed is settled, and nothing is asked for twice
+    const dropped = request("job13", "applied", { type: "drop", menu: "games", roleId: "50" })
+    await live.publish(
+        member({
+            menus,
+            snapshot: snapshot(ids.slice(2)),
+            requests: [dropped, ...rows((roleId) => (roleId === "51" ? "failed" : "applied"))],
+        }),
+    )
+    assert.deepEqual(held(), ids.slice(2))
+    assert.ok(ids.every((roleId) => button(roleId).dataset.unsaved === undefined))
+    assert.equal(live.requests.length, 13)
 })
 
 test("Managers open their own role picker from the settings only when it is on, and it mounts only when opened", async () => {

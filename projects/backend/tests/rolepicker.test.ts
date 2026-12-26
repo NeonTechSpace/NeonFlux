@@ -5,6 +5,7 @@ import { ConvexError } from "convex/values"
 import { api, internal } from "../convex/_generated/api.js"
 import {
     ROLE_PICKER_MENUS,
+    ROLE_PICKER_PAGE,
     ROLE_PICKER_ROLES,
     RolePickerSettings,
     type RolePickerJob,
@@ -15,6 +16,7 @@ import { BACKUP_RESTORE_LIMITS } from "@neonflux/contracts/backup"
 import { Schema } from "effect"
 import type { RolesGrant } from "@neonflux/contracts/roles"
 import type { ModerationActor, RolesMemberContext, RolesRoleSnapshot } from "@neonflux/contracts/shared"
+import { ROLE_PICKER_PENDING, ROLE_PICKER_QUEUE, ROLE_PICKER_RATE } from "../convex/rolePickerDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
 import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest } from "./test-env.ts"
@@ -808,7 +810,7 @@ test("Member requests are rate limited per member and bounded per server", async
     await f.manage({ type: "menu-role-add", name: "colors", roleIds: ["40"] })
     const { sessionToken } = await f.admit()
     const settle = async (jobId: string) => f.http("/rolepicker/fail", { jobId })
-    for (let index = 0; index < 10; index++)
+    for (let index = 0; index < ROLE_PICKER_RATE; index++)
         await settle(
             (await f.ask(sessionToken, { type: index % 2 ? "drop" : "claim", menu: "colors", roleId: "40" })).jobId,
         )
@@ -824,7 +826,13 @@ test("Member requests are rate limited per member and bounded per server", async
     )
     now += MINUTE + 1
     await f.t.action(api.dashboard.refresh, { sessionToken })
-    for (let index = 0; index < 3; index++) await f.ask(sessionToken, { type: "claim", menu: "colors", roleId: "40" })
+    for (let index = 0; index < ROLE_PICKER_PENDING; index++)
+        await f.ask(sessionToken, { type: "claim", menu: "colors", roleId: "40" })
+    // The page sees every request that waits, so none of its own gets out of sight
+    assert.equal(
+        (await f.view(sessionToken)).requests.filter((job) => job.state === "queued").length,
+        ROLE_PICKER_PENDING,
+    )
     await assert.rejects(
         f.ask(sessionToken, { type: "claim", menu: "colors", roleId: "40" }),
         (error) => statusOf(error) === 429,
@@ -833,7 +841,7 @@ test("Member requests are rate limited per member and bounded per server", async
     const session = (await f.t.run((ctx) => ctx.db.query("dashboardSessions").collect()))[0]!
     now += 1
     await f.t.run(async (ctx) => {
-        for (let index = 0; index < 50; index++)
+        for (let index = 0; index < ROLE_PICKER_QUEUE; index++)
             await ctx.db.insert("dashboardConfigurationJobs", {
                 serverId: "10",
                 family: "member",
@@ -848,12 +856,16 @@ test("Member requests are rate limited per member and bounded per server", async
                 cleanupAt: now + 86400000,
             })
     })
-    const ready = (await f.http("/rolepicker/ready", {})) as { jobs: RolePickerJob[] }
-    assert.deepEqual(
-        ready.jobs.map((job) => job.actorId),
-        ["20", "20", "20", "500"],
-    )
-    for (const job of ready.jobs.filter((row) => row.actorId === "20")) await settle(job.id)
+    const ready = async (limit?: number) =>
+        ((await f.http("/rolepicker/ready", limit ? { limit } : {})) as { jobs: RolePickerJob[] }).jobs
+    // A bot from before the limit was named gets a page it can read
+    assert.equal((await ready()).length, 4)
+    let waiting = await ready(ROLE_PICKER_PAGE)
+    assert.equal(waiting.length, ROLE_PICKER_PAGE)
+    while (waiting.some((job) => job.actorId === "20")) {
+        for (const job of waiting.filter((row) => row.actorId === "20")) await settle(job.id)
+        waiting = await ready(ROLE_PICKER_PAGE)
+    }
     await assert.rejects(
         f.ask(sessionToken, { type: "lookup" }),
         (error: unknown) =>

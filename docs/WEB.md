@@ -314,7 +314,8 @@ Members claim and drop roles on their own page of the dashboard. They read a men
 - A role change that Fluxer did not confirm fails and is never repeated. One it refused, one its limit held back and a deleted role each say so
 - A menu role that was deleted leaves the page at the next look at the member's roles
 - Role names come from the bot, never from the member's sign-in
-- A member can send 10 claims or drops and 10 role checks a minute per server, with 3 waiting at once, and a server queues at most 50. The roles read for a check are kept for ten minutes, and requests for a day. A page that stays open longer goes on with the last roles it had and reads them again when the member comes back to it
+- A choice shows at once and goes back with the reason when NeonFlux refuses it. Several can be on their way together
+- A member can send 60 claims or drops and 10 role checks a minute per server, with 30 waiting at once, and a server queues at most 200. The roles read for a check are kept for ten minutes, and requests for a day. A page that stays open longer goes on with the last roles it had and reads them again when the member comes back to it
 
 See [the role picker](BOT.md#role-picker)
 

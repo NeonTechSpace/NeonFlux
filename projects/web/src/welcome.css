@@ -404,6 +404,11 @@
 .pick-menu li > button[data-held] .icon {
     color: var(--area);
     stroke-width: 3;
+    transition: opacity 160ms var(--ease);
+}
+/* A choice the bot has not confirmed yet */
+.pick-menu li > button[data-unsaved] .icon {
+    opacity: 0.45;
 }
 .pick-menu li > button:disabled {
     color: var(--muted);

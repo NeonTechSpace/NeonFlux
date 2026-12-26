@@ -17,9 +17,11 @@ export const ROLE_PICKER_REQUEST_MS = 120000
 // Request records follow the dashboard job retention of one day
 export const ROLE_PICKER_RETENTION_MS = 86400000
 export const ROLE_PICKER_RATE_WINDOW_MS = 60000
-export const ROLE_PICKER_RATE = 10
-export const ROLE_PICKER_PENDING = 3
-export const ROLE_PICKER_QUEUE = 50
+/** Claims and drops of one member in the window. Someone who picks as fast as they can click stays below it */
+export const ROLE_PICKER_RATE = 60
+export const ROLE_PICKER_LOOKUP_RATE = 10
+export const ROLE_PICKER_PENDING = 30
+export const ROLE_PICKER_QUEUE = 200
 export const pickerKey = (menu: string) => `picker:${menu}`
 
 // Dashboard saves use module, menu-set, menu-remove and access-set. Chat commands use the incremental operations

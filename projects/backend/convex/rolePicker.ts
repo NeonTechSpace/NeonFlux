@@ -49,6 +49,7 @@ import {
     roleDisplay,
     rolePickerOperation,
     ROLE_PICKER_FEATURE,
+    ROLE_PICKER_LOOKUP_RATE,
     ROLE_PICKER_MEMBER_FAMILY,
     ROLE_PICKER_MENU_ROLES,
     ROLE_PICKER_MENUS,
@@ -285,7 +286,7 @@ export const request = mutation({
             )
         )
             fail(400, "This role is not in that menu")
-        // Per member, ten claims or drops and ten lookups a minute with a few pending at once. Per server, a bounded queue
+        // Per member, sixty claims or drops and ten lookups a minute with thirty pending at once. Per server, a bounded queue
         const recent = await ctx.db
             .query("dashboardConfigurationJobs")
             .withIndex("by_family_actor", (q) =>
@@ -295,14 +296,14 @@ export const request = mutation({
                     .eq("actorId", session.userId)
                     .gt("createdAt", now - ROLE_PICKER_REQUEST_MS),
             )
-            .take(4 * ROLE_PICKER_RATE + 1)
+            .take(2 * (ROLE_PICKER_RATE + ROLE_PICKER_LOOKUP_RATE) + 1)
         const lookup = (value: unknown) => (value as RolePickerMemberOperation).type === "lookup"
         if (
             recent.filter(
                 (row) =>
                     row.createdAt > now - ROLE_PICKER_RATE_WINDOW_MS &&
                     lookup(row.operation) === (op.type === "lookup"),
-            ).length >= ROLE_PICKER_RATE
+            ).length >= (op.type === "lookup" ? ROLE_PICKER_LOOKUP_RATE : ROLE_PICKER_RATE)
         )
             fail(429, "Too many role requests. Wait a minute and try again")
         if (recent.filter((row) => row.state === "queued" && row.expiresAt > now).length >= ROLE_PICKER_PENDING)
@@ -350,7 +351,8 @@ export const member = query({
                 q.eq("serverId", serverId).eq("family", ROLE_PICKER_MEMBER_FAMILY).eq("actorId", session.userId),
             )
             .order("desc")
-            .take(10)
+            // Every request that can wait at once, so the page sees each of its own finish
+            .take(ROLE_PICKER_PENDING + 10)
         const menuRoles = new Set(settings.menus.flatMap((menu) => menu.roleIds))
         // The access decision uses the snapshot's role IDs with the current lists, so list changes show at once
         // Role names come from the bot's reads, never from the member's sign-in, and only for current menu roles
@@ -393,7 +395,7 @@ export const expireSnapshot = internalMutation({
 export const ready = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<RolePickerReadyResult> => {
-        const { serverId } = decode(RolePickerReadyRequest, request),
+        const { serverId, limit } = decode(RolePickerReadyRequest, request),
             now = Date.now()
         const rows = await ctx.db
             .query("dashboardConfigurationJobs")
@@ -401,9 +403,16 @@ export const ready = serviceQuery({
                 q.eq("serverId", serverId).eq("family", ROLE_PICKER_MEMBER_FAMILY).eq("state", "queued"),
             )
             .filter((q) => q.gt(q.field("expiresAt"), now))
-            .take(4)
+            .take(limit ?? 4)
+        if (!limit || !rows.length) return { jobs: rows.map(publicPickerJob) }
+        const single = new Set(
+            (await readRolePicker(ctx, serverId)).menus.flatMap((menu) => (menu.mode === "single" ? [menu.name] : [])),
+        )
         return {
-            jobs: rows.map(publicPickerJob),
+            jobs: rows.map(publicPickerJob).map((job) => ({
+                ...job,
+                ...(job.operation.type !== "lookup" && single.has(job.operation.menu) ? { single: true as const } : {}),
+            })),
         }
     },
 })

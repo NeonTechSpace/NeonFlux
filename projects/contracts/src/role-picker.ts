@@ -127,9 +127,20 @@ export const RolePickerJob = Schema.Struct({
     error: Schema.optionalKey(Str(512)),
 })
 export type RolePickerJob = typeof RolePickerJob.Type
-export const RolePickerReadyRequest = Schema.Struct({ serverId: Id })
+/** The requests a bot takes at once. A bot from before it named a limit gets four */
+export const ROLE_PICKER_PAGE = 10
+export const RolePickerReadyRequest = Schema.Struct({
+    serverId: Id,
+    limit: Schema.optionalKey(Int(1, ROLE_PICKER_PAGE)),
+})
 export type RolePickerReadyRequest = typeof RolePickerReadyRequest.Type
-export const RolePickerReadyResult = Schema.Struct({ jobs: List(RolePickerJob, 4) })
+/** single marks a request for a menu with one choice, whose requests go one after another. Only a bot that names a limit gets it */
+export const RolePickerReadyJob = Schema.Struct({
+    ...RolePickerJob.fields,
+    single: Schema.optionalKey(Schema.Literal(true)),
+})
+export type RolePickerReadyJob = typeof RolePickerReadyJob.Type
+export const RolePickerReadyResult = Schema.Struct({ jobs: List(RolePickerReadyJob, ROLE_PICKER_PAGE) })
 export type RolePickerReadyResult = typeof RolePickerReadyResult.Type
 /**
  * The member's fresh native read and the server's role names. Lookups finish here, and claims and drops continue only when proceed is true.

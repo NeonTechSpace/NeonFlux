@@ -536,7 +536,9 @@ test("a member opens a ticket with two clicks and plain messages, staff find it,
             assert.equal(questions.length, 2)
             const dm = { channel_id: questions[0]!.channel_id, guild_id: undefined }
             assert.match((yield* one("My role is gone", "member", dm)).text, /1 of 1 answered/)
-            const opened = yield* one("send", "member", dm)
+            // The member hears at once that it is on its way, and then where it is
+            const [, opened] = yield* say("send", "member", dm)
+            assert.ok(opened)
             const ticket = [...world.channels.values()].find((channel) => channel.name === "ticket-1")
             assert.ok(ticket && opened.text.includes(`<#${ticket.id}>`), opened.text)
 
@@ -577,7 +579,7 @@ test("staff let one more member into a private ticket, a close silences them too
             yield* one("!ticket module on")
             yield* say("!ticket open help", "member")
             const asked = [...world.messages.values()].find((message) => message.content?.includes("Reply send"))!
-            yield* one("send", "member", { channel_id: asked.channel_id, guild_id: undefined })
+            yield* say("send", "member", { channel_id: asked.channel_id, guild_id: undefined })
             const found = [...world.channels.values()].find((channel) => channel.name === "ticket-1")
             assert.ok(found)
             const inside = { channel_id: found.id },
@@ -723,13 +725,13 @@ test("a burst of spam is one case, every message goes and Fluxer is asked for no
                     (content) => say(content, "member"),
                     { discard: true },
                 )
-            yield* send(5)
+            yield* send(8)
             const reads = () => bot.requests().filter((request) => request.method === "GET").length
             const before = reads()
             yield* send(4)
             assert.equal(reads(), before)
             const left = [...world.messages.values()].filter((message) => message.author.id === ids.member)
-            assert.equal(left.length, 4)
+            assert.equal(left.length, 7)
             const cases = yield* Effect.promise(() => f.backend.run((ctx) => ctx.db.query("moderationCases").collect()))
             assert.deepEqual(
                 cases.map((row) => [row.action, row.outcome, row.caught]),
@@ -1206,6 +1208,100 @@ test("a repeating event takes answers, moves its card to the next date, comes ba
             yield* settled("The cancelled card", () => field("Cancelled") !== undefined)
             assert.equal(field("RSVP"), undefined)
             yield* settled("Jo's message", () => told(ids.member, /Raid night.*was cancelled/))
+        }),
+    )
+})
+
+test("roles that a member clicks in a row on the website all arrive together, and the website ends with all of them", async (t) => {
+    await server(t, (kit) =>
+        Effect.gen(function* () {
+            const { f, one, heldRoles, pushWork } = kit
+            for (const step of [
+                "!rolepicker menu add games multi",
+                "!rolepicker menu role add games @Blue @Green @Arcade",
+                "!rolepicker menu add rank single",
+                "!rolepicker menu role add rank @Member",
+                "!rolepicker on",
+            ])
+                yield* one(step)
+            const sessionId = yield* Effect.promise(() =>
+                f.backend.run((ctx) =>
+                    ctx.db.insert("dashboardSessions", {
+                        tokenHash: "a".repeat(64),
+                        accessToken: "synthetic-provider-token",
+                        userId: ids.member,
+                        userName: "Jo",
+                        servers: [],
+                        memberServers: [{ id: ids.server, name: "Pixel Camp" }],
+                        expiresAt: f.now() + 300000,
+                        lifetimeAt: f.now() + 28800000,
+                    }),
+                ),
+            )
+            let requestNo = 0
+            const pick = (picks: readonly (readonly ["claim" | "drop", string, string])[]) =>
+                Effect.gen(function* () {
+                    const jobs = yield* Effect.promise(() =>
+                        f.backend.run((ctx) =>
+                            Promise.all(
+                                picks.map(([type, menu, roleId]) =>
+                                    ctx.db.insert("dashboardConfigurationJobs", {
+                                        serverId: ids.server,
+                                        family: "member",
+                                        actorId: ids.member,
+                                        sessionId,
+                                        requestId: `00000000-0000-4000-8000-${String(++requestNo).padStart(12, "0")}`,
+                                        expectedConfigRevision: 0,
+                                        operation: { type, menu, roleId },
+                                        state: "queued",
+                                        createdAt: f.now(),
+                                        expiresAt: f.now() + 120000,
+                                        cleanupAt: f.now() + 86400000,
+                                    }),
+                                ),
+                            ),
+                        ),
+                    )
+                    pushWork()
+                    for (;;) {
+                        const rows = yield* Effect.promise(() =>
+                            f.backend.run((ctx) => Promise.all(jobs.map((id) => ctx.db.get(id)))),
+                        )
+                        if (rows.every((row) => row!.state !== "queued")) {
+                            assert.deepEqual(
+                                rows.map((row) => [row!.state, "error" in row! ? row.error : undefined]),
+                                rows.map(() => ["applied", undefined]),
+                            )
+                            return
+                        }
+                        yield* Effect.sleep(5)
+                    }
+                })
+            const shown = Effect.promise(async () => {
+                const [row] = await f.backend.run((ctx) => ctx.db.query("rolePickerSnapshots").collect())
+                return row!.roleIds.toSorted()
+            })
+            const all = [roles.Blue, roles.Green, roles.Arcade, roles.Member].toSorted()
+            yield* pick([
+                ["claim", "games", roles.Blue],
+                ["claim", "games", roles.Green],
+                ["claim", "games", roles.Arcade],
+                ["claim", "rank", roles.Member],
+            ])
+            assert.deepEqual(heldRoles(ids.member).toSorted(), all)
+            assert.deepEqual(yield* shown, all)
+            // They run side by side, so the first change is not finished before the last one starts
+            const steps = f.calls.map((call) => call.path).filter((path) => path.startsWith("/rolepicker/"))
+            assert.ok(steps.lastIndexOf("/rolepicker/start") < steps.indexOf("/rolepicker/complete"))
+            // Changing your mind goes in order for each role
+            yield* pick([
+                ["drop", "games", roles.Green],
+                ["claim", "games", roles.Green],
+                ["drop", "games", roles.Arcade],
+            ])
+            const rest = all.filter((id) => id !== roles.Arcade)
+            assert.deepEqual(heldRoles(ids.member).toSorted(), rest)
+            assert.deepEqual(yield* shown, rest)
         }),
     )
 })

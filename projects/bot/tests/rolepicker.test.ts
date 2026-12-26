@@ -587,18 +587,25 @@ test("Website member requests read the member fresh and change roles only throug
                             },
                 )
                 yield* processRolePickerPass(b.store, roles.store, f.ids.guild, bot.client)
-                // Every request starts from a fresh native read of that member
-                assert.deepEqual(
-                    b.started.map((row) => [row.jobId, row.context.userId, row.context.originServerId]),
-                    [
-                        "synthetic_lookup",
-                        "synthetic_claim",
-                        "synthetic_refused",
-                        "synthetic_drop",
-                        "synthetic_unavailable",
-                    ].map((id) => [id, native.targetId, f.ids.guild]),
+                // Every request starts from a native read of that member. Different roles run beside each other, the requests for one role in
+                // their order, and a lookup answers with what they left
+                const order = b.started.map((row) => row.jobId),
+                    started = (id: string) => b.started.find((row) => row.jobId === id)!
+                assert.deepEqual(order.toSorted(), [
+                    "synthetic_claim",
+                    "synthetic_drop",
+                    "synthetic_lookup",
+                    "synthetic_refused",
+                    "synthetic_unavailable",
+                ])
+                assert.ok(order.indexOf("synthetic_claim") < order.indexOf("synthetic_drop"))
+                assert.equal(order.at(-1), "synthetic_lookup")
+                assert.ok(
+                    b.started.every(
+                        (row) => row.context.userId === native.targetId && row.context.originServerId === f.ids.guild,
+                    ),
                 )
-                assert.deepEqual(b.started[1]!.context.roleIds, [native.targetRole.id])
+                assert.deepEqual(started("synthetic_claim").context.roleIds, [native.targetRole.id])
                 // The same read supplies the server's role names and colors for the backend to keep for menu roles only
                 assert.deepEqual(
                     b.started[0]!.display?.find((role) => role.roleId === native.role.id),
@@ -660,8 +667,53 @@ test("Website member requests read the member fresh and change roles only throug
                         ["synthetic_drop", false],
                     ],
                 )
-                assert.deepEqual(b.failed, ["synthetic_departed", "synthetic_unavailable"])
+                assert.deepEqual(b.failed.toSorted(), ["synthetic_departed", "synthetic_unavailable"])
                 assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("Several roles in a row share their reads, and one member's long list leaves the rest for the next pass", async (t) => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: createFixtures().ids.guild })),
+                    f = bot.fixtures,
+                    native = nativeRoles(bot),
+                    roles = rolesBoundary()
+                const games = Array.from({ length: 6 }, () => f.role({ position: 2, permissions: "0" }))
+                const known = [...native.roles, native.role, native.second, ...games]
+                bot.rest.respond("GET /guilds/:id/roles", { body: known })
+                const claim = (role: { id: string }, index: number) =>
+                    job(`synthetic_${index}`, native.targetId, { type: "claim", menu: "games", roleId: role.id })
+                const b = pickerBoundary(games.map(claim))
+                const reads = () => bot.requests().filter((row) => row.method === "GET").length
+                yield* bot.ready()
+                yield* bot.emit(
+                    "GUILD_CREATE",
+                    f.guildCreate({
+                        roles: known,
+                        members: [f.member({ user: f.botUser(), roles: [native.botRole.id] })],
+                        channels: [],
+                        voice_states: [],
+                    }),
+                )
+                yield* bot.idle()
+                const before = reads()
+                assert.equal(yield* processRolePickerPass(b.store, roles.store, f.ids.guild, bot.client), undefined)
+                assert.deepEqual(
+                    b.completed.map((row) => row.context.roleIds.length),
+                    [2, 3, 4, 5, 6, 7],
+                )
+                // The server, its roles and the bot once, the member at the start and right before each change
+                assert.ok(reads() - before <= 3 + 1 + games.length, `${reads() - before} reads`)
+                // A member whose requests take long keeps the server's other dashboard work waiting for one request at most
+                let clock = Date.now()
+                t.mock.method(Date, "now", () => (clock += 1500))
+                const slow = pickerBoundary(games.map(claim))
+                const left = yield* processRolePickerPass(slow.store, roles.store, f.ids.guild, bot.client)
+                assert.ok(left && slow.started.length > 0 && slow.started.length < games.length)
             }),
         ),
     )
