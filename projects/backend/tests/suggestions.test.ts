@@ -1483,3 +1483,20 @@ test("A native forum post binds to its existing thread idempotently, posts its c
     await read(await f.outcome(editGrant))
     assert.equal((await f.show()).cardState, "current")
 })
+
+test("A forum post made up to 23 hours ago still becomes a suggestion, while a command that old is refused", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    const send = async (id: string, ageHours: number, forum: boolean) =>
+        f.http("/suggestions/member", {
+            serverId: "1",
+            messageId: id,
+            createdAt: f.now() - ageHours * 3600000,
+            context: f.context("20"),
+            operation: { type: "submit", text: `Idea ${id}`, ...(forum ? { threadId: id } : {}) },
+        })
+    const late = await read(await send("7000", 22, true))
+    assert.equal(late.suggestion.threadId, "7000")
+    await status(await send("7001", 24, true), 400)
+    await status(await send("7002", 22, false), 400)
+})

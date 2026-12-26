@@ -6,12 +6,15 @@ import { verifyTicketPrivateAuthor } from "./ticket-permissions.ts"
 import { readSchedulesContext } from "./schedule-permissions.ts"
 import { readComposerAuthority } from "./publishing-permissions.ts"
 import { channelPermissionInput, readSafetyAuthority } from "./safety-permissions.ts"
+import { fixSentence, permissionNames } from "./permission-fix.ts"
 import { moderationActor } from "./moderation.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { argument } from "./command-arguments.ts"
 
 export class MilestonesPermissionError extends Data.TaggedError("MilestonesPermissionError")<{
     readonly stage: "identity" | "membership" | "participant" | "destination"
+    /** What to change, when NeonFlux lacks a permission in the channel */
+    readonly fix?: string
 }> {}
 
 // The ticket boundary already verifies the authenticated bot and exact one-to-one human recipient set.
@@ -58,21 +61,28 @@ export function readMilestoneParticipant(
     return Effect.gen(function* () {
         const { context, authority } = yield* readComposerAuthority(client, serverId, userId, channelId)
         const now = yield* Clock.currentTimeMillis
+        const missing =
+            (Permissions.ViewChannel | Permissions.SendMessages | Permissions.ReadMessageHistory) &
+            ~client.permissions.calculate({
+                guild: authority.guild,
+                roles: authority.roles,
+                member: authority.bot,
+                ...channelPermissionInput(authority),
+            })
+        if (missing !== 0n)
+            return yield* Effect.fail(
+                new MilestonesPermissionError({
+                    stage: "destination",
+                    fix: fixSentence({ permissions: permissionNames(missing), channelId }),
+                }),
+            )
         if (
             !context.member ||
             context.member.isBot ||
             !context.member.canView ||
             !context.member.canReadHistory ||
             (context.member.timeoutUntil !== null && Date.parse(context.member.timeoutUntil) > now) ||
-            !context.botAuthorized ||
-            (client.permissions.calculate({
-                guild: authority.guild,
-                roles: authority.roles,
-                member: authority.bot,
-                ...channelPermissionInput(authority),
-            }) &
-                (Permissions.ViewChannel | Permissions.ReadMessageHistory)) !==
-                (Permissions.ViewChannel | Permissions.ReadMessageHistory)
+            !context.botAuthorized
         )
             return yield* Effect.fail(new MilestonesPermissionError({ stage: "participant" }))
         return {

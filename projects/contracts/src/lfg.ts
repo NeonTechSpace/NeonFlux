@@ -15,8 +15,13 @@ export const LFG_LIMITS = {
 export const LFG_ACTIVITY_LENGTH = 50,
     LFG_NOTE_LENGTH = 200,
     LFG_START_MINUTES = 10080
-/** Due groups the worker closes per request */
+/** Due groups the worker closes per request, and full groups whose room it opens */
 export const LFG_WORK_PAGE = 10
+/** The room of a group with a start time opens this many minutes before it, or once the group is full when that is later */
+export const LFG_ROOM_LEAD_MINUTES = 5
+/** When the room of a full group opens, or undefined for a group that starts as soon as it is full */
+export const lfgRoomAt = (group: { readonly startsAt?: number | undefined }) =>
+    group.startsAt === undefined ? undefined : group.startsAt - LFG_ROOM_LEAD_MINUTES * 60000
 const limit = (key: keyof typeof LFG_LIMITS) => Int(LFG_LIMITS[key][0], LFG_LIMITS[key][1])
 const channel = Schema.NullOr(Id),
     text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max))
@@ -93,7 +98,7 @@ export const LfgManageRequest = Schema.Struct({
     createdAt: Millis,
     actor: ModerationActor,
     managerAuthorized: Schema.Boolean,
-    /** Present on a card reaction join so the backend can check timeout, view access and verification */
+    /** The member as Fluxer showed them for the group channel, so the backend can check timeout, view access and accepted rules */
     member: Schema.optionalKey(ChannelMemberContext),
     operation: LfgOperation,
 })
@@ -147,8 +152,20 @@ export const LfgQueryResult = Schema.Union([
     }),
 ])
 export type LfgQueryResult = typeof LfgQueryResult.Type
-/** Closes up to ten open groups whose time ran out and returns them, so the bot can mark their cards */
-export const LfgWorkRequest = Schema.Struct({ serverId: Id })
+/**
+ * Closes up to ten open groups whose time ran out and returns them, so the bot can mark their cards. With rooms it also claims up to ten
+ * full groups whose room is due. With left it instead takes one member who left the server out of their groups
+ */
+export const LfgWorkRequest = Schema.Struct({
+    serverId: Id,
+    rooms: Schema.optionalKey(Schema.Literal(true)),
+    left: Schema.optionalKey(Id),
+})
 export type LfgWorkRequest = typeof LfgWorkRequest.Type
-export const LfgWorkResult = Schema.Struct({ groups: List(LfgGroup, LFG_WORK_PAGE) })
+/** groups are closed. rooms and left are answered only when they were asked for: full groups to open a room for, and groups the member is no longer in */
+export const LfgWorkResult = Schema.Struct({
+    groups: List(LfgGroup, LFG_WORK_PAGE),
+    rooms: Schema.optionalKey(List(LfgGroup, LFG_WORK_PAGE)),
+    left: Schema.optionalKey(List(LfgGroup, LFG_LIMITS.serverGroups[1])),
+})
 export type LfgWorkResult = typeof LfgWorkResult.Type

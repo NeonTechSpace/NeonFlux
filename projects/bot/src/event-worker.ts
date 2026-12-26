@@ -4,12 +4,13 @@ import { Cause, Clock, Effect, Exit, Fiber } from "effect"
 import type { EventsStore } from "./event-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { processEventDelivery, processEventPromotion, processEventThread, eventDeliveryBinding } from "./events.ts"
+import { processEventCards } from "./event-cards.ts"
 import { EventsHandlingError } from "./event-management.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { eventNoticeText } from "./event-render.ts"
 import { replyPrefix } from "./general-settings.ts"
 import { serverLabel } from "./server-scope.ts"
-import { warnFailure } from "./contained.ts"
+import { createHeldAnswer, READ_AGAIN_MS, warnFailure } from "./contained.ts"
 import { startKeyedWorker, startSignalledWorker } from "./signalled-worker.ts"
 
 export const eventsPassBudget = 20
@@ -30,7 +31,7 @@ function workerEvent(store: EventsStore, serverId: string, source: { eventNo: nu
  */
 export function processEventNotices(store: EventsStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
-        const claimed = yield* store.work({ serverId, operation: { type: "notice-claim" } })
+        const claimed = yield* store.work({ serverId, operation: { type: "notice-claim", cancelled: true } })
         if (claimed.type !== "notices") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
         const page = claimed.page
         if (!page?.targets.length) return 0
@@ -97,6 +98,14 @@ export function processEventsPass(
                 ),
             )
         }
+        // Cards change before their forum posts close, since a closed one takes no edits
+        considered += yield* processEventCards(store, serverId, client).pipe(
+            Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                    ? Effect.failCause(cause)
+                    : warnFailure("Event cards could not be brought up to date", cause).pipe(Effect.as(0)),
+            ),
+        )
         // Discussion threads to start on sent cards or to close after their events come with the due deliveries
         for (const work of deliveries.threads ?? []) {
             considered++
@@ -176,6 +185,12 @@ export function startEventsWorker(store: EventsStore, publishing: PublishingStor
     return Effect.gen(function* () {
         const scope = yield* Effect.scope
         const members = new Map<string, { cursor?: EventsMemberCursor }>()
+        // Whether any member of the server has an answer that a leave could free, so a server without events asks nothing at each leave
+        const answered = createHeldAnswer(
+            store
+                .work({ serverId, operation: { type: "answered" } })
+                .pipe(Effect.map((found) => found.type !== "progress" || found.recorded)),
+        )
         let retryFiber: Fiber.Fiber<void, never> | undefined
         let retryClosed = false
         yield* Effect.addFinalizer(() =>
@@ -210,6 +225,10 @@ export function startEventsWorker(store: EventsStore, publishing: PublishingStor
         } = yield* startKeyedWorker(100, (key: string) =>
             Effect.gen(function* () {
                 const hint = members.get(key)
+                if (!(yield* answered.ask)) {
+                    members.delete(key)
+                    return
+                }
                 yield* processEventsMemberPass(store, serverId, client, key, hint?.cursor).pipe(
                     Effect.tap((result) =>
                         Effect.sync(() => {
@@ -245,9 +264,14 @@ export function startEventsWorker(store: EventsStore, publishing: PublishingStor
             ),
             Effect.logWarning("Event work paused. Retained status and reconciliation remain available"),
         )
-        const notify = () => serverWorker.wake
+        const notify = () =>
+            Effect.suspend(() => {
+                answered.changed()
+                return serverWorker.wake
+            })
         const notifyMember = (userId: string) =>
             Effect.gen(function* () {
+                if (yield* answered.surelyNot) return
                 if (!members.has(userId) && members.size >= 100) {
                     yield* Effect.logWarning("Event membership discovery hint capacity reached")
                     return
@@ -257,6 +281,32 @@ export function startEventsWorker(store: EventsStore, publishing: PublishingStor
                 yield* memberWorker.offer(userId)
                 yield* ensureRetryTimer
             })
-        return { notify, notifyMember }
+        // Cards whose reactions are read again a while after one could not be recorded. One that fails meanwhile gets a check of its own
+        const waiting = new Set<string>()
+        const later = (cardMessageId: string, check: Effect.Effect<void, unknown>) =>
+            Effect.suspend(() => {
+                if (waiting.has(cardMessageId)) return Effect.void
+                waiting.add(cardMessageId)
+                return Effect.gen(function* () {
+                    for (const wait of READ_AGAIN_MS) {
+                        yield* Effect.sleep(wait)
+                        waiting.delete(cardMessageId)
+                        const read = yield* check.pipe(
+                            Effect.as(true),
+                            Effect.catchCause((cause) =>
+                                Cause.hasInterrupts(cause)
+                                    ? Effect.failCause(cause)
+                                    : warnFailure("Reactions on an event card could not be read again", cause).pipe(
+                                          Effect.as(false),
+                                      ),
+                            ),
+                        )
+                        if (read || waiting.has(cardMessageId)) return
+                        waiting.add(cardMessageId)
+                    }
+                    waiting.delete(cardMessageId)
+                }).pipe(Effect.forkIn(scope), Effect.asVoid)
+            })
+        return { notify, notifyMember, later }
     })
 }

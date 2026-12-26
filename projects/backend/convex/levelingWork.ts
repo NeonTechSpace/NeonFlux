@@ -21,7 +21,14 @@ import {
     observed,
     server,
 } from "./levelingDomain.ts"
-import { advanceLevelingSweep, currentXp, levelingCount, readLeveling, readProfile } from "./levelingStore.ts"
+import {
+    advanceLevelingSweep,
+    currentXp,
+    levelingCount,
+    markPresence,
+    readLeveling,
+    readProfile,
+} from "./levelingStore.ts"
 import { defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail, requireReadMember } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
@@ -140,6 +147,8 @@ export const work = serviceMutation({
             requireReadMember(op, profile.userId)
             return { type: "progress", recorded: await releaseDepartedReference(ctx, serverId, profile, op, now) }
         }
+        if (op.type === "presence")
+            return { type: "progress", recorded: await markPresence(ctx, serverId, op.left, op.back) }
         const profile = await markedProfile(ctx, serverId, op.userId, op.mark)
         // A newer mark means newer intent. It stays dirty for the next pass.
         if (!profile) return { type: "progress", recorded: false }
@@ -152,7 +161,7 @@ export const work = serviceMutation({
                 // New reward grants need DEFCON 3, so an account left unsettled only because the backend refused its role changes
                 // waits for DEFCON 3 to wake it and is otherwise tried again only hourly, instead of reading Fluxer for it every
                 // minute. A removal refused for another reason also waits the hour, and so does a role NeonFlux may not give until staff
-                // move it. Any other failure keeps the minute
+                // move it and one the member may not have yet, until wakeHeldRewards. Any other failure keeps the minute
                 rewardDueAt:
                     now +
                     (op.held && (op.ineligible || (await defconHoldsAutomation(ctx, serverId)))

@@ -1,4 +1,5 @@
 import {
+    SUGGESTIONS_POST_AGE_MS,
     SuggestionsManageRequest,
     SuggestionsMemberRequest,
     SuggestionsQueryRequest,
@@ -10,7 +11,9 @@ import {
     type SuggestionsReactionResult,
 } from "@neonflux/contracts/suggestions"
 import { changeConfiguration } from "./configurationChange.ts"
-import type { MutationCtx } from "./_generated/server.js"
+import { internalMutation, type MutationCtx } from "./_generated/server.js"
+import type { Doc } from "./_generated/dataModel.js"
+import { internal } from "./_generated/api.js"
 import { v } from "convex/values"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { administrator } from "./moderationDomain.ts"
@@ -43,6 +46,27 @@ import { forgetSuggestion } from "./suggestionsCleanup.ts"
 import { ringWork } from "./workSignal.ts"
 import { decode, fail, integer, source, type ConfigurationIdentity } from "./validation.ts"
 import { composerContext } from "./publishingContext.ts"
+
+/** Deletes the first batch of a suggestion's records now and the rest in the background, so one command is enough */
+async function forgetInSteps(ctx: MutationCtx, row: Doc<"suggestions">) {
+    const result = await forgetSuggestion(ctx, row)
+    if (!result.complete)
+        await ctx.scheduler.runAfter(0, internal.suggestions.finishForgetting, {
+            serverId: row.serverId,
+            suggestionNo: row.suggestionNo,
+        })
+    return result
+}
+export const finishForgetting = internalMutation({
+    args: { serverId: v.string(), suggestionNo: v.number() },
+    handler: async (ctx, { serverId, suggestionNo }) => {
+        const row = await ctx.db
+            .query("suggestions")
+            .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("suggestionNo", suggestionNo))
+            .unique()
+        if (row?.forgetting) await forgetInSteps(ctx, row)
+    },
+})
 
 export const manage = serviceMutation({
     args: { request: v.any() },
@@ -99,7 +123,7 @@ export const manage = serviceMutation({
         if (identity.createdAt < row.createdAt || !orderedSuggestionSource(identity, row))
             fail(409, "Suggestion management source is stale")
         if (op.type === "forget") {
-            const result = await forgetSuggestion(ctx, row)
+            const result = await forgetInSteps(ctx, row)
             return {
                 duplicate: false,
                 type: "forgotten",
@@ -283,7 +307,10 @@ export const member = serviceMutation({
                 await suggestionViewer(context, old.channelId)
                 return { duplicate: true, type: "suggestion", suggestion: publicSuggestion(old) }
             }
-            source(input, Date.now())
+            // A forum post the bot finds only after an outage keeps its own time. Its receipt stays for a day, so within that time a
+            // suggestion staff already forgot does not come back
+            if (op.threadId === undefined) source(input, Date.now())
+            else integer(identity.createdAt, Date.now() - SUGGESTIONS_POST_AGE_MS, Date.now() + 60000)
             if (
                 !(await suggestionReceipt(ctx, identity, member.userId, "member", { ...op, joinedAt: member.joinedAt }))
             )
@@ -613,7 +640,7 @@ export async function applySuggestionsConfiguration(
             op.type === "forget",
         )
         if (op.type === "forget") {
-            const result = await forgetSuggestion(ctx, row)
+            const result = await forgetInSteps(ctx, row)
             return {
                 duplicate: false,
                 type: "forgotten",

@@ -220,6 +220,13 @@ function unsettledDone(
 const minute = [[false, undefined]],
     hour = [[false, true]]
 
+test("an account whose member may not have the roles yet waits instead of being tried every minute", async () => {
+    assert.deepEqual(
+        await unsettledDone(new RolesStoreError({ operation: "evaluate", status: 403, code: "MEMBER_NOT_READY" })),
+        [[false, true, "ineligible"]],
+    )
+})
+
 test("an account stays on the minute retry unless the backend's refusal is all that left it unsettled", async () => {
     // A transient failure, such as a removal whose evaluation could not be reached, is not a refusal
     assert.deepEqual(await unsettledDone(new RolesStoreError({ operation: "evaluate", status: 503 })), minute)

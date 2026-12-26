@@ -22,6 +22,7 @@ import type { PublishingStore } from "./publishing-store.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import { ComposerPermissionError, readEventsContext } from "./publishing-permissions.ts"
 import { EventsHandlingError } from "./event-management.ts"
+import { tellSeat } from "./event-seats.ts"
 import { readNativeMember } from "./member-evidence.ts"
 import { memberTimeout, readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
 import { clip } from "./reply-style.ts"
@@ -144,7 +145,10 @@ export function processEventPromotion(store: EventsStore, serverId: string, clie
                 forum: "forum",
             })
             if ((yield* Clock.currentTimeMillis) >= head.leaseExpiresAt) return
-            return yield* store.work({ serverId, operation: { type: "promote", binding, context } })
+            const result = yield* store.work({ serverId, operation: { type: "promote", binding, context, seat: true } })
+            if (result.type === "progress" && result.seat)
+                yield* tellSeat(client, serverId, binding.userId, result.seat)
+            return result
         })
         return yield* run.pipe(
             Effect.catchCause((cause) =>

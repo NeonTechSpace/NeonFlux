@@ -1,6 +1,7 @@
 import { cutText, hasText, visibleText } from "@neonflux/contracts/common"
-import type { SuggestionsWorkRow } from "@neonflux/contracts/suggestions"
+import { SUGGESTIONS_POST_AGE_MS, type SuggestionsWorkRow } from "@neonflux/contracts/suggestions"
 import {
+    AllowedMentions,
     ChannelType,
     errors,
     format,
@@ -14,6 +15,7 @@ import {
 import { Clock, Data, Effect } from "effect"
 import { refusedReason } from "./backend-http.ts"
 import { contained } from "./contained.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { isConfined } from "./jail-memory.ts"
 import { nativeFix, sentenceList } from "./permission-fix.ts"
 import { ComposerPermissionError, forumType } from "./publishing-permissions.ts"
@@ -22,6 +24,7 @@ import { SafetyPermissionError } from "./safety-permissions.ts"
 import { suggestionStateNames } from "./suggestion-command.ts"
 import { readSuggestionParticipant, SuggestionsPermissionError } from "./suggestion-permissions.ts"
 import { SuggestionsStoreError, type SuggestionsStore } from "./suggestion-store.ts"
+import type { SuggestionsHandlingError } from "./suggestions.ts"
 
 // A suggestion in a forum or media channel either starts as NeonFlux's own post (via !suggest submit, with the card as
 // its first message) or lives in a member's post (with NeonFlux's live vote card posted as a reply inside it), with one
@@ -238,12 +241,46 @@ export function suggestionForumPostText(title: string, body?: string) {
 export interface SuggestionForumIntakeOptions {
     readonly worker?: { readonly notify: () => Effect.Effect<void, unknown> } | undefined
     readonly allowed?: Effect.Effect<boolean> | undefined
+    /** Leaves out the reply that says why a post is no suggestion, for posts found again after an outage */
+    readonly quiet?: boolean
 }
+
+/** Replies about ignored posts one server sends in a minute, so a flood of posts is not answered by a flood of replies */
+const IGNORED_REPLIES = 5
+const ignoredReplies = new WeakMap<Client, Map<string, number[]>>()
+/** Says in a new forum post why it did not become a suggestion */
+function tellIgnoredPost(client: Client, serverId: string, threadId: string, reason: string) {
+    return Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        let servers = ignoredReplies.get(client)
+        if (!servers) ignoredReplies.set(client, (servers = new Map()))
+        const recent = (servers.get(serverId) ?? []).filter((at) => now - at < 60000)
+        servers.set(serverId, recent)
+        if (recent.length >= IGNORED_REPLIES) return
+        recent.push(now)
+        yield* contained(
+            client.messages.send(
+                threadId,
+                {
+                    content: withPrefix(
+                        `This post is no suggestion, so it gets no votes. ${reason}`,
+                        replyPrefix(serverId, serverId),
+                    ),
+                    allowedMentions: AllowedMentions.none,
+                },
+                { timeoutMs: 5000 },
+            ),
+            "A member could not be told why a forum post is no suggestion",
+        ).pipe(Effect.ignore)
+    })
+}
+const pausedPost = "Suggestions are paused right now. Post it again later"
 
 /**
  * Registers a human member's newly created post in a configured forum or media suggestion channel as a suggestion bound
  * to that post. The suggestions worker then applies the Under review status tag and posts NeonFlux's live vote card as
- * a reply inside the post. Posts in other channels, bot or webhook posts and disallowed members are ignored cleanly
+ * a reply inside the post. Posts in other channels and bot or webhook posts are ignored, and a member's post that cannot become a
+ * suggestion gets a reply with the reason
  */
 export function handleSuggestionForumThreadCreate(
     store: SuggestionsStore,
@@ -252,6 +289,7 @@ export function handleSuggestionForumThreadCreate(
     event: ThreadCreateEvent,
     options: SuggestionForumIntakeOptions = {},
 ) {
+    const tell = (reason: string) => (options.quiet ? Effect.void : tellIgnoredPost(client, serverId, event.id, reason))
     const work = Effect.gen(function* () {
         if (!event.isNewlyCreated || event.guildId !== serverId || event.type !== ChannelType.PublicThread) return
         if (isConfined(serverId, event.ownerId)) return
@@ -260,12 +298,15 @@ export function handleSuggestionForumThreadCreate(
         // Threads in cached non-forum channels exit before reading backend settings
         const cachedParent = yield* client.channels.get(event.parentId)
         if (cachedParent && !isForum(cachedParent)) return
-        if (options.allowed && !(yield* options.allowed)) return
+        const allowed = !options.allowed || (yield* options.allowed)
+        // While paused, only a channel already known to take suggestions is worth an answer
+        if (!allowed && destinationCache(client, serverId).value?.channelId !== event.parentId) return
         const destination = yield* readDestination(store, client, serverId)
         if (!destination?.enabled || destination.channelId !== event.parentId) return
         const forum =
             cachedParent && isForum(cachedParent) ? cachedParent : yield* readSuggestionForum(client, event.parentId)
         if (!forum) return
+        if (!allowed) return yield* tell(pausedPost)
         const createdAt = threadTimestamp(event.createdAt)
         if (createdAt === undefined) return
         const participant = yield* readSuggestionParticipant(client, serverId, event.ownerId, forum.id).pipe(
@@ -295,14 +336,24 @@ export function handleSuggestionForumThreadCreate(
                 operation: { type: "submit", text, threadId: event.id },
             })
             .pipe(
-                Effect.catch((error) => {
+                Effect.catch((error): Effect.Effect<undefined, SuggestionsStoreError> => {
                     if (
                         error instanceof SuggestionsStoreError &&
                         (error.status === 403 || error.status === 409 || error.status === 429)
                     ) {
                         if (error.status === 403 && refusedReason(error)?.includes("Suggestions are off"))
                             forgetSuggestionDestination(client, serverId)
-                        return Effect.succeed(undefined)
+                        // A conflict means that the post was handled before
+                        return (
+                            error.status === 409
+                                ? Effect.void
+                                : tell(
+                                      refusedReason(error) ??
+                                          (error.status === 429
+                                              ? "This server reached its limit of suggestions for today. Post it again tomorrow"
+                                              : pausedPost),
+                                  )
+                        ).pipe(Effect.as(undefined))
                     }
                     return Effect.fail(error)
                 }),
@@ -310,4 +361,47 @@ export function handleSuggestionForumThreadCreate(
         if (submitted && !submitted.duplicate && options.worker) yield* options.worker.notify()
     })
     return contained(work, "A new forum post could not be registered as a suggestion")
+}
+
+/** Posts one check after an outage takes in, newest first */
+const MISSED_POSTS = 20
+/**
+ * Takes in the forum posts members made while the bot could not see them, after a start or a lost connection. known are the forum posts whose
+ * suggestion has a card. A post that was handled before changes nothing, and one that cannot become a suggestion gets no reply this late
+ */
+export function followMissedSuggestionPosts(
+    store: SuggestionsStore,
+    serverId: string,
+    client: Client,
+    known: Effect.Effect<ReadonlySet<string>, SuggestionsStoreError | SuggestionsHandlingError>,
+    options: SuggestionForumIntakeOptions = {},
+) {
+    return Effect.gen(function* () {
+        const destination = yield* readDestination(store, client, serverId)
+        if (!destination?.enabled || !destination.channelId) return
+        if (!(yield* readSuggestionForum(client, destination.channelId))) return
+        const now = yield* Clock.currentTimeMillis,
+            recent = (yield* client.threads.fetchActive(serverId, { timeoutMs: 5000 })).filter((thread) => {
+                const createdAt = threadTimestamp(thread.createdAt)
+                return (
+                    thread.parentId === destination.channelId &&
+                    createdAt !== undefined &&
+                    now - createdAt < SUGGESTIONS_POST_AGE_MS
+                )
+            })
+        if (!recent.length) return
+        const posted = yield* known
+        const missed = recent
+            .filter((thread) => !posted.has(thread.id))
+            .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? 1 : -1))
+            .slice(0, MISSED_POSTS)
+        for (const thread of missed)
+            yield* handleSuggestionForumThreadCreate(
+                store,
+                serverId,
+                client,
+                { ...thread, isNewlyCreated: true },
+                { ...options, quiet: true },
+            )
+    })
 }

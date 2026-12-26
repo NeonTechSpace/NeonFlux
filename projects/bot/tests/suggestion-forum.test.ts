@@ -15,6 +15,7 @@ import { processSuggestionCard } from "../src/suggestions.ts"
 import { processSuggestionsPass } from "../src/suggestion-worker.ts"
 import {
     ensureSuggestionTags,
+    followMissedSuggestionPosts,
     forgetSuggestionDestination,
     handleSuggestionForumThreadCreate,
     isForum,
@@ -580,6 +581,9 @@ test("bot posts, webhook posts, other forums and disallowed members are ignored 
             bot.rest.respond(`GET /channels/${textChannel.id}`, { body: textChannel })
             // Warm text channel in SDK cache to verify cached non-forum threads make zero backend calls
             yield* bot.client.channels.fetch(textChannel.id)
+            const replies = bot.rest.respond("POST /channels/:id/messages", (request) => ({
+                body: message(bot, request.path.split("/")[2]!, request.body),
+            }))
             const otherBotId = f.nextId(),
                 webhookId = f.nextId(),
                 timedOutId = f.nextId()
@@ -693,10 +697,77 @@ test("bot posts, webhook posts, other forums and disallowed members are ignored 
                 threadEvent(bot, forum.id, { id: deniedPostId }),
             )
             assert.equal(memberCalls, 1)
+            // The author reads why in the post, a few times a minute at most
+            assert.equal(replies.requests().length, 2)
+            const reply = replies.requests().at(-1)!
+            assert.equal(reply.path, `/channels/${deniedPostId}/messages`)
+            for (let index = 0; index < 6; index++) {
+                const id = f.nextId()
+                bot.rest.respond(`GET /channels/${id}/messages/${id}`, {
+                    body: f.message({ id, channel_id: id, author: f.user({ id: f.ids.user }), content: "Again" }),
+                })
+                yield* handleSuggestionForumThreadCreate(
+                    store,
+                    f.ids.guild,
+                    bot.client,
+                    threadEvent(bot, forum.id, { id }),
+                )
+            }
+            assert.equal(replies.requests().length, 5)
             // Forgetting destination clears the cache so the next forum post re-reads settings
             forgetSuggestionDestination(bot.client, f.ids.guild)
             yield* handleSuggestionForumThreadCreate(store, f.ids.guild, bot.client, threadEvent(bot, otherForum.id))
             assert.equal(destinationReads, 2)
+        }),
+    )
+})
+
+test("forum posts made while the bot was away become suggestions, and known, old and other posts are left alone", async () => {
+    await controlled(
+        Effect.gen(function* () {
+            yield* TestClock.adjust(`${now} millis`)
+            const bot = yield* createTestBot({ token: "synthetic-forum-token" }),
+                f = bot.fixtures
+            platform(bot)
+            const forum = f.forumChannel({ available_tags: [] }),
+                [known, missed, old, elsewhere] = [f.nextId(), f.nextId(), f.nextId(), f.nextId()] as const
+            const thread = (id: string, ageHours: number, parentId = forum.id) =>
+                f.thread({
+                    id,
+                    parent_id: parentId,
+                    owner_id: f.ids.user,
+                    name: `Post ${id}`,
+                    thread_metadata: {
+                        ...f.thread().thread_metadata,
+                        create_timestamp: new Date(now - ageHours * 3600000).toISOString(),
+                    },
+                })
+            bot.rest.respond(`GET /channels/${forum.id}`, { body: forum })
+            bot.rest.respond(`GET /guilds/${f.ids.guild}/threads/active`, {
+                body: {
+                    threads: [thread(known, 1), thread(missed, 2), thread(old, 24), thread(elsewhere, 1, f.nextId())],
+                    members: [],
+                },
+            })
+            bot.rest.respond("GET /channels/:id/messages/:id", (request) => ({
+                body: f.message({
+                    id: request.path.split("/")[4]!,
+                    channel_id: request.path.split("/")[2]!,
+                    author: f.user({ id: f.ids.user }),
+                    content: "Written while the bot was away",
+                }),
+            }))
+            const submitted: string[] = []
+            const store: SuggestionsStore = {
+                ...storeWith(undefined as never),
+                work: () => Effect.succeed({ type: "destination", enabled: true, channelId: forum.id }),
+                member: (input) => {
+                    submitted.push(input.messageId)
+                    return Effect.succeed({ duplicate: false, type: "suggestion", suggestion: submittedRow(input) })
+                },
+            }
+            yield* followMissedSuggestionPosts(store, f.ids.guild, bot.client, Effect.succeed(new Set([known])))
+            assert.deepEqual(submitted, [missed])
         }),
     )
 })

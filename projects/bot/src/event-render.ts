@@ -4,6 +4,7 @@ import type {
     EventsLifecycle,
     EventsChoice,
     EventsNoticePage,
+    EventsQueryResult,
     EventsRsvp,
 } from "@neonflux/contracts/events"
 import { neutralMentions } from "@neonflux/contracts/member-content"
@@ -92,13 +93,38 @@ export function eventAttendeeText(rsvp: EventsRsvp, viewerId: string) {
         return `${yours[rsvp.choice]}${rsvp.allocation === "seat" ? ", and you have a seat" : rsvp.allocation === "waitlist" ? `, and you are ${waiting}` : ""}`
     return `${format.userMention(rsvp.userId)}: ${theirs[rsvp.choice]}${rsvp.allocation === "seat" ? ", has a seat" : rsvp.allocation === "waitlist" ? `, ${waiting}` : ""}`
 }
+/** One line of the event list */
+export function eventLine(event: Extract<EventsQueryResult, { type: "agenda" }>["events"][number], now: number) {
+    const { startsAt, endsAt, state } = event,
+        when =
+            state === "cancelled" || state === "completed"
+                ? `${eventStates[state].toLowerCase()}${endsAt !== undefined && endsAt <= now ? `, ended ${at(endsAt)}` : ""}`
+                : state === "draft"
+                  ? `draft${startsAt === undefined ? "" : ` for ${at(startsAt)}`}`
+                  : startsAt === undefined
+                    ? "no date left"
+                    : startsAt > now
+                      ? at(startsAt)
+                      : `running until ${at(endsAt!)}`
+    return `**${event.name}** ${event.title}, ${when}`
+}
+/** The DM to a member whose ✅ put them on the waiting list */
+export const eventWaitingText = (title: string, server: string, startsAt: number) =>
+    `Event ${neutralMentions(title)} in ${server} on ${at(startsAt)} is full, so you are on the waiting list. NeonFlux tells you when you get a seat`
+/** The DM to a member from the waiting list who got a seat */
+export const eventSeatText = (title: string, server: string, startsAt: number) =>
+    `You have a seat at event ${neutralMentions(title)} in ${server} now. It starts ${at(startsAt)}`
 /** The DM that tells a member which dates they replied Going or Maybe to moved or were cancelled */
 export function eventNoticeText(
-    page: Pick<EventsNoticePage, "title" | "channelId">,
+    page: Pick<EventsNoticePage, "title" | "channelId" | "cancelled">,
     target: EventsNoticePage["targets"][number],
     server: string,
     prefix: string,
 ) {
+    if (page.cancelled) {
+        const more = target.dates.length - 1 + target.more
+        return `Event ${neutralMentions(page.title)} in ${server} was cancelled. You had replied ${theirs[target.dates[0]!.choice]} for ${at(target.dates[0]!.fromStartsAt)}${more ? ` and ${more} more date${more === 1 ? "" : "s"}` : ""}`
+    }
     return [
         `Event ${neutralMentions(page.title)} in ${server} changed`,
         ...target.dates.map((date) =>

@@ -5,6 +5,7 @@ import {
     MilestonesDeliveryContext,
     MilestonesMonthDay,
     MilestonesParticipantContext,
+    milestoneLabel,
 } from "@neonflux/contracts/milestones"
 import type { MilestonesKind, PublishingContent } from "@neonflux/contracts/publishing-base"
 import { resolveCivilInstant } from "./civilDomain.ts"
@@ -131,26 +132,26 @@ export function renderMilestone(
     userName: string,
     serverName: string,
     completedYears: number,
+    userId?: string,
 ): PublishingContent {
     validateMilestoneTemplate(content, kind)
     const values: Record<string, string> = {
         user: escaped(userName),
+        // A preview celebrates nobody, so it shows the name
+        "user.mention": userId ? `<@${userId}>` : escaped(userName),
         server: escaped(serverName),
         years: String(completedYears),
     }
     const render = (value: unknown): unknown =>
         typeof value === "string"
-            ? value.replace(/\{(user|server|years)\}/g, (_, key: string) => values[key]!)
+            ? value.replace(/\{(user\.mention|user|server|years)\}/g, (_, key: string) => values[key]!)
             : Array.isArray(value)
               ? value.map(render)
               : value !== null && typeof value === "object"
                 ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, render(item)]))
                 : value
     const rendered = render(content) as PublishingContent
-    const label =
-        kind === "birthday"
-            ? "Birthday celebration"
-            : `Membership anniversary (${completedYears} completed year${completedYears === 1 ? "" : "s"})`
+    const label = milestoneLabel(kind, completedYears)
     return publishingContent(
         { ...rendered, content: `${label}${rendered.content ? `\n${rendered.content}` : ""}` },
         true,

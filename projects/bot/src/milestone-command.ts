@@ -43,7 +43,7 @@ export const milestoneHelp = [
 ].join("\n")
 /** The forms !milestone help leaves out, listed by !milestone help all */
 export const milestoneHelpAll = [
-    "!milestone status [birthday|anniversary [next]]: The settings, or one kind's recent posts",
+    "!milestone status [birthday|anniversary [next]]: The settings, or one kind's finished posts, newest first",
     "!milestone preview birthday|anniversary: See a post privately",
     "!milestone clear birthday|anniversary: Remove one kind's settings",
     "!milestone reconcile birthday|anniversary <post-number>: Check a post that was not confirmed",

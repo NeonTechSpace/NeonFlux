@@ -147,7 +147,12 @@ export async function applyGiveawayManagement(
                 409,
                 `Giveaway #${row.giveawayNo} has no posted card yet. Check !giveaway show ${row.giveawayNo}`,
             )
-        await ctx.db.patch(row._id, { endsAt: now, nextCheckAt: now })
+        await ctx.db.patch(row._id, {
+            endsAt: now,
+            nextCheckAt: now,
+            // Ending a giveaway whose needed role was deleted draws without it
+            ...(row.problem === "role" ? { requiredRoleId: undefined, ...problemFields(undefined, now) } : {}),
+        })
         return answer()
     }
     if (op.type === "cancel") {
@@ -180,12 +185,24 @@ export async function applyGiveawayManagement(
 export const query = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<GiveawayQueryResult> => {
-        const { serverId, giveawayNo, beforeNo } = decode(GiveawayQueryRequest, request)
+        const { serverId, giveawayNo, beforeNo, waits } = decode(GiveawayQueryRequest, request)
         const settings = await readGiveawaySettings(ctx, serverId),
-            running = (await runningGiveaways(ctx, serverId)).length
+            running = (await runningGiveaways(ctx, serverId)).length,
+            held = !waits
+                ? undefined
+                : !settings.enabled
+                  ? ("off" as const)
+                  : (await defconHoldsAutomation(ctx, serverId))
+                    ? ("defcon" as const)
+                    : undefined
         if (giveawayNo !== undefined) {
             const row = await giveawayRow(ctx, serverId, giveawayNo)
-            return { settings, running, giveaways: row ? [await publicGiveaway(ctx, row)] : [] }
+            return {
+                settings,
+                running,
+                giveaways: row ? [await publicGiveaway(ctx, row)] : [],
+                ...(held ? { waits: held } : {}),
+            }
         }
         const rows = await newestGiveaways(ctx, serverId, GIVEAWAY_PAGE + 1, beforeNo),
             page = rows.slice(0, GIVEAWAY_PAGE)
@@ -360,7 +377,7 @@ export const work = serviceMutation({
                     entrants: op.entrants,
                     capped: op.capped || undefined,
                     expiresAt: now + GIVEAWAY_KEPT_MS,
-                    ...(row.problem === "permission" ? problemFields(undefined, now) : {}),
+                    ...(row.problem === "permission" || row.problem === "role" ? problemFields(undefined, now) : {}),
                 })
                 return { type: "progress", recorded: true }
             }

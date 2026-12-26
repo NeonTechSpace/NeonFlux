@@ -24,7 +24,13 @@ import {
     readSuggestionDestination,
 } from "./suggestion-permissions.ts"
 import { SuggestionsHandlingError } from "./suggestions.ts"
-import { forgetSuggestionCards, recountSuggestion, type SuggestionRecountPosition } from "./suggestion-reactions.ts"
+import {
+    forgetSuggestionCard,
+    forgetSuggestionCards,
+    knowsSuggestionCard,
+    recountSuggestion,
+    type SuggestionRecountPosition,
+} from "./suggestion-reactions.ts"
 import { ensureSuggestionTags, readSuggestionForum, rememberSuggestionDestination } from "./suggestion-forum.ts"
 import { readChannelParent, readCommandChannel } from "./channel-parents.ts"
 import { publishingMessageContent } from "./publishing-content.ts"
@@ -37,20 +43,24 @@ import { serverLabel } from "./server-scope.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 
 const votes = (s: SuggestionsDefinition) => `${s.up} up, ${s.down} down`
-/** Where the public card stands, in words. A forum destination gives each suggestion its own post */
-const cardStatus = (s: SuggestionsDefinition, prefix: string) => {
+/** Where the public card stands, in words. A forum destination gives each suggestion its own post. Only the card's own post says why it waits */
+const cardStatus = (s: SuggestionsDefinition, prefix: string, post?: PublishingPost | null) => {
     const where = format.channelMention(s.threadId ?? s.channelId)
     return s.forgetting
         ? "Being removed"
         : s.cardGone
           ? `Deleted${s.postNo === undefined ? "" : `. Post it again with ${code(`${prefix}suggest replace ${s.suggestionNo} confirm`)}`}`
           : s.cardState === "blocked"
-            ? `Could not be posted in ${where}. NeonFlux needs View channel, Send messages, Embed links and Read message history there and tries again on its own. ${code(`${prefix}suggest publication ${s.suggestionNo}`)} shows the post`
+            ? post === undefined
+                ? `Not up to date in ${where}. Staff see why with ${code(`${prefix}suggest publication ${s.suggestionNo}`)}`
+                : post?.outcome === "uncertain"
+                  ? "Waits until its post is checked"
+                  : `Could not be posted in ${where}. NeonFlux needs View channel, Send messages, Embed links and Read message history there and tries again on its own`
             : s.cardState === "current" && !s.cardStale
               ? `Up to date in ${where}`
               : `Updating in ${where}`
 }
-export const suggestionCard = (s: SuggestionsDefinition, prefix: string): Card => ({
+export const suggestionCard = (s: SuggestionsDefinition, prefix: string, post?: PublishingPost | null): Card => ({
     title: `Suggestion #${s.suggestionNo}`,
     description: s.text,
     fields: [
@@ -66,7 +76,7 @@ export const suggestionCard = (s: SuggestionsDefinition, prefix: string): Card =
                   ] as const,
               ]
             : []),
-        ["Card", cardStatus(s, prefix)],
+        ["Card", cardStatus(s, prefix, post)],
     ],
 })
 const postStatus = (post: PublishingPost, s: SuggestionsDefinition, prefix: string) =>
@@ -206,12 +216,12 @@ export function handleSuggestionCommand(
                 })
             } else if (found.type === "vote")
                 yield* reply(
-                    found.vote
+                    found.vote && found.vote.choice !== "clear"
                         ? `You voted ${found.vote.choice} on suggestion #${found.suggestion.suggestionNo}${found.vote.via === "reaction" ? " with a reaction" : ""}`
                         : `You have not voted on suggestion #${found.suggestion.suggestionNo}`,
                 )
             else if (found.type === "publication") {
-                const detail = suggestionCard(found.suggestion, prefix)
+                const detail = suggestionCard(found.suggestion, prefix, found.post)
                 yield* card({
                     ...detail,
                     title: `${detail.title} card`,
@@ -281,7 +291,7 @@ export function handleSuggestionCommand(
             yield* reply(
                 `${
                     command.type === "forget"
-                        ? "Forgetting removes this suggestion's stored data in steps. Posted messages stay"
+                        ? "Forgetting removes this suggestion with its votes. Posted messages stay"
                         : command.type === "withdraw"
                           ? "Withdrawing is final. The public card keeps the suggestion's text"
                           : command.type === "reconcile"
@@ -318,12 +328,13 @@ export function handleSuggestionCommand(
             else operation = command
             const result = yield* member(operation)
             const s = result.suggestion
+            if (command.type === "withdraw") forgetSuggestionCard(client, serverId, s.suggestionNo)
             if (!result.duplicate) {
                 if (worker) yield* worker.notify()
                 yield* reply(
                     result.type === "vote"
                         ? result.accepted
-                            ? `Vote counted. Suggestion #${s.suggestionNo} has ${votes(s)}`
+                            ? `${command.type === "vote" && command.vote === "clear" ? "Vote taken back" : "Vote counted"}. Suggestion #${s.suggestionNo} has ${votes(s)}`
                             : `Your vote on suggestion #${s.suggestionNo} was not counted`
                         : command.type === "withdraw"
                           ? `Suggestion #${s.suggestionNo} withdrawn`
@@ -474,8 +485,17 @@ export function handleSuggestionCommand(
         }
         const result = yield* manage(operation, channelId)
         if (result.duplicate) return
-        // A staff change can open, close or replace cards, so the next vote reaction reads them again
-        forgetSuggestionCards(client, serverId)
+        // A closed, forgotten or replaced card takes no votes any more. Changed settings, a card found again and one that opened again make the
+        // next vote reaction read the cards again
+        if (
+            command.type === "forget" ||
+            command.type === "replace" ||
+            (command.type === "status" && ["completed", "declined"].includes(command.state))
+        )
+            forgetSuggestionCard(client, serverId, command.suggestionNo)
+        else if (command.type !== "status") forgetSuggestionCards(client, serverId)
+        else if (!knowsSuggestionCard(client, serverId, command.suggestionNo))
+            forgetSuggestionCards(client, serverId, false)
         if (result.type === "settings") yield* rememberSuggestionDestination(client, serverId, result.settings)
         if (worker) yield* worker.notify()
         if (result.type === "settings") {
@@ -494,8 +514,8 @@ export function handleSuggestionCommand(
         } else if (result.type === "forgotten")
             yield* reply(
                 result.complete
-                    ? `Suggestion #${result.suggestionNo} forgotten, ${result.removed} record${result.removed === 1 ? "" : "s"} removed. Posted messages stay`
-                    : `Removed ${result.removed} record${result.removed === 1 ? "" : "s"} of suggestion #${result.suggestionNo} so far\nContinue: ${code(`${prefix}suggest forget ${result.suggestionNo} confirm`)}`,
+                    ? `Suggestion #${result.suggestionNo} forgotten. Posted messages stay`
+                    : `Suggestion #${result.suggestionNo} is being forgotten. The rest of its votes go in the next minutes. Posted messages stay`,
             )
         else if (command.type === "status") {
             const state = suggestionStateNames[command.state].toLowerCase(),

@@ -165,20 +165,13 @@ async function fixture(t: TestContext) {
         await read(await change("enable"))
         await read(await enroll())
     }
-    // The rows staff list, with the times staff do not see for birthdays
-    const deliveries = async (kind = "birthday"): Promise<MilestonesDelivery[]> => {
-        const listed: { deliveryId: string }[] = (await read(await query({ type: "deliveries", kind }))).deliveries
-        return db.run(async (ctx) => {
-            const rows = []
-            for (const row of listed)
-                rows.push(
-                    publicMilestoneDelivery(
-                        (await ctx.db.get(ctx.db.normalizeId("milestoneDeliveries", row.deliveryId)!))!,
-                    ),
-                )
-            return rows
-        })
-    }
+    // Every row of a kind as stored, also those that wait, which staff see only as a number
+    const deliveries = async (kind = "birthday"): Promise<MilestonesDelivery[]> =>
+        db.run(async (ctx) =>
+            (await ctx.db.query("milestoneDeliveries").collect())
+                .filter((row) => row.kind === kind)
+                .map(publicMilestoneDelivery),
+        )
     const binding = (row: MilestonesDelivery) => ({
         deliveryId: row.deliveryId,
         kind: row.kind,
@@ -517,13 +510,106 @@ test("Staff see when an anniversary is due but no time of a birthday", async (t)
     await read(await f.configure("anniversary"))
     await read(await f.change("enable", "anniversary"))
     await read(await f.enroll("anniversary"))
+    f.advance(120000)
+    for (const row of (await read(await f.delivery({ type: "list" }))).deliveries as MilestonesDelivery[]) {
+        const grant = (await read(await f.reserve(row))).grant as MilestonesDeliveryGrant
+        await read(await f.dispatch(grant))
+        await read(await f.outcome(grant))
+    }
     const listed = async (kind: string) =>
         (await read(await f.query({ type: "deliveries", kind }))).deliveries as Record<string, unknown>[]
     const [birthday] = await listed("birthday"),
         [anniversary] = await listed("anniversary")
-    assert.equal(birthday!.state, "queued")
+    assert.equal(birthday!.state, "sent")
     for (const key of ["dueAt", "nextCheckAt", "claimedAt"]) assert(!(key in birthday!), key)
     assert.equal(anniversary!.dueAt, (await f.deliveries("anniversary"))[0]!.dueAt)
+})
+test("Staff list finished posts newest first, and members who wait for their day only as a number", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await read(await f.enroll("birthday", "01-03", "21"))
+    await read(await f.enroll("birthday", "12-24", "22"))
+    const listed = async () =>
+        ((await read(await f.query({ type: "deliveries", kind: "birthday" }))).deliveries as MilestonesDelivery[]).map(
+            (row) => row.userId,
+        )
+    const signUps = async () => {
+        const { waiting, paused } = await read(await f.query({ type: "sign-ups", kind: "birthday" }))
+        return [waiting, paused]
+    }
+    assert.deepEqual([await listed(), await signUps()], [[], [3, 0]])
+    for (const wait of [120000, 2 * 86400000]) {
+        f.advance(wait)
+        const [row] = (await read(await f.delivery({ type: "list" }))).deliveries as MilestonesDelivery[]
+        const grant = (await read(await f.reserve(row!))).grant as MilestonesDeliveryGrant
+        await read(await f.dispatch(grant))
+        await read(await f.outcome(grant))
+    }
+    assert.deepEqual(await listed(), ["21", "20"])
+    // A changed channel pauses everyone who agreed to the old one
+    await read(await f.configure("birthday", 2, "31"))
+    assert.deepEqual(await signUps(), [0, 3])
+})
+test("A post that never reached Fluxer is tried again a minute later as a new one, and not after its day", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    f.advance(120000)
+    const list = async () => (await read(await f.delivery({ type: "list" }))).deliveries as MilestonesDelivery[]
+    // The bot reserved the post, and its last check of the channel failed before it claimed the send
+    const lose = async (grant: MilestonesDeliveryGrant) =>
+        read(
+            await f.http("/publishing/outcome", {
+                serverId: "1",
+                postNo: grant.postNo,
+                attemptId: grant.attemptId,
+                generation: grant.generation,
+                sourceId: grant.sourceId,
+                outcome: "failed",
+            }),
+        )
+    const first = (await read(await f.reserve((await list())[0]!))).grant as MilestonesDeliveryGrant
+    await lose(first)
+    assert.deepEqual(await list(), [])
+    f.advance(60000)
+    const [again] = await list()
+    assert.equal(again!.deliveryId, first.consumer.deliveryId)
+    const second = (await read(await f.reserve(again!))).grant as MilestonesDeliveryGrant
+    assert.notEqual(second.postNo, first.postNo)
+    assert.deepEqual(
+        await f.db.run(async (ctx) => (await ctx.db.query("publishingPosts").collect()).map((row) => row.postNo)),
+        [second.postNo],
+    )
+    assert.equal((await read(await f.dispatch(second))).claimed, true)
+    await read(await f.outcome(second))
+    f.advance(60000)
+    assert.deepEqual(await list(), [])
+    assert.equal((await f.deliveries()).filter((row) => row.state === "sent").length, 1)
+    // Lost on its last minute, the post is not sent a day late
+    await read(await f.enroll("birthday", "01-02", "21"))
+    f.setNow(Date.parse("2026-01-02T23:59:30Z"))
+    const late = (await read(await f.reserve((await list())[0]!))).grant as MilestonesDeliveryGrant
+    await lose(late)
+    f.advance(60000)
+    assert.deepEqual(await list(), [])
+    assert.equal((await f.deliveries()).find((row) => row.userId === "21" && row.state !== "queued")!.state, "skipped")
+})
+test("A message mentions the member it celebrates, and a preview nobody", async (t) => {
+    const f = await fixture(t)
+    await f.open()
+    await read(
+        await f.publish({
+            type: "draft-update",
+            kind: "template",
+            name: "celebrate",
+            expectedRevision: 2,
+            edit: { type: "content", content: "Happy birthday {user.mention}" },
+        }),
+    )
+    f.advance(120000)
+    const [row] = (await read(await f.delivery({ type: "list" }))).deliveries as MilestonesDelivery[]
+    const grant = (await read(await f.reserve(row!))).grant as MilestonesDeliveryGrant
+    assert.match(grant.content.content, /Happy birthday <@20>$/)
+    assert.doesNotMatch((await read(await f.query({ type: "preview", kind: "birthday" }))).content.content, /<@/)
 })
 test("Staff see no offset or clock-change reason that would give away a birthday", async (t) => {
     const f = await fixture(t)
@@ -531,6 +617,7 @@ test("Staff see no offset or clock-change reason that would give away a birthday
     await read(await f.configure("birthday", 0, "30", "Europe/Berlin", "02:30", "reject"))
     await read(await f.change("enable"))
     await read(await f.enroll("birthday", "03-29"))
+    f.setNow(Date.parse("2026-03-30T00:00:00Z"))
     const [row] = (await read(await f.query({ type: "deliveries", kind: "birthday" }))).deliveries
     assert.equal(row.state, "skipped")
     assert.equal((await f.deliveries())[0]!.reason, "civil-gap")

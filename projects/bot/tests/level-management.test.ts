@@ -9,8 +9,10 @@ import type {
 } from "@neonflux/contracts/leveling"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { levelsBoundary, levelProfile } from "./level-fixture.ts"
+import { answerMemberRequests } from "./member-chunks-fixture.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { rolesBoundary, uncertainClaim } from "./roles-fixture.ts"
 import { nativeRoles } from "./roles-native-fixture.ts"
@@ -136,7 +138,9 @@ test("the leaderboard and the audit list page with next from where the last repl
                     ? Effect.fail(new LevelingStoreError({ operation: "query", status: 409 }))
                     : Effect.succeed({
                           type: "leaderboard",
-                          profiles: [levelProfile(f.ids.user, op.cursor ? 100 : 2000)],
+                          profiles: op.cursor
+                              ? [levelProfile("300", 1234), levelProfile("299", 100)]
+                              : [levelProfile(f.ids.user, 2000), levelProfile("301", 1234)],
                           ...(op.cursor ? {} : { nextCursor: cursor }),
                       })
             return Effect.succeed({
@@ -153,6 +157,7 @@ test("the leaderboard and the audit list page with next from where the last repl
                         createBotOptions({ token, serverId: f.ids.guild }, { leveling: remote.store }),
                     ),
                     p = platform(bot)
+                yield* answerMemberRequests(bot)
                 const say = (content: string) =>
                     Effect.gen(function* () {
                         yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content }))
@@ -173,10 +178,13 @@ test("the leaderboard and the audit list page with next from where the last repl
                 assert.deepEqual(JSON.parse(yield* say("!leaderboard")), {
                     color: 0x5560e6,
                     title: "XP leaderboard",
-                    description: `<@${f.ids.user}>: Level 4, 2,000 XP`,
+                    description: `**1.** <@${f.ids.user}>: Level 4, 2,000 XP\n**2.** <@301>: Level 3, 1,234 XP`,
                     fields: [{ name: "Next", value: "`!leaderboard next`" }],
                 })
-                assert.doesNotMatch(yield* say("!leaderboard next"), /Next/)
+                // The next page counts on, and equal XP shares the place of the member the last page ended with
+                const second = yield* say("!leaderboard next")
+                assert.doesNotMatch(second, /Next/)
+                assert.match(second, /\*\*2\.\*\* <@300>.*\*\*4\.\*\* <@299>/)
                 assert.equal(
                     yield* say("!leaderboard next"),
                     "There is no next page to show. Send !leaderboard to start the list again",
@@ -222,6 +230,50 @@ type Body = {
         footer?: { text: string }
     }[]
 }
+
+test("a leaderboard never shows someone who left, and tells the backend so that ranks leave them out too", async () => {
+    const f = createFixtures(),
+        gone = ["501", "502"],
+        away = new Set<string>()
+    const remote = levelsBoundary({
+        query: () =>
+            Effect.sync(() => ({
+                type: "leaderboard" as const,
+                profiles: [levelProfile("502", 900), levelProfile("501", 500), levelProfile(f.ids.user, 100)].filter(
+                    (profile) => !away.has(profile.userId),
+                ),
+            })),
+        work: (input) =>
+            Effect.sync(() => {
+                if (input.operation.type === "presence") for (const id of input.operation.left) away.add(id)
+                return { type: "progress" as const, recorded: true }
+            }),
+    })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId: f.ids.guild }, { leveling: remote.store }),
+                    ),
+                    p = platform(bot)
+                yield* answerMemberRequests(bot)
+                for (const id of gone)
+                    bot.rest.respond(`GET /guilds/:id/members/${id}`, {
+                        status: 404,
+                        body: { code: "UNKNOWN_MEMBER", message: "Unknown Member" },
+                    })
+                yield* bot.ready()
+                yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!leaderboard" }))
+                const sent = yield* p.replies.next()
+                assert.equal(
+                    (sent.body as { embeds: { description: string }[] }).embeds[0]!.description,
+                    `**1.** <@${f.ids.user}>: Level 1, 100 XP`,
+                )
+                assert.deepEqual([...away].sort(), gone)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
 
 test("an audit page shows each reason clipped to one short line", async () => {
     const f = createFixtures(),

@@ -9,6 +9,8 @@ export { neutralMentions } from "@neonflux/contracts/member-content"
 import type { Doc, Id } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { internal } from "./_generated/api.js"
+import { memberRecoveries } from "./moderationStore.ts"
+import { rulesRefusal } from "./publishingContext.ts"
 import { decode, fail } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 
@@ -73,6 +75,27 @@ export function memberLinks(value: unknown): string[] {
 export function memberContentContext(value: unknown): MemberContentContext {
     const member = decode(MemberContentContext, value)
     return { ...member, roleIds: [...new Set(member.roleIds)] }
+}
+
+/** Why a member may not publish anything of their own through the bot yet, in the words they read. Events and suggestions hold back the same members */
+export async function memberHeldBack(ctx: MutationCtx, serverId: string, member: MemberContentContext) {
+    const { cases } = await memberRecoveries(ctx, serverId, member.userId)
+    if (cases.some((action) => action?.action === "quarantine")) return "You cannot do this while you are quarantined"
+    return member.joinedAt === undefined
+        ? undefined
+        : rulesRefusal(ctx, serverId, { ...member, joinedAt: member.joinedAt })
+}
+/** A time in days, hours and minutes, such as "1 day 2 hours", without the units that are zero */
+export function waitText(minutes: number) {
+    const parts = [
+        ["day", Math.floor(minutes / 1440)],
+        ["hour", Math.floor((minutes % 1440) / 60)],
+        ["minute", minutes % 60],
+    ] as const
+    return parts
+        .filter(([, count]) => count > 0)
+        .map(([unit, count]) => `${count} ${unit}${count === 1 ? "" : "s"}`)
+        .join(" ")
 }
 
 export function publicMemberJob<O>(row: Doc<"dashboardConfigurationJobs">): MemberRequestJob<O> {

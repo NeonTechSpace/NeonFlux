@@ -14,6 +14,7 @@ import type { BotConfig } from "./config.ts"
 import { levelHelp, type LevelCommand, parseRankCommand, parseLeaderboardCommand } from "./level-command.ts"
 import { rankCard } from "./level-render.ts"
 import { LevelingHandlingError } from "./leveling.ts"
+import { membersGone } from "./level-presence.ts"
 import { memberFacts } from "./member-evidence.ts"
 import { LevelingStoreError, levelingErrorMessage, type LevelingStore } from "./level-store.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
@@ -120,6 +121,15 @@ const configLists = {
     rewards: ["Role rewards", "No role rewards yet"],
 } as const
 const CONFIG_PAGE = 10
+/** Where the next leaderboard page starts: The backend's cursor, how many members came before, and the XP and place of the last one */
+interface LeaderboardPosition {
+    readonly cursor: LevelingLeaderboardCursor
+    readonly listed: number
+    readonly xp: number | undefined
+    readonly place: number
+}
+/** How often one leaderboard is read again after members on it turned out to have left */
+const LEADERBOARD_ROUNDS = 5
 const auditNames: Record<LevelingAudit["type"], string> = {
     adjust: "XP corrected",
     "reset-member": "Member reset",
@@ -169,27 +179,53 @@ export function handleLevelCommand(
         }
         if (invocation.name === "leaderboard" && !("error" in invocation.command)) {
             const key = pageKey(config.serverId, context.message, "leaderboard"),
-                cursor = invocation.command.next ? nextPosition<LevelingLeaderboardCursor>(key) : undefined
-            if (invocation.command.next && !cursor) {
+                start = invocation.command.next ? nextPosition<LeaderboardPosition>(key) : undefined
+            if (invocation.command.next && !start) {
                 yield* reply(noNextPage(`${prefix}leaderboard`))
                 return
             }
             // A server reset refuses the remembered position, so a failed page forgets it and the list starts again
-            const result = yield* query({ type: "leaderboard", ...(cursor ? { cursor } : {}) }).pipe(
+            const page = query({ type: "leaderboard", ...(start ? { cursor: start.cursor } : {}) }).pipe(
                 Effect.tapError(() => Effect.sync(() => rememberPosition(key, undefined))),
+                Effect.filterOrFail(
+                    (found) => found.type === "leaderboard",
+                    () => new LevelingHandlingError({ stage: "response" }),
+                ),
             )
-            if (result.type !== "leaderboard")
-                return yield* Effect.fail(new LevelingHandlingError({ stage: "response" }))
-            rememberPosition(key, result.nextCursor)
+            // Someone who left while the bot was away, or before it followed that, is taken off the list as soon as it would show them
+            let result = yield* page
+            for (let round = 0; round < LEADERBOARD_ROUNDS; round++) {
+                const left = yield* membersGone(
+                    context.client,
+                    config.serverId,
+                    result.profiles.map((profile) => profile.userId),
+                ).pipe(Effect.catch(() => Effect.succeed([])))
+                if (!left.length) break
+                const marked = yield* store.work({
+                    serverId: config.serverId,
+                    operation: { type: "presence", left, back: [] },
+                })
+                if (marked.type !== "progress" || !marked.recorded) break
+                result = yield* page
+            }
+            // Members with equal XP share a place, as in !rank
+            let { listed, xp, place } = start ?? { listed: 0, xp: undefined, place: 0 }
+            const lines = result.profiles.map((profile) => {
+                listed++
+                if (profile.xp !== xp) place = listed
+                xp = profile.xp
+                return `**${place}.** ${format.userMention(profile.userId)}: Level ${profile.level}, ${profile.xp.toLocaleString("en-US")} XP`
+            })
+            const end: LeaderboardPosition | undefined = result.nextCursor && {
+                cursor: result.nextCursor,
+                listed,
+                xp,
+                place,
+            }
+            rememberPosition(key, end)
             yield* card({
                 title: "XP leaderboard",
-                description:
-                    result.profiles
-                        .map(
-                            (p) =>
-                                `${format.userMention(p.userId)}: Level ${p.level}, ${p.xp.toLocaleString("en-US")} XP`,
-                        )
-                        .join("\n") || "No one has XP yet",
+                description: lines.join("\n") || "No one has XP yet",
                 fields: result.nextCursor ? [["Next", code(`${prefix}leaderboard next`)]] : [],
             })
             return

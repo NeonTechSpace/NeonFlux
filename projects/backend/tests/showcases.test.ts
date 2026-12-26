@@ -338,8 +338,11 @@ test("Limits, access lists, lockdown and automod rules refuse a showcase with th
     }
     assert.equal(await refused(member(["60"])), "You cannot post showcases in this server")
     assert.equal((await f.post({ type: "create", ...content })).state, "applied")
-    assert.equal(await refused(), "This server allows one showcase every 10 minutes. Try again in 10 minutes")
+    assert.match((await refused())!, /wait 10 minutes .* in 10 minutes$/)
+    await f.manage({ type: "settings", intervalMinutes: 2 * 1440 })
     f.later(600000)
+    assert.match((await refused())!, /wait 2 days .* in 1 day 23 hours 50 minutes$/)
+    await f.manage({ type: "settings", intervalMinutes: 10 })
     assert.equal((await f.post({ type: "create", ...content }, "501")).state, "applied")
     f.later(600000)
     // The cap counts showcases that still exist
@@ -462,6 +465,74 @@ test("A jailed member cannot post or edit a showcase on the website, and can sti
         channelId: "40",
         messageId: "500",
     })
+})
+
+test("A member who is quarantined or did not accept the rules cannot post a showcase, and can still delete their own", async () => {
+    const f = await fixture()
+    await f.manage({ type: "settings", enabled: true, channelId: "40" })
+    await f.post({ type: "create", ...content })
+    const refused = async (who: MemberContentContext) => {
+        const started = await f.start(await f.ask({ type: "create", ...content }), who)
+        f.later(120000)
+        assert.equal(started.grant, undefined)
+        return started.job.error ?? ""
+    }
+    const joinedAt = "2023-01-01T00:00:00.000Z",
+        newcomer = { ...member(), joinedAt }
+    await f.t.run((ctx) =>
+        ctx.db.insert("rolePanels", {
+            serverId: "10",
+            name: "rules",
+            kind: "verification",
+            enabled: false,
+            revision: 1,
+            exclusive: false,
+            mappings: [{ emoji: "ok", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+            withdrawing: false,
+        }),
+    )
+    assert.match(await refused(newcomer), /rules/)
+    await f.t.run(async (ctx) => {
+        await ctx.db.delete((await ctx.db.query("rolePanels").first())!._id)
+    })
+    const quarantine = await f.raw("/moderation/manage", {
+        messageId: "9000",
+        createdAt: now,
+        actor: manager,
+        operation: {
+            type: "action",
+            action: { type: "quarantine", targetId: "20", durationSeconds: 86400, reason: "Synthetic quarantine" },
+            context: {
+                botActionAuthorized: true,
+                actorCanManageTarget: true,
+                botCanManageTarget: true,
+                targetProtected: false,
+                botId: "999",
+                currentTimeoutUntil: null,
+            },
+        },
+    })
+    assert.equal(quarantine.status, 200, await quarantine.clone().text())
+    assert.match(await refused(newcomer), /quarantined/)
+    assert.ok((await f.start(await f.ask({ type: "delete", showcaseNo: 1 }), newcomer)).remove)
+})
+
+test("!showcase list goes on before the last number shown, for everyone's and for one member's", async () => {
+    const f = await fixture()
+    await f.manage({ type: "settings", enabled: true, channelId: "40" })
+    for (let i = 0; i < 12; i++) {
+        await f.post({ type: "create", ...content, title: `Showcase ${i + 1}` }, String(500 + i))
+        f.later(120000)
+    }
+    for (const who of [{}, { authorId: "20" }]) {
+        const first = await f.http("/showcase/list", who)
+        assert.deepEqual([first.showcases.length, first.more, first.showcases[9].showcaseNo], [10, true, 3])
+        const rest = await f.http("/showcase/list", { ...who, beforeNo: 3 })
+        assert.deepEqual(
+            [rest.showcases.map((row: { showcaseNo: number }) => row.showcaseNo), rest.more],
+            [[2, 1], false],
+        )
+    }
 })
 
 test("A forum or media showcase sets forumPostName, edits its thread starter with rename, checks parent automod rules and deletes its forum post", async () => {

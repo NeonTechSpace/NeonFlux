@@ -91,7 +91,7 @@ test("guild public event commands name the event, use fresh native membership an
                 assert.deepEqual(
                     queries.map((q) => q.operation),
                     [
-                        { type: "list" },
+                        { type: "agenda" },
                         { type: "show", name: "study" },
                         { type: "show", name: "study" },
                         { type: "dates", eventNo: 1 },
@@ -311,7 +311,7 @@ test("a repeating event's reminders name each date by its start, share one hint,
                     ),
                 )
                 // Limits show only once nearly reached, and dates have no total limit to show
-                assert.deepEqual((yield* card(bot, p, "!event status")).fields!.slice(2), [
+                assert.deepEqual((yield* card(bot, p, "!event status")).fields!.slice(3), [
                     { name: "Events", value: "45 of 50" },
                 ])
             }),
@@ -343,11 +343,22 @@ test("event lists, dates, attendees and delivery status continue with next and n
             if (op.type === "show") return base.store.query(input)
             asked.push(op)
             return Effect.succeed<EventsQueryResult>(
-                op.type === "list"
+                op.type === "agenda"
                     ? {
-                          type: "events",
-                          events: op.beforeEventNo ? [] : [event],
-                          ...(op.beforeEventNo ? {} : { nextBeforeEventNo: 1 }),
+                          type: "agenda",
+                          events: op.past
+                              ? op.beforeEventNo
+                                  ? []
+                                  : [{ eventNo: 9, name: "past", title: "Past", state: "cancelled" }]
+                              : Array.from({ length: 12 }, (_, index) => ({
+                                    eventNo: index + 1,
+                                    name: `study-${index + 1}`,
+                                    title: "Study",
+                                    state: "open" as const,
+                                    startsAt: 4102444800000 + index * 1000,
+                                    endsAt: 4102448400000 + index * 1000,
+                                })),
+                          ...(op.past && !op.beforeEventNo ? { nextBeforeEventNo: 9 } : {}),
                       }
                     : op.type === "dates"
                       ? {
@@ -383,15 +394,20 @@ test("event lists, dates, attendees and delivery status continue with next and n
                 yield* bot.ready()
                 const next = (command: string) => [{ name: "Next", value: `\`${command} next\`` }]
                 const first = yield* card(bot, p, "!event list")
-                assert.deepEqual(
-                    [first.title, first.description, first.fields, first.footer?.text],
-                    ["Events", "**study** Study, open\nDetails: `!event show <name>`", next("!event list"), undefined],
-                )
-                assert.deepEqual((yield* card(bot, p, "!event list next")).description, "No events in this channel yet")
+                // Each line names the next date, ten to a page
+                assert.deepEqual([first.title, first.fields], ["Events", next("!event list")])
+                assert.equal(first.description!.split("\n")[0], "**study-1** Study, <t:4102444800:f>")
+                assert.equal(first.description!.match(/study-/g)!.length, 10)
+                const rest = yield* card(bot, p, "!event list next")
+                assert.deepEqual([rest.description!.match(/study-1[12]/g)!.length, rest.fields], [2, undefined])
                 assert.equal(
                     yield* say(bot, p, "!event list next"),
                     "There is no next page to show. Send !event list to start the list again",
                 )
+                const past = yield* card(bot, p, "!event list past")
+                assert.match(past.description!, /^\*\*past\*\* Past, cancelled\n/)
+                assert.deepEqual(past.fields, next("!event list past"))
+                assert.equal((yield* card(bot, p, "!event list past next")).fields, undefined)
                 const start = occurrence.startsAt / 1000,
                     dates = yield* card(bot, p, "!event dates study")
                 // One compact line per date, and the rsvp hint once
@@ -443,8 +459,10 @@ test("event lists, dates, attendees and delivery status continue with next and n
                     "There is no next page to show. Send !event status study to start the list again",
                 )
                 assert.deepEqual(asked, [
-                    { type: "list" },
-                    { type: "list", beforeEventNo: 1 },
+                    { type: "agenda" },
+                    { type: "agenda" },
+                    { type: "agenda", past: true },
+                    { type: "agenda", past: true, beforeEventNo: 9 },
                     { type: "dates", eventNo: 1 },
                     { type: "dates", eventNo: 1, afterOccurrenceNo: 1 },
                     { type: "attendees", eventNo: 1, occurrenceNo: 1 },
@@ -492,7 +510,7 @@ test("event management requires fresh owner/admin and exact forget confirmation 
         ),
     )
 })
-test("an unfinished forget continues with the event's name", async () => {
+test("a large event is forgotten with one command", async () => {
     const f = createFixtures(),
         remote = eventsBoundary({
             manage: () =>
@@ -512,10 +530,7 @@ test("an unfinished forget continues with the event's name", async () => {
                     ),
                     p = platform(bot)
                 yield* bot.ready()
-                assert.equal(
-                    yield* say(bot, p, "!event forget study confirm"),
-                    "Event study is partly forgotten, because a large event takes more than one step\nContinue: `!event forget study confirm`",
-                )
+                assert.doesNotMatch(yield* say(bot, p, "!event forget study confirm"), /!event forget/)
             }),
         ),
     )
@@ -675,7 +690,7 @@ test("malformed event namespace is consumed and HTTP conflicts say to send the c
     )
 })
 
-test("even an administrator's public event details stay in the actual destination and native visibility fails closed", async () => {
+test("the owner reads an event and its dates from any channel, and native visibility fails closed", async () => {
     const f = createFixtures(),
         remote = eventsBoundary()
     remote.event.channelId = "123456789012345699"
@@ -687,7 +702,8 @@ test("even an administrator's public event details stay in the actual destinatio
                     ),
                     p = platform(bot)
                 yield* bot.ready()
-                assert(!(yield* say(bot, p, "!event show study")).includes("Study"))
+                assert.match(yield* say(bot, p, "!event show study"), /Study/)
+                assert.match(yield* say(bot, p, "!event dates study"), /#1/)
                 p.actor.remove()
                 bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${f.ids.user}`, {
                     body: bot.fixtures.member({

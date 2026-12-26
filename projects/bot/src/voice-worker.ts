@@ -16,7 +16,7 @@ import {
     type VoiceStateSnapshot,
 } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Context, Effect, Scope } from "effect"
-import { contained, forkContained, warnFailure } from "./contained.ts"
+import { contained, createLastingRead, forkContained, warnFailure } from "./contained.ts"
 import { memberName } from "./member-evidence.ts"
 import { VoiceStoreError, type VoiceStore } from "./voice-store.ts"
 import { clip, duration } from "./reply-style.ts"
@@ -31,6 +31,10 @@ export const voiceRoomLimit = VOICE_ROOM_LIMIT,
     voiceGeneratorLimit = VOICE_GENERATOR_LIMIT
 const loadRetryMs = 60000
 const shardRetryMs = 5000
+/** The longest wait between two tries to delete an empty room that Fluxer did not let go */
+const deleteRetryMaxMs = 3600000
+/** A member who joins a generator again and again reads the same note at most once in this time */
+const noticeGapMs = 300000
 export function renderRoomName(template: string, ownerName: string) {
     return (
         visibleText(clip(visibleText(template.replaceAll("{owner}", visibleText(ownerName))), 100, "")) || "Voice room"
@@ -113,6 +117,10 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
         creating = new Set<string>()
     // A longer wait before a room's first deletion, which ends once anyone joined it
     const firstGrace = new Map<string, number>()
+    // How often reading or deleting an empty room failed in a row, so each new try waits longer
+    const failedDeletes = new Map<string, number>()
+    // When each member was last sent each note in a generator's chat
+    const noticed = new Map<string, number>()
     let loaded = false,
         lastLoadAt = Number.NEGATIVE_INFINITY,
         synced = false,
@@ -153,6 +161,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
         for (const room of state.rooms) keepRoom(room)
         loaded = true
     })
+    const lastingRead = createLastingRead()
     const ensureLoaded = Effect.gen(function* () {
         if (loaded) return true
         if ((yield* Clock.currentTimeMillis) - lastLoadAt < loadRetryMs) return false
@@ -165,6 +174,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
         Effect.gen(function* () {
             timers.delete(channelId)
             firstGrace.delete(channelId)
+            failedDeletes.delete(channelId)
             const panelMessageId = rooms.get(channelId)?.panelMessageId
             if (panelMessageId) panels.delete(panelMessageId)
             const room = rooms.delete(channelId),
@@ -200,8 +210,11 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     return
                 }
                 if (!connected()) continue
+                if (!read.channel) {
+                    if (timers.get(channelId) === token) yield* retryDelete(channelId)
+                    return
+                }
                 if (
-                    !read.channel ||
                     read.channel.id !== channelId ||
                     read.channel.guildId !== serverId ||
                     read.channel.type !== ChannelType.Voice
@@ -230,27 +243,39 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                         ),
                     )
                 if (!failed) yield* forget(channelId)
-                else
+                else {
                     yield* warnFailure(
-                        "A temporary voice room could not be deleted. It is checked again when its occupancy changes",
+                        "A temporary voice room could not be deleted. NeonFlux tries again while it stays empty",
                         failed.error,
                     )
+                    yield* retryDelete(channelId)
+                }
                 return
             }
+        })
+    // One failed request to Fluxer must not leave an empty room behind, so its timer starts over with a longer wait each time
+    const retryDelete = (channelId: string): Effect.Effect<void> =>
+        Effect.suspend(() => {
+            timers.delete(channelId)
+            firstGrace.delete(channelId)
+            failedDeletes.set(channelId, (failedDeletes.get(channelId) ?? 0) + 1)
+            return reconcile(channelId)
         })
     const reconcile = (channelId: string): Effect.Effect<void> =>
         Effect.gen(function* () {
             if (!rooms.has(channelId) || occupancy(channelId) > 0 || !isSynced()) {
                 timers.delete(channelId)
+                failedDeletes.delete(channelId)
                 return
             }
             if (timers.has(channelId)) return
             const token = ++sequence
             timers.set(channelId, token)
             yield* fork(
-                Effect.sleep(firstGrace.get(channelId) ?? voiceGraceMs).pipe(
-                    Effect.andThen(attemptDelete(channelId, token)),
-                ),
+                Effect.sleep(
+                    firstGrace.get(channelId) ??
+                        Math.min(deleteRetryMaxMs, voiceGraceMs * 2 ** (failedDeletes.get(channelId) ?? 0)),
+                ).pipe(Effect.andThen(attemptDelete(channelId, token))),
                 "Temporary voice room cleanup stopped",
             )
         })
@@ -301,12 +326,19 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
             ),
         )
     const notice = (generator: VoiceGenerator, userId: string, text: string) =>
-        contained(
-            client!.messages.send(generator.channelId, {
-                content: `${format.userMention(userId)} ${text}`,
-            }),
-            text,
-        )
+        Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            for (const [key, at] of noticed) if (now - at >= noticeGapMs) noticed.delete(key)
+            const key = `${userId} ${text}`
+            if (noticed.has(key)) return
+            noticed.set(key, now)
+            yield* contained(
+                client!.messages.send(generator.channelId, {
+                    content: `${format.userMention(userId)} ${text}`,
+                }),
+                text,
+            )
+        })
     // Fluxer refuses to move the server owner and members ranked at or above the bot, whatever its permissions, and into an
     // occupied room whose members all use peer-to-peer voice, so a member who could not be moved is told where their room is
     const move = (state: VoiceState, channelId: string, generator: VoiceGenerator) =>
@@ -439,9 +471,10 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
         /** Loads generators and rooms once, so a room command finds the rooms recorded before a restart. False while the backend is unavailable */
         ready: ensureLoaded,
         reload: () =>
-            contained(
+            lastingRead(
                 load.pipe(Effect.andThen(Effect.forEach([...rooms.keys()], reconcile, { discard: true }))),
-                "Voice generators could not be refreshed",
+                "Voice generators could not be refreshed. They are read again",
+                scope,
             ),
         voiceState: (state: VoiceState, receipt: number, cachedPrevious?: PreviousSnapshots["voiceStateUpdate"]) =>
             Effect.gen(function* () {

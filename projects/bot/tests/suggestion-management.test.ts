@@ -254,7 +254,7 @@ test("destination privacy and missing fresh history or timed-out membership fail
     }
 })
 
-test("staff confirmation and bounded forget continuation read the current revision", async () => {
+test("forgetting asks for a confirmation, reads the current revision and needs one command", async () => {
     const r = remote()
     await Effect.runPromise(
         Effect.scoped(
@@ -270,10 +270,7 @@ test("staff confirmation and bounded forget continuation read the current revisi
                 yield* bot.emit("MESSAGE_CREATE", bot.fixtures.message({ content: "!suggest forget 1 confirm" }))
                 const result = yield* p.replies.next()
                 yield* bot.idle()
-                assert.equal(
-                    (result.body as { content: string }).content,
-                    "Removed 20 records of suggestion #1 so far\nContinue: `!suggest forget 1 confirm`",
-                )
+                assert.doesNotMatch((result.body as { content: string }).content, /!suggest forget/)
                 assert.deepEqual(
                     r.calls.map((c) => c.input.operation),
                     [
@@ -799,7 +796,7 @@ test("a reached daily command limit is named", async () => {
     )
 })
 
-test("a card that could not be posted names what NeonFlux needs instead of the recovery inbox", async () => {
+test("a card that could not be posted leads staff to its post, which names what NeonFlux needs", async () => {
     const r = remote()
     r.suggestion.cardState = "blocked"
     Object.assign(r.settings, { blocked: 1 })
@@ -818,7 +815,11 @@ test("a card that could not be posted names what NeonFlux needs instead of the r
                     })
                 assert.equal(
                     yield* field("!suggest show 1", "Card"),
-                    `Could not be posted in <#${f.ids.channel}>. NeonFlux needs View channel, Send messages, Embed links and Read message history there and tries again on its own. \`!suggest publication 1\` shows the post`,
+                    `Not up to date in <#${f.ids.channel}>. Staff see why with \`!suggest publication 1\``,
+                )
+                assert.match(
+                    (yield* field("!suggest publication 1", "Card"))!,
+                    /NeonFlux needs View channel, .* tries again on its own/,
                 )
                 assert.equal(
                     yield* field("!suggest settings", "Cards that could not be posted"),

@@ -2,6 +2,9 @@ import type { SuggestionsCardIndexEntry } from "@neonflux/contracts/suggestions"
 import { reactions, type Client, type MessageReference, type ReactionEmoji } from "@neontechspace/fluxerly/effect"
 import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Cause, Clock, Effect, Exit } from "effect"
+import { refusedReason } from "./backend-http.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { explainRefusedReaction } from "./refused-reaction.ts"
 import { panelIndexTtlMs } from "./role-panel-index.ts"
 import { targetedReactionPresent } from "./role-permissions.ts"
 import { withRoleMember } from "./roles.ts"
@@ -34,7 +37,7 @@ export type SuggestionRecountPosition = {
 }
 
 // The posted cards of one server's open suggestions, learned from the backend and kept as long as the role panel list.
-// A 👍 or 👎 on any other message then needs no member or backend read. A newly sent card or a staff change forgets it
+// A 👍 or 👎 on any other message then needs no member or backend read. A newly sent card joins it, and a closed one leaves it
 type CardIndex = { cards?: Map<string, SuggestionsCardIndexEntry>; learnedAt: number; generation: number }
 const indexes = new WeakMap<Client, Map<string, CardIndex>>()
 function cardIndex(client: Client, serverId: string) {
@@ -51,11 +54,28 @@ export function forgetSuggestionCards(client: Client, serverId: string, forgetDe
     index.generation++
     if (forgetDestination) forgetSuggestionDestination(client, serverId)
 }
-function findCard(store: SuggestionsStore, client: Client, serverId: string, messageId: string) {
+/** Adds a newly sent card to the learned ones, so its first vote reads nothing again */
+export function rememberSuggestionCard(client: Client, serverId: string, card: SuggestionsCardIndexEntry) {
+    const index = cardIndex(client, serverId)
+    index.cards?.set(card.messageId, card)
+    index.generation++
+}
+/** Takes one suggestion's card out of the learned ones, such as when voting on it closed */
+export function forgetSuggestionCard(client: Client, serverId: string, suggestionNo: number) {
+    const index = cardIndex(client, serverId)
+    index.generation++
+    for (const [messageId, card] of index.cards ?? [])
+        if (card.suggestionNo === suggestionNo) index.cards!.delete(messageId)
+}
+/** Whether a suggestion's card is among the learned ones */
+export const knowsSuggestionCard = (client: Client, serverId: string, suggestionNo: number) =>
+    [...(cardIndex(client, serverId).cards?.values() ?? [])].some((card) => card.suggestionNo === suggestionNo)
+/** The posted cards of the server's open suggestions, from memory or the backend */
+export function readSuggestionCards(store: SuggestionsStore, client: Client, serverId: string) {
     return Effect.gen(function* () {
         const index = cardIndex(client, serverId),
             now = yield* Clock.currentTimeMillis
-        if (index.cards && now - index.learnedAt < panelIndexTtlMs) return index.cards.get(messageId)
+        if (index.cards && now - index.learnedAt < panelIndexTtlMs) return index.cards
         const started = index.generation
         const cards = new Map<string, SuggestionsCardIndexEntry>()
         let cursor: string | undefined
@@ -73,9 +93,11 @@ function findCard(store: SuggestionsStore, client: Client, serverId: string, mes
             index.cards = cards
             index.learnedAt = now
         }
-        return cards.get(messageId)
+        return cards
     })
 }
+const findCard = (store: SuggestionsStore, client: Client, serverId: string, messageId: string) =>
+    readSuggestionCards(store, client, serverId).pipe(Effect.map((cards) => cards.get(messageId)))
 
 /** Adds the bot's 👍 and 👎 to a card. A failure leaves the card as it is, since members can still react or vote by command */
 export function seedSuggestionReactions(client: Client, message: MessageReference) {
@@ -88,7 +110,7 @@ export function seedSuggestionReactions(client: Client, message: MessageReferenc
  * Reads which of 👍 and 👎 the member holds on the card now and votes for it, one vote of the member at a time. A vote changes no role, so
  * its line is apart from the member's role work and never waits for an autorole pass. added names the reaction that was just added: When
  * the member holds both, that one becomes the vote and the bot removes the other once. A removal or a recount while both are held changes
- * nothing. A definitive refusal of an added reaction removes it once. Answers whether a vote was written
+ * nothing. A definitive refusal of an added reaction removes it once, with a short note that says why. Answers whether a vote was written
  */
 function applyCardReactions(
     store: SuggestionsStore,
@@ -108,9 +130,21 @@ function applyCardReactions(
                 down = yield* targetedReactionPresent(client, message, suggestionEmojis.down, userId)
             if (up && down && !added) return false
             const choice = up && down ? added! : up ? "up" : down ? "down" : "clear"
-            const refuse =
+            const refuse = (error: SuggestionsStoreError) =>
                 added && choice === added
                     ? client.messages.removeUserReaction(message, suggestionEmojis[added], userId).pipe(
+                          Effect.andThen(
+                              explainRefusedReaction(
+                                  client,
+                                  serverId,
+                                  card.cardChannelId,
+                                  userId,
+                                  withPrefix(
+                                      refusedReason(error) ?? "Votes do not count right now. Try again later",
+                                      replyPrefix(serverId, serverId),
+                                  ),
+                              ),
+                          ),
                           Effect.catch(() => Effect.void),
                           Effect.as(false),
                       )
@@ -130,7 +164,7 @@ function applyCardReactions(
                 .pipe(
                     Effect.catch((error) =>
                         error instanceof SuggestionsStoreError && (error.status === 403 || error.status === 429)
-                            ? refuse
+                            ? refuse(error)
                             : Effect.fail(error),
                     ),
                 )

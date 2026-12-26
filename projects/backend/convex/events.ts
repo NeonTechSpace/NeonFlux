@@ -1,4 +1,5 @@
 import {
+    EVENTS_OPEN,
     EVENTS_REMINDERS,
     EventsManageRequest,
     EventsQueryRequest,
@@ -16,7 +17,8 @@ import type { BackupConfigValues } from "@neonflux/contracts/backup"
 import { changeConfiguration } from "./configurationChange.ts"
 import { v } from "convex/values"
 import type { Doc } from "./_generated/dataModel.js"
-import type { MutationCtx } from "./_generated/server.js"
+import { internal } from "./_generated/api.js"
+import { internalMutation, type MutationCtx } from "./_generated/server.js"
 import { serviceMutation, serviceQuery } from "./serviceGuard.ts"
 import { administrator } from "./moderationDomain.ts"
 import { publishingContent, publishingName } from "./publishingDomain.ts"
@@ -29,8 +31,12 @@ import {
     renderEvent,
     validateEventCalendar,
 } from "./eventsDomain.ts"
+import { eventCardBusy } from "./eventsCard.ts"
 import {
+    cardOccurrence,
     eventCardChannel,
+    eventCardDue,
+    eventCardPost,
     eventCount,
     eventReceipt,
     eventRow,
@@ -49,6 +55,7 @@ import {
     releaseEvent,
     staleEvents,
     wakePromotion,
+    type EventsRead,
 } from "./eventsStore.ts"
 import { materializeCivil, resolveCivilInstant } from "./civilDomain.ts"
 import { automationGate } from "./schedulesStore.ts"
@@ -181,6 +188,8 @@ async function eventCard(
 ) {
     if (!context.botAuthorized || !context.actorAuthorized || context.channelId !== event.channelId)
         fail(403, "Invoker and destination permissions required")
+    if (eventCardBusy(event, Date.now()))
+        fail(409, "The event's card is just being updated. Send the change again in a minute", "REFUSED")
     const existing =
         event.cardPostNo !== undefined
             ? await ctx.db
@@ -218,13 +227,35 @@ async function eventCard(
             event,
             await serverPrefix(ctx, event.serverId),
             undefined,
-            nextOccurrence(await liveOccurrences(ctx, event))?.date,
+            cardOccurrence(await liveOccurrences(ctx, event))?.date,
         ),
         ...(existing ? { existing } : {}),
     })
     await ctx.db.patch(event._id, { cardPostNo: reserved.post.postNo })
     return reserved.grant as EventsDeliveryGrant
 }
+/** Rows of a forgotten event that one step deletes */
+const FORGET_STEP = 100
+/** Deletes the first batch of an event's records now and the rest in the background, so one command is enough */
+async function forgetInSteps(ctx: MutationCtx, event: Doc<"events">) {
+    const result = await forgetEvent(ctx, event)
+    if (!result.complete)
+        await ctx.scheduler.runAfter(0, internal.events.finishForgetting, {
+            serverId: event.serverId,
+            eventNo: event.eventNo,
+        })
+    return result
+}
+export const finishForgetting = internalMutation({
+    args: { serverId: v.string(), eventNo: v.number() },
+    handler: async (ctx, { serverId, eventNo }) => {
+        const event = await ctx.db
+            .query("events")
+            .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("eventNo", eventNo))
+            .unique()
+        if (event?.forgetting) await forgetInSteps(ctx, event)
+    },
+})
 async function forgetEvent(ctx: MutationCtx, event: Doc<"events">) {
     if (publicEvent(event).state !== "cancelled" && publicEvent(event).state !== "completed" && event.state !== "draft")
         fail(409, "Cancel event before forgetting")
@@ -240,21 +271,21 @@ async function forgetEvent(ctx: MutationCtx, event: Doc<"events">) {
     const posts = await ctx.db
         .query("publishingPosts")
         .withIndex("by_event", (q) => q.eq("serverId", event.serverId).eq("consumer.eventNo", event.eventNo))
-        .take(21)
+        .take(FORGET_STEP + 1)
     await ctx.db.patch(event._id, { forgetting: true })
     let removed = 0
-    for (const post of posts.slice(0, 20)) {
+    for (const post of posts.slice(0, FORGET_STEP)) {
         await forgetConsumerPost(ctx, post)
         if (post.postNo === event.cardPostNo) await ctx.db.patch(event._id, { cardPostNo: undefined })
         removed++
     }
-    if (posts.length > 20) return { complete: false, removed }
+    if (removed >= FORGET_STEP) return { complete: false, removed }
     const occurrences = await ctx.db
         .query("eventOccurrences")
-        .withIndex("by_event", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
+        .withIndex("by_number", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
         .take(27)
     for (const occurrence of occurrences) {
-        const remaining = 20 - removed
+        const remaining = FORGET_STEP - removed
         const rows = await ctx.db
             .query("eventRsvps")
             .withIndex("by_occurrence", (q) =>
@@ -271,15 +302,15 @@ async function forgetEvent(ctx: MutationCtx, event: Doc<"events">) {
         }
         if (batch.length) await eventCount(ctx, event.serverId, "rsvps", -batch.length)
         if (rows.length > remaining) return { complete: false, removed }
-        if (removed >= 20) return { complete: false, removed }
+        if (removed >= FORGET_STEP) return { complete: false, removed }
         await ctx.db.delete(occurrence._id)
         removed++
     }
     const deliveries = await ctx.db
         .query("eventDeliveries")
         .withIndex("by_event", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
-        .take(21)
-    for (const delivery of deliveries.slice(0, 20 - removed)) {
+        .take(FORGET_STEP - removed)
+    for (const delivery of deliveries) {
         await ctx.db.delete(delivery._id)
         removed++
     }
@@ -287,6 +318,14 @@ async function forgetEvent(ctx: MutationCtx, event: Doc<"events">) {
         await ctx.db
             .query("eventDeliveries")
             .withIndex("by_event", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
+            .first()
+    )
+        return { complete: false, removed }
+    // More dates than one step reads are left for the next
+    if (
+        await ctx.db
+            .query("eventOccurrences")
+            .withIndex("by_number", (q) => q.eq("serverId", event.serverId).eq("eventNo", event.eventNo))
             .first()
     )
         return { complete: false, removed }
@@ -341,6 +380,86 @@ export const manage = serviceMutation({
     },
 })
 
+type EventsAgenda = Extract<EventsQueryResult, { type: "agenda" }>
+const agendaEntry = ({ eventNo, name, title }: Doc<"events">) => ({ eventNo, name, title })
+/** The events of a channel that are not over, by their next date. A server has at most 50 of them, and drafts come last */
+async function agenda(ctx: EventsRead, serverId: string, channelId: string, admin: boolean): Promise<EventsAgenda> {
+    const now = Date.now(),
+        events: EventsAgenda["events"][number][] = []
+    for (const state of admin ? (["open", "draft"] as const) : (["open"] as const)) {
+        const rows = await ctx.db
+            .query("events")
+            .withIndex("by_channel_state", (q) =>
+                q.eq("serverId", serverId).eq("channelId", channelId).eq("state", state),
+            )
+            .take(EVENTS_OPEN)
+        for (const row of rows) {
+            const { state } = publicEvent(row)
+            if (row.forgetting || state === "completed") continue
+            const date =
+                state === "draft"
+                    ? row.calendar?.dates[0]
+                    : ((await nextOpenOccurrence(ctx, row)) ?? (await runningOccurrence(ctx, row, now)))?.date
+            events.push({
+                ...agendaEntry(row),
+                state,
+                ...(date ? { startsAt: date.startsAt, endsAt: date.endsAt } : {}),
+            })
+        }
+    }
+    const order = (event: (typeof events)[number]) =>
+        event.state === "draft" ? Infinity : (event.startsAt ?? Number.MAX_SAFE_INTEGER)
+    return {
+        type: "agenda",
+        events: events.sort((a, b) => (order(a) === order(b) ? a.eventNo - b.eventNo : order(a) - order(b))),
+    }
+}
+/** The date of an event that runs now, once no later one is stored */
+async function runningOccurrence(ctx: EventsRead, event: Doc<"events">, now: number) {
+    for (const state of ["open", "started"] as const) {
+        const row = await ctx.db
+            .query("eventOccurrences")
+            .withIndex("by_event_state", (q) =>
+                q
+                    .eq("serverId", event.serverId)
+                    .eq("eventNo", event.eventNo)
+                    .eq("state", state)
+                    .lte("date.startsAt", now),
+            )
+            .order("desc")
+            .first()
+        if (row && row.date.endsAt > now) return row
+    }
+    return undefined
+}
+/** One page of a channel's cancelled and finished events, newest first */
+async function pastEvents(ctx: EventsRead, serverId: string, channelId: string, before: number): Promise<EventsAgenda> {
+    const rows = []
+    for (const state of ["cancelled", "completed"] as const)
+        rows.push(
+            ...(await ctx.db
+                .query("events")
+                .withIndex("by_channel_state", (q) =>
+                    q.eq("serverId", serverId).eq("channelId", channelId).eq("state", state).lt("eventNo", before),
+                )
+                .order("desc")
+                .take(11)),
+        )
+    const newest = rows.sort((a, b) => b.eventNo - a.eventNo),
+        page = newest.slice(0, 10)
+    return {
+        type: "agenda",
+        events: page
+            .filter((row) => !row.forgetting)
+            .map((row) => ({
+                ...agendaEntry(row),
+                state: row.state,
+                ...(row.endsAt === undefined ? {} : { endsAt: row.endsAt }),
+            })),
+        ...(newest.length > 10 ? { nextBeforeEventNo: page.at(-1)!.eventNo } : {}),
+    }
+}
+
 /** Replies one `mine` page reads, each with at most one event and one date read */
 const MINE_PAGE = 200
 export const query = serviceQuery({
@@ -355,6 +474,10 @@ export const query = serviceQuery({
                 enabled: state?.enabled ?? false,
                 revision: state?.revision ?? 1,
                 threads: state?.threads ?? false,
+                // A bot from before this setting could not read it
+                ...((op.type === "settings" || op.type === "status") && op.mentions
+                    ? { mentions: state?.mentions ?? true }
+                    : {}),
             }
         const admin = administrator(context.actor)
         if (op.type === "settings" || op.type === "status") {
@@ -389,6 +512,12 @@ export const query = serviceQuery({
                 events: selected.map((row) => publicEvent(row)),
                 ...(visible.length > 10 ? { nextBeforeEventNo: selected.at(-1)!.eventNo } : {}),
             }
+        }
+        if (op.type === "agenda") {
+            if (!admin) await eventEligible(ctx, serverId, context, context.channelId, context.actor.userId)
+            return op.past
+                ? pastEvents(ctx, serverId, context.channelId, op.beforeEventNo ?? Number.MAX_SAFE_INTEGER)
+                : agenda(ctx, serverId, context.channelId, admin)
         }
         if (op.type === "mine") {
             const member = admin
@@ -485,7 +614,7 @@ export const query = serviceQuery({
         if (!admin) {
             if (event.state === "draft" || event.forgetting) fail(403, "Event unavailable")
             if (context.channelId !== event.channelId)
-                fail(403, "Use this in the channel the event was posted in", "REFUSED")
+                fail(403, `This event is in <#${event.channelId}>. Use the command there`, "REFUSED")
             await eventEligible(ctx, serverId, context, event.channelId, context.actor.userId)
         }
         if (op.type === "show")
@@ -517,7 +646,7 @@ export const query = serviceQuery({
         }
         if (op.type === "attendees") {
             if (context.channelId !== event.channelId)
-                fail(403, "The attendee list is shown only in the channel the event was posted in", "REFUSED")
+                fail(403, `Who is going is shown only in the event's channel, <#${event.channelId}>`, "REFUSED")
             const occurrence = await occurrenceRow(ctx, serverId, event.eventNo, op.occurrenceNo),
                 after = op.afterUserId === undefined ? "" : op.afterUserId
             const rows = await ctx.db
@@ -583,7 +712,7 @@ export const rsvp = serviceMutation({
               : await nextOpenOccurrence(ctx, event)
         const closed = !(await eventSettings(ctx, event.serverId))?.enabled || event.forgetting
         if (context.channelId !== event.channelId)
-            fail(403, "RSVPs are only taken in the channel the event was posted in. Use that channel", "REFUSED")
+            fail(403, `RSVPs for this event are only taken in <#${event.channelId}>`, "REFUSED")
         if (!closed && !occurrence) {
             const prefix = await serverPrefix(ctx, event.serverId)
             fail(
@@ -775,7 +904,7 @@ export async function restoreEventDraft(ctx: MutationCtx, serverId: string, valu
         .unique())!
     const occurrences = await ctx.db
         .query("eventOccurrences")
-        .withIndex("by_event", (q) => q.eq("serverId", serverId).eq("eventNo", event!.eventNo))
+        .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("eventNo", event!.eventNo))
         .take(CIVIL_WINDOW + 1)
     for (const occurrence of occurrences) await ctx.db.delete(occurrence._id)
     await addOccurrences(ctx, event, calendar?.dates ?? [], "draft", event.revision, now)
@@ -789,7 +918,7 @@ export async function applyEventsManagement(
 ): Promise<EventsManageResult> {
     const op = decode(EventsConfigurationOperation, value),
         state = await eventState(ctx, identity.serverId)
-    if (op.type === "settings" || op.type === "threads") {
+    if (op.type === "settings" || op.type === "threads" || op.type === "mentions") {
         if (state.revision !== op.expectedRevision) fail(409, "Event settings changed")
         if (
             op.type === "settings" &&
@@ -808,7 +937,7 @@ export async function applyEventsManagement(
             )
         // Discussion threads apply to events published while they are on
         await ctx.db.patch(state._id, {
-            [op.type === "settings" ? "enabled" : "threads"]: op.enabled,
+            [op.type === "settings" ? "enabled" : op.type]: op.enabled,
             revision: advanceEvent(state.revision),
         })
         // Reminders that came due while events were off are listed again only from now on, so the bot hears of them at once
@@ -817,7 +946,13 @@ export async function applyEventsManagement(
         return {
             duplicate: false,
             type: "settings",
-            settings: { enabled: next.enabled, revision: next.revision, threads: next.threads ?? false },
+            settings: {
+                enabled: next.enabled,
+                revision: next.revision,
+                threads: next.threads ?? false,
+                // Only a bot that knows this setting changes it, and an older one could not read it
+                ...(op.type === "mentions" ? { mentions: next.mentions ?? true } : {}),
+            },
         }
     }
     if (op.type === "create") {
@@ -853,7 +988,7 @@ export async function applyEventsManagement(
     }
     const event = await eventRow(ctx, identity.serverId, op.eventNo, op.expectedRevision)
     if (op.type === "forget") {
-        return { duplicate: false, type: "forgotten", eventNo: event.eventNo, ...(await forgetEvent(ctx, event)) }
+        return { duplicate: false, type: "forgotten", eventNo: event.eventNo, ...(await forgetInSteps(ctx, event)) }
     }
     if (op.type === "reconcile") {
         return { duplicate: false, type: "event", event: publicEvent(event) }
@@ -879,8 +1014,14 @@ export async function applyEventsManagement(
         await queueEventReminders(ctx, (await ctx.db.get(event._id))!)
         return { duplicate: false, type: "event", event: publicEvent((await ctx.db.get(event._id))!), grant }
     }
+    if (op.type === "repost") return repostCard(ctx, event, identity, context, op.postNo, state.enabled, now)
     if (op.type === "cancel") {
-        const revision = advanceEvent(event.revision)
+        const revision = advanceEvent(event.revision),
+            // Members who answered for a date that will not come are told once, whatever number of dates they answered for
+            moves = occurrences
+                .filter((o) => o.rsvps > 0 && lifecycle({ state: o.state, ...o.date }, now) === "open")
+                .slice(0, CIVIL_WINDOW)
+                .map((o) => ({ occurrenceNo: o.occurrenceNo, fromStartsAt: o.date.startsAt, cancelled: true }))
         await invalidateEventDeliveries(ctx, event)
         for (const occurrence of occurrences) await cancelOccurrence(ctx, occurrence, now, revision)
         await closeUnclaimedCard(ctx, event, now)
@@ -893,10 +1034,13 @@ export async function applyEventsManagement(
             // A discussion thread, or a forum post published with threads on, closes now, and one not yet started never starts
             threadDueAt: event.threadId || (event.postId && event.threadDueAt !== undefined) ? now : undefined,
             extendAt: undefined,
-            notice: undefined,
-            noticeDueAt: undefined,
+            notice: moves.length ? joinNotice(event, moves, revision) : undefined,
+            noticeDueAt: moves.length ? now : undefined,
+            // The posted card says so instead of asking for answers
+            cardDueAt: event.cardPostNo === undefined ? undefined : now,
         })
         await releaseEvent(ctx, event)
+        await ringWork(ctx)
         return { duplicate: false, type: "event", event: publicEvent((await ctx.db.get(event._id))!) }
     }
     // Fields set to undefined are removed
@@ -904,7 +1048,7 @@ export async function applyEventsManagement(
     const patch: Partial<Omit<Doc<"events">, "_id" | "_creationTime" | Cleared>> & {
         [K in Cleared]?: Doc<"events">[K] | undefined
     } = { revision: advanceEvent(event.revision), updatedAt: now }
-    const moves: NonNullable<Doc<"events">["notice"]>["moves"] = []
+    const moves: EventMove[] = []
     // The first date stays where it was once it has started
     const started = (event.firstStartsAt ?? event.calendar?.dates[0]?.startsAt ?? Infinity) <= now
     if (op.type === "calendar") {
@@ -1035,21 +1179,8 @@ export async function applyEventsManagement(
             }
         }
     } else fail(400, "Invalid event operation")
-    // Members who replied to a moved or cancelled date are told by DM. A change joins a notice that has not begun going out.
-    // Once members of a notice were claimed, a later change waits as its next notice, so no member hears of one change twice
     if (moves.length) {
-        const unfinished = event.noticeDueAt !== undefined ? event.notice : undefined,
-            joined = (older: readonly (typeof moves)[number][]) =>
-                [...moves, ...older.filter((old) => !moves.some((m) => m.occurrenceNo === old.occurrenceNo))].slice(
-                    0,
-                    CIVIL_WINDOW,
-                )
-        patch.notice = unfinished?.cursor
-            ? {
-                  ...unfinished,
-                  next: { revision: patch.revision!, moves: joined(unfinished.next?.moves ?? []) },
-              }
-            : { revision: patch.revision!, moves: joined(unfinished?.moves ?? []), sent: 0, failed: 0 }
+        patch.notice = joinNotice(event, moves, patch.revision!)
         patch.noticeDueAt = now
     }
     await invalidateEventDeliveries(ctx, event)
@@ -1067,6 +1198,7 @@ export async function applyEventsManagement(
         first = nextOccurrence(await liveOccurrences(ctx, next))
     let grant: EventsDeliveryGrant | undefined
     if (next.calendar) renderEvent(next, await serverPrefix(ctx, next.serverId), undefined, first?.date)
+    if (next.state === "open") await ctx.db.patch(event._id, { cardDueAt: await cardDue(ctx, next, now) })
     if (next.cardPostNo !== undefined) {
         if (!context) fail(403, "Native administrator required")
         grant = await eventCard(ctx, next, identity, context)
@@ -1079,6 +1211,86 @@ export async function applyEventsManagement(
         event: publicEvent((await ctx.db.get(event._id))!, first),
         ...(grant ? { grant } : {}),
     }
+}
+type EventMove = NonNullable<Doc<"events">["notice"]>["moves"][number]
+/**
+ * The notice that tells members who replied to a moved or cancelled date. A change joins a notice that has not begun going out, and a date moved
+ * twice before members hear of it keeps the time they know. Once members of a notice were claimed, a later change waits as its next notice. The
+ * members still to come in the current one hear of the latest time from it, so the next one tells a move of the same date only to those before them
+ */
+function joinNotice(
+    event: Doc<"events">,
+    moves: readonly EventMove[],
+    revision: number,
+): NonNullable<Doc<"events">["notice"]> {
+    const current = event.noticeDueAt !== undefined ? event.notice : undefined,
+        of = (older: readonly EventMove[] | undefined, move: EventMove) =>
+            older?.find((old) => old.occurrenceNo === move.occurrenceNo && !old.cancelled),
+        joined = (older: readonly EventMove[] | undefined, upTo?: (move: EventMove) => string | undefined) => {
+            const latest = moves.map((move): EventMove => {
+                const until = upTo?.(move),
+                    // One that only some members were to hear of says nothing about the time the others know
+                    unheard = of(older, move)
+                return {
+                    ...move,
+                    fromStartsAt: unheard && unheard.upTo === undefined ? unheard.fromStartsAt : move.fromStartsAt,
+                    ...(until === undefined ? {} : { upTo: until }),
+                }
+            })
+            return [
+                ...latest,
+                ...(older ?? []).filter((old) => !moves.some((move) => move.occurrenceNo === old.occurrenceNo)),
+            ].slice(0, CIVIL_WINDOW)
+        },
+        reached = current?.cursor?.afterUserId
+    if (!current || reached === undefined) return { revision, moves: joined(current?.moves), sent: 0, failed: 0 }
+    return {
+        ...current,
+        next: {
+            revision,
+            moves: joined(current.next?.moves, (move) =>
+                !move.cancelled && of(current.moves, move) ? reached : undefined,
+            ),
+        },
+    }
+}
+/** When the event's posted card is due, or undefined while it has none */
+const cardDue = async (ctx: MutationCtx, event: Doc<"events">, now: number) =>
+    (await eventCardPost(ctx, event)) ? eventCardDue(ctx, event, now) : undefined
+/**
+ * Posts the card of a published event again after its message was deleted, or after it never arrived. Answers and dates stay, and an answer given
+ * on the old card counts on. In a forum the card gets a new post, and elsewhere a discussion thread of the old card goes on
+ */
+async function repostCard(
+    ctx: MutationCtx,
+    event: Doc<"events">,
+    identity: ConfigurationIdentity,
+    context: ReturnType<typeof composerContext> | undefined,
+    postNo: number,
+    enabled: boolean,
+    now: number,
+): Promise<EventsManageResult> {
+    if (!enabled) fail(403, "Events are off. The server owner or an Administrator can turn them on", "REFUSED")
+    if (event.state !== "open" || event.cardPostNo !== postNo) fail(409, "Event card changed")
+    if (!context) fail(403, "Native administrator required")
+    const post = await ctx.db
+            .query("publishingPosts")
+            .withIndex("by_server_post", (q) => q.eq("serverId", event.serverId).eq("postNo", postNo))
+            .unique(),
+        attempt = post?.attemptId ? await ctx.db.get(post.attemptId) : null
+    if (attempt && (attempt.outcome === "pending" || attempt.unresolved))
+        fail(409, "The event's card is still on its way or not confirmed, so no second one is posted", "REFUSED")
+    const fresh = {
+        cardPostNo: undefined,
+        postId: undefined,
+        cardDueAt: undefined,
+        cardWork: undefined,
+        ...(event.postId ? { threadDueAt: undefined } : {}),
+        updatedAt: now,
+    }
+    await ctx.db.patch(event._id, fresh)
+    const grant = await eventCard(ctx, (await ctx.db.get(event._id))!, identity, context)
+    return { duplicate: false, type: "event", event: publicEvent((await ctx.db.get(event._id))!), grant }
 }
 /** Ends a date that will not run. Its replies stay 30 days, so a notice can still reach the members who gave them */
 async function cancelOccurrence(ctx: MutationCtx, occurrence: Doc<"eventOccurrences">, now: number, revision?: number) {
@@ -1158,5 +1370,7 @@ export async function extendEvent(ctx: MutationCtx, event: Doc<"events">, now: n
         ...(dates.length ? { endsAt: Math.max(event.endsAt ?? 0, dates.at(-1)!.endsAt) } : {}),
         ...(window.skipped ? { lastSkipped: window.skipped } : {}),
     })
-    if (dates.length) await queueEventReminders(ctx, (await ctx.db.get(event._id))!)
+    const next = (await ctx.db.get(event._id))!
+    await ctx.db.patch(event._id, { cardDueAt: await cardDue(ctx, next, now) })
+    if (dates.length) await queueEventReminders(ctx, next)
 }

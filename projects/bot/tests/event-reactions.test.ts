@@ -21,6 +21,7 @@ import {
     handleEventCardReaction,
 } from "../src/event-reactions.ts"
 import { EventsStoreError, type EventsStore } from "../src/event-store.ts"
+import { startEventsWorker } from "../src/event-worker.ts"
 import { processEventPromotion } from "../src/events.ts"
 import { eventDefinition, eventNow, eventOccurrence, eventsBoundary } from "./event-fixture.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -930,6 +931,78 @@ test("after a start, reactions given, switched and taken back meanwhile are foll
                 const calls = mem.rsvpCalls.length
                 yield* follow
                 assert.equal(mem.rsvpCalls.length, calls)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("a reaction that could not be recorded is read again a minute later, and counts then", async () => {
+    const f = createFixtures(),
+        channelId = f.nextId(),
+        cardId = f.nextId(),
+        memberId = f.nextId()
+    const event = eventDefinition({ channelId, capacity: null }),
+        mem = rsvpMemory(event, [{ eventNo: event.eventNo, channelId, cardChannelId: channelId, messageId: cardId }])
+    let failures = 1
+    const store: EventsStore = {
+        ...mem.store,
+        rsvp: (input) =>
+            Effect.suspend(() =>
+                failures-- > 0
+                    ? Effect.fail(new EventsStoreError({ operation: "rsvp", status: null }))
+                    : mem.store.rsvp(input),
+            ),
+    }
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                yield* TestClock.setTime(eventNow)
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild }, {}))
+                bot.rest.respond("GET /guilds/:id/members/:id", (request) => ({
+                    body: bot.fixtures.member({
+                        user: bot.fixtures.user({ id: request.path.split("/").at(-1)! }),
+                        roles: [],
+                        joined_at: joinedAt,
+                        communication_disabled_until: null,
+                    }),
+                }))
+                platform(bot, { everyonePermissions: Permissions.ViewChannel | Permissions.ReadMessageHistory })
+                bot.rest.respond(`GET /channels/${channelId}`, {
+                    body: bot.fixtures.channel({ id: channelId, type: ChannelType.Text }),
+                })
+                const native = nativeReactions(bot)
+                native.held[goingEmoji]!.add(memberId)
+                const read = bot.rest.respond(`GET /channels/${channelId}/messages/${cardId}`, {
+                    body: bot.fixtures.message({
+                        id: cardId,
+                        channel_id: channelId,
+                        author: bot.fixtures.botUser(),
+                        reactions: [{ emoji: { id: null, name: goingEmoji }, count: 2, me: true }],
+                    }),
+                })
+                yield* bot.ready()
+                const client = bot.client as unknown as Client,
+                    worker = yield* startEventsWorker(store, publishingBoundary().store, f.ids.guild, client)
+                const react = Effect.exit(
+                    handleEventCardReaction(
+                        store,
+                        f.ids.guild,
+                        client,
+                        { id: cardId, channelId, guildId: f.ids.guild, userId: memberId, emoji: { name: goingEmoji } },
+                        true,
+                        worker,
+                    ),
+                )
+                assert.equal((yield* react)._tag, "Failure")
+                assert.equal(mem.rsvps.get(memberId), undefined)
+                // The reaction stays on the card, since nothing says that it may not count
+                assert.equal(native.removals.requests().length, 0)
+                yield* TestClock.adjust("60 seconds")
+                yield* bot.idle()
+                yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))
+                assert.equal(mem.rsvps.get(memberId)?.choice, "going")
+                yield* TestClock.adjust("1 hour")
+                assert.equal(read.requests().length, 1)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

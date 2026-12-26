@@ -25,6 +25,11 @@ import {
 
 // Birthdays and membership anniversaries, see docs/BOT.md#birthdays-and-membership-anniversaries
 
+/** The line above every post, which says what it is about */
+export const milestoneLabel = (kind: MilestonesKind, years: number) =>
+    kind === "birthday"
+        ? "Birthday celebration"
+        : `Membership anniversary (${years} completed year${years === 1 ? "" : "s"})`
 /** Delivery, member and cleanup pages hold at most 20 rows */
 export const MILESTONES_BATCH = 20
 const optional = Schema.optionalKey,
@@ -280,7 +285,10 @@ export const MilestonesQueryRequest = Schema.Struct({
     operation: Schema.Union([
         Schema.Struct({ type: Schema.Literals(["settings", "status"]) }),
         Schema.Struct({ type: Schema.Literal("preview"), kind: MilestonesKind }),
+        /** One kind's finished posts, newest first */
         Schema.Struct({ type: Schema.Literal("deliveries"), kind: MilestonesKind, cursor: optional(cursorText) }),
+        /** How many members are signed up for one kind, and how many have to sign up again after its channel changed */
+        Schema.Struct({ type: Schema.Literal("sign-ups"), kind: MilestonesKind }),
     ]),
 })
 export type MilestonesQueryRequest = typeof MilestonesQueryRequest.Type
@@ -304,6 +312,7 @@ export const MilestonesQueryResult = Schema.Union([
         }),
     }),
     Schema.Struct({ type: Schema.Literal("preview"), route: MilestonesRoute, content: PublishingContent }),
+    Schema.Struct({ type: Schema.Literal("sign-ups"), waiting: Int(0, 1000), paused: Int(0, 1000) }),
     Schema.Struct({
         type: Schema.Literal("deliveries"),
         deliveries: List(MilestonesStatusDelivery, MILESTONES_BATCH).check(unique),
@@ -341,6 +350,8 @@ export const MilestonesDeliveryRequest = Schema.Struct({
             binding: MilestonesDeliveryBinding,
             observation: MilestonesMembershipObservation,
         }),
+        /** Whether anyone in the server signed up, so a join or a leave could matter */
+        Schema.Struct({ type: Schema.Literal("enrolled") }),
         Schema.Struct({ type: Schema.Literal("member-targets"), userId: Id }),
         Schema.Struct({
             type: Schema.Literal("member-observation"),

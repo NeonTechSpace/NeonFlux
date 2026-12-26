@@ -147,12 +147,31 @@ export const query = serviceQuery({
                 ),
             }
         }
+        if (op.type === "sign-ups") {
+            const kind = op.kind,
+                route = routes.find((r) => r.kind === kind)
+            // At most 1,000 members sign up on a server, each once per kind
+            const rows = await ctx.db
+                    .query("milestoneEnrollments")
+                    .withIndex("by_server_kind_due", (q) => q.eq("serverId", serverId).eq("kind", kind))
+                    .take(1000),
+                waiting = rows.filter(
+                    (row) =>
+                        route &&
+                        row.audienceGeneration === route.audienceGeneration &&
+                        row.channelId === route.channelId,
+                ).length
+            return { type: "sign-ups", waiting, paused: rows.length - waiting }
+        }
         if (op.type !== "deliveries") fail(400, "Invalid milestone query")
-        // Chat shows 10 celebrations per page
+        // Chat shows 10 finished celebrations per page, newest first. Every member who signed up has one more waiting for its day
         const kind = op.kind,
             page = await ctx.db
                 .query("milestoneDeliveries")
-                .withIndex("by_route", (q) => q.eq("serverId", serverId).eq("kind", kind))
+                .withIndex("by_route_due", (q) =>
+                    q.eq("serverId", serverId).eq("kind", kind).eq("active", false).lte("dueAt", Date.now()),
+                )
+                .order("desc")
                 .paginate({ cursor: op.cursor ?? null, numItems: 10 })
         return {
             type: "deliveries",

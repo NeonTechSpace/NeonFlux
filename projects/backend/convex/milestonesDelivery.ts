@@ -58,6 +58,14 @@ export const delivery = serviceMutation({
     handler: async (ctx, { request }): Promise<MilestonesDeliveryResult> => {
         const { serverId, operation: op } = decode(MilestonesDeliveryRequest, request),
             now = Date.now()
+        if (op.type === "enrolled")
+            return {
+                type: "progress",
+                recorded: !!(await ctx.db
+                    .query("milestoneEnrollments")
+                    .withIndex("by_user_kind", (q) => q.eq("serverId", serverId))
+                    .first()),
+            }
         if (op.type === "member-targets") {
             const userId = op.userId
             // A member has at most one birthday and one anniversary enrollment
@@ -233,6 +241,7 @@ export const delivery = serviceMutation({
                 context.participant.userName,
                 context.participant.serverName,
                 row.completedYears,
+                row.userId,
             ),
             expiresAt: now + 180000,
         })

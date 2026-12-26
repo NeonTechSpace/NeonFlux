@@ -124,7 +124,7 @@ export async function isDirectCommitEligible(
         case "greetings":
             return (type === "module" && op.enabled === false) || type === "clear"
         case "events":
-            return type === "settings" || type === "threads" || type === "cancel"
+            return type === "settings" || type === "threads" || type === "mentions" || type === "cancel"
         case "schedules":
         case "milestones":
         case "suggestions":

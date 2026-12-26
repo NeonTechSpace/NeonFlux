@@ -26,6 +26,7 @@ import {
     publicEvent,
     wakePromotion,
 } from "./eventsStore.ts"
+import { claimEventCard, finishEventCard } from "./eventsCard.ts"
 import { automationGate, defconHoldsAutomation } from "./schedulesStore.ts"
 import { decode, fail, failedWith, integer } from "./validation.ts"
 import { composerContext, eventEligible } from "./publishingContext.ts"
@@ -62,23 +63,30 @@ const ANSWERS_KEPT_MS = 29 * EVENTS_DAY
 /**
  * Which of these reactions the bot never saw. A card keeps its reactions when a repeat moves on to its next date, so one that already
  * answered an earlier date is no answer for this one. Once answers of earlier dates are deleted that cannot be told apart any more, and
- * only members who changed an answer of this date are named. An answer by command stays, as with a reaction the bot saw
+ * only members who changed an answer of this date are named. After the bot took the reactions of earlier dates off the card, every one on it
+ * answers the date shown. An answer by command stays, as with a reaction the bot saw
  */
 async function missedReactions(
     ctx: MutationCtx,
     serverId: string,
-    op: { eventNo: number; messageId: string; held: readonly EventsCardAnswer[] },
+    op: { eventNo: number; messageId: string; held: readonly EventsCardAnswer[]; readAt?: number },
     now: number,
 ): Promise<EventsWorkResult> {
     const occurrence = await cardOccurrence(ctx, serverId, op)
     if (!occurrence) return { type: "card-missed", userIds: [] }
-    const event = await eventRow(ctx, serverId, op.eventNo)
+    const event = await eventRow(ctx, serverId, op.eventNo),
+        card = event.cardWork,
+        fresh =
+            card?.fresh === true &&
+            card.occurrenceNo === occurrence.occurrenceNo &&
+            op.readAt !== undefined &&
+            op.readAt > (card.clearedAt ?? Infinity)
     const forgotten =
         (event.activatedAt ?? 0) < now - ANSWERS_KEPT_MS &&
         (
             await ctx.db
                 .query("eventOccurrences")
-                .withIndex("by_event", (q) => q.eq("serverId", serverId).eq("eventNo", op.eventNo))
+                .withIndex("by_number", (q) => q.eq("serverId", serverId).eq("eventNo", op.eventNo))
                 .first()
         )?.occurrenceNo !== occurrence.occurrenceNo
     const userIds: string[] = []
@@ -91,7 +99,8 @@ async function missedReactions(
         const answer = rows.find((row) => row.occurrenceNo === occurrence.occurrenceNo)
         const missed = answer
             ? answer.acceptedMessageId === op.messageId && answer.choice !== choice
-            : !forgotten && !rows.some((row) => row.acceptedMessageId === op.messageId && row.choice === choice)
+            : fresh ||
+              (!forgotten && !rows.some((row) => row.acceptedMessageId === op.messageId && row.choice === choice))
         if (missed) userIds.push(userId)
     }
     return { type: "card-missed", userIds }
@@ -102,16 +111,17 @@ const NOTICE_SCAN = 50
  * Claims the next members to tell that dates they replied Going or Maybe to moved or were cancelled. Members are taken once each
  * in member order across all changed dates, and the cursor moves in the same write, so a member is claimed once and never told
  * twice for one notice, even when they change a reply between pages or the bot stops before it sends. A claimed member is listed
- * with all their changed dates. A date that started before its notice went out is left out
+ * with all their changed dates. A date that started before its notice went out is left out. named says that the bot words the notice of a
+ * cancelled event as such
  */
-async function claimNotice(ctx: MutationCtx, serverId: string, now: number): Promise<EventsWorkResult> {
+async function claimNotice(ctx: MutationCtx, serverId: string, now: number, named: boolean): Promise<EventsWorkResult> {
     const event = await ctx.db
         .query("events")
         .withIndex("by_notice_due", (q) => q.eq("serverId", serverId).gte("noticeDueAt", 0).lte("noticeDueAt", now))
         .first()
     if (!event) return { type: "notices" }
     const notice = event.notice
-    if (!notice || event.state === "cancelled" || event.forgetting) {
+    if (!notice || event.forgetting) {
         await ctx.db.patch(event._id, { noticeDueAt: undefined })
         return { type: "notices" }
     }
@@ -143,22 +153,23 @@ async function claimNotice(ctx: MutationCtx, serverId: string, now: number): Pro
             : undefined
     }
     // The first reply after the given member on one changed date
-    const after = (occurrenceNo: number, userId: string) =>
+    const after = ({ occurrenceNo, upTo }: (typeof notice.moves)[number], userId: string) =>
         ctx.db
             .query("eventRsvps")
-            .withIndex("by_occurrence", (q) =>
-                q
+            .withIndex("by_occurrence", (q) => {
+                const rest = q
                     .eq("serverId", serverId)
                     .eq("eventNo", event.eventNo)
                     .eq("occurrenceNo", occurrenceNo)
-                    .gt("userId", userId),
-            )
+                    .gt("userId", userId)
+                return upTo === undefined ? rest : rest.lte("userId", upTo)
+            })
             .first()
     const targets: EventsNoticePage["targets"] = []
     let afterUserId = notice.cursor?.afterUserId ?? "",
         scanned = 0
     const heads: (Doc<"eventRsvps"> | null)[] = []
-    for (const move of notice.moves) heads.push(await after(move.occurrenceNo, afterUserId))
+    for (const move of notice.moves) heads.push(await after(move, afterUserId))
     while (scanned < NOTICE_SCAN && targets.length < EVENTS_NOTICE_PAGE) {
         // The next member in order who replied to any changed date
         const userId = heads.reduce<string | undefined>(
@@ -173,7 +184,7 @@ async function claimNotice(ctx: MutationCtx, serverId: string, now: number): Pro
         for (const [index, move] of notice.moves.entries()) {
             const head = heads[index]
             if (head?.userId !== userId) continue
-            heads[index] = await after(move.occurrenceNo, userId)
+            heads[index] = await after(move, userId)
             if (head.choice !== "going" && head.choice !== "maybe") continue
             const date = changed(move)
             if (!date) continue
@@ -202,6 +213,7 @@ async function claimNotice(ctx: MutationCtx, serverId: string, now: number): Pro
             revision: notice.revision,
             title: event.title,
             channelId: event.channelId,
+            ...(named && event.state === "cancelled" ? { cancelled: true as const } : {}),
             targets,
         },
     }
@@ -350,10 +362,16 @@ export const work = serviceMutation({
             }
             return { type: "card-index", cards, ...(page.isDone ? {} : { cursor: page.continueCursor }) }
         }
+        if (op.type === "answered")
+            return { type: "progress", recorded: ((await eventSettings(ctx, serverId))?.rsvps ?? 0) > 0 }
+        if (op.type === "card-claim") return claimEventCard(ctx, serverId, now)
+        if (op.type === "card-done") return finishEventCard(ctx, serverId, op, now)
         if (op.type === "card-missed") return missedReactions(ctx, serverId, op, now)
         if (op.type === "card-answers") {
             const occurrence = await cardOccurrence(ctx, serverId, op)
             if (!occurrence) return { type: "card-answers", answers: [] }
+            // The bot itself may have taken off the reactions of answers from before this time, so nobody took those back
+            const clearedAt = (await eventRow(ctx, serverId, op.eventNo)).cardWork?.clearedAt ?? 0
             const page = await ctx.db
                 .query("eventRsvps")
                 .withIndex("by_occurrence", (q) =>
@@ -362,8 +380,10 @@ export const work = serviceMutation({
                 .paginate({ cursor: op.cursor ?? null, numItems: EVENTS_ANSWER_PAGE })
             return {
                 type: "card-answers",
-                answers: page.page.flatMap(({ userId, choice, acceptedMessageId }) =>
-                    choice !== "none" && acceptedMessageId === op.messageId ? [{ userId, choice }] : [],
+                answers: page.page.flatMap(({ userId, choice, acceptedMessageId, observedAt }) =>
+                    choice !== "none" && acceptedMessageId === op.messageId && observedAt > clearedAt
+                        ? [{ userId, choice }]
+                        : [],
                 ),
                 ...(page.isDone ? {} : { cursor: page.continueCursor }),
             }
@@ -379,7 +399,9 @@ export const work = serviceMutation({
                     : { type: "progress", recorded: false }
         // Notices wait while DEFCON holds automatic work, as promotions do
         if (op.type === "notice-claim")
-            return (await defconHoldsAutomation(ctx, serverId)) ? { type: "notices" } : claimNotice(ctx, serverId, now)
+            return (await defconHoldsAutomation(ctx, serverId))
+                ? { type: "notices" }
+                : claimNotice(ctx, serverId, now, op.cancelled === true)
         await automationGate(ctx, serverId)
         if (op.type === "list") {
             const limit = op.limit ?? 20
@@ -555,7 +577,12 @@ export const work = serviceMutation({
                 observedAt: context.observedAt,
             })
             await wakePromotion(ctx, occurrence, { going: occurrence.going + 1, waitlisted: occurrence.waitlisted - 1 })
-            return { type: "progress", recorded: true, promoted: true }
+            return {
+                type: "progress",
+                recorded: true,
+                promoted: true,
+                ...(op.seat ? { seat: { title: event.title, startsAt: occurrence.date.startsAt } } : {}),
+            }
         }
         fail(400, "Invalid event work operation")
     },

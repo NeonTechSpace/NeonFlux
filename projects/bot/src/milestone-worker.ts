@@ -5,7 +5,7 @@ import type { MilestonesStore } from "./milestone-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { processMilestoneDelivery, milestoneDeliveryBinding, MilestonesHandlingError } from "./milestones.ts"
 import { observeMilestoneDeparture } from "./milestone-events.ts"
-import { warnFailure } from "./contained.ts"
+import { createHeldAnswer, warnFailure } from "./contained.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
 
 const milestonesPassBudget = 20
@@ -51,6 +51,12 @@ export function startMilestonesWorker(
         let passDue = false
         let cursor: MilestonesDeliveryCursor | undefined
         const members = new Set<string>()
+        // Whether anyone in the server signed up, so one without birthdays asks nothing at each join and leave
+        const signedUp = createHeldAnswer(
+            store
+                .delivery({ serverId, operation: { type: "enrolled" } })
+                .pipe(Effect.map((found) => found.type !== "progress" || found.recorded)),
+        )
         let retryFiber: Fiber.Fiber<void, never> | undefined
         let retryClosed = false
         yield* Effect.addFinalizer(() =>
@@ -83,7 +89,8 @@ export function startMilestonesWorker(
             Effect.gen(function* () {
                 const userId = members.values().next().value
                 let observed = false
-                if (userId !== undefined) {
+                if (userId !== undefined && !(yield* signedUp.ask)) members.clear()
+                else if (userId !== undefined) {
                     yield* observeMilestoneDeparture(store, serverId, client, userId).pipe(
                         Effect.tap(() =>
                             Effect.sync(() => {
@@ -127,10 +134,12 @@ export function startMilestonesWorker(
         const notify = (): Effect.Effect<void> =>
             Effect.suspend(() => {
                 passDue = true
+                signedUp.changed()
                 return worker.wake
             })
         const notifyMember = (userId: string) =>
             Effect.gen(function* () {
+                if (yield* signedUp.surelyNot) return
                 if (!members.has(userId) && members.size >= 1000) {
                     yield* Effect.logWarning("Membership hint capacity reached")
                     return

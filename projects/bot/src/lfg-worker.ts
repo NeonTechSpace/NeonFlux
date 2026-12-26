@@ -1,4 +1,4 @@
-import { LFG_WORK_PAGE, type LfgGroup, type LfgSettings } from "@neonflux/contracts/lfg"
+import { LFG_WORK_PAGE, lfgRoomAt, type LfgGroup, type LfgSettings } from "@neonflux/contracts/lfg"
 import { AllowedMentions, format, type Client, type MessageReference } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import { replyPrefix } from "./general-settings.ts"
@@ -6,7 +6,7 @@ import type { LfgStore } from "./lfg-store.ts"
 import { panelIndexTtlMs } from "./role-panel-index.ts"
 import { at, code } from "./reply-style.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
-import { warnFailure } from "./contained.ts"
+import { contained, warnFailure } from "./contained.ts"
 
 /** The one reaction a group card offers to join or leave */
 export const lfgJoinEmoji = "✅"
@@ -42,6 +42,16 @@ export class LfgCardIndex {
 
     get(messageId: string): LfgCardEntry | undefined {
         return this.state.cards.get(messageId)
+    }
+
+    /** Whether the server may have an open group. Groups are only posted by this process, so once they were read an empty index has none */
+    mayHaveGroups() {
+        return !this.state.loaded || this.state.cards.size > 0
+    }
+
+    /** The channel new groups go to, or undefined until it was read */
+    channel() {
+        return this.state.channelId
     }
 
     remember(messageId: string, entry: LfgCardEntry) {
@@ -137,18 +147,34 @@ export function seedLfgReaction(client: Client, message: MessageReference) {
 }
 
 type LfgCardState =
-    { readonly state: "open" | "cancelled" | "expired" } | { readonly state: "started"; readonly roomId: string }
+    | { readonly state: "open"; readonly problem?: string | undefined }
+    | { readonly state: "cancelled" | "expired" | "host-left" }
+    | { readonly state: "started"; readonly roomId: string }
+
+/** What an open group's card ends with: How to join, or what a full group waits for */
+function openFooter(group: LfgGroup, problem: string | undefined, prefix: string) {
+    if (group.memberIds.length < group.size)
+        return `Join with ${code(`${prefix}lfg join ${group.groupNo}`)} or react with ${lfgJoinEmoji}. Open until ${at(group.expiresAt)}`
+    if (problem)
+        return `Full, but its room could not open. ${problem}. ${code(`${prefix}lfg start ${group.groupNo}`)} tries again`
+    const roomAt = lfgRoomAt(group)
+    return roomAt === undefined ? "Full" : `Full. The room opens ${at(roomAt)}`
+}
 
 /** The one message that shows a group. Its mentions name members without notifying them */
 export function lfgCard(group: LfgGroup, card: LfgCardState, prefix: string) {
     const footer =
         card.state === "open"
-            ? `Join with ${code(`${prefix}lfg join ${group.groupNo}`)} or react with ${lfgJoinEmoji}. Open until ${at(group.expiresAt)}`
+            ? openFooter(group, card.problem, prefix)
             : card.state === "started"
               ? `Started in ${format.channelMention(card.roomId)}`
               : card.state === "cancelled"
                 ? "Cancelled"
-                : "Closed before it filled"
+                : card.state === "host-left"
+                  ? "Closed because its host left the server"
+                  : group.memberIds.length < group.size
+                    ? "Closed before it filled"
+                    : "Closed without a room"
     return [
         `**Group #${group.groupNo}: ${group.activity}** ${group.memberIds.length} of ${group.size}`,
         `Host: ${format.userMention(group.hostId)}`,
@@ -178,24 +204,53 @@ export function updateLfgCard(client: Client, serverId: string, group: LfgGroup,
         )
 }
 
+/**
+ * Gives back the places of a member who left the server and closes the groups they host. A server without open groups pays no request
+ */
+export function leaveLfgGroups(store: LfgStore, serverId: string, client: Client, userId: string) {
+    return Effect.gen(function* () {
+        if (!lfgCardIndex(client, serverId).mayHaveGroups()) return
+        const { groups, left } = yield* store.work({ serverId, left: userId })
+        for (const group of groups) {
+            forgetLfgCard(client, serverId, group.messageId)
+            yield* updateLfgCard(client, serverId, group, { state: "host-left" })
+        }
+        for (const group of left ?? []) yield* updateLfgCard(client, serverId, group, { state: "open" })
+    })
+}
+/** Puts the bot's ✅ back on an open group's card after someone cleared it, so members still have it to press */
+export function restoreLfgReaction(client: Client, serverId: string, message: MessageReference) {
+    return lfgCardIndex(client, serverId).get(message.id)?.channelId === message.channelId
+        ? seedLfgReaction(client, message)
+        : Effect.void
+}
+
 /** Pages of expired groups one pass closes at most */
 const PAGES_PER_PASS = 10
-export function startLfgWorker(store: LfgStore, serverId: string, client: Client) {
+/** openRoom starts one full group whose room is due */
+export function startLfgWorker(
+    store: LfgStore,
+    serverId: string,
+    client: Client,
+    openRoom?: (group: LfgGroup) => Effect.Effect<void, unknown>,
+) {
     return Effect.gen(function* () {
         // The backend closes the groups it returns, so the next page holds other groups
         const pass = Effect.gen(function* () {
             for (let page = 0; page < PAGES_PER_PASS; page++) {
-                const { groups } = yield* store.work({ serverId })
+                const { groups, rooms = [] } = yield* store.work({ serverId, ...(openRoom ? { rooms: true } : {}) })
                 for (const group of groups) {
                     forgetLfgCard(client, serverId, group.messageId)
                     yield* updateLfgCard(client, serverId, group, { state: "expired" })
                 }
-                if (groups.length < LFG_WORK_PAGE) return
+                for (const group of rooms)
+                    if (openRoom) yield* contained(openRoom(group), "A full group could not start at its time")
+                if (groups.length < LFG_WORK_PAGE && rooms.length < LFG_WORK_PAGE) return
             }
         })
         const { wake } = yield* startSignalledWorker(
             pass,
-            Effect.logWarning("Expired groups could not be closed. They stay due for the next check"),
+            Effect.logWarning("Due groups could not be read. They stay due for the next check"),
         )
         // The work dispatcher wakes this worker once groups are due
         return { notify: () => wake }

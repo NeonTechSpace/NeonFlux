@@ -683,6 +683,39 @@ test("A draw NeonFlux may not read says so and tries again later", async () => {
     assert.equal((await f.show(no)).problem, undefined)
 })
 
+test("A draw whose needed role was deleted waits until staff end it again without the role", async () => {
+    const f = fixture()
+    await f.enable()
+    await f.manage({ type: "settings", patch: { requiredRoleId: "77" } })
+    const no = await f.running()
+    now += 3600000
+    await f.work({ type: "draw-claim", giveawayNo: no })
+    await f.work({ type: "defer", giveawayNo: no, problem: "role" })
+    const waiting = await f.show(no)
+    assert.deepEqual([waiting.state, waiting.problem, waiting.requiredRoleId], ["running", "role", "77"])
+    assert.deepEqual(await f.list(), [])
+    await f.manage({ type: "end", giveawayNo: no })
+    const claim = await f.work({ type: "draw-claim", giveawayNo: no })
+    assert.deepEqual(
+        [claim.type, claim.giveaway.requiredRoleId, claim.giveaway.problem],
+        ["draw", undefined, undefined],
+    )
+})
+
+test("A query names what holds draws back only when it is asked to", async () => {
+    const f = fixture()
+    await f.enable()
+    const no = await f.running(),
+        waits = async (ask = true) =>
+            (await f.post("/giveaways/query", { serverId: "10", giveawayNo: no, ...(ask ? { waits: true } : {}) }))
+                .waits
+    assert.equal(await waits(), undefined)
+    await f.setModeration({ defcon: 2 })
+    assert.deepEqual([await waits(), await waits(false)], ["defcon", undefined])
+    await f.manage({ type: "settings", patch: { enabled: false } })
+    assert.equal(await waits(), "off")
+})
+
 test("DEFCON below 3 and the module switch hold draws, and they resume after", async () => {
     const f = fixture()
     await f.enable()

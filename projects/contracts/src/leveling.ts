@@ -342,6 +342,8 @@ export const LevelingRewardAccount = Schema.Struct({
     complete: Schema.Boolean,
 })
 export type LevelingRewardAccount = typeof LevelingRewardAccount.Type
+/** Members one presence request names at most, for each direction */
+export const LEVELING_PRESENCE_BATCH = 50
 /** A skip retires a level reference of an earlier membership. currentJoinedAt is null only with explicit member absence evidence */
 export const LevelingWorkRequest = Schema.Struct({
     serverId: Id,
@@ -365,6 +367,13 @@ export const LevelingWorkRequest = Schema.Struct({
                     (op.currentJoinedAt === null || Date.parse(op.currentJoinedAt) <= op.observedAt + 1000),
             ),
         ),
+        // Members who left the server, whose scores leave the leaderboard and the ranks, and members who came back. Answers recorded
+        // false while leveling is off, and then changes nothing
+        Schema.Struct({
+            type: Schema.Literal("presence"),
+            left: List(Id, LEVELING_PRESENCE_BATCH),
+            back: List(Id, LEVELING_PRESENCE_BATCH),
+        }),
         // held is set only when the backend refused its role changes, which DEFCON does for additions, and nothing else was left
         // unsettled, so the backend may wait for DEFCON 3 instead of a minute. A removal refused for another reason also sets it.
         // Without it an unfinished pass is tried again a minute later
@@ -374,8 +383,9 @@ export const LevelingWorkRequest = Schema.Struct({
             mark: Int(),
             complete: Schema.Boolean,
             held: Schema.optionalKey(Schema.Boolean),
-            // Set beside held when every refusal was that NeonFlux may not give the role now, such as one moved above its own. Only
-            // staff can change that, so the backend waits an hour at any DEFCON
+            // Set beside held when every refusal was that NeonFlux may not give the role now, such as one moved above its own, or that
+            // the member may not have it yet, such as without accepted rules or in jail. Trying again soon changes neither, so the
+            // backend waits an hour at any DEFCON, and accepting the rules or a release ends that wait
             ineligible: Schema.optionalKey(Schema.Boolean),
         }),
     ]),

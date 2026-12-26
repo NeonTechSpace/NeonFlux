@@ -172,6 +172,7 @@ export const award = serviceMutation({
             xp,
             scoreEpoch: config.scoreEpoch,
             joinedAt: member.joinedAt,
+            away: undefined,
             lastEventAt: message.createdAt,
             lastAwardAt: now,
             digests,
@@ -281,6 +282,7 @@ export const voice = serviceMutation({
                 xp,
                 scoreEpoch: config.scoreEpoch,
                 joinedAt: member.joinedAt,
+                away: undefined,
                 voiceAt: endedAt,
                 voiceDay: day,
                 voiceXp: today + earned,
@@ -428,7 +430,7 @@ export async function correctProfile(
         adjustmentRevision: advance(profile.adjustmentRevision),
         correctedAt: Math.max(change.correctedAt, profile.correctedAt ?? 0),
         ...(change.resetAt !== undefined ? { resetAt: Math.max(change.resetAt, profile.resetAt ?? 0) } : {}),
-        ...(await rankProfile(ctx, profile, change.xp, config.scoreEpoch)),
+        ...(await rankProfile(ctx, profile, profile.away ? 0 : change.xp, config.scoreEpoch)),
     })
     return record
 }
@@ -478,20 +480,22 @@ export const query = serviceQuery({
         }
         if (op.type === "rank") {
             const userId = op.userId ?? who.userId,
-                profile = publicProfile(config, userId, await readProfile(ctx, serverId, userId))
+                stored = await readProfile(ctx, serverId, userId),
+                profile = publicProfile(config, userId, stored)
             if (profile.xp === 0) return { type: "rank", profile, rank: { type: "unranked" } }
             return {
                 type: "rank",
                 profile,
-                rank: await levelingRank(ctx, state!, profile.xp),
+                rank: await levelingRank(ctx, state!, profile.xp, stored?.away === true),
             }
         }
+        // Members who left the server keep their score and are not listed
         let rows: Doc<"levelingProfiles">[]
         if (op.cursor === undefined)
             rows = await ctx.db
                 .query("levelingProfiles")
-                .withIndex("by_score", (q) =>
-                    q.eq("serverId", serverId).eq("scoreEpoch", config.scoreEpoch).gt("xp", 0),
+                .withIndex("by_board", (q) =>
+                    q.eq("serverId", serverId).eq("scoreEpoch", config.scoreEpoch).eq("away", undefined).gt("xp", 0),
                 )
                 .order("desc")
                 .take(11)
@@ -500,8 +504,13 @@ export const query = serviceQuery({
             if (scoreEpoch !== config.scoreEpoch) fail(409, "Leaderboard score epoch changed")
             const ties = await ctx.db
                 .query("levelingProfiles")
-                .withIndex("by_score", (q) =>
-                    q.eq("serverId", serverId).eq("scoreEpoch", config.scoreEpoch).eq("xp", xp).lt("userId", userId),
+                .withIndex("by_board", (q) =>
+                    q
+                        .eq("serverId", serverId)
+                        .eq("scoreEpoch", config.scoreEpoch)
+                        .eq("away", undefined)
+                        .eq("xp", xp)
+                        .lt("userId", userId),
                 )
                 .order("desc")
                 .take(11)
@@ -512,10 +521,11 @@ export const query = serviceQuery({
                           ...ties,
                           ...(await ctx.db
                               .query("levelingProfiles")
-                              .withIndex("by_score", (q) =>
+                              .withIndex("by_board", (q) =>
                                   q
                                       .eq("serverId", serverId)
                                       .eq("scoreEpoch", config.scoreEpoch)
+                                      .eq("away", undefined)
                                       .gt("xp", 0)
                                       .lt("xp", xp),
                               )

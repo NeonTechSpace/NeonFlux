@@ -19,6 +19,10 @@ import { Data, Effect, Schema } from "effect"
 import { createBackendRequest, failureFields } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 
+// A setting as text to compare. The backend leaves out what null or an empty list turns off
+const settingText = (value: unknown) =>
+    value === null || (Array.isArray(value) && !value.length) ? undefined : JSON.stringify(value)
+
 export class LevelingStoreError extends Data.TaggedError("LevelingStoreError")<{
     readonly operation: string
     readonly status: number | null
@@ -59,11 +63,8 @@ export function createLevelingStore(config: BackendConfig): LevelingStore {
                     return (
                         v.type === "settings" &&
                         v.settings.revision > op.expectedRevision &&
-                        // A null level-up or voice patch turns it off, which the settings show by leaving it out
                         Object.entries(op.patch).every(
-                            ([k, value]) =>
-                                JSON.stringify(value ?? undefined) ===
-                                JSON.stringify(v.settings[k as keyof LevelingSettings]),
+                            ([k, value]) => settingText(value) === settingText(v.settings[k as keyof LevelingSettings]),
                         )
                     )
                 if (op.type === "mappings")

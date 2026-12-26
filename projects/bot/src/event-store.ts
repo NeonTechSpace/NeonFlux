@@ -47,7 +47,8 @@ export function createEventsStore(config: BackendConfig): EventsStore {
             call("manage", input, EventsManageResult, (v) => {
                 if (v.duplicate) return true
                 const op = input.operation
-                if (op.type === "settings" || op.type === "threads") return v.type === "settings"
+                if (op.type === "settings" || op.type === "threads" || op.type === "mentions")
+                    return v.type === "settings"
                 if (op.type === "forget") return v.type === "forgotten" && v.eventNo === op.eventNo
                 if (
                     v.type !== "event" ||
@@ -70,7 +71,7 @@ export function createEventsStore(config: BackendConfig): EventsStore {
         query: (input) =>
             call("query", input, EventsQueryResult, (v) => {
                 const op = input.operation
-                if (op.type === "settings" || op.type === "status") return v.type === op.type
+                if (op.type === "settings" || op.type === "status" || op.type === "agenda") return v.type === op.type
                 if (op.type === "show")
                     return (
                         v.type === "event" && ("name" in op ? v.event.name === op.name : v.event.eventNo === op.eventNo)
@@ -210,6 +211,7 @@ export function createEventsStore(config: BackendConfig): EventsStore {
                         v.type === "card-missed" &&
                         v.userIds.every((userId) => op.held.some((held) => held.userId === userId))
                     )
+                if (op.type === "card-claim") return v.type === "card-work"
                 if (op.type === "card-answers")
                     return v.type === "card-answers" && (v.cursor === undefined || v.cursor !== op.cursor)
                 if (op.type !== "claim") return v.type === "progress"
@@ -232,11 +234,7 @@ export function createEventsStore(config: BackendConfig): EventsStore {
                     return (
                         v.type === "deliveries" &&
                         new Set(v.deliveries.map((d) => d.deliveryId)).size === v.deliveries.length &&
-                        v.deliveries.every((d) =>
-                            op.type === "status"
-                                ? d.eventNo === op.eventNo && (!op.afterDeliveryId || d.deliveryId > op.afterDeliveryId)
-                                : true,
-                        ) &&
+                        (op.type === "list" || v.deliveries.every((d) => d.eventNo === op.eventNo)) &&
                         (!v.nextAfterDeliveryId || v.deliveries.at(-1)?.deliveryId === v.nextAfterDeliveryId)
                     )
                 if (v.type !== "reservation") return false
@@ -270,6 +268,6 @@ export function eventsErrorMessage(error: EventsStoreError) {
     if (error.status === 400)
         return "That event change is not valid. Check !event help for names, dates, capacity and the confirm step"
     if (error.status === 429)
-        return "This server has reached its limit of events or posts. Forget old events before adding more"
+        return "This server sent more event commands or posts than NeonFlux takes at once. Try again later"
     return "The event change could not be confirmed. Check the event before you repeat it"
 }

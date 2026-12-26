@@ -140,7 +140,7 @@ function fixture(t: TestContext) {
             sourceId: grant.sourceId,
             ...(claimed ? { claimToken: "a".repeat(32) } : {}),
             outcome: value,
-            ...(value === "sent" ? { messageId: String(++sequence) } : {}),
+            ...(value === "sent" ? { messageId: grant.messageId ?? String(++sequence) } : {}),
         })
     const apply = async (grant: EventsDeliveryGrant) => {
         assert((await read(await dispatch(grant))).claimed)
@@ -269,7 +269,7 @@ test("An RSVP sent from another channel is refused for the channel, in words the
     const elsewhere = await f.http("/events/rsvp", { ...request, context: { ...request.context, channelId: "77" } })
     const answer = (await elsewhere.json()) as { code?: string; error?: string }
     assert.deepEqual([elsewhere.status, answer.code], [403, "REFUSED"])
-    assert.match(answer.error!, /RSVPs are only taken in the channel the event was posted in/)
+    assert.match(answer.error!, /only taken in <#30>/)
     // The bot reads the event before an RSVP or an attendee list, so a member's read names the channel too
     for (const operation of [
         { type: "show", eventNo: 1 },
@@ -278,7 +278,7 @@ test("An RSVP sent from another channel is refused for the channel, in words the
         const response = await f.query(operation, f.context("20", joinedAt, "77"))
         const refused = (await response.json()) as { code?: string; error?: string }
         assert.deepEqual([response.status, refused.code], [403, "REFUSED"])
-        assert.match(refused.error!, /the channel the event was posted in/)
+        assert.match(refused.error!, /<#30>/)
     }
 })
 
@@ -327,7 +327,7 @@ test("A dateless RSVP answers for the earliest open date, its replay keeps that 
     const elsewhere = await f.http("/events/rsvp", { ...dateless(), context: f.context("20", joinedAt, "31") })
     assert.deepEqual(
         [elsewhere.status, (await elsewhere.json()).error],
-        [403, "RSVPs are only taken in the channel the event was posted in. Use that channel"],
+        [403, "RSVPs for this event are only taken in <#30>"],
     )
 })
 
@@ -428,7 +428,7 @@ test("Mine shows the twenty soonest dates and says that more exist", async (t) =
     const occurrences = await f.db.run((ctx) =>
         ctx.db
             .query("eventOccurrences")
-            .withIndex("by_event", (q) => q.eq("serverId", "1").eq("eventNo", e.eventNo))
+            .withIndex("by_number", (q) => q.eq("serverId", "1").eq("eventNo", e.eventNo))
             .collect(),
     )
     for (const occurrence of occurrences)
@@ -673,7 +673,7 @@ test("Reminder status pages every delivery of an event past 1,101 rows and refus
         for (let i = 0; i < 1200; i++) await ctx.db.insert("eventDeliveries", old(1, i))
         return ctx.db.insert("eventDeliveries", old(2, 0))
     })
-    // The reminder that ends uncertain is queued after the 1,200 older rows
+    // The reminder that ends uncertain is due after the 1,200 older rows, which are all due at the same time, so it comes first
     await f.change({ type: "reminders", offsets: [1] })
     await f.publish()
     f.advance(60000)
@@ -692,7 +692,7 @@ test("Reminder status pages every delivery of an event past 1,101 rows and refus
     } while (after)
     assert.equal(seen.length, 1201)
     assert.equal(new Set(seen.map((d) => d.deliveryId)).size, 1201)
-    const late = seen.at(-1)
+    const late = seen[0]
     assert.equal(late.state, "uncertain")
     assert.equal(late.postNo, grant.postNo)
     await status(await f.delivery({ type: "status", eventNo: 1, afterDeliveryId: foreign }), 400)
@@ -796,7 +796,8 @@ for (const [scope, toggle] of Object.entries(reminderSwitches))
         f.advance(1000)
         assert.deepEqual(await kinds(), ["1"])
         assert.deepEqual(await f.due(), [])
-        assert.deepEqual(await states(), ["skipped", "queued"])
+        // The one still to come is listed before the ones that are done
+        assert.deepEqual(await states(), ["queued", "skipped"])
         assert.deepEqual(await kinds(), [])
         // Turning the switch back on within the window tells the bot at once, and the reminder goes out
         f.advance(60000)
@@ -1399,7 +1400,7 @@ test("A second Administrator publishes and edits with their own human evidence a
     assert((await read(await f.dispatch(reminder.grant))).claimed)
 })
 
-test("Settled forgetting drains more than one publishing page with exact quota accounting and no stranded protection", async (t) => {
+test("One forget command drains an event with many records, with exact quota accounting and no stranded protection", async (t) => {
     const f = fixture(t)
     await read(await f.enable())
     await f.create()
@@ -1413,17 +1414,31 @@ test("Settled forgetting drains more than one publishing page with exact quota a
             grant = (await read(await f.reserve(f.deliveryBinding(due)))).grant
         await f.apply(grant)
     }
+    await f.db.run(async (ctx) => {
+        const occurrence = (await ctx.db.query("eventOccurrences").first())!
+        for (let i = 0; i < 250; i++)
+            await ctx.db.insert("eventRsvps", {
+                serverId: "1",
+                eventNo: 1,
+                occurrenceNo: occurrence.occurrenceNo,
+                userId: String(2000 + i),
+                joinedAt,
+                membershipGeneration: 1,
+                revision: 1,
+                choice: "going",
+                allocation: "seat",
+                acceptedCreatedAt: f.now(),
+                acceptedMessageId: "1",
+                observedAt: f.now(),
+                createdAt: f.now(),
+            })
+        const settings = (await ctx.db.query("eventSettings").first())!
+        await ctx.db.patch(settings._id, { rsvps: settings.rsvps + 250 })
+    })
     await f.change({ type: "cancel" })
     const first = await f.change({ type: "forget", confirm: "forget" })
-    assert.equal(first.complete, false)
-    assert.equal(first.removed, 20)
-    assert.equal((await f.db.run((c) => c.db.query("publishingPosts").collect())).length, 7)
-    let result = first
-    for (let page = 0; page < 6 && !result.complete; page++) {
-        result = await f.change({ type: "forget", confirm: "forget" })
-        assert(result.removed <= 21)
-    }
-    assert(result.complete)
+    assert.deepEqual([first.complete, first.removed], [false, 100])
+    await f.db.finishAllScheduledFunctions(() => undefined)
     const counted = await f.db.run((c) =>
         Promise.all([
             c.db.query("eventSettings").unique(),
@@ -1432,7 +1447,9 @@ test("Settled forgetting drains more than one publishing page with exact quota a
             c.db.query("events").collect(),
         ]),
     )
-    assert.equal(counted[0]!.definitions, 0)
+    assert.deepEqual([counted[0]!.definitions, counted[0]!.rsvps], [0, 0])
+    assert.equal((await f.db.run((c) => c.db.query("eventRsvps").collect())).length, 0)
+    assert.equal((await f.db.run((c) => c.db.query("publishingPosts").collect())).length, 0)
     assert.equal((await f.db.run((c) => c.db.query("eventOccurrences").collect())).length, 0)
     assert.equal(counted[2].length, 0)
     assert.equal(counted[3].length, 0)
@@ -2292,7 +2309,7 @@ test("A change while a notice is going out gets its own notice afterwards, so no
     await read(await f.work({ type: "notice-outcome", eventNo: 1, revision: next.revision, sent: 2, failed: 0 }))
     assert.deepEqual((await f.event()).notice, { sent: 2, failed: 0, done: true })
 })
-test("Notices wait while events are off, and a cancelled event drops its notice", async (t) => {
+test("Notices wait while events are off, and cancelling an event tells its members once instead of the notice before", async (t) => {
     const f = fixture(t),
         start = await daily(f, 2, { type: "daily", interval: 1, count: 2 })
     const [first] = await rows(f)
@@ -2305,8 +2322,63 @@ test("Notices wait while events are off, and a cancelled event drops its notice"
     assert.equal((await read(await f.work({ type: "notice-claim" }))).page, undefined)
     await read(await f.manage({ type: "settings", expectedRevision: 3, enabled: true }))
     await f.change({ type: "cancel" })
-    assert.equal((await read(await f.work({ type: "notice-claim" }))).page, undefined)
+    const { page } = await read(await f.work({ type: "notice-claim", cancelled: true }))
+    assert.equal(page.cancelled, true)
+    assert.deepEqual(
+        page.targets.map((target: any) => [
+            target.userId,
+            target.dates.map((date: any) => [date.cancelled, date.fromStartsAt]),
+        ]),
+        // The time members know is the one from before the change nobody was told of
+        [["20", [[true, start]]]],
+    )
+    assert.equal((await read(await f.work({ type: "notice-claim", cancelled: true }))).page, undefined)
     assert.equal((await f.db.run((c) => c.db.query("events").unique()))!.noticeDueAt, undefined)
+})
+test("A date moved again names the time each member knows, and one moved back before anyone was told tells nobody", async (t) => {
+    const f = fixture(t),
+        start = await daily(f, 1, { type: "none" })
+    const [date] = await rows(f),
+        members = Array.from({ length: 12 }, (_, i) => String(20 + i))
+    for (const userId of members) await rsvpFor(f, date!.occurrenceNo, "going", userId)
+    const moveTo = (at: number) =>
+        f.change({
+            type: "move",
+            occurrenceNo: date!.occurrenceNo,
+            fold: "reject",
+            date: {
+                localMinute: new Date(at).toISOString().slice(0, 16),
+                startsAt: at,
+                endsAt: at + HOUR,
+                offsetMinutes: 0,
+            },
+        })
+    const claim = async () =>
+        ((await read(await f.work({ type: "notice-claim" }))).page?.targets ?? []).map((target: any) => [
+            target.userId,
+            target.dates[0].fromStartsAt - start,
+            target.dates[0].startsAt - start,
+        ])
+    await moveTo(start + HOUR)
+    await moveTo(start)
+    assert.deepEqual(await claim(), [])
+    // Ten of twelve are told of the first move before the second is made
+    await moveTo(start + HOUR)
+    assert.deepEqual(
+        await claim(),
+        members.slice(0, 10).map((userId) => [userId, 0, HOUR]),
+    )
+    await moveTo(start + 2 * HOUR)
+    // The other two hear of the latest time only, and the ten of what changed since
+    assert.deepEqual(
+        await claim(),
+        members.slice(10).map((userId) => [userId, 0, 2 * HOUR]),
+    )
+    assert.deepEqual(
+        await claim(),
+        members.slice(0, 10).map((userId) => [userId, HOUR, 2 * HOUR]),
+    )
+    assert.deepEqual(await claim(), [])
 })
 test("Cancelled and completed events stop counting toward the 50", async (t) => {
     const f = fixture(t)
@@ -2574,4 +2646,305 @@ test("Chat destination moves a draft event to another channel and rejects publis
         ),
         409,
     )
+})
+
+const claimCard = async (f: ReturnType<typeof fixture>) => (await read(await f.work({ type: "card-claim" }))).card
+const cardDone = async (f: ReturnType<typeof fixture>, card: any, outcome = "shown", cleared = true) =>
+    read(
+        await f.work({
+            type: "card-done",
+            eventNo: card.eventNo,
+            postNo: card.postNo,
+            generation: card.generation,
+            outcome,
+            cleared,
+        }),
+    )
+const reactTo = async (
+    f: ReturnType<typeof fixture>,
+    eventNo: number,
+    userId: string,
+    choice: string,
+    removing?: string,
+) => {
+    const card = (await read(await f.work({ type: "card-index" }))).cards.find((c: any) => c.eventNo === eventNo)
+    return read(
+        await f.http("/events/rsvp", {
+            serverId: "1",
+            messageId: card.messageId,
+            createdAt: f.now(),
+            context: f.context(userId),
+            eventNo,
+            choice,
+            reaction: { cardChannelId: card.cardChannelId, ...(removing ? { removing } : {}) },
+        }),
+    )
+}
+test("When a date of a repeat starts, its card moves on to the next one, and reactions the bot took off clear no answer", async (t) => {
+    const f = fixture(t)
+    await daily(f, 3, { type: "daily", interval: 1, count: 3 })
+    const [first, second, third] = await rows(f)
+    await reactTo(f, 1, "20", "going")
+    assert.equal(await claimCard(f), undefined)
+    // The first date starts, and one member answers for the second before the bot gets to the card
+    f.advance(first!.date.startsAt - f.now())
+    assert.equal((await reactTo(f, 1, "21", "going")).occurrence.occurrenceNo, second!.occurrenceNo)
+    const card = await claimCard(f)
+    assert.equal(card.reset, true)
+    const shown = card.content.embed.fields.find((field: any) => field.name === "Next date").value
+    assert.ok(shown.includes(`<t:${second!.date.startsAt / 1000}:f>`))
+    assert.equal(await claimCard(f), undefined)
+    // Meanwhile nothing else edits the card, since both would expect another text on it
+    const during = await f.manage({
+        type: "content",
+        eventNo: 1,
+        expectedRevision: (await f.event()).revision,
+        title: "New",
+        description: "",
+    })
+    assert.equal(during.status, 409)
+    f.advance(1000)
+    assert.deepEqual(await cardDone(f, card), { type: "progress", recorded: true })
+    const answers = async () =>
+        (await read(await f.work({ type: "card-answers", eventNo: 1, messageId: card.messageId }))).answers
+    assert.deepEqual(await answers(), [])
+    f.advance(1000)
+    await reactTo(f, 1, "22", "maybe")
+    assert.deepEqual(await answers(), [{ userId: "22", choice: "maybe" }])
+    // 20 answered the first date the same way. On the cleared card a ✅ is a new one, but only when it was read after the clearing
+    const missed = async (readAt?: number) =>
+        (
+            await read(
+                await f.work({
+                    type: "card-missed",
+                    eventNo: 1,
+                    messageId: card.messageId,
+                    held: [{ userId: "20", choice: "going" }],
+                    ...(readAt === undefined ? {} : { readAt }),
+                }),
+            )
+        ).userIds
+    assert.deepEqual([await missed(), await missed(f.now() - 5000), await missed(f.now())], [[], [], ["20"]])
+    // A later change by staff expects the text the bot wrote
+    const change = await f.change({ type: "content", title: "Renamed", description: "" })
+    assert.deepEqual(change.grant.expectedContent.embed.fields[0].value, shown)
+    await f.apply(change.grant)
+    // The last date has none after it, so its card stays as it is
+    f.advance(second!.date.startsAt - f.now())
+    const last = await claimCard(f)
+    assert.ok(JSON.stringify(last.content).includes(`<t:${third!.date.startsAt / 1000}:f>`))
+    await cardDone(f, last)
+    f.advance(third!.date.startsAt - f.now())
+    assert.equal(await claimCard(f), undefined)
+})
+test("A card the bot could not change is tried again with growing waits, and one without its message no more", async (t) => {
+    const f = fixture(t)
+    await daily(f, 3, { type: "daily", interval: 1, count: 3 })
+    const [first] = await rows(f)
+    await reactTo(f, 1, "20", "going")
+    f.advance(first!.date.startsAt - f.now())
+    await cardDone(f, await claimCard(f), "failed", false)
+    assert.equal(await claimCard(f), undefined)
+    f.advance(60000)
+    await cardDone(f, await claimCard(f), "failed", false)
+    f.advance(60000)
+    assert.equal(await claimCard(f), undefined)
+    f.advance(60000)
+    // A claim that never reported is free again after a minute
+    assert.ok(await claimCard(f))
+    f.advance(60000)
+    // Without Manage messages the old reactions stay, so they keep saying nothing about the next date
+    const card = await claimCard(f)
+    await cardDone(f, card, "shown", false)
+    f.advance(1000)
+    const held = {
+        type: "card-missed",
+        eventNo: 1,
+        messageId: card.messageId,
+        held: [{ userId: "20", choice: "going" }],
+    }
+    assert.deepEqual((await read(await f.work({ ...held, readAt: f.now() }))).userIds, [])
+    f.advance(EVENTS_DAY)
+    await cardDone(f, await claimCard(f), "gone", false)
+    f.advance(EVENTS_DAY)
+    assert.equal(await claimCard(f), undefined)
+})
+test("The card of a cancelled event says so, also while events are off, and an older bot is not told what it cannot read", async (t) => {
+    const f = fixture(t)
+    await daily(f, 2, { type: "daily", interval: 1, count: 2 })
+    const [first, second] = await rows(f)
+    await rsvpFor(f, first!.occurrenceNo, "going", "20")
+    await rsvpFor(f, second!.occurrenceNo, "maybe", "20")
+    await rsvpFor(f, second!.occurrenceNo, "not-going", "21")
+    await f.change({ type: "cancel" })
+    await read(await f.manage({ type: "settings", expectedRevision: 2, enabled: false }))
+    const card = await claimCard(f)
+    assert.equal(card.reset, false)
+    assert.deepEqual(
+        card.content.embed.fields.map((field: any) => field.name),
+        ["Cancelled"],
+    )
+    await cardDone(f, card, "shown", false)
+    assert.equal(await claimCard(f), undefined)
+    await read(await f.manage({ type: "settings", expectedRevision: 3, enabled: true }))
+    const { page } = await read(await f.work({ type: "notice-claim" }))
+    assert.equal("cancelled" in page, false)
+    assert.deepEqual(
+        page.targets.map((target: any) => [target.userId, target.dates.length]),
+        [["20", 2]],
+    )
+})
+test("A deleted card is posted again with its answers, and only once its first post is settled", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await f.create("gather", f.now() + 2 * HOUR, null)
+    const { grant } = await f.publish(1, false)
+    const repost = async (postNo: number) =>
+        f.manage({ type: "repost", eventNo: 1, expectedRevision: (await f.event()).revision, postNo })
+    await status(await repost(grant.postNo), 409)
+    await f.apply(grant)
+    await reactTo(f, 1, "20", "going")
+    await reactTo(f, 1, "21", "going")
+    await status(await repost(grant.postNo + 1), 409)
+    const again = await read(await repost(grant.postNo))
+    assert.equal(again.grant.action, "send")
+    assert.notEqual(again.grant.postNo, grant.postNo)
+    await f.apply(again.grant)
+    const occurrence = (await f.dates())[0]
+    assert.equal(occurrence.going, 2)
+    // An answer from the old card counts on. A reaction on the new one takes it over, and only then taking it off clears it
+    const card = (await read(await f.work({ type: "card-index" }))).cards[0]
+    assert.notEqual(card.messageId, grant.messageId)
+    assert.deepEqual(
+        (await read(await f.work({ type: "card-answers", eventNo: 1, messageId: card.messageId }))).answers,
+        [],
+    )
+    f.advance(1000)
+    await reactTo(f, 1, "20", "none", "going")
+    await reactTo(f, 1, "21", "going")
+    f.advance(1000)
+    await reactTo(f, 1, "21", "none", "going")
+    assert.equal((await f.dates())[0].going, 1)
+})
+test("A reposted card in a forum gets a post of its own", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await f.create("gather", f.now() + 2 * HOUR, null)
+    const { grant } = await f.publish(1, false)
+    const inPost = async (value: any, threadId: string) => {
+        assert((await read(await f.dispatch(value))).claimed)
+        await read(
+            await f.http("/publishing/outcome", {
+                serverId: "1",
+                postNo: value.postNo,
+                attemptId: value.attemptId,
+                generation: value.generation,
+                sourceId: value.sourceId,
+                claimToken: "a".repeat(32),
+                outcome: "sent",
+                messageId: threadId,
+                threadId,
+            }),
+        )
+    }
+    await inPost(grant, "7001")
+    assert.equal((await f.event()).postId, "7001")
+    const again = await f.change({ type: "repost", postNo: grant.postNo })
+    assert.deepEqual([again.grant.channelId, again.grant.forumPostName], ["30", "Gathering"])
+    await inPost(again.grant, "7002")
+    assert.equal((await f.event()).postId, "7002")
+})
+test("A reminder mentions the members with a seat, unless staff turned that off, and its record keeps no name once it was sent", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await f.create("gather", f.now() + 30 * 60000, 2)
+    await f.change({ type: "reminders", offsets: [20, 10] })
+    await f.publish()
+    for (const userId of ["20", "21", "22"]) await f.rsvp("going", userId)
+    await f.rsvp("maybe", "23")
+    f.advance(10 * 60000)
+    const { grant } = await read(await f.reserve(f.deliveryBinding((await f.due())[0])))
+    assert.equal(grant.content.content.split("\n").at(-1), "<@20> <@21>")
+    await f.apply(grant)
+    const stored = await f.db.run(async (c) => [
+        ...(await c.db.query("publishingAttempts").collect()),
+        ...(await c.db.query("publishingPosts").collect()),
+    ])
+    assert.ok(!JSON.stringify(stored).includes("<@"))
+    // Only an answer that was asked for names the setting, which an older bot could not read
+    const settings = async (asked: boolean) =>
+        (await read(await f.query({ type: "settings", ...(asked ? { mentions: true } : {}) }))).settings
+    assert.deepEqual(
+        [await settings(false), (await settings(true)).mentions],
+        [{ enabled: true, revision: 2, threads: false }, true],
+    )
+    const off = await read(await f.manage({ type: "mentions", expectedRevision: 2, enabled: false }))
+    assert.equal(off.settings.mentions, false)
+    f.advance(10 * 60000)
+    const second = (await read(await f.reserve(f.deliveryBinding((await f.due())[0])))).grant
+    assert.ok(!second.content.content.includes("<@"))
+})
+test("A reminder that never reached Fluxer is tried again while it has time, and leaves no post behind", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await f.create("gather", f.now() + 20 * 60000, null)
+    await f.change({ type: "reminders", offsets: [10] })
+    await f.publish()
+    f.advance(10 * 60000)
+    const posts = () => f.db.run(async (c) => (await c.db.query("publishingPosts").collect()).length)
+    const { grant } = await read(await f.reserve(f.deliveryBinding((await f.due())[0])))
+    await read(await f.outcome(grant, "failed", false))
+    assert.deepEqual([(await f.due()).length, await posts()], [0, 1])
+    f.advance(60000)
+    const again = (await read(await f.reserve(f.deliveryBinding((await f.due())[0])))).grant
+    await f.apply(again)
+    assert.equal(await posts(), 2)
+})
+test("The event list starts with the next date and leaves out what is over, which has a list of its own", async (t) => {
+    const f = fixture(t),
+        now = f.now()
+    await read(await f.enable())
+    for (const [name, hours] of [
+        ["late", 5],
+        ["soon", 2],
+        ["over", 1],
+        ["dropped", 3],
+        ["sketch", 4],
+    ] as const)
+        await f.create(name, now + hours * HOUR, null)
+    for (const eventNo of [1, 2, 3, 4]) await f.publish(eventNo)
+    await f.change({ type: "cancel" }, 4)
+    f.advance(2.5 * HOUR)
+    await f.cleanup()
+    const list = async (operation: object, userId = "10") =>
+        (await read(await f.query({ type: "agenda", ...operation }, f.context(userId)))).events.map((event: any) => [
+            event.name,
+            event.state,
+            event.startsAt === undefined ? undefined : (event.startsAt - now) / HOUR,
+        ])
+    assert.deepEqual(await list({}), [
+        ["soon", "started", 2],
+        ["late", "open", 5],
+        ["sketch", "draft", 4],
+    ])
+    assert.deepEqual(
+        (await list({}, "20")).map(([name]: any) => name),
+        ["soon", "late"],
+    )
+    assert.deepEqual(await list({ past: true }), [
+        ["dropped", "cancelled", undefined],
+        ["over", "completed", undefined],
+    ])
+    assert.deepEqual(await list({ past: true, beforeEventNo: 4 }), [["over", "completed", undefined]])
+})
+test("Reactions on a card count while an edit of it failed or was not confirmed", async (t) => {
+    const f = fixture(t)
+    await read(await f.enable())
+    await f.create("gather", f.now() + 2 * HOUR, null)
+    await f.publish()
+    const { grant } = await f.change({ type: "content", title: "Renamed", description: "" })
+    assert.equal((await reactTo(f, 1, "20", "going")).accepted, true)
+    assert((await read(await f.dispatch(grant))).claimed)
+    await read(await f.outcome(grant, "failed"))
+    assert.equal((await reactTo(f, 1, "21", "going")).accepted, true)
 })

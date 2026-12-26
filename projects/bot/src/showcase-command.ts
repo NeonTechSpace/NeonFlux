@@ -7,11 +7,11 @@ import type { MemberAccessListCommand } from "./rolepicker-command.ts"
 export type ShowcaseCommand =
     | { type: "help" | "status" | "access" }
     | MemberAccessListCommand
-    | { type: "list"; authorId?: string }
+    | { type: "list"; authorId?: string; next?: true }
     | { type: "change"; operation: ShowcaseOperation }
 
 export const showcaseHelp = [
-    "!showcase list [@member]: Showcases, or one member's",
+    "!showcase list [@member] [next]: Showcases, or one member's",
     "!showcase: Whether showcases are on, and their settings",
     "!showcase on|off: Turn showcases on or off",
     "!showcase channel #channel|none: Where showcases are posted",
@@ -60,10 +60,14 @@ export function parseShowcaseCommand(args: readonly string[]): ShowcaseCommand |
     if (args.length === 1 && word(0) === "help") return { type: "help" }
     if (args.length === 1 && (word(0) === "on" || word(0) === "off"))
         return change({ type: "settings", enabled: word(0) === "on" })
-    if (word(0) === "list" && args.length <= 2) {
-        if (args.length === 1) return { type: "list" }
-        const authorId = commands.parseArgument(args[1], argument.user)
-        return authorId ? { type: "list", authorId } : { error: "Use !showcase list or !showcase list @member" }
+    if (word(0) === "list" && args.length <= 3) {
+        const next = args.length > 1 && args.at(-1)!.toLowerCase() === "next" ? { next: true as const } : {},
+            who = args.slice(1, "next" in next ? -1 : undefined)
+        if (!who.length) return { type: "list", ...next }
+        const authorId = who.length === 1 ? commands.parseArgument(who[0], argument.user) : undefined
+        return authorId
+            ? { type: "list", authorId, ...next }
+            : { error: "Use !showcase list or !showcase list @member, with next at the end for the next page" }
     }
     if (word(0) === "channel" && args.length === 2) {
         const channelId = word(1) === "none" ? null : commands.parseArgument(args[1], argument.channel)

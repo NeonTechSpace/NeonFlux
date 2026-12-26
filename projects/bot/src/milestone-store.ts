@@ -92,6 +92,7 @@ export function createMilestonesStore(config: BackendConfig): MilestonesStore {
                 const op = input.operation
                 if (op.type === "settings" || op.type === "status") return v.type === op.type
                 if (op.type === "preview") return v.type === "preview" && v.route.kind === op.kind
+                if (op.type === "sign-ups") return v.type === "sign-ups"
                 return (
                     op.type === "deliveries" &&
                     v.type === "deliveries" &&
@@ -126,7 +127,12 @@ export function createMilestonesStore(config: BackendConfig): MilestonesStore {
                             (v.nextCursor.throughAt === op.cursor.throughAt &&
                                 v.nextCursor.cursor !== op.cursor.cursor))
                     )
-                if (op.type === "defer" || op.type === "membership" || op.type === "member-observation")
+                if (
+                    op.type === "defer" ||
+                    op.type === "membership" ||
+                    op.type === "member-observation" ||
+                    op.type === "enrolled"
+                )
                     return v.type === "progress"
                 if (op.type === "member-targets")
                     return v.type === "member-targets" && v.targets.every((t) => t.userId === op.userId)
@@ -153,7 +159,6 @@ export function milestonesErrorMessage(error: MilestonesStoreError) {
         return "Birthdays and anniversaries changed while this command ran, or a post is still being sent. Send the command again if it still applies. A post that is not confirmed yet is never sent twice or forgotten"
     if (error.status === 400)
         return "That change is not valid. Check the channel, the confirm step and the syntax in !milestone help"
-    if (error.status === 429)
-        return "This server has reached its limit of birthday and anniversary posts. Forget old posts to make room. Members can still remove their own dates"
+    if (error.status === 429) return "This server reached a limit for birthdays and anniversaries. Try again later"
     return "The change could not be confirmed. Check the status before you repeat it"
 }

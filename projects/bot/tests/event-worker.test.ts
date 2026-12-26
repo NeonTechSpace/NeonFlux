@@ -873,6 +873,7 @@ test("stale typed absence restarts bounded discovery and refetches membership be
                         Effect.gen(function* () {
                             const op = input.operation
                             if (op.type === "list") return { type: "jobs", jobs: [] } as const
+                            if (op.type === "answered") return { type: "progress", recorded: true } as const
                             if (op.type === "member-targets") {
                                 discoveries++
                                 assert.equal(op.cursor, undefined)
@@ -949,6 +950,7 @@ test("a newer member hint survives an older rejected pass and a fresh rejoin pre
                         Effect.gen(function* () {
                             const op = input.operation
                             if (op.type === "list") return { type: "jobs", jobs: [] } as const
+                            if (op.type === "answered") return { type: "progress", recorded: true } as const
                             if (op.type === "member-targets") {
                                 discoveries++
                                 assert.equal(op.cursor, undefined)

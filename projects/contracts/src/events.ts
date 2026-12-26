@@ -40,7 +40,11 @@ export const EVENTS_DAY = 86400000,
     EVENTS_ANSWER_PAGE = 200,
     /** Members told per notice page, which is one worker pass, and dates listed in one member's notice */
     EVENTS_NOTICE_PAGE = 10,
-    EVENTS_NOTICE_DATES = 5
+    EVENTS_NOTICE_DATES = 5,
+    /** Members one reminder mentions at most */
+    EVENTS_REMINDER_MENTIONS = 50,
+    /** Events one server can have that are not cancelled or over */
+    EVENTS_OPEN = 50
 const optional = Schema.optionalKey
 const name = PublishingName
 const requestName = Schema.String.check(
@@ -225,7 +229,13 @@ export const EventsRsvp = Schema.Struct({
     ),
 )
 export type EventsRsvp = typeof EventsRsvp.Type
-export const EventsSettings = Schema.Struct({ enabled: Schema.Boolean, revision: Int(1), threads: Schema.Boolean })
+/** mentions says whether reminders mention the members who are going. It is sent only to a bot that asked for it */
+export const EventsSettings = Schema.Struct({
+    enabled: Schema.Boolean,
+    revision: Int(1),
+    threads: Schema.Boolean,
+    mentions: optional(Schema.Boolean),
+})
 export type EventsSettings = typeof EventsSettings.Type
 const eventProvenance = PublishingProvenance.members[6]
 export const EventsDeliveryGrant = Schema.Struct({
@@ -268,6 +278,23 @@ export const EventsQueryResult = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("events"),
         events: List(EventsDefinition, 20),
+        nextBeforeEventNo: optional(Int(1)),
+    }),
+    /** The events of a channel that still go on, by their next date, or the ones that are over, newest first */
+    Schema.Struct({
+        type: Schema.Literal("agenda"),
+        events: List(
+            Schema.Struct({
+                eventNo: Int(1),
+                name,
+                title,
+                state: EventsLifecycle,
+                /** The next date that has not started, or else the one that runs now */
+                startsAt: optional(Int()),
+                endsAt: optional(Int()),
+            }),
+            2 * EVENTS_OPEN,
+        ),
         nextBeforeEventNo: optional(Int(1)),
     }),
     Schema.Struct({ type: Schema.Literal("event"), event: EventsDefinition }),
@@ -351,6 +378,8 @@ export const EventsNoticePage = Schema.Struct({
     revision: Int(1),
     title,
     channelId: Id,
+    /** The whole event was cancelled. It is sent only to a bot that asked for it */
+    cancelled: optional(Schema.Literal(true)),
     targets: List(
         Schema.Struct({
             userId: Id,
@@ -377,6 +406,20 @@ export const EventsCardAnswer = Schema.Struct({
     choice: Schema.Literals(["going", "maybe", "not-going"]),
 })
 export type EventsCardAnswer = typeof EventsCardAnswer.Type
+/**
+ * A posted card to bring up to date: The next date of a repeat after one started, or that the event was cancelled. With reset, the reactions
+ * on it answered an earlier date, so the bot takes them off and offers its own again
+ */
+export const EventsCardWork = Schema.Struct({
+    eventNo: Int(1),
+    postNo: Int(1),
+    generation: Int(1),
+    channelId: Id,
+    messageId: Id,
+    content: PublishingContent,
+    reset: Schema.Boolean,
+})
+export type EventsCardWork = typeof EventsCardWork.Type
 export const EventsWorkResult = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("jobs"),
@@ -395,7 +438,13 @@ export const EventsWorkResult = Schema.Union([
         binding: EventsPromotionBinding,
         leaseExpiresAt: Int(1),
     }),
-    Schema.Struct({ type: Schema.Literal("progress"), recorded: Schema.Boolean, promoted: optional(Schema.Boolean) }),
+    Schema.Struct({
+        type: Schema.Literal("progress"),
+        recorded: Schema.Boolean,
+        promoted: optional(Schema.Boolean),
+        /** What a member who got a seat is told. It is sent only to a bot that asked for it */
+        seat: optional(Schema.Struct({ title, startsAt: Int() })),
+    }),
     Schema.Struct({ type: Schema.Literal("notices"), page: optional(EventsNoticePage) }),
     Schema.Struct({
         type: Schema.Literal("card-index"),
@@ -408,6 +457,7 @@ export const EventsWorkResult = Schema.Union([
         answers: List(EventsCardAnswer, EVENTS_ANSWER_PAGE),
         cursor: optional(Cursor),
     }),
+    Schema.Struct({ type: Schema.Literal("card-work"), card: optional(EventsCardWork) }),
 ])
 export type EventsWorkResult = typeof EventsWorkResult.Type
 export const EventsDeliveryBinding = Schema.Struct({
@@ -540,6 +590,14 @@ export const EventsManageOperation = Schema.Union([
         expectedRevision: Int(1),
         confirm: Schema.Literal("forget"),
     }),
+    Schema.Struct({ type: Schema.Literal("mentions"), expectedRevision: Int(1), enabled: Schema.Boolean }),
+    /** Posts the card of a published event again, after the bot found the message of post postNo deleted or never sent */
+    Schema.Struct({
+        type: Schema.Literal("repost"),
+        eventNo: Int(1),
+        expectedRevision: Int(1),
+        postNo: Int(1),
+    }),
 ])
 export type EventsManageOperation = typeof EventsManageOperation.Type
 // Dashboard jobs can also change a draft's destination
@@ -557,9 +615,14 @@ export const EventsQueryRequest = Schema.Struct({
     serverId: Id,
     context: EventsContext,
     operation: Schema.Union([
-        Schema.Struct({ type: Schema.Literal("settings") }),
-        Schema.Struct({ type: Schema.Literal("status") }),
+        Schema.Struct({ type: Schema.Literal("settings"), mentions: optional(Schema.Literal(true)) }),
+        Schema.Struct({ type: Schema.Literal("status"), mentions: optional(Schema.Literal(true)) }),
         Schema.Struct({ type: Schema.Literal("list"), beforeEventNo: optional(Int(1)) }),
+        Schema.Struct({
+            type: Schema.Literal("agenda"),
+            past: optional(Schema.Literal(true)),
+            beforeEventNo: optional(Int(1)),
+        }),
         Schema.Struct({ type: Schema.Literal("show"), eventNo: Int(1) }),
         /** Event names are unique in a server, so the bot finds the event a command names this way */
         Schema.Struct({ type: Schema.Literal("show"), name: requestName }),
@@ -613,7 +676,12 @@ export const EventsWorkRequest = Schema.Struct({
             generation: Int(1),
             claimToken: EventsPromotionBinding.fields.claimToken,
         }),
-        Schema.Struct({ type: Schema.Literal("promote"), binding: EventsPromotionBinding, context: EventsContext }),
+        Schema.Struct({
+            type: Schema.Literal("promote"),
+            binding: EventsPromotionBinding,
+            context: EventsContext,
+            seat: optional(Schema.Literal(true)),
+        }),
         Schema.Struct({ type: Schema.Literal("defer"), binding: EventsPromotionBinding }),
         Schema.Struct({
             ...origin,
@@ -623,7 +691,7 @@ export const EventsWorkRequest = Schema.Struct({
             observedAt: Millis,
             memberAbsent: Schema.Literal(true),
         }),
-        Schema.Struct({ type: Schema.Literal("notice-claim") }),
+        Schema.Struct({ type: Schema.Literal("notice-claim"), cancelled: optional(Schema.Literal(true)) }),
         Schema.Struct({
             type: Schema.Literal("notice-outcome"),
             eventNo: Int(1),
@@ -639,6 +707,8 @@ export const EventsWorkRequest = Schema.Struct({
             eventNo: Int(1),
             messageId: Id,
             held: List(EventsCardAnswer, EVENTS_MISSED_PAGE),
+            /** When the bot began to read these reactions, which tells them from ones of before the card moved on to its next date */
+            readAt: optional(Millis),
         }),
         /** One page of the answers members gave by reacting on a card, for the date it takes answers for now */
         Schema.Struct({
@@ -646,6 +716,19 @@ export const EventsWorkRequest = Schema.Struct({
             eventNo: Int(1),
             messageId: Id,
             cursor: optional(Cursor),
+        }),
+        /** Whether any member has an answer that a leave could change */
+        Schema.Struct({ type: Schema.Literal("answered") }),
+        /** Claims the next posted card to bring up to date */
+        Schema.Struct({ type: Schema.Literal("card-claim") }),
+        Schema.Struct({
+            type: Schema.Literal("card-done"),
+            eventNo: Int(1),
+            postNo: Int(1),
+            generation: Int(1),
+            outcome: Schema.Literals(["shown", "gone", "failed"]),
+            /** Whether the members' reactions are off a card that was reset */
+            cleared: Schema.Boolean,
         }),
     ]),
 })

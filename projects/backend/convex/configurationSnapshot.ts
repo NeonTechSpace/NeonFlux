@@ -37,6 +37,7 @@ import { lockdownStatus } from "./lockdownStore.ts"
 import { publicHelpDesk, publicHelpDeskAnswer, readHelpDesk, readHelpDeskAnswers } from "./helpDesk.ts"
 import { readOnboarding } from "./onboardingStore.ts"
 import { recentOnboarded } from "./analytics.ts"
+import { publicMetadataSettings, securityLogChannels } from "./metadataLogsStore.ts"
 import { presetPlans } from "./presets.ts"
 import { readShowcaseSettings } from "./showcases.ts"
 import { SHOWCASE_FEATURE } from "./showcasesDomain.ts"
@@ -451,6 +452,7 @@ export async function configurationData(
                     enabled: row?.enabled ?? false,
                     revision: row?.revision ?? 1,
                     threads: row?.threads ?? false,
+                    mentions: row?.mentions ?? true,
                 },
                 events: await Promise.all(
                     eventRows.map(async (eventRow) => {
@@ -512,7 +514,9 @@ export async function configurationData(
                         const deliveries = (await recentScheduleDeliveries(ctx, row)).map((delivery) => ({
                             occurrenceNo: delivery.occurrenceNo,
                             localMinute: delivery.localMinute,
+                            dueAt: delivery.dueAt,
                             state: delivery.state,
+                            ...(delivery.reason ? { reason: delivery.reason } : {}),
                         }))
                         return { ...base, deliveries }
                     }),
@@ -591,7 +595,15 @@ export async function configurationData(
         }
         case "alerts": {
             const row = await readAlerts(ctx, serverId)
-            data = { settings: publicAlerts(row), invites: publicInviteList(row) }
+            const logs = await ctx.db
+                .query("metadataLogSettings")
+                .withIndex("by_server", (q) => q.eq("serverId", serverId))
+                .unique()
+            data = {
+                settings: publicAlerts(row),
+                invites: publicInviteList(row),
+                channelIds: securityLogChannels(logs && publicMetadataSettings(logs)),
+            }
             break
         }
         case "helpdesk":

@@ -8,12 +8,23 @@ import {
     type GiveawayDeliveryContext,
     type GiveawayDue,
 } from "@neonflux/contracts/giveaways"
-import { AllowedMentions, ChannelType, errors, Permissions, type Client } from "@neontechspace/fluxerly/effect"
+import {
+    AllowedMentions,
+    ChannelType,
+    errors,
+    format,
+    Permissions,
+    type Client,
+    type MessageReference,
+} from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Data, Effect, Exit, Stream } from "effect"
 import { randomInt } from "node:crypto"
+import { neutralMentions } from "@neonflux/contracts/member-content"
+import { contained } from "./contained.ts"
 import type { GiveawayStore } from "./giveaway-store.ts"
 import { readNativeMembers } from "./member-evidence.ts"
 import { sendOutcome } from "./moderation.ts"
+import { sentenceList } from "./permission-fix.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { readAuthenticatedBotId, readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
@@ -153,6 +164,7 @@ function postCard(
             if (Cause.hasInterrupts(reacted.cause)) return yield* Effect.failCause(reacted.cause)
             yield* store.work({ serverId, operation: { type: "reaction", giveawayNo: item.giveawayNo } })
         }
+        return posted.messageId
     })
 }
 
@@ -169,6 +181,16 @@ function draw(
         if (claim.type !== "draw") return false
         const { giveaway, count, excludeIds } = claim
         const botId = yield* readAuthenticatedBotId(client)
+        // Nobody can hold a deleted role, so such a draw waits for staff instead of ending without a winner
+        if (
+            giveaway.requiredRoleId &&
+            !(yield* client.roles.fetchAll(serverId, { timeoutMs: 5000 })).some(
+                (role) => role.id === giveaway.requiredRoleId,
+            )
+        ) {
+            yield* store.work({ serverId, operation: { type: "defer", giveawayNo, problem: "role" } })
+            return false
+        }
         const read = yield* Effect.exit(
             client.messages
                 .iterateReactionUsers(
@@ -235,13 +257,32 @@ function draw(
     })
 }
 
-/** The edit that names the winners, then each new winner's DM. A failed DM stops nothing and is noted for staff */
+/** Replies to the card with the new winners, since an edit of a card far up in the channel is seen by nobody. Only the winners are notified */
+const announceWinners = (client: Client, giveaway: Giveaway, winnerIds: readonly string[]) =>
+    contained(
+        client.messages.send(
+            giveaway.channelId,
+            {
+                content: `${sentenceList(winnerIds.map(format.userMention))} won ${neutralMentions(giveaway.prize)}`,
+                messageReference: { id: giveaway.messageId!, channelId: giveaway.channelId },
+                allowedMentions: { users: [...winnerIds], roles: [], everyone: false, repliedUser: false },
+            },
+            { timeoutMs: 5000 },
+        ),
+        "The winners of a giveaway could not be named in its channel",
+    )
+
+/**
+ * The edit that names the winners, a reply to the card that mentions the new ones, then each new winner's DM. A failed reply or DM stops
+ * nothing, and a DM that failed is noted for staff
+ */
 function announce(store: GiveawayStore, serverId: string, client: Client, giveawayNo: number) {
     return Effect.gen(function* () {
         const claim = yield* store.work({ serverId, operation: { type: "announce-claim", giveawayNo } })
         if (claim.type !== "announce") return
         const { giveaway, winnerIds } = claim
         const card = yield* editCard(client, giveaway)
+        if (winnerIds.length && card !== "gone") yield* announceWinners(client, giveaway, winnerIds)
         const name = yield* serverLabel(client, serverId)
         const dms = []
         for (const userId of winnerIds) {
@@ -270,7 +311,7 @@ function cancel(store: GiveawayStore, serverId: string, client: Client, giveaway
     })
 }
 
-/** One due step of a giveaway. A draw announces its winners right away */
+/** One due step of a giveaway. A draw announces its winners right away. Answers the message of a card it posted */
 export function processGiveaway(
     store: GiveawayStore,
     publishing: PublishingStore,
@@ -280,13 +321,31 @@ export function processGiveaway(
     random: (range: number) => number = randomInt,
 ) {
     return Effect.gen(function* () {
-        if (item.action === "post") yield* postCard(store, publishing, serverId, client, item)
-        else if (item.action === "cancel") yield* cancel(store, serverId, client, item.giveawayNo)
+        if (item.action === "post") return yield* postCard(store, publishing, serverId, client, item)
+        if (item.action === "cancel") yield* cancel(store, serverId, client, item.giveawayNo)
         else if (item.action === "announce") yield* announce(store, serverId, client, item.giveawayNo)
         else if (yield* draw(store, serverId, client, item.giveawayNo, random))
             yield* announce(store, serverId, client, item.giveawayNo)
     })
 }
+
+/** Every running giveaway by the message of its card */
+const readRunningCards = (store: GiveawayStore, serverId: string) =>
+    Effect.gen(function* () {
+        const found = new Map<string, number>()
+        let beforeNo: number | undefined,
+            seen = 0
+        do {
+            const page = yield* store.query({ serverId, ...(beforeNo === undefined ? {} : { beforeNo }) })
+            for (const giveaway of page.giveaways)
+                if (giveaway.state === "running") {
+                    seen++
+                    if (giveaway.messageId) found.set(giveaway.messageId, giveaway.giveawayNo)
+                }
+            beforeNo = seen < page.running ? page.nextBeforeNo : undefined
+        } while (beforeNo !== undefined)
+        return found
+    })
 
 /** Pages of due giveaways one pass handles at most */
 const PAGES_PER_PASS = 5
@@ -297,6 +356,24 @@ export function startGiveawayWorker(
     client: Client,
 ) {
     return Effect.gen(function* () {
+        // The cards of running giveaways by message, read at the first clear of reactions in the server and then kept up to date by the cards
+        // posted here, so later clears on other messages cost nothing
+        let cards: Map<string, number> | undefined
+        /** Puts the entry emoji back on the card of a running giveaway after someone cleared it, so members still have it to press */
+        const restoreReaction = (message: MessageReference) =>
+            Effect.gen(function* () {
+                cards ??= yield* readRunningCards(store, serverId)
+                const giveawayNo = cards.get(message.id)
+                if (giveawayNo === undefined) return
+                const [giveaway] = (yield* store.query({ serverId, giveawayNo })).giveaways
+                if (giveaway?.state !== "running") {
+                    cards.delete(message.id)
+                    return
+                }
+                yield* client.messages.addReaction({ id: message.id, channelId: message.channelId }, GIVEAWAY_EMOJI, {
+                    timeoutMs: 5000,
+                })
+            })
         // A step that failed waits a minute, so the next page holds other giveaways
         const pass = Effect.gen(function* () {
             for (let page = 0; page < PAGES_PER_PASS; page++) {
@@ -304,6 +381,11 @@ export function startGiveawayWorker(
                 if (listed.type !== "due") return yield* Effect.fail(new GiveawayHandlingError({ stage: "response" }))
                 for (const item of listed.items)
                     yield* processGiveaway(store, publishing, serverId, client, item).pipe(
+                        Effect.tap((posted) =>
+                            Effect.sync(() => {
+                                if (posted) cards?.set(posted, item.giveawayNo)
+                            }),
+                        ),
                         Effect.catchCause((cause) =>
                             Cause.hasInterrupts(cause)
                                 ? Effect.failCause(cause)
@@ -320,6 +402,6 @@ export function startGiveawayWorker(
             Effect.logWarning("Giveaways could not be checked. They stay due for the next check"),
         )
         // The work dispatcher wakes this worker once a giveaway is due
-        return { notify: () => wake }
+        return { notify: () => wake, restoreReaction }
     })
 }

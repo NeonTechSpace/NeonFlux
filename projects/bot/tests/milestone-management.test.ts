@@ -15,7 +15,7 @@ import { createBotOptions } from "../src/bot.ts"
 import { parseManagement } from "../src/response-command.ts"
 import { platform, boundary, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
-import { milestoneDelivery, milestoneEpoch, milestonesBoundary } from "./milestone-fixture.ts"
+import { milestoneDelivery, milestoneEpoch, milestoneRoute, milestonesBoundary } from "./milestone-fixture.ts"
 import { fakeClient, prefixStore, quietSignal } from "./backend-fake.ts"
 
 function options(
@@ -284,6 +284,92 @@ test("first route configuration binds the current plain template revision withou
         ),
     )
 })
+test("moving celebrations to another channel says how many members have to sign up again and gives staff the line for them", async () => {
+    const f = createFixtures(),
+        publishing = publishingBoundary(),
+        asked: string[] = []
+    publishing.drafts.set("template:birthday", {
+        kind: "template",
+        name: "birthday",
+        revision: 3,
+        content: { content: "Celebrate {user}" },
+        canonicalContent: { content: "Celebrate {user}" },
+        createdAt: 1,
+        updatedAt: 1,
+    })
+    let earlier = "31"
+    const remote = milestonesBoundary({
+        query: (input) =>
+            Effect.sync((): MilestonesQueryResult => {
+                asked.push(input.operation.type)
+                return input.operation.type === "sign-ups"
+                    ? { type: "sign-ups", waiting: 0, paused: 12 }
+                    : {
+                          type: "settings",
+                          settings: { enabled: true, revision: 1, activatedAt: 0 },
+                          routes: [{ ...milestoneRoute(), channelId: earlier }],
+                      }
+            }),
+        manage: (input) =>
+            Effect.succeed({
+                duplicate: false,
+                type: "route",
+                route: { ...milestoneRoute(), channelId: input.context.channelId },
+            }),
+    })
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(options(remote, publishing)),
+                    p = platform(bot, {
+                        botPermissions:
+                            Permissions.ViewChannel | Permissions.SendMessages | Permissions.ReadMessageHistory,
+                    })
+                yield* bot.ready()
+                const configure = Effect.gen(function* () {
+                    yield* bot.emit(
+                        "MESSAGE_CREATE",
+                        bot.fixtures.message({
+                            content: `!milestone configure birthday <#${f.ids.channel}> UTC 09:00 reject template birthday`,
+                        }),
+                    )
+                    const answer = yield* p.replies.next()
+                    yield* p.replies.next()
+                    yield* bot.idle()
+                    return (answer.body as { content: string }).content
+                })
+                const moved = yield* configure
+                assert.match(moved, /12 members/)
+                assert.ok(moved.includes(`!milestone birthday set MM-DD confirm <#${f.ids.channel}>`))
+                // The same channel again changes nothing for members
+                earlier = f.ids.channel
+                asked.length = 0
+                assert.doesNotMatch(yield* configure, /sign up again/)
+                assert.ok(!asked.includes("sign-ups"))
+            }),
+        ),
+    )
+})
+test("a sign-up for a channel NeonFlux cannot post in names the permission it lacks", async () => {
+    const remote = milestonesBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(options(remote)),
+                    p = platform(bot, { botPermissions: Permissions.ViewChannel | Permissions.SendMessages })
+                yield* bot.ready()
+                yield* bot.emit(
+                    "MESSAGE_CREATE",
+                    direct(bot, p.dmId, `!milestone birthday set 02-28 confirm <#${bot.fixtures.ids.channel}>`),
+                )
+                const answer = yield* p.replies.next()
+                yield* bot.idle()
+                assert.match((answer.body as { content: string }).content, /Grant Read message history/)
+                assert(!remote.calls.some((c) => c.method === "personal"))
+            }),
+        ),
+    )
+})
 test("staff module and route changes read the current revisions right before the write", async () => {
     const remote = milestonesBoundary()
     await Effect.runPromise(
@@ -422,7 +508,7 @@ test("delivery status pages with next and says when no next page is remembered",
                 )
                 assert.deepEqual(
                     (yield* reply("!milestone status birthday next")).embeds![0]!.description,
-                    "No celebrations planned yet",
+                    "No celebrations posted yet",
                 )
                 assert.match(
                     yield* send("!milestone status birthday next"),
@@ -468,7 +554,7 @@ test("a delivery status started in the server continues with next in the DM it w
                 yield* bot.idle()
                 assert.equal(
                     (next.body as { embeds: { description: string }[] }).embeds[0]!.description,
-                    "No celebrations planned yet",
+                    "No celebrations posted yet",
                 )
                 assert.deepEqual(cursors, [undefined, "synthetic_cursor"])
                 assert.equal(bot.failures().length, 0)

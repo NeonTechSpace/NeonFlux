@@ -7,6 +7,7 @@ import {
 } from "@neonflux/contracts/jail"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
+import { wakeHeldRewards } from "./levelingStore.ts"
 
 type Read = QueryCtx | MutationCtx
 export const readJailSettings = (ctx: Read, serverId: string) =>
@@ -79,8 +80,10 @@ export async function settleJail(
         return
     }
     if (record.releaseCaseNo !== row.caseNo || record.state !== "releasing") return
-    if (outcome === "succeeded") await ctx.db.delete(record._id)
-    else if (outcome === "uncertain") await ctx.db.patch(record._id, { state: "release-uncertain" })
+    if (outcome === "succeeded") {
+        await ctx.db.delete(record._id)
+        await wakeHeldRewards(ctx, row.serverId, row.targetId, now)
+    } else if (outcome === "uncertain") await ctx.db.patch(record._id, { state: "release-uncertain" })
     else
         await ctx.db.patch(record._id, {
             state: "active",

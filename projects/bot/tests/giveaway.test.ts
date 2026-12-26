@@ -177,7 +177,7 @@ test("Replies stay short: A full detail has at most 8 fields and a list says wha
         full.fields!.find(([name]) => name === "Not told by DM"),
         ["Not told by DM", "<@71>, <@72>"],
     )
-    assert.match(String(full.fields!.find(([name]) => name === "Valid entries read")![1]), /Only the first 5,000/)
+    assert.match(String(full.fields!.find(([name]) => name === "Entries read")![1]), /Only the first 5,000/)
     assert.equal(full.note, "Draw again with `?giveaway reroll 3`")
     const page = giveawayList([giveaway()], 1, "!", true)
     assert.deepEqual(page.fields, [["Next", "`!giveaway list next`"]])
@@ -305,6 +305,30 @@ test("End, cancel and reroll record what is wanted and name where the result app
                 { type: "reroll", giveawayNo: 3, count: 1 },
                 { type: "settings", patch: { enabled: false } },
             ])
+        }),
+    )
+})
+
+test("Ending a giveaway says when its draw waits, and a start with a deleted required role is refused", async () => {
+    const c = chatStore(),
+        query = c.store.query
+    let settings = { enabled: false, requiredRoleId: null as string | null }
+    c.store.query = (input) =>
+        query(input).pipe(
+            Effect.map((found) => ({ ...found, settings, ...(input.waits ? { waits: "off" as const } : {}) })),
+        )
+    await controlled(
+        Effect.gen(function* () {
+            const { say, p, f } = yield* chat(c.store)
+            for (const command of ["end 3", "reroll 3 1"]) {
+                yield* say(`!giveaway ${command}`)
+                assert.match(sent(p.replies.requests().at(-1)!).content, /waits until giveaways are turned on again/)
+            }
+            settings = { enabled: true, requiredRoleId: "77" }
+            c.operations.length = 0
+            yield* say(`!giveaway start 1d 2 <#${f.ids.channel}> Game key`)
+            assert.deepEqual(c.operations, [])
+            assert.match(sent(p.replies.requests().at(-1)!).content, /!giveaway role none/)
         }),
     )
 })
@@ -471,6 +495,10 @@ const page = (ids: readonly (string | { id: string; bot: boolean })[]) => ({
     },
 })
 const inOrder = (range: number) => range - 1
+const rolesRoute = (bot: Effect.Success<ReturnType<typeof createTestBot>>, ids: readonly string[]) =>
+    bot.rest.respond("GET /guilds/:id/roles", {
+        body: [bot.fixtures.ids.guild, ...ids].map((id) => bot.fixtures.role({ id })),
+    })
 
 test("A card goes through the publisher with the bot's fresh read, and the entry emoji follows once", async () => {
     await controlled(
@@ -610,6 +638,7 @@ test("A draw drops bots, NeonFlux and earlier winners, reads each candidate fres
         Effect.gen(function* () {
             const { bot, f } = yield* worker()
             yield* answerMemberRequests(bot)
+            rolesRoute(bot, ["77"])
             const claim = giveaway({ channelId: f.ids.channel, requiredRoleId: "77" })
             const s = workStore({
                 "draw-claim": { type: "draw", giveaway: claim, count: 2, excludeIds: ["1004"] },
@@ -823,6 +852,32 @@ test("A deleted card ends the draw, a refused read tries again later with a note
     }
 })
 
+test("A draw whose needed role was deleted waits for staff instead of ending without a winner", async () => {
+    await controlled(
+        Effect.gen(function* () {
+            const { bot, f } = yield* worker()
+            rolesRoute(bot, ["78"])
+            const s = workStore({
+                "draw-claim": {
+                    type: "draw",
+                    giveaway: giveaway({ channelId: f.ids.channel, requiredRoleId: "77" }),
+                    count: 1,
+                    excludeIds: [],
+                },
+            })
+            yield* processGiveaway(s.store, publishingBoundary().store, f.ids.guild, bot.client, {
+                giveawayNo: 3,
+                channelId: f.ids.channel,
+                action: "draw",
+            })
+            assert.deepEqual(s.operations, [
+                { type: "draw-claim", giveawayNo: 3 },
+                { type: "defer", giveawayNo: 3, problem: "role" },
+            ])
+        }),
+    )
+})
+
 test("A draw another pass took does nothing", async () => {
     await controlled(
         Effect.gen(function* () {
@@ -855,6 +910,7 @@ const ended = (channelId: string) =>
         ],
     })
 
+type SentNote = { content: string; allowed_mentions: unknown; message_reference?: { message_id: string } }
 test("The result edits the card with no ping, each winner gets a DM, and a failed DM stops nothing", async () => {
     await controlled(
         Effect.gen(function* () {
@@ -877,7 +933,16 @@ test("The result edits the card with no ping, each winner gets a DM, and a faile
             const body = edits.requests()[0]!.body as { content: string; allowed_mentions: unknown }
             assert.match(body.content, /Winners: <@71>, <@72>/)
             assert.deepEqual(body.allowed_mentions, { parse: [], users: [], roles: [], replied_user: false })
-            const dm = p.replies.requests().map(sent)
+            // One reply to the card names the winners and notifies only them
+            const [note, ...dm] = p.replies.requests().map((request) => request.body as SentNote)
+            assert.match(note!.content, /<@71> and <@72> won Game key/)
+            assert.equal(note!.message_reference?.message_id, CARD)
+            assert.deepEqual(note!.allowed_mentions, {
+                parse: [],
+                users: ["71", "72"],
+                roles: [],
+                replied_user: false,
+            })
             assert.equal(dm.length, 1)
             assert.match(dm[0]!.content, /You won Game key in /)
             assert.deepEqual(s.operations.at(-1), {
@@ -933,6 +998,65 @@ test("A cancel edits the card once its claim is held", async () => {
             })
             assert.match((edits.requests()[0]!.body as { content: string }).content, /cancelled: Game key/)
             assert.deepEqual(s.operations.at(-1), { type: "cancel-outcome", giveawayNo: 3, card: "sent" })
+        }),
+    )
+})
+
+test("A running giveaway gets its emoji back after someone cleared it, and other messages cost one read at most", () => {
+    const f = createFixtures(),
+        ended = giveaway({ giveawayNo: 40, messageId: "7040", state: "ended", phase: "done" }),
+        open = new Map([[3, giveaway({ channelId: f.ids.channel })]]),
+        reads: (number | undefined)[] = []
+    // The running giveaway is older than the first page
+    const store: GiveawayStore = {
+        query: (input) =>
+            Effect.sync(() => {
+                reads.push(input.giveawayNo)
+                const found =
+                    input.giveawayNo !== undefined
+                        ? open.get(input.giveawayNo)
+                        : input.beforeNo === undefined
+                          ? ended
+                          : open.get(3)
+                return {
+                    settings: { enabled: true, requiredRoleId: null },
+                    running: open.size,
+                    giveaways: found ? [found] : [],
+                    ...(found === ended ? { nextBeforeNo: 40 } : {}),
+                }
+            }),
+        manage: () => Effect.die("unused"),
+        work: () => Effect.succeed({ type: "due", items: [] }),
+    }
+    return controlled(
+        Effect.gen(function* () {
+            const bot = yield* createTestBot(
+                createBotOptions(
+                    { token: Redacted.make("synthetic-giveaway-token"), serverId: f.ids.guild },
+                    { giveaways: store, publishing: publishingBoundary().store },
+                ),
+            )
+            const added = bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
+            yield* bot.ready()
+            const clear = (messageId: string) =>
+                bot
+                    .emit("MESSAGE_REACTION_REMOVE_ALL", {
+                        channel_id: f.ids.channel,
+                        guild_id: f.ids.guild,
+                        message_id: messageId,
+                    })
+                    .pipe(Effect.andThen(bot.idle()))
+            yield* clear(CARD)
+            assert.equal(added.requests().length, 1)
+            assert.ok(decodeURIComponent(added.requests()[0]!.path).includes(GIVEAWAY_EMOJI))
+            const before = reads.length
+            for (const id of ["7040", "7050", "7051"]) yield* clear(id)
+            assert.equal(reads.length, before)
+            // A giveaway that ended meanwhile stays without the emoji
+            open.set(3, giveaway({ channelId: f.ids.channel, state: "ended", phase: "done" }))
+            yield* clear(CARD)
+            assert.equal(added.requests().length, 1)
+            assert.deepEqual(bot.failures(), [])
         }),
     )
 })

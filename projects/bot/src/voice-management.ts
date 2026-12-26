@@ -35,6 +35,7 @@ import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-
 import { clip, code, replyCard, replyText } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { explainRefusedReaction } from "./refused-reaction.ts"
 
 export class VoiceDashboardError extends Data.TaggedError("VoiceDashboardError")<{
     readonly problem: string
@@ -75,9 +76,10 @@ function describe(error: unknown) {
     }
     return "The voice command could not be completed"
 }
+const members = (count: number) => `${count} member${count === 1 ? "" : "s"}`
 const rooms = (generator: VoiceGenerator) =>
     `Rooms named "${generator.template}"${generator.categoryId ? ` in ${format.channelMention(generator.categoryId)}` : ""}, ` +
-    `${generator.userLimit ? `up to ${generator.userLimit} members` : "no member limit"}, ${generator.region ? `region ${generator.region}` : "automatic region"}` +
+    `${generator.userLimit ? `up to ${members(generator.userLimit)}` : "no member limit"}, ${generator.region ? `region ${generator.region}` : "automatic region"}` +
     `${generator.panel === false ? ", no controls card" : ""}`
 /** The one generator setting a command changed, with its new value */
 function generatorChange(patch: VoiceGeneratorPatch, generator: VoiceGenerator) {
@@ -91,7 +93,7 @@ function generatorChange(patch: VoiceGeneratorPatch, generator: VoiceGenerator) 
     if (patch.template !== undefined) return `${from} are now named "${generator.template}"`
     if (patch.userLimit !== undefined)
         return generator.userLimit
-            ? `${from} now hold up to ${generator.userLimit} members`
+            ? `${from} now hold up to ${members(generator.userLimit)}`
             : `${from} now have no member limit`
     if (patch.panel !== undefined)
         return patch.panel ? `${from} now get a controls card` : `${from} no longer get a controls card`
@@ -319,6 +321,7 @@ type RoomAction =
     | { type: "limit-step"; roomId: string; by: 1 | -1 }
 const paused = "Room commands are paused while the server's DEFCON level is raised"
 const notReady = "NeonFlux is still reading who is in voice. Try again in a minute"
+const unread = "NeonFlux cannot read the voice rooms right now. Try again in a minute"
 const timedOut = "You cannot change a voice room while you are timed out"
 const jailedActor = "You cannot change a voice room while you are jailed"
 
@@ -429,9 +432,10 @@ function changeRoom(
     request: RoomAction,
 ) {
     return Effect.gen(function* () {
-        if (request.roomId === undefined) yield* runtime.ready
-        const roomId = request.roomId ?? runtime.ownedRoom(actorId)?.channelId
-        if (!roomId) return refused("You do not own a temporary voice room. Join a generator to create one")
+        const ready = request.roomId !== undefined || (yield* runtime.ready),
+            roomId = request.roomId ?? runtime.ownedRoom(actorId)?.channelId
+        if (!roomId)
+            return refused(ready ? "You do not own a temporary voice room. Join a generator to create one" : unread)
         // Fresh native reads come first, then the backend confirms the room record and the owner or staff rule
         const { authority, actor, botBits } = yield* readVoiceAuthority(client, serverId, actorId, roomId)
         const checked = yield* store.query({ serverId, operation: { type: "authority", actor, channelId: roomId } })
@@ -500,9 +504,11 @@ function changeRoom(
         // What the room's website page shows. Fluxer's overwrites stay the truth for every decision above
         const record = (changed: Partial<Omit<VoiceRoomView, "observedAt">>) =>
             Effect.gen(function* () {
+                const regions = yield* offeredVoiceRegions(client)
                 yield* runtime.updateRoom(roomId, {
                     view: {
                         ...roomView(channel, overwrites, serverId),
+                        ...(regions.length ? { regions } : {}),
                         ...changed,
                         observedAt: yield* Clock.currentTimeMillis,
                     },
@@ -525,7 +531,7 @@ function changeRoom(
                     : steppedLimit(channel.userLimit ?? 0, command.by, runtime.occupants(roomId)?.length ?? 0)
             yield* client.channels.edit(roomId, { userLimit: limit })
             yield* record({ userLimit: limit })
-            return done(limit ? `Room limit set to ${limit} members` : "Room limit removed")
+            return done(limit ? `Room limit set to ${members(limit)}` : "Room limit removed")
         }
         if (command.type === "region") {
             if (command.region !== null) {
@@ -609,6 +615,17 @@ function changeRoom(
         )
     })
 }
+/** The regions Fluxer named when the bot connected, each once, as the website lists them */
+export const offeredVoiceRegions = (client: Client) =>
+    client.voice
+        .getRegions()
+        .pipe(
+            Effect.map((regions) =>
+                [...new Map(regions.map(({ id, name }) => [id, { id, name: clip(name || id, 100, "") }])).values()]
+                    .filter(({ id }) => id.length <= 64)
+                    .slice(0, 50),
+            ),
+        )
 const roomView = (
     channel: {
         readonly name?: string | undefined
@@ -727,8 +744,8 @@ function handOverRoom(
 }
 
 /**
- * A reaction on a room's controls card applies the same rule as the command it stands for. The member's reaction goes once either way and
- * a refused one gets no reply. A reaction on any other message answers false after reading only memory. Answers whether the message was a card
+ * A reaction on a room's controls card applies the same rule as the command it stands for. The member's reaction goes once either way, and
+ * a note under the card says for a moment why a refused one changed nothing. A reaction on any other message answers false after reading only memory. Answers whether the message was a card
  */
 export function handleVoicePanelReaction(
     store: VoiceStore,
@@ -743,7 +760,7 @@ export function handleVoicePanelReaction(
         if (!roomId) return false
         const action = voicePanelAction(reaction.emoji)
         if (!action) return true
-        yield* (
+        const outcome = yield* (
             action === "claim"
                 ? handOverRoom(store, runtime, client, serverId, userId, { type: "claim" }, roomId)
                 : changeRoom(
@@ -758,7 +775,22 @@ export function handleVoicePanelReaction(
                             ? { type: "toggle-hide", roomId }
                             : { type: "limit-step", roomId, by: action === "limit-up" ? 1 : -1 },
                   )
-        ).pipe(Effect.catch((error) => warnFailure("A room controls reaction could not be applied", error)))
+        ).pipe(
+            Effect.catch((error) =>
+                warnFailure("A room controls reaction could not be applied", error).pipe(
+                    Effect.as(refused(describe(error))),
+                ),
+            ),
+        )
+        // Everyone in the room can read the note, so a jail stays unsaid
+        if (!outcome.ok && !isConfined(serverId, userId))
+            yield* explainRefusedReaction(
+                client,
+                serverId,
+                reaction.channelId,
+                userId,
+                withPrefix(outcome.text, replyPrefix(serverId, serverId)),
+            )
         yield* client.messages
             .removeUserReaction({ id: reaction.id, channelId: reaction.channelId }, reaction.emoji.name!, userId, {
                 timeoutMs: 5000,
@@ -782,14 +814,16 @@ function memberRequest(
 ): Effect.Effect<RoomOutcome, unknown> {
     return Effect.gen(function* () {
         if (operation.type === "lookup") {
-            yield* runtime.ready
-            const room = runtime.ownedRoom(actorId)
-            if (!room) return done("No room")
+            const ready = yield* runtime.ready,
+                room = runtime.ownedRoom(actorId)
+            if (!room) return ready ? done("No room") : refused(unread)
             const { authority } = yield* readVoiceAuthority(client, serverId, actorId, room.channelId)
             if (!authority.channel) return refused("That channel is not a temporary voice room")
+            const regions = yield* offeredVoiceRegions(client)
             yield* runtime.updateRoom(room.channelId, {
                 view: {
                     ...roomView(authority.channel, authority.channel.permissionOverwrites ?? [], serverId),
+                    ...(regions.length ? { regions } : {}),
                     observedAt: yield* Clock.currentTimeMillis,
                 },
             })

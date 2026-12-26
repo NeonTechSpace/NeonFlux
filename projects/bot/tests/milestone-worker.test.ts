@@ -96,9 +96,10 @@ test("milestone admitted ready row ignores future rescan and uses separate bot a
             assert.equal(claim.milestoneContext!.participant.member.userId, p.targetId)
             assert.equal(claim.eventContext, undefined)
             assert.equal(claim.scheduleContext, undefined)
+            // Whatever the post mentions, only the member it celebrates is notified
             assert.deepEqual((p.send.requests()[0]!.body as { allowed_mentions: unknown }).allowed_mentions, {
                 parse: [],
-                users: [],
+                users: [p.targetId],
                 roles: [],
                 replied_user: false,
             })
@@ -337,19 +338,45 @@ test("scoped milestone worker makes no request until woken, then follows a conti
     )
 })
 // A store that only answers the departure reads of members, and records which members were read in order
-function departureStore(fail: ReadonlySet<string> = new Set()) {
-    const observed: string[] = []
+function departureStore(fail: ReadonlySet<string> = new Set(), enrolled = () => true) {
+    const observed: string[] = [],
+        asked: string[] = []
     const store = {
         delivery: (input: { operation: { type: string; userId?: string } }) =>
             Effect.suspend(() => {
+                asked.push(input.operation.type)
+                if (input.operation.type === "enrolled")
+                    return Effect.succeed<object>({ type: "progress", recorded: enrolled() })
                 observed.push(input.operation.userId!)
                 return fail.has(input.operation.userId!)
                     ? Effect.die("Synthetic failure")
                     : Effect.succeed({ type: "member-targets", targets: [] })
             }),
     } as unknown as MilestonesStore
-    return { store, observed }
+    return { store, observed, asked }
 }
+
+test("a server without sign-ups asks once an hour however many members come and go, and again after a sign-up", async () => {
+    let enrolled = false
+    const { store, observed, asked } = departureStore(undefined, () => enrolled)
+    await controlled(
+        Effect.gen(function* () {
+            const bot = yield* createTestBot({ token: "synthetic-milestone-token" })
+            const worker = yield* startMilestonesWorker(store, publishingBoundary().store, "1", bot.client)
+            for (let userId = 11; userId < 40; userId++) {
+                yield* worker.notifyMember(String(userId))
+                yield* TestClock.adjust("1 minute")
+            }
+            assert.deepEqual([observed, asked], [[], ["enrolled"]])
+            // The bot records every sign-up itself and passes on that something changed
+            enrolled = true
+            yield* worker.notify()
+            yield* worker.notifyMember("50")
+            yield* TestClock.adjust("1 second")
+            assert.ok(observed.includes("50"))
+        }),
+    )
+})
 
 test("every queued member join or leave is observed right away, not one per minute", async () => {
     const { store, observed } = departureStore()

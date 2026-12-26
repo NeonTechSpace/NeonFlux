@@ -165,7 +165,9 @@ export function eventsBoundary(overrides: Partial<EventsStore> = {}) {
                       ? { type: "head", claimed: false }
                       : input.operation.type === "notice-claim"
                         ? { type: "notices" }
-                        : { type: "progress", recorded: true },
+                        : input.operation.type === "card-claim"
+                          ? { type: "card-work" }
+                          : { type: "progress", recorded: true },
             ),
         delivery: (input) =>
             record<EventsDeliveryResult>(

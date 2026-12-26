@@ -31,22 +31,40 @@ export const publishingEventConsumer = v.object({
     offsetMinutes: v.optional(v.number()),
     deliveryId: v.optional(v.string()),
 })
+const eventsMove = v.object({
+    occurrenceNo: v.number(),
+    fromStartsAt: v.number(),
+    cancelled: v.optional(v.boolean()),
+    // Only members up to this one are told. The others hear of the change from the notice that was going out when it was made
+    upTo: v.optional(v.string()),
+})
 /** Members whose dates changed and who are still to be told: The changed dates, and where the claimed pages stopped */
 export const eventsNotice = v.object({
     revision: v.number(),
-    moves: v.array(
-        v.object({ occurrenceNo: v.number(), fromStartsAt: v.number(), cancelled: v.optional(v.boolean()) }),
-    ),
+    moves: v.array(eventsMove),
     cursor: v.optional(v.object({ afterUserId: v.string() })),
     sent: v.number(),
     failed: v.number(),
     // Changes made after this notice began going out. They become the next notice once this one is done
-    next: v.optional(
+    next: v.optional(v.object({ revision: v.number(), moves: v.array(eventsMove) })),
+})
+/**
+ * What the bot knows of an event's posted card. occurrenceNo is the date it shows, and clearedAt the time before which the reactions on it may
+ * have been taken off for the next date. fresh says that all of them were, so each one there now answers the date shown. claim is a change under
+ * way, and gone means its message was deleted
+ */
+export const eventsCardWork = v.object({
+    occurrenceNo: v.optional(v.number()),
+    clearedAt: v.optional(v.number()),
+    fresh: v.optional(v.boolean()),
+    tries: v.optional(v.number()),
+    gone: v.optional(v.boolean()),
+    claim: v.optional(
         v.object({
-            revision: v.number(),
-            moves: v.array(
-                v.object({ occurrenceNo: v.number(), fromStartsAt: v.number(), cancelled: v.optional(v.boolean()) }),
-            ),
+            expiresAt: v.number(),
+            generation: v.number(),
+            content: publishingContent,
+            occurrenceNo: v.optional(v.number()),
         }),
     ),
 })

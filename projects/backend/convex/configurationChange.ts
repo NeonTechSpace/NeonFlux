@@ -85,7 +85,9 @@ async function auditFocus(
         case "events":
             if (typeof op.eventNo === "number") return { events: [op.eventNo] }
             if (op.type === "create") return { events: [(await eventSettings(ctx, serverId))?.nextEventNo ?? 1] }
-            return op.type === "settings" || op.type === "threads" || op.type === "preset" ? { events: [] } : {}
+            return op.type === "settings" || op.type === "threads" || op.type === "mentions" || op.type === "preset"
+                ? { events: [] }
+                : {}
         case "schedules":
             if (typeof op.scheduleNo === "number") return { schedules: [op.scheduleNo] }
             if (op.type === "create")

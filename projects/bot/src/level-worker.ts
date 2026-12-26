@@ -72,7 +72,12 @@ function applyLevelAccount(
                             Effect.tapError((error) =>
                                 Effect.sync(() => {
                                     refusal = error.status === 403
-                                    if (refusal && error.code !== "ROLE_NOT_ELIGIBLE") ineligible = false
+                                    if (
+                                        refusal &&
+                                        error.code !== "ROLE_NOT_ELIGIBLE" &&
+                                        error.code !== "MEMBER_NOT_READY"
+                                    )
+                                        ineligible = false
                                 }),
                             ),
                         )

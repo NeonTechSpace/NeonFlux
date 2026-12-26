@@ -111,8 +111,14 @@ async function fixture() {
             })
         ).jobId
     const view = async () => t.query(api.profiles.member, { sessionToken: await token(), serverId: "10" })
-    const apply = async (jobId: string, roleIds: string[] = []) =>
-        (await http("/profile/apply", { jobId, actorId: "20", member: member(roleIds) })).job as ProfileJob
+    const apply = async (jobId: string, roleIds: string[] = [], joinedAt?: string) =>
+        (
+            await http("/profile/apply", {
+                jobId,
+                actorId: "20",
+                member: { ...member(roleIds), ...(joinedAt ? { joinedAt } : {}) },
+            })
+        ).job as ProfileJob
     const show = async (
         callerRoles: string[] = [],
         targetRoles: string[] = [],
@@ -421,5 +427,22 @@ test("A jailed member's text stays out of their profile, which refuses on the we
     const job = await f.apply(await f.ask(saved))
     assert.equal(job.state, "failed")
     assert.match(job.error ?? "", /while you are jailed/)
+    assert.equal((await f.view()).profile, null)
+    // The same goes for a member who did not accept the rules yet
+    await f.t.run(async (ctx) => {
+        await ctx.db.delete((await ctx.db.query("jailRecords").first())!._id)
+        await ctx.db.insert("rolePanels", {
+            serverId: "10",
+            name: "rules",
+            kind: "verification",
+            enabled: false,
+            revision: 1,
+            exclusive: false,
+            mappings: [{ emoji: "ok", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }],
+            withdrawing: false,
+        })
+    })
+    const early = await f.apply(await f.ask(saved), [], "2023-01-01T00:00:00.000Z")
+    assert.match(early.error ?? "", /rules/)
     assert.equal((await f.view()).profile, null)
 })

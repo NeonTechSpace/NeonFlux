@@ -6,7 +6,7 @@ import type { PublishingStore } from "./publishing-store.ts"
 import { readSuggestionCardContext } from "./suggestion-permissions.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import { prepareSuggestionPost, SuggestionTagError } from "./suggestion-forum.ts"
-import { forgetSuggestionCards, seedSuggestionReactions } from "./suggestion-reactions.ts"
+import { rememberSuggestionCard, seedSuggestionReactions } from "./suggestion-reactions.ts"
 import { warnFailure } from "./contained.ts"
 
 export class SuggestionsHandlingError extends Data.TaggedError("SuggestionsHandlingError")<{
@@ -98,7 +98,12 @@ export function processSuggestionCard(
                 id: delivered.messageId,
                 channelId: delivered.threadId ?? grant.channelId,
             })
-            forgetSuggestionCards(client, serverId, false)
+            rememberSuggestionCard(client, serverId, {
+                suggestionNo: card.suggestionNo,
+                channelId: card.channelId,
+                cardChannelId: delivered.threadId ?? grant.channelId,
+                messageId: delivered.messageId,
+            })
         }
         return delivered
     })

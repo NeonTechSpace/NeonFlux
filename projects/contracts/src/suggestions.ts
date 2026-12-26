@@ -14,7 +14,9 @@ import { EventsContext } from "./events.ts"
 export const SUGGESTIONS_DAY = 86400000,
     SUGGESTIONS_BATCH = 20,
     /** Posted cards per card-index page, which the bot reads to the end */
-    SUGGESTIONS_CARD_PAGE = 200
+    SUGGESTIONS_CARD_PAGE = 200,
+    /** How old a member's forum post may be when it becomes a suggestion, an hour less than its receipt stays */
+    SUGGESTIONS_POST_AGE_MS = 23 * 3600000
 const optional = Schema.optionalKey
 const boundedText = (max: number) => Str(max).check(Schema.makeFilter((value) => value.trim().length > 0))
 export const SuggestionsState = Schema.Literals(["under-review", "planned", "completed", "declined", "withdrawn"])

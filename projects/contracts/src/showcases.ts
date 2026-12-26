@@ -76,8 +76,12 @@ export const ShowcaseManageRequest = Schema.Struct({
 export type ShowcaseManageRequest = typeof ShowcaseManageRequest.Type
 export const ShowcaseSettingsRequest = Schema.Struct({ serverId: Id })
 export type ShowcaseSettingsRequest = typeof ShowcaseSettingsRequest.Type
-/** Newest first, at most 10, optionally one member's */
-export const ShowcaseListRequest = Schema.Struct({ serverId: Id, authorId: Schema.optionalKey(Id) })
+/** Newest first, at most 10, optionally one member's or the ones before a number */
+export const ShowcaseListRequest = Schema.Struct({
+    serverId: Id,
+    authorId: Schema.optionalKey(Id),
+    beforeNo: Schema.optionalKey(Int(1)),
+})
 export type ShowcaseListRequest = typeof ShowcaseListRequest.Type
 export const ShowcaseListResult = Schema.Struct({ showcases: List(Showcase, 10), more: Schema.Boolean })
 export type ShowcaseListResult = typeof ShowcaseListResult.Type

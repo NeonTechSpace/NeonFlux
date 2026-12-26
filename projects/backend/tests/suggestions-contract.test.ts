@@ -1399,7 +1399,7 @@ test("logical terminal expiry precedes bounded cleanup and preserves unresolved 
     assert.equal(remaining[0]!.suggestionNo, unknown.suggestionNo)
 })
 
-test("terminal forgetting follows advertised bounded continuation and leaves unrelated canonical state intact", async (t) => {
+test("one forget command deletes a closed suggestion with all its votes and leaves unrelated canonical state intact", async (t) => {
     const f = await fixture(t)
     await f.open()
     const row = await f.submit("Synthetic bounded erasure"),
@@ -1415,50 +1415,36 @@ test("terminal forgetting follows advertised bounded continuation and leaves unr
         confirm: true,
     })
     assert.equal(withdrawn.type, "suggestion")
-    let complete = false,
-        pages = 0
     await withNative(f, ({ Effect, Redacted }, bot) =>
         Effect.gen(function* () {
             const replies: string[] = []
-            for (let page = 0; page < 6 && !complete; page++) {
-                const source = f.source(),
-                    args = ["forget", String(row.suggestionNo), "confirm"]
-                bot.rest.respond(`GET /channels/30/messages/${source.messageId}`, {
-                    body: bot.fixtures.message({
-                        id: source.messageId,
-                        guild_id: "1",
-                        channel_id: "30",
-                        author: bot.fixtures.user({ id: "10" }),
-                        timestamp: new Date(f.now()).toISOString(),
+            const source = f.source(),
+                args = ["forget", String(row.suggestionNo), "confirm"]
+            bot.rest.respond(`GET /channels/30/messages/${source.messageId}`, {
+                body: bot.fixtures.message({
+                    id: source.messageId,
+                    guild_id: "1",
+                    channel_id: "30",
+                    author: bot.fixtures.user({ id: "10" }),
+                    timestamp: new Date(f.now()).toISOString(),
+                }),
+            })
+            const message = yield* bot.client.messages.fetch({ channelId: "30", id: source.messageId })
+            const event = {
+                client: bot.client,
+                message,
+                reply: (input: { content: string }) =>
+                    Effect.sync(() => {
+                        replies.push(input.content)
                     }),
-                })
-                const message = yield* bot.client.messages.fetch({ channelId: "30", id: source.messageId })
-                const event = {
-                    client: bot.client,
-                    message,
-                    reply: (input: { content: string }) =>
-                        Effect.sync(() => {
-                            replies.push(input.content)
-                        }),
-                } as Parameters<typeof handleSuggestionCommand>[3]
-                yield* handleSuggestionCommand(
-                    f.store,
-                    { token: Redacted.make("synthetic-suggestion-forget-token"), serverId: "1" },
-                    parseSuggestionCommand(args),
-                    event,
-                )
-                pages++
-                const reply = replies.at(-1)!
-                const count = /(?:Removed|forgotten,) (\d+) records/.exec(reply)
-                assert(count)
-                assert(Number(count[1]) <= 20)
-                complete = reply.includes("forgotten, ")
-                if (!complete) {
-                    const continuation = /Continue: `!suggest forget (\d+) confirm`/.exec(reply)
-                    assert(continuation)
-                    assert.equal(Number(continuation[1]), row.suggestionNo)
-                }
-            }
+            } as Parameters<typeof handleSuggestionCommand>[3]
+            yield* handleSuggestionCommand(
+                f.store,
+                { token: Redacted.make("synthetic-suggestion-forget-token"), serverId: "1" },
+                parseSuggestionCommand(args),
+                event,
+            )
+            assert.match(replies.at(-1)!, /is being forgotten/)
             assert(
                 !bot
                     .requests()
@@ -1466,8 +1452,7 @@ test("terminal forgetting follows advertised bounded continuation and leaves unr
             )
         }),
     )
-    assert(complete)
-    assert(pages >= 2)
+    await f.settle()
     await f.reject(
         f.store.query(f.queryInput({ type: "show", suggestionNo: row.suggestionNo })),
         SuggestionsStoreError,

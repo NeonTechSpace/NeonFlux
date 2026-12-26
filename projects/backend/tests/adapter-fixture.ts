@@ -87,11 +87,14 @@ export async function adapterFixture(
             throw new Error("Adapter contract tests do not subscribe")
         },
     }
+    /** Runs the background work the calls so far scheduled */
+    const settle = () =>
+        backend.finishAllScheduledFunctions(() => {
+            if (controlTimers) t.mock.timers.tick(0)
+        })
     t.after(async () => {
         try {
-            await backend.finishAllScheduledFunctions(() => {
-                if (controlTimers) t.mock.timers.tick(0)
-            })
+            await settle()
             assert.equal(blockedNetwork, 0)
             t.diagnostic(`${calls.length} in-process backend calls, no real network`)
         } finally {
@@ -110,6 +113,7 @@ export async function adapterFixture(
     const { Effect, Exit, Redacted } = await import(pathToFileURL(botRequire.resolve("effect")).href)
     return {
         backend,
+        settle,
         config: { url: origin, secret: Redacted.make(secret), client },
         wrongConfig: { url: origin, secret: Redacted.make("synthetic-wrong-secret-not-a-credential"), client },
         calls,

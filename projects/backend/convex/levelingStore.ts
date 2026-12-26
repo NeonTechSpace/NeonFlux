@@ -6,6 +6,7 @@ import {
     defaultLevelingSettings,
     levelForXp,
     levelStartXp,
+    LEVELING_DEFER,
     LEVELING_XP_CAP,
     nextLevelXp,
 } from "./levelingDomain.ts"
@@ -163,7 +164,7 @@ export async function backfillRankCounts(ctx: MutationCtx, state: Doc<"levelingS
         )
         .take(BACKFILL_BATCH)
     for (const row of rows)
-        if (row.rankXp === undefined && row.xp > 0 && row.scoreEpoch === state.config.scoreEpoch)
+        if (row.rankXp === undefined && !row.away && row.xp > 0 && row.scoreEpoch === state.config.scoreEpoch)
             await ctx.db.patch(row._id, await rankProfile(ctx, row, row.xp, row.scoreEpoch))
     const done = rows.length < BACKFILL_BATCH
     await ctx.db.patch(state._id, {
@@ -174,11 +175,13 @@ export async function backfillRankCounts(ctx: MutationCtx, state: Doc<"levelingS
 }
 // Exact rank is one plus the members with more XP. They are the members of higher levels, of higher blocks of the member's level
 // and of higher scores in the member's block, at most about 2,200 small rows. Equal XP shares a rank, and the member's own score
-// row says how many others share it. A server still being counted has no rank yet
+// row says how many others share it. A member who left is in no count, so their rank is the one they would come back to. A server still
+// being counted has no rank yet
 export async function levelingRank(
     ctx: LevelingRead,
     state: Doc<"levelingSettings">,
     xp: number,
+    away = false,
 ): Promise<LevelingRank> {
     if (state.countsReady !== true) return { type: "counting" }
     const { serverId } = state,
@@ -203,11 +206,11 @@ export async function levelingRank(
         )
         .take(1001)
     const sum = (rows: { count: number }[]) => rows.reduce((total, row) => total + row.count, 0),
-        own = scores.find((row) => row.xp === xp)?.count ?? 1
+        same = scores.find((row) => row.xp === xp)?.count ?? 0
     return {
         type: "exact",
         position: sum(levels) + sum(blocks) + sum(scores.filter((row) => row.xp > xp)) + 1,
-        tied: own - 1,
+        tied: Math.max(0, away ? same : same - 1),
     }
 }
 // The profile count reports stored members, and the dirty count pending reward reconciliation, in !level status
@@ -269,6 +272,40 @@ export async function queueLeveling(ctx: MutationCtx, serverId: string, userId: 
     if (!profile) return
     if (profile.rewardDueAt === undefined) await levelingCount(ctx, serverId, "dirty", 1)
     await ctx.db.patch(profile._id, { rewardMark: advance(profile.rewardMark ?? 0), rewardDueAt: now })
+}
+/**
+ * Makes a member's held rewards due again in a minute, once what held them, such as missing rules or a jail, is over. By then Fluxer shows
+ * the roles they got back
+ */
+export async function wakeHeldRewards(ctx: MutationCtx, serverId: string, userId: string, now = Date.now()) {
+    const profile = await readProfile(ctx, serverId, userId)
+    if (profile?.rewardDueAt !== undefined && profile.rewardDueAt > now + LEVELING_DEFER)
+        await ctx.db.patch(profile._id, { rewardDueAt: now + LEVELING_DEFER })
+}
+/** Takes the scores of members who left off the leaderboard and out of the rank counts, and puts those of members who came back on it again */
+export async function markPresence(
+    ctx: MutationCtx,
+    serverId: string,
+    left: readonly string[],
+    back: readonly string[],
+): Promise<boolean> {
+    const state = await readLeveling(ctx, serverId)
+    if (!state?.config.enabled) return false
+    for (const [userIds, away] of [
+        [left, true],
+        [back, false],
+    ] as const)
+        for (const userId of userIds) {
+            const profile = await readProfile(ctx, serverId, userId)
+            if (!profile || (profile.away === true) === away) continue
+            // A score of an earlier season is in no count either way
+            const counted = !away && profile.scoreEpoch === state.config.scoreEpoch ? profile.xp : 0
+            await ctx.db.patch(profile._id, {
+                away: away ? true : undefined,
+                ...(await rankProfile(ctx, profile, counted, profile.scoreEpoch)),
+            })
+        }
+    return true
 }
 export async function startLevelingSweep(ctx: MutationCtx, serverId: string) {
     const state = await levelingState(ctx, serverId)

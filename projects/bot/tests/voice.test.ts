@@ -451,6 +451,74 @@ test("an empty room is deleted only after the full grace period and its record i
     )
 })
 
+test("an empty room whose read or deletion failed is tried again, each time after a longer wait", async () => {
+    await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native, memory) =>
+        Effect.gen(function* () {
+            yield* snapshot(bot)
+            const after = (wait: string) => TestClock.adjust(wait as "1 seconds").pipe(Effect.andThen(bot.idle()))
+            const failing = { status: 403, body: { code: "MISSING_PERMISSIONS", message: "Missing Permissions" } }
+            const reads = bot.rest.respond("GET /channels/7001", failing)
+            yield* after("45 seconds")
+            assert.equal(reads.requests().length, 1)
+            // The read works again, and now the deletion is refused
+            bot.rest.respond("GET /channels/7001", { body: bot.fixtures.channel({ id: "7001", type: 2 }) })
+            const refused = bot.rest.respond("DELETE /channels/7001", failing)
+            yield* after("89 seconds")
+            assert.equal(refused.requests().length, 0)
+            yield* after("1 seconds")
+            assert.equal(refused.requests().length, 1)
+            assert.equal(memory.rooms.has("7001"), true)
+            const removed = bot.rest.respond("DELETE /channels/7001", { status: 204 })
+            yield* after("179 seconds")
+            assert.equal(removed.requests().length, 0)
+            yield* after("1 seconds")
+            assert.equal(removed.requests().length, 1)
+            assert.equal(memory.rooms.has("7001"), false)
+        }),
+    )
+})
+
+test("a member who joins a full generator again and again reads why once in five minutes", async () => {
+    const rooms = Array.from({ length: 50 }, (_, index) => room(String(7100 + index), String(8100 + index)))
+    await run({ generators: [generator()], rooms }, (bot, native) =>
+        Effect.gen(function* () {
+            // Someone sits in every room, so none is free
+            yield* snapshot(
+                bot,
+                rooms.map((value, index) => voice(bot, value.ownerId, value.channelId, `r${index}`)),
+            )
+            const join = Effect.gen(function* () {
+                yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, strangerId, generatorId, "c1"))
+                yield* bot.idle()
+                yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, strangerId, null, "c1"))
+                yield* bot.idle()
+            })
+            for (let index = 0; index < 4; index++) yield* join
+            assert.equal(replies(native).length, 1)
+            yield* TestClock.adjust("5 minutes")
+            yield* join
+            assert.equal(replies(native).length, 2)
+        }),
+    )
+})
+
+test("a room command says that the rooms cannot be read while the backend is away, and names one member as one", async () => {
+    await run({ generators: [generator({ userLimit: 1 })], rooms: [room("7001")] }, (bot, native, memory) =>
+        Effect.gen(function* () {
+            const query = memory.store.query
+            memory.store.query = () => Effect.fail(new VoiceStoreError({ operation: "query", status: null }))
+            yield* say(bot, ownerId, "!voice lock")
+            yield* bot.idle()
+            assert.match(replies(native).at(-1)!, /cannot read the voice rooms/)
+            memory.store.query = query
+            yield* TestClock.adjust("1 minute")
+            yield* say(bot, ownerId, "!voice limit 1")
+            yield* bot.idle()
+            assert.equal(replies(native).at(-1), "Room limit set to 1 member")
+        }),
+    )
+})
+
 test("a member who joins during the grace period keeps the room", async () => {
     await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native) =>
         Effect.gen(function* () {
@@ -2708,7 +2776,7 @@ test("a new room gets a controls card with five reactions, unless its generator 
     )
 })
 
-test("panel reactions apply the command's rule, the reaction goes either way and a refusal gets no reply", async () => {
+test("panel reactions apply the command's rule, the reaction goes either way and a refusal leaves one short note", async () => {
     const owned = { ...room("7001"), panelMessageId: "8001" }
     await run({ generators: [generator()], rooms: [owned] }, (bot, native, memory) =>
         Effect.gen(function* () {
@@ -2717,7 +2785,7 @@ test("panel reactions apply the command's rule, the reaction goes either way and
             const react = (userId: string, emoji: string) =>
                 panelReaction(bot, userId, "8001", emoji).pipe(Effect.andThen(bot.idle()))
             const before = native.messages.requests().length
-            // A member who owns nothing is refused without a word, in every control
+            // A member who owns nothing is refused in every control, with one note however often they try
             for (const emoji of [lockEmoji, hideEmoji, upEmoji, downEmoji]) yield* react(strangerId, emoji)
             assert.equal(native.edit.requests().length, 0)
             assert.equal(native.overwrite.requests().length, 0)
@@ -2755,7 +2823,19 @@ test("panel reactions apply the command's rule, the reaction goes either way and
             assert.equal(memory.rooms.get("7001")!.ownerId, ownerId)
             yield* react(strangerId, claimEmoji)
             assert.equal(memory.rooms.get("7001")!.ownerId, strangerId)
-            assert.equal(native.messages.requests().length, before, "no reaction ever replies")
+            // Only refused reactions are answered, once a member while their note is there, and the notes go again
+            assert.deepEqual(
+                native.messages
+                    .requests()
+                    .slice(before)
+                    .map(
+                        (request) => (request.body as { allowed_mentions: { users: string[] } }).allowed_mentions.users,
+                    ),
+                [[strangerId], [adminId]],
+            )
+            yield* TestClock.adjust("15 seconds")
+            yield* bot.idle()
+            assert.equal(native.removeMessage.requests().length, 2)
             assert.equal(bot.failures().length, 0)
         }),
     )

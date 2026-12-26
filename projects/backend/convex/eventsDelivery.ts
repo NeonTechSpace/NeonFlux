@@ -1,4 +1,5 @@
 import {
+    EVENTS_REMINDER_MENTIONS,
     EventsDeliveryRequest,
     type EventsDeliveryBinding,
     type EventsDeliveryGrant,
@@ -22,6 +23,7 @@ import {
     eventRow,
     eventSettings,
     lifecycle,
+    mentionMembers,
     occurrenceRow,
     publicDelivery,
     publicEvent,
@@ -114,6 +116,73 @@ async function recordThread(
     } else fail(400, "Invalid event discussion outcome")
     return { type: "progress" as const, recorded: true }
 }
+/** The members a reminder mentions, those with a seat on its date, while the server wants reminders to mention them */
+async function reminderMentions(ctx: MutationCtx, { serverId, eventNo, occurrenceNo }: Doc<"eventOccurrences">) {
+    if ((await eventSettings(ctx, serverId))?.mentions === false) return []
+    const going = await ctx.db
+        .query("eventRsvps")
+        .withIndex("by_queue", (q) =>
+            q.eq("serverId", serverId).eq("eventNo", eventNo).eq("occurrenceNo", occurrenceNo).eq("allocation", "seat"),
+        )
+        .take(EVENTS_REMINDER_MENTIONS)
+    return going.map((row) => row.userId)
+}
+const STATUS_PAGE = 10,
+    WAITING_STATES = ["queued", "blocked", "reserved"] as const,
+    ENDED_STATES = ["sent", "uncertain", "failed", "skipped"] as const
+/**
+ * One page of an event's reminders: First the ones still to come, soonest first, then the ones that are done, newest first. A change replaces
+ * every waiting reminder, so the cancelled ones only repeat what it replaced and are left out
+ */
+async function reminderPage(
+    ctx: MutationCtx,
+    serverId: string,
+    eventNo: number,
+    cursor: Doc<"eventDeliveries"> | null,
+): Promise<Doc<"eventDeliveries">[]> {
+    const read = async (
+        states: readonly Doc<"eventDeliveries">["state"][],
+        order: "asc" | "desc",
+        after: Doc<"eventDeliveries"> | null,
+    ) => {
+        const rows = []
+        for (const state of states) {
+            const reminders = () => ctx.db.query("eventDeliveries")
+            // Reminders due at the same time follow in the order they were stored
+            const tied = after
+                ? await reminders()
+                      .withIndex("by_event_due", (q) => {
+                          const at = q
+                              .eq("serverId", serverId)
+                              .eq("eventNo", eventNo)
+                              .eq("state", state)
+                              .eq("dueAt", after.dueAt)
+                          return order === "asc"
+                              ? at.gt("_creationTime", after._creationTime)
+                              : at.lt("_creationTime", after._creationTime)
+                      })
+                      .order(order)
+                      .take(STATUS_PAGE + 1)
+                : []
+            const later = await reminders()
+                .withIndex("by_event_due", (q) => {
+                    const all = q.eq("serverId", serverId).eq("eventNo", eventNo).eq("state", state)
+                    if (!after) return all
+                    return order === "asc" ? all.gt("dueAt", after.dueAt) : all.lt("dueAt", after.dueAt)
+                })
+                .order(order)
+                .take(STATUS_PAGE + 1)
+            rows.push(...tied, ...later)
+        }
+        const sign = order === "asc" ? 1 : -1
+        return rows.sort((a, b) => sign * (a.dueAt - b.dueAt || a._creationTime - b._creationTime))
+    }
+    const ended = cursor !== null && !WAITING_STATES.some((state) => state === cursor.state),
+        waiting = ended ? [] : await read(WAITING_STATES, "asc", cursor)
+    return waiting.length > STATUS_PAGE
+        ? waiting
+        : [...waiting, ...(await read(ENDED_STATES, "desc", ended ? cursor : null))]
+}
 export const delivery = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<EventsDeliveryResult> => {
@@ -177,26 +246,18 @@ export const delivery = serviceMutation({
             const cursor = after && (await ctx.db.get(after))
             if (after && (!cursor || cursor.serverId !== serverId || cursor.eventNo !== op.eventNo))
                 fail(400, "Invalid delivery cursor")
-            // Chat shows 10 reminders per page in the order they were queued, read from the cursor on, so every page reaches the database
-            const selected = await ctx.db
-                .query("eventDeliveries")
-                .withIndex("by_event", (q) =>
-                    cursor
-                        ? q.eq("serverId", serverId).eq("eventNo", op.eventNo).gt("_creationTime", cursor._creationTime)
-                        : q.eq("serverId", serverId).eq("eventNo", op.eventNo),
-                )
-                .take(11)
+            const selected = await reminderPage(ctx, serverId, op.eventNo, cursor)
             const deliveries = []
-            for (const row of selected.slice(0, 10)) {
+            for (const row of selected.slice(0, STATUS_PAGE)) {
                 const attempt = row.attemptId ? await ctx.db.get(row.attemptId) : null
-                deliveries.push(
-                    publicDelivery(attempt && attempt.outcome !== "pending" ? { ...row, state: attempt.outcome } : row),
-                )
+                // One read back after an unknown outcome was sent after all
+                const outcome = attempt?.resolution?.matched === "intended" ? "sent" : attempt?.outcome
+                deliveries.push(publicDelivery(outcome && outcome !== "pending" ? { ...row, state: outcome } : row))
             }
             return {
                 type: "deliveries",
                 deliveries,
-                ...(selected.length > 10 ? { nextAfterDeliveryId: selected[9]!._id } : {}),
+                ...(selected.length > STATUS_PAGE ? { nextAfterDeliveryId: selected[STATUS_PAGE - 1]!._id } : {}),
             }
         }
         if (op.type === "show") {
@@ -278,10 +339,13 @@ export const delivery = serviceMutation({
                 offsetMinutes: row.offsetMinutes,
                 deliveryId: row._id,
             },
-            content: renderEvent(event, await serverPrefix(ctx, event.serverId), {
-                ...occurrence.date,
-                occurrenceNo: occurrence.occurrenceNo,
-            }),
+            content: mentionMembers(
+                renderEvent(event, await serverPrefix(ctx, event.serverId), {
+                    ...occurrence.date,
+                    occurrenceNo: occurrence.occurrenceNo,
+                }),
+                await reminderMentions(ctx, occurrence),
+            ),
             expiresAt: Math.min(now + 180000, row.dueAt + 300000, row.startsAt),
         })
         const attemptId = ctx.db.normalizeId("publishingAttempts", reserved.grant.attemptId)!

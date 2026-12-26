@@ -1,5 +1,7 @@
 import type { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
+import type { Id } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
+import { followKey } from "./configurationScopeRevisions.ts"
 
 export type ScopedConfigurationFamily = DashboardConfigurationFamily | "general" | "analytics" | "roles" | "metadata"
 
@@ -111,7 +113,7 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
             return catName ? [`category:${catName}`] : ["*"]
         }
         case "events": {
-            if (type === "settings" || type === "threads") return ["settings"]
+            if (type === "settings" || type === "threads" || type === "mentions") return ["settings"]
             if (type === "create") return ["event:create"]
             if (typeof op.eventNo === "number") return [`event:${op.eventNo}`]
             return ["*"]
@@ -166,7 +168,10 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
         }
         case "youtube":
         case "twitch":
-        case "feeds":
+        case "feeds": {
+            const key = followKey(op)
+            return key ? [`item:${key}`] : ["*"]
+        }
         case "counters":
         case "boards": {
             if (type === "module" || type === "settings" || type === "ignore") return ["settings"]
@@ -310,4 +315,54 @@ export async function hasOverlappingActiveDashboardJob(
     options?: { allowConfiguredRoleWithdrawal?: boolean },
 ): Promise<boolean> {
     return (await activeDashboardJobStatus(ctx, serverId, family, scopeKeys, now, options)).overlapping
+}
+
+/** What a request changes, finer than its locks: Each setting of a patch, and otherwise the kind of change made to the item it names */
+export function requestTargets(family: ScopedConfigurationFamily, operation: unknown): string[] {
+    const raw = record(operation),
+        op = family === "responses" && raw.operation ? record(raw.operation) : raw,
+        keys = Object.keys(record(op.patch))
+    return configurationScopes(family, operation).flatMap((scope) =>
+        keys.length
+            ? keys.map((key) => `${scope}:${key}`)
+            : // A log route is set and cleared by several kinds of requests
+              [family === "metadata" && scope !== "settings" ? scope : `${scope}:${String(op.type)}`],
+    )
+}
+/** The failed requests of a section that later applied ones made up for. rows are its newest requests, newest first */
+export function retriedRequests<T extends { state: string }>(rows: readonly T[], targets: (row: T) => string[]) {
+    const applied = new Set<string>(),
+        retried = new Set<T>()
+    for (const row of rows) {
+        if (row.state === "applied") for (const target of targets(row)) applied.add(target)
+        else if ((row.state === "failed" || row.state === "conflict") && targets(row).every((key) => applied.has(key)))
+            retried.add(row)
+    }
+    return retried
+}
+
+/** How many of its last requests a section keeps, up to a day */
+export const RETAINED_REQUESTS = 200
+interface SectionRequests {
+    order(order: "asc" | "desc"): {
+        take(count: number): Promise<
+            Array<{
+                _id: Id<"dashboardConfigurationJobs"> | Id<"dashboardMetadataJobs">
+                state: string
+                requestNo?: number | undefined
+            }>
+        >
+    }
+}
+/**
+ * The number of a section's next request, counted on from its newest one. The oldest finished requests go once RETAINED_REQUESTS came
+ * after them, so many changes in a day never stop the next one. This reads three requests, since one can hold a long list
+ */
+export async function numberRequest(ctx: MutationCtx, requests: () => SectionRequests): Promise<number> {
+    const [newest] = await requests().order("desc").take(1),
+        requestNo = (newest?.requestNo ?? 0) + 1
+    for (const row of await requests().order("asc").take(2))
+        if (row.state !== "queued" && (row.requestNo ?? 0) <= requestNo - RETAINED_REQUESTS)
+            await ctx.db.delete(row._id)
+    return requestNo
 }

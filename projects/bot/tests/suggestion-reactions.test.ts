@@ -7,11 +7,12 @@ import type {
 } from "@neonflux/contracts/suggestions"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { Permissions } from "@neontechspace/fluxerly/effect"
+import { Permissions, type Client } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Deferred, Effect, Fiber, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
 import { withRoleMember } from "../src/roles.ts"
+import { forgetSuggestionCard, readSuggestionCards, rememberSuggestionCard } from "../src/suggestion-reactions.ts"
 import { SuggestionsStoreError, type SuggestionsStore } from "../src/suggestion-store.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { mockBackend } from "./backend-fake.ts"
@@ -145,6 +146,7 @@ function scenario(
         react: (type: "ADD" | "REMOVE", emoji: string, userId?: string) => Effect.Effect<void, unknown>
         say: (content: string) => Effect.Effect<string | undefined, unknown>
         dmId: string
+        sent: () => readonly { path: string; body: unknown }[]
     }) => Effect.Effect<void, unknown>,
     thread = false,
 ) {
@@ -195,7 +197,7 @@ function scenario(
                         return (p.replies.requests().slice(before).at(-1)?.body as { content?: string } | undefined)
                             ?.content
                     })
-                yield* run({ bot, r, native, card, react, say, dmId: p.dmId })
+                yield* run({ bot, r, native, card, react, say, dmId: p.dmId, sent: () => p.replies.requests() })
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -272,7 +274,7 @@ test("a card on a later page of the card index still takes votes", () =>
     ))
 
 test("a refused added reaction is removed once, a refused removal removes nothing, and the bot's own reaction reads nothing", () =>
-    scenario(({ r, native, react }) =>
+    scenario(({ r, native, react, sent }) =>
         Effect.gen(function* () {
             r.state.refuse = 403
             yield* react("ADD", up)
@@ -287,6 +289,12 @@ test("a refused added reaction is removed once, a refused removal removes nothin
             r.state.refuse = 429
             yield* react("ADD", down)
             assert.equal(native.removals.requests().length, 2)
+            // The member reads why under the card, once while that note is still there
+            const notes = sent().map((request) => request.body as { allowed_mentions: unknown })
+            assert.deepEqual(
+                notes.map((note) => (note.allowed_mentions as { users: string[] }).users),
+                [[f.ids.user]],
+            )
             delete r.state.refuse
             const reads = native.reads.requests().length,
                 calls = r.reactions.length
@@ -296,6 +304,25 @@ test("a refused added reaction is removed once, a refused removal removes nothin
             // Another emoji on the card is no vote
             yield* react("ADD", "🎉")
             assert.equal(r.reactions.length, calls)
+        }),
+    ))
+
+test("a new card joins the cards in memory and a closed one leaves them, without reading the list again", () =>
+    scenario(({ r, bot, react }) =>
+        Effect.gen(function* () {
+            yield* react("ADD", up)
+            const reads = () => r.work.filter((input) => input.operation.type === "card-index").length
+            assert.equal(reads(), 1)
+            const client = bot.client as unknown as Client,
+                added = { suggestionNo: 99, channelId: "71", cardChannelId: "71", messageId: "72" }
+            rememberSuggestionCard(client, f.ids.guild, added)
+            const cards = () =>
+                Effect.map(readSuggestionCards(r.store, client, f.ids.guild), (found) => found.has("72"))
+            assert.equal(yield* cards(), true)
+            forgetSuggestionCard(client, f.ids.guild, 99)
+            assert.equal(yield* cards(), false)
+            yield* react("REMOVE", up)
+            assert.equal(reads(), 1)
         }),
     ))
 

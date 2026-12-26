@@ -234,7 +234,7 @@ function platform(bot: Bot, options: PlatformOptions = {}) {
     const create = bot.rest.respond(`POST /guilds/${f.ids.guild}/channels`, (request) => ({
         body: f.channel({ id: "7001", type: 2, name: (request.body as { name: string }).name, parent_id: categoryId }),
     }))
-    const remove = bot.rest.respond("DELETE /channels/:id", { status: 204 })
+    const remove = bot.rest.respond("DELETE /channels/:id/messages/:id", { status: 204 })
     const overwrite = bot.rest.respond("PUT /channels/:id/permissions/:id", { status: 204 })
     const messages = bot.rest.respond("POST /channels/:id/messages", (request) => ({
         body: f.message({ id: f.nextId(), channel_id: segment(request.path, 2), author: f.botUser() }),
@@ -430,6 +430,18 @@ test("host, already-joined, ineligible and bot reactions are handled safely with
             }
             assert.deepEqual(memory.groups.get(1)!.memberIds, [hostId, aliceId])
             assert.equal(native.reactionRemovals.requests().length, removalsBeforeIneligible + 4)
+            // Everyone refused reads why under the card, except someone who cannot see the channel
+            const notes = () => native.sent(lfgChannelId).filter((message) => /^<@\d+> /.test(message.content))
+            assert.deepEqual(
+                notes().map((note) => (note.allowed_mentions as { users: string[] }).users),
+                [[hostId], [aliceId], [timedOutId], [bobId], ["6007"]],
+            )
+            // A second try while the note is still there adds none, and the notes go after 15 seconds
+            yield* react(cardId, lfgChannelId, bobId, true)
+            assert.equal(notes().length, 5)
+            yield* TestClock.adjust("15 seconds")
+            yield* bot.idle()
+            assert.equal(native.remove.requests().length, 5)
 
             // Self and other bots are ignored silently (no join, no reaction removal)
             const removalsBeforeBots = native.reactionRemovals.requests().length
@@ -552,6 +564,48 @@ test("a member who reacted while the bot was away is let in at the next start, b
         botPermissions: Permissions.ViewChannel | Permissions.ReadMessageHistory | Permissions.SendMessages,
     })
     assert.deepEqual(powerless.groups.get(1)!.memberIds, [hostId, bobId])
+})
+
+test("a group that fills by reaction but gets no room says why on its card and stays open", async () => {
+    const memory = lfgMemory(),
+        query = memory.store.query
+    memory.store.query = (input) =>
+        query(input).pipe(Effect.map((found) => (found.type === "start" ? { ...found, generator: null } : found)))
+    await run(memory, (bot, native, react) =>
+        Effect.gen(function* () {
+            yield* say(bot, hostId, '!lfg "Deep Rock" 2')
+            yield* react(memory.groups.get(1)!.messageId!, lfgChannelId, aliceId, true)
+            assert.equal(memory.groups.size, 1)
+            assert.equal(native.create.requests().length, 0)
+            const text = (native.edits.requests().at(-1)!.body as { content: string }).content
+            assert.match(text, /2 of 2/)
+            assert.match(text, /!lfg config generator/)
+            assert.match(text, /`!lfg start 1`/)
+        }),
+    )
+})
+
+test("a cleared ✅ comes back on the card of an open group and on nothing else", async () => {
+    const memory = lfgMemory()
+    await run(memory, (bot, native) =>
+        Effect.gen(function* () {
+            yield* say(bot, hostId, '!lfg "Deep Rock" 3')
+            const cardId = memory.groups.get(1)!.messageId!,
+                cleared = (id: string) =>
+                    bot
+                        .emit("MESSAGE_REACTION_REMOVE_ALL", {
+                            message_id: id,
+                            channel_id: lfgChannelId,
+                            guild_id: bot.fixtures.ids.guild,
+                        })
+                        .pipe(Effect.andThen(bot.idle()))
+            yield* cleared("999999")
+            assert.equal(native.seeds.requests().length, 1)
+            yield* cleared(cardId)
+            assert.equal(native.seeds.requests().length, 2)
+            assert.equal(segment(native.seeds.requests()[1]!.path, 4), cardId)
+        }),
+    )
 })
 
 test("leaving a group by command takes the member's ✅ off the card", async () => {

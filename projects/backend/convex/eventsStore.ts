@@ -1,12 +1,16 @@
 import {
+    EVENTS_OPEN,
     EventsAutomationContext,
+    eventsRepeats,
     type EventsDefinition,
     type EventsOccurrence,
     type EventsRsvp,
     type EventsDelivery,
     type EventsLifecycle,
 } from "@neonflux/contracts/events"
-import type { Doc } from "./_generated/dataModel.js"
+import { canonicalPublishingContent, type PublishingContent } from "@neonflux/contracts/publishing-base"
+import { dropUndispatchedPost } from "./publishing.ts"
+import type { Doc, Id } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { EVENTS_DAY, advanceEvent } from "./eventsDomain.ts"
 import { defconHoldsAutomation, automationGate } from "./schedulesStore.ts"
@@ -57,10 +61,14 @@ export async function eventCount(
     const state = await eventState(ctx, serverId)
     if (
         key === "definitions" &&
-        state[key] + delta > 50 &&
-        state[key] - (await staleEvents(ctx, serverId)) + delta > 50
+        state[key] + delta > EVENTS_OPEN &&
+        state[key] - (await staleEvents(ctx, serverId)) + delta > EVENTS_OPEN
     )
-        fail(429, "Event capacity reached")
+        fail(
+            429,
+            `This server has ${EVENTS_OPEN} events that are not over, the most it can have. Cancel one that is no longer needed`,
+            "REFUSED",
+        )
     if (state[key] + delta < 0) fail(503, "Event accounting unavailable")
     await ctx.db.patch(state._id, { [key]: state[key] + delta })
 }
@@ -106,24 +114,26 @@ export function lifecycle(
 }
 /** Where the card and reminders go: The forum post that holds the card, or the destination channel */
 export const eventCardChannel = (row: Pick<Doc<"events">, "postId" | "channelId">) => row.postId ?? row.channelId
-/** An event stops counting toward the 50 once, when it is cancelled or completed */
-/** The sent post of an event's card, whose reactions are RSVPs */
-export async function sentEventCard(
-    ctx: EventsRead,
-    event: Pick<Doc<"events">, "serverId" | "eventNo" | "cardPostNo">,
-) {
+type CardOwner = Pick<Doc<"events">, "serverId" | "eventNo" | "cardPostNo">
+/** The posted card of an event. It stays posted while a later edit is under way, failed or was not confirmed */
+export async function eventCardPost(ctx: EventsRead, event: CardOwner) {
     if (event.cardPostNo === undefined) return undefined
     const post = await ctx.db
         .query("publishingPosts")
         .withIndex("by_server_post", (q) => q.eq("serverId", event.serverId).eq("postNo", event.cardPostNo!))
         .unique()
     return post?.messageId &&
-        post.outcome === "sent" &&
+        post.confirmedCanonicalContent &&
         post.consumer?.type === "event" &&
         post.consumer.purpose === "card" &&
         post.consumer.eventNo === event.eventNo
-        ? { messageId: post.messageId, channelId: post.channelId }
+        ? post
         : undefined
+}
+/** The message of an event's posted card, whose reactions are RSVPs */
+export async function sentEventCard(ctx: EventsRead, event: CardOwner) {
+    const post = await eventCardPost(ctx, event)
+    return post && { messageId: post.messageId!, channelId: post.channelId }
 }
 /** The earliest date of an event that still takes RSVPs, which has not started and is not cancelled */
 export async function nextOpenOccurrence(ctx: EventsRead, event: Doc<"events">) {
@@ -140,6 +150,21 @@ export async function nextOpenOccurrence(ctx: EventsRead, event: Doc<"events">) 
             .first()) ?? undefined
     )
 }
+/**
+ * When the posted card of a repeat has to move on: At once when it shows another date than the next one, or when that date starts. A card from
+ * before the bot kept track shows an earlier date once the first has started
+ */
+export async function eventCardDue(ctx: EventsRead, event: Doc<"events">, now: number) {
+    const { calendar } = event
+    if (event.state !== "open" || event.forgetting || !calendar || event.cardPostNo === undefined) return undefined
+    const next = await nextOpenOccurrence(ctx, event),
+        shown = event.cardWork?.occurrenceNo
+    if (!next || event.cardWork?.gone) return undefined
+    if (shown === undefined ? (event.firstStartsAt ?? calendar.dates[0]!.startsAt) <= now : shown !== next.occurrenceNo)
+        return now
+    return eventsRepeats(calendar.recurrence) ? next.date.startsAt : undefined
+}
+/** An event stops counting toward the 50 once, when it is cancelled or completed */
 export async function releaseEvent(ctx: MutationCtx, row: Doc<"events">) {
     if (row.released) return
     await eventCount(ctx, row.serverId, "definitions", -1)
@@ -172,9 +197,12 @@ export async function liveOccurrences(ctx: EventsRead, event: Pick<Doc<"events">
 /** Whether an event's repeat still has dates to add, so its stored dates ending does not end it */
 export const eventRepeats = (row: Pick<Doc<"events">, "calendar" | "nextIndex">) =>
     !!row.calendar && civilLocalAt(row.calendar, row.nextIndex ?? row.calendar.dates.length) !== undefined
-/** The earliest date that has not ended, which a single event's answer and its card show */
+/** The earliest date that has not ended, which a single event's answer shows */
 export const nextOccurrence = (rows: readonly Doc<"eventOccurrences">[], now = Date.now()) =>
     rows.find((row) => row.date.endsAt > now)
+/** The date a card shows, which is the one its reactions answer. Once none is left to answer for, it is the one that runs */
+export const cardOccurrence = (rows: readonly Doc<"eventOccurrences">[], now = Date.now()) =>
+    rows.find((row) => row.date.startsAt > now) ?? nextOccurrence(rows, now)
 /**
  * Where a change to a published repeat continues, for a single event's answer and the dashboard. Only these resolve dates in the
  * zone, so other answers never depend on its rules
@@ -204,6 +232,8 @@ export function publicEvent(row: Doc<"events">, next?: Doc<"eventOccurrences">):
         firstStartsAt,
         notice,
         noticeDueAt,
+        cardDueAt,
+        cardWork,
         ...value
     } = row
     const now = Date.now()
@@ -416,7 +446,18 @@ async function syncEventCard(
         .query("events")
         .withIndex("by_number", (q) => q.eq("serverId", attempt.serverId).eq("eventNo", eventNo))
         .unique()
-    if (!event || event.cardPostNo !== attempt.postNo || event.postId || event.threadId) return
+    if (!event || event.cardPostNo !== attempt.postNo) return
+    if (outcome === "sent") {
+        const next = await nextOpenOccurrence(ctx, event),
+            cardWork = next ? { occurrenceNo: next.occurrenceNo } : {}
+        await ctx.db.patch(event._id, {
+            cardWork,
+            // The event was cancelled while its card was on the way
+            cardDueAt:
+                event.state === "cancelled" ? Date.now() : await eventCardDue(ctx, { ...event, cardWork }, Date.now()),
+        })
+    }
+    if (event.postId || event.threadId) return
     const threads = (await eventSettings(ctx, attempt.serverId))?.threads === true
     if (attempt.threadId)
         await ctx.db.patch(event._id, {
@@ -435,8 +476,51 @@ export async function syncEventPublishing(
     if (attempt.consumer?.type !== "event" || attempt.consumer.purpose !== "reminder") return
     const id = attempt.consumer.deliveryId ? ctx.db.normalizeId("eventDeliveries", attempt.consumer.deliveryId) : null
     const delivery = id ? await ctx.db.get(id) : null
-    if (delivery?.serverId === attempt.serverId && delivery.attemptId === attempt._id)
-        await ctx.db.patch(delivery._id, { state: outcome })
+    if (delivery?.serverId !== attempt.serverId || delivery.attemptId !== attempt._id) return
+    const retryAt = Date.now() + 60000
+    // A reminder that never reached Fluxer, such as one the bot lost its connection for, is tried again while it still has time
+    if (
+        outcome === "failed" &&
+        attempt.dispatchedAt === undefined &&
+        retryAt < Math.min(delivery.dueAt + 300000, delivery.startsAt)
+    ) {
+        await ctx.db.patch(delivery._id, {
+            state: "queued",
+            nextCheckAt: retryAt,
+            attemptId: undefined,
+            postNo: undefined,
+        })
+        await dropUndispatchedPost(ctx, attempt)
+        return
+    }
+    await ctx.db.patch(delivery._id, { state: outcome })
+    if (outcome === "sent") await forgetReminderMentions(ctx, attempt._id)
+}
+/** The last line of a reminder that mentions the members who are going, and nothing else */
+const MENTION_LINE = /(?:^|\n)(?:<@\d+>(?: |$))+$/
+/** A reminder's text with a last line that mentions these members, as many as it has room for */
+export function mentionMembers(content: PublishingContent, userIds: readonly string[]): PublishingContent {
+    let line = ""
+    for (const userId of userIds) {
+        const longer = `${line ? `${line} ` : ""}<@${userId}>`
+        if (content.content.length + 1 + longer.length > 2000) break
+        line = longer
+    }
+    return line ? { ...content, content: [content.content, line].filter(Boolean).join("\n") } : content
+}
+/** A sent reminder is never changed again, so the record of its post keeps no member it mentioned */
+export async function forgetReminderMentions(ctx: MutationCtx, attemptId: Id<"publishingAttempts">) {
+    const attempt = await ctx.db.get(attemptId)
+    if (!attempt || !MENTION_LINE.test(attempt.content.content)) return
+    const content = { ...attempt.content, content: attempt.content.content.replace(MENTION_LINE, "") },
+        canonicalContent = canonicalPublishingContent(content),
+        post = await ctx.db
+            .query("publishingPosts")
+            .withIndex("by_server_post", (q) => q.eq("serverId", attempt.serverId).eq("postNo", attempt.postNo))
+            .unique()
+    await ctx.db.patch(attempt._id, { content, canonicalContent, observation: undefined })
+    if (post?.attemptId === attempt._id)
+        await ctx.db.patch(post._id, { confirmedContent: content, confirmedCanonicalContent: canonicalContent })
 }
 export async function claimEventPublishing(ctx: MutationCtx, attempt: Doc<"publishingAttempts">, now: number) {
     if (attempt.consumer?.type !== "event" || attempt.consumer.purpose !== "reminder" || !attempt.consumer.deliveryId)

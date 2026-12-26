@@ -25,7 +25,6 @@ import type {
     MilestonesQueryRequest,
     MilestonesQueryResult,
     MilestonesRoute,
-    MilestonesStatusDelivery,
 } from "@neonflux/contracts/milestones"
 import type {
     PublishingDispatchRequest,
@@ -282,30 +281,13 @@ async function fixture(t: Parameters<typeof adapterFixture>[0], instant = "2026-
     const delivery = (operation: MilestonesDeliveryRequest["operation"]) =>
         f.run<MilestonesDeliveryResult>(store.delivery({ serverId: "1", operation }))
     // The rows staff list, with the times staff do not see for birthdays
-    const deliveries = async (kind: MilestonesKind = "birthday"): Promise<MilestonesDelivery[]> => {
-        const rows: MilestonesStatusDelivery[] = []
-        let cursor: string | undefined
-        for (let page = 0; page < 12; page++) {
-            const value = await query({ type: "deliveries", kind, ...(cursor === undefined ? {} : { cursor }) })
-            assert.equal(value.type, "deliveries")
-            assert(value.deliveries.length <= 10)
-            rows.push(...value.deliveries)
-            if (value.nextCursor === undefined)
-                return f.backend.run(async (ctx) => {
-                    const full = []
-                    for (const row of rows)
-                        full.push(
-                            publicMilestoneDelivery(
-                                (await ctx.db.get(ctx.db.normalizeId("milestoneDeliveries", row.deliveryId)!))!,
-                            ),
-                        )
-                    return full
-                })
-            assert.notEqual(value.nextCursor, cursor, "Retained cursor must advance")
-            cursor = value.nextCursor
-        }
-        assert.fail("Targeted fixture must finish retained pagination")
-    }
+    // Every row of a kind as stored, also those that wait for their day
+    const deliveries = (kind: MilestonesKind = "birthday"): Promise<MilestonesDelivery[]> =>
+        f.backend.run(async (ctx) =>
+            (await ctx.db.query("milestoneDeliveries").collect())
+                .filter((row) => row.kind === kind)
+                .map(publicMilestoneDelivery),
+        )
     const route = async (kind: MilestonesKind = "birthday") => {
         const value = await query({ type: "settings" })
         assert.equal(value.type, "settings")
@@ -892,7 +874,7 @@ test("actual milestone ready-list adapter reaches worker, protected publisher an
             assert.equal(pass.hasMore, false)
             assert.equal(send.requests().length, 1)
             const body = send.requests()[0]!.body as { content: string; allowed_mentions: unknown }
-            assert.deepEqual(body.allowed_mentions, { parse: [], users: [], roles: [], replied_user: false })
+            assert.deepEqual(body.allowed_mentions, { parse: [], users: ["20"], roles: [], replied_user: false })
             assert(!body.content.includes("01-02") && !body.content.includes("2020"))
             assert.deepEqual(
                 f.calls.slice(before).map((call) => call.path),

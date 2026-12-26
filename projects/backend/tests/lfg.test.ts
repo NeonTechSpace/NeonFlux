@@ -254,6 +254,66 @@ test("Groups close when their time runs out, ten per work request", async () => 
     assert.deepEqual([await f.count("lfgGroups"), await f.count("lfgMembers")], [0, 0])
 })
 
+test("A full group with a start time waits for it, frees its place when someone leaves and is handed to the bot five minutes before", async () => {
+    const f = await fixture()
+    await f.ready()
+    const work = () => f.post("/lfg/work", { serverId: "10", rooms: true })
+    await f.create(host, { size: 2, startsInMinutes: 60 })
+    await f.manage({ type: "join", groupNo: 1 }, member(other))
+    // Only its host or a manager opens it early
+    assert.deepEqual(await f.manage({ type: "start", groupNo: 1, channelId: "800" }, member(other)), {
+        type: "refused",
+        reason: "permission",
+    })
+    // A place given back before the time leaves nothing to open
+    await f.manage({ type: "leave", groupNo: 1 }, member(other))
+    clock = now + 56 * 60000
+    assert.deepEqual(await work(), { groups: [], rooms: [] })
+    // Filled again within the last five minutes, any member may start it at once
+    await f.manage({ type: "join", groupNo: 1 }, member(third))
+    assert.deepEqual(await work(), { groups: [], rooms: [] })
+    assert.equal((await f.manage({ type: "start", groupNo: 1, channelId: "800" }, member(third))).type, "started")
+
+    clock = now
+    await f.create(other, { size: 2, startsInMinutes: 60 })
+    await f.manage({ type: "join", groupNo: 2 }, member(third))
+    clock = now + 55 * 60000 - 1
+    assert.deepEqual((await work()).rooms, [])
+    clock++
+    // A bot that does not ask for rooms gets the answer it knows
+    assert.deepEqual(await f.post("/lfg/work", { serverId: "10" }), { groups: [] })
+    await f.settings({ enabled: false })
+    assert.deepEqual((await work()).rooms, [])
+    await f.settings({ enabled: true })
+    assert.deepEqual(
+        (await work()).rooms.map((group: { groupNo: number; memberIds: string[] }) => [group.groupNo, group.memberIds]),
+        [[2, [other, third]]],
+    )
+    // A room that did not open is due again only after a while
+    assert.deepEqual((await work()).rooms, [])
+    clock += 300000
+    assert.equal((await work()).rooms.length, 1)
+})
+
+test("A member who left the server gives their places back, and the groups they host close", async () => {
+    const f = await fixture()
+    await f.ready()
+    await f.create()
+    await f.create(other, { size: 2, startsInMinutes: 60 })
+    await f.manage({ type: "join", groupNo: 2 }, member(host))
+    await f.manage({ type: "join", groupNo: 1 }, member(third))
+    const gone = await f.post("/lfg/work", { serverId: "10", left: host })
+    assert.deepEqual(
+        [gone.groups, gone.left].map((groups: { groupNo: number; memberIds: string[] }[]) =>
+            groups.map((group) => [group.groupNo, group.memberIds]),
+        ),
+        [[[1, [host, third]]], [[2, [other]]]],
+    )
+    assert.deepEqual([await f.count("lfgGroups"), await f.count("lfgMembers")], [1, 0])
+    clock = now + 55 * 60000
+    assert.deepEqual((await f.post("/lfg/work", { serverId: "10", rooms: true })).rooms, [])
+})
+
 test("Joining a group enforces timeout, DEFCON, jail, quarantine and verification fences", async () => {
     const f = await fixture()
     await f.ready()
@@ -268,6 +328,7 @@ test("Joining a group enforces timeout, DEFCON, jail, quarantine and verificatio
             canView: boolean
             canReadHistory: boolean
         }> = {},
+        operation: unknown = { type: "join", groupNo: 1 },
     ) =>
         f.post("/lfg/manage", {
             serverId: "10",
@@ -286,7 +347,7 @@ test("Joining a group enforces timeout, DEFCON, jail, quarantine and verificatio
                 canReadHistory: true,
                 ...overrides,
             },
-            operation: { type: "join", groupNo: 1 },
+            operation,
         })
     // Timed-out member or one who cannot view/read history is refused
     assert.deepEqual(await cardJoin(other, { timeoutUntil: new Date(now + 60000).toISOString() }), {
@@ -366,6 +427,11 @@ test("Joining a group enforces timeout, DEFCON, jail, quarantine and verificatio
     })
     // Unverified member is refused; once acknowledged with verified ownership and role, join succeeds
     assert.deepEqual(await cardJoin(other), { type: "refused", reason: "ineligible" })
+    // Posting a group asks the same
+    assert.deepEqual(await cardJoin(other, {}, { type: "create", activity: "Chess", size: 2 }), {
+        type: "refused",
+        reason: "ineligible",
+    })
     await f.t.run(async (ctx) => {
         await ctx.db.insert("roleAcknowledgments", {
             serverId: "10",

@@ -56,6 +56,15 @@ test("Threads for events turn on with the shared settings revision", async () =>
     await submit(form)
     assert.deepEqual(calls[0]?.operation, { type: "threads", expectedRevision: 1, enabled: true })
 })
+test("Reminders mention who is going until that is turned off", async () => {
+    const { ui, calls } = setup(EventSettings, "events", eventData())
+    const form = section(ui, "Mentions in reminders"),
+        box = form.getByRole("checkbox", { hidden: true }) as HTMLInputElement
+    assert.equal(box.checked, true)
+    fireEvent.click(box)
+    await submit(form)
+    assert.deepEqual(calls[0]?.operation, { type: "mentions", expectedRevision: 1, enabled: false })
+})
 test("A new event is created once, gets its date from the same form, opens in the list and waits to be posted", async () => {
     const { ui, calls, settle, show } = setup(EventSettings, "events", eventData())
     const form = section(ui, "Create event")

@@ -138,19 +138,24 @@ export const work = serviceMutation({
         }
         if (op.type === "card-index") {
             if (!(await suggestionSettings(ctx, serverId))?.enabled) return { type: "card-index", cards: [] }
-            const page = await ctx.db
-                .query("suggestions")
-                .withIndex("by_number", (q) => q.eq("serverId", serverId))
-                .paginate({ cursor: op.cursor ?? null, numItems: SUGGESTIONS_CARD_PAGE })
-            const cards = []
-            for (const row of page.page) {
-                if (
-                    row.postNo === undefined ||
-                    row.forgetting ||
-                    expiredSuggestion(row) ||
-                    terminalSuggestion(row.state)
+            // Only open suggestions are read, in number order, so closed ones kept for 180 days cost nothing. The cursor is the last
+            // number read, and one from before that starts over
+            const after = op.cursor && /^\d{1,15}$/.test(op.cursor) ? Number(op.cursor) : 0,
+                open: Doc<"suggestions">[] = []
+            for (const state of ["under-review", "planned"] as const)
+                open.push(
+                    ...(await ctx.db
+                        .query("suggestions")
+                        .withIndex("by_state", (q) =>
+                            q.eq("serverId", serverId).eq("state", state).gt("suggestionNo", after),
+                        )
+                        .take(SUGGESTIONS_CARD_PAGE + 1)),
                 )
-                    continue
+            const ordered = open.sort((a, b) => a.suggestionNo - b.suggestionNo),
+                page = ordered.slice(0, SUGGESTIONS_CARD_PAGE)
+            const cards = []
+            for (const row of page) {
+                if (row.postNo === undefined || row.forgetting || expiredSuggestion(row)) continue
                 const post = await ctx.db
                     .query("publishingPosts")
                     .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", row.postNo!))
@@ -168,7 +173,11 @@ export const work = serviceMutation({
                         messageId: post.messageId,
                     })
             }
-            return { type: "card-index", cards, ...(page.isDone ? {} : { cursor: page.continueCursor }) }
+            return {
+                type: "card-index",
+                cards,
+                ...(ordered.length > page.length ? { cursor: String(page.at(-1)!.suggestionNo) } : {}),
+            }
         }
         if (op.type === "reactions-cleared") {
             const row = await reactionCard(ctx, serverId, op.channelId, op.messageId),

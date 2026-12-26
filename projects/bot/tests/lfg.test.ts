@@ -15,9 +15,11 @@ import { Effect, Redacted, type Scope, type Types } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
 import { lfgStartMinutes, parseLfgCommand } from "../src/lfg-command.ts"
+import { openDueLfgGroup } from "../src/lfg-management.ts"
 import { LfgStoreError, type LfgStore } from "../src/lfg-store.ts"
 import { startLfgWorker } from "../src/lfg-worker.ts"
 import type { VoiceStore } from "../src/voice-store.ts"
+import { voiceRuntimes } from "../src/voice-worker.ts"
 
 const token = Redacted.make("synthetic-lfg-test-token")
 const generatorId = "5001",
@@ -55,6 +57,8 @@ function lfgMemory(
         startError?: { status: number | null; committed: boolean }
         serverGroups?: number
         userLimit?: number
+        /** The work request finds the rooms of all groups due instead of closing them */
+        dueRooms?: boolean
     } = {},
 ) {
     const groups = new Map<number, Types.Mutable<LfgGroup>>(),
@@ -92,8 +96,9 @@ function lfgMemory(
                     ? Effect.fail(new LfgStoreError({ operation: "manage", status: lost.status }))
                     : Effect.succeed(result)
             }),
-        work: () =>
+        work: (input) =>
             Effect.sync(() => {
+                if (options.dueRooms) return { groups: [], rooms: input.rooms ? [...groups.values()].map(copy) : [] }
                 const due = [...groups.values()].map(copy)
                 groups.clear()
                 return { groups: due }
@@ -171,13 +176,19 @@ function platform(bot: Bot) {
     const f = bot.fixtures
     const botRole = f.role({ position: 20, permissions: Permissions.Administrator.toString() })
     bot.rest.respond("GET /guilds/:id", { body: f.guild({ owner_id: serverOwnerId }) })
-    bot.rest.respond("GET /guilds/:id/roles", { body: [f.role({ id: f.ids.guild, permissions: "0" }), botRole] })
+    const everyone = f.role({
+        id: f.ids.guild,
+        permissions: (Permissions.ViewChannel | Permissions.ReadMessageHistory).toString(),
+    })
+    const roles = [everyone, botRole]
+    bot.rest.respond("GET /guilds/:id/roles", { body: roles })
     bot.rest.respond("GET /guilds/:id/members/:id", (request) => {
         const userId = segment(request.path, 4)
         return {
             body: f.member({
                 user: userId === f.ids.bot ? f.botUser() : f.user({ id: userId }),
                 roles: userId === f.ids.bot ? [botRole.id] : [],
+                communication_disabled_until: null,
             }),
         }
     })
@@ -200,7 +211,7 @@ function platform(bot: Bot) {
             .requests()
             .filter((request) => segment(request.path, 2) === channelId)
             .map((request) => request.body as { content: string; allowed_mentions: unknown })
-    return { create, remove, overwrite, messages, edits, sent }
+    return { create, remove, overwrite, messages, edits, sent, roles }
 }
 const say = (bot: Bot, userId: string, content: string) =>
     bot
@@ -223,7 +234,7 @@ function run(
                 const native = platform(bot)
                 yield* bot.ready()
                 // A fresh voice list lets the voice runtime delete empty rooms
-                yield* bot.emit("GUILD_CREATE", bot.fixtures.guildCreate({ voice_states: [] }))
+                yield* bot.emit("GUILD_CREATE", bot.fixtures.guildCreate({ roles: native.roles, voice_states: [] }))
                 yield* body(bot, native)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
@@ -374,7 +385,7 @@ test("a posted group gets one card in the group channel, which every join keeps 
             assert.equal(list!.title, "Open groups")
             assert.match(
                 list!.description,
-                /^\*\*#1\*\* Deep Rock, 2 of 3, hosted by <@6001>, open until <t:\d+:f>\nJoin one with `!lfg join <group>`$/,
+                /^\*\*#1\*\* Deep Rock, 2 of 3, hosted by <@6001>, starts <t:1800:f>, open until <t:\d+:f>\nJoin one with `!lfg join <group>`$/,
             )
             // One page has no Next field, and the count names the server's limit only once it is nearly reached
             assert.deepEqual([list!.fields, list!.footer], [undefined, { text: "1 group open" }])
@@ -649,6 +660,102 @@ test("a card that cannot be posted cancels the group, and cancelling another mem
             yield* say(bot, serverOwnerId, "!lfg cancel 1")
             assert.equal(second.groups.size, 0)
             assert.match((native.edits.requests().at(-1)!.body as { content: string }).content, /Cancelled$/)
+        }),
+    )
+})
+
+test("a full group with a start time waits for it, says so on its card and opens its room shortly before", async () => {
+    const memory = lfgMemory({ dueRooms: true })
+    await run(memory, (bot, native) =>
+        Effect.gen(function* () {
+            const cardText = () => (native.edits.requests().at(-1)!.body as { content: string }).content
+            yield* say(bot, hostId, '!lfg "Deep Rock" 2 in 1d')
+            yield* say(bot, otherId, "!lfg join 1")
+            assert.equal(native.create.requests().length, 0)
+            assert.equal(memory.groups.size, 1)
+            const opens = `<t:${86400 - 300}:f>`
+            assert.ok(cardText().endsWith(`Full. The room opens ${opens}`), cardText())
+            assert.ok(native.sent(bot.fixtures.ids.channel).at(-1)!.content.endsWith(`Its room opens ${opens}`))
+            // Someone else cannot open it a day early
+            yield* say(bot, otherId, "!lfg start 1")
+            assert.equal(native.create.requests().length, 0)
+            // The dispatcher wakes the worker once the room is due
+            const serverId = bot.fixtures.ids.guild,
+                client = bot.client as unknown as Client,
+                worker = yield* startLfgWorker(memory.store, serverId, client, (group) =>
+                    openDueLfgGroup(memory.store, voiceRuntimes.get(serverId)!, serverId, client, group),
+                )
+            yield* TestClock.adjust("1435 minutes")
+            yield* worker.notify()
+            yield* bot.idle()
+            assert.equal(native.create.requests().length, 1)
+            assert.match(cardText(), /Started in <#7001>$/)
+            // It waits for its first member until ten minutes after the start time
+            yield* TestClock.adjust("14 minutes")
+            yield* bot.idle()
+            assert.equal(native.remove.requests().length, 0)
+            yield* TestClock.adjust("1 minute")
+            assert.equal(segment((yield* native.remove.next()).path, 2), "7001")
+        }),
+    )
+})
+
+test("a member who leaves the server gives their place back, a group closes with its host, and a server without groups pays nothing", async () => {
+    const memory = lfgMemory(),
+        asked: (string | undefined)[] = []
+    const work = memory.store.work
+    memory.store.work = (input) => {
+        if (!input.left) return work(input)
+        asked.push(input.left)
+        const group = [...memory.groups.values()][0]!
+        if (input.left === hostId) {
+            memory.groups.clear()
+            return Effect.succeed({ groups: [{ ...group }], left: [] })
+        }
+        group.memberIds = group.memberIds.filter((id) => id !== input.left)
+        return Effect.succeed({ groups: [], left: [{ ...group }] })
+    }
+    await run(memory, (bot, native) =>
+        Effect.gen(function* () {
+            const cardText = () => (native.edits.requests().at(-1)!.body as { content: string }).content
+            const leaves = (id: string) =>
+                bot
+                    .emit("GUILD_MEMBER_REMOVE", {
+                        guild_id: bot.fixtures.ids.guild,
+                        user: bot.fixtures.user({ id }),
+                    })
+                    .pipe(Effect.andThen(bot.idle()))
+            yield* bot.idle()
+            yield* leaves(strangerId)
+            assert.deepEqual(asked, [])
+            yield* say(bot, hostId, '!lfg "Deep Rock" 3')
+            yield* say(bot, otherId, "!lfg join 1")
+            yield* leaves(otherId)
+            assert.match(cardText(), /1 of 3/)
+            yield* leaves(hostId)
+            assert.match(cardText(), /Closed because its host left the server$/)
+            assert.deepEqual(asked, [otherId, hostId])
+            yield* leaves(strangerId)
+            assert.deepEqual(asked, [otherId, hostId])
+        }),
+    )
+})
+
+test("turning groups on without a voice generator says that full groups get no room", async () => {
+    const memory = lfgMemory(),
+        manage = memory.store.manage
+    memory.store.manage = (input) =>
+        manage(input).pipe(
+            Effect.map((result) =>
+                result.type === "settings"
+                    ? { ...result, settings: { ...result.settings, generatorChannelId: null } }
+                    : result,
+            ),
+        )
+    await run(memory, (bot, native) =>
+        Effect.gen(function* () {
+            yield* say(bot, serverOwnerId, "!lfg config on")
+            assert.match(native.sent(bot.fixtures.ids.channel).at(-1)!.content, /!lfg config generator #generator/)
         }),
     )
 })

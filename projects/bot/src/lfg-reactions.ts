@@ -1,7 +1,5 @@
-import type { ChannelMemberContext } from "@neonflux/contracts/shared"
 import {
     permissionBits,
-    Permissions,
     reactions,
     type Client,
     type MessageReference,
@@ -10,9 +8,10 @@ import {
 import { createEchoSuppressor, reactionEchoKey, type EchoSuppressor } from "@neontechspace/fluxerly/panels"
 import { Clock, Effect } from "effect"
 import { MISSED_REACTORS, readCardReactors } from "./card-reactors.ts"
-import { contained, warnFailure } from "./contained.ts"
+import { contained } from "./contained.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { isConfined } from "./jail-memory.ts"
-import { lfgMemberActor, startLfgGroup } from "./lfg-management.ts"
+import { lfgMemberActor, lfgRefusalText, openFullLfgGroup, readLfgMember } from "./lfg-management.ts"
 import type { LfgStore } from "./lfg-store.ts"
 import {
     forgetLfgCard,
@@ -25,7 +24,8 @@ import {
     syncLfgCards,
     updateLfgCard,
 } from "./lfg-worker.ts"
-import { memberFacts, readNativeMember } from "./member-evidence.ts"
+import { readNativeMember } from "./member-evidence.ts"
+import { explainRefusedReaction } from "./refused-reaction.ts"
 import { withRoleMember } from "./roles.ts"
 import {
     channelPermissionInput,
@@ -73,7 +73,8 @@ function suppressorFor(client: Client, now: number) {
 
 /**
  * Handles a ✅ added or removed on an open LFG group card. Reactions with any other emoji or on unrelated messages
- * outside the LFG channel make no backend or API calls
+ * outside the LFG channel make no backend or API calls. A refused one is taken back with a short note under the card, unless quiet leaves
+ * the note out because the member reacted a while ago
  */
 export function handleLfgCardReaction(
     store: LfgStore,
@@ -82,6 +83,7 @@ export function handleLfgCardReaction(
     client: Client,
     event: MessageReference & { guildId?: string; userId: string; emoji: ReactionEmoji },
     added: boolean,
+    quiet = false,
 ) {
     return Effect.gen(function* () {
         if (!isJoinEmoji(event.emoji) || (event.guildId !== undefined && event.guildId !== serverId)) return
@@ -120,7 +122,7 @@ export function handleLfgCardReaction(
                     if (result.type === "group") yield* updateLfgCard(client, serverId, result.group, { state: "open" })
                     return
                 }
-                const refuseReaction = () =>
+                const refuseReaction = (reason?: string) =>
                     Effect.gen(function* () {
                         suppressorFor(client, now).expect(key)
                         const removed = yield* client.messages
@@ -130,47 +132,38 @@ export function handleLfgCardReaction(
                                 Effect.catch(() => Effect.succeed(false)),
                             )
                         if (!removed) suppressorFor(client, yield* Clock.currentTimeMillis).consume(key)
+                        else if (reason && !quiet)
+                            yield* explainRefusedReaction(
+                                client,
+                                serverId,
+                                card.channelId,
+                                event.userId,
+                                withPrefix(reason, replyPrefix(serverId, serverId)),
+                            )
                     })
-                const authority = yield* readSafetyAuthority(client, serverId, event.userId, {
-                    channelId: card.channelId,
-                    permission: Permissions.ViewChannel,
-                    cached: true,
-                }).pipe(Effect.catch(() => Effect.succeed(undefined)))
-                if (!authority) {
+                const read = yield* readLfgMember(client, serverId, event.userId, card.channelId).pipe(
+                    Effect.catch(() => Effect.succeed(undefined)),
+                )
+                if (!read) {
+                    yield* refuseReaction("NeonFlux could not check your access right now. Try again in a minute")
+                    return
+                }
+                const { authority, member } = read
+                // Ignore other bots silently
+                if (authority.actor.isBot || event.userId === authority.botId) return
+                // Someone who cannot read the channel would not see a note either
+                if (!member || Date.parse(member.joinedAt) > now) {
                     yield* refuseReaction()
                     return
                 }
-                // Ignore other bots silently
-                if (authority.actor.isBot || event.userId === authority.botId) return
                 if (
                     isConfined(serverId, event.userId) ||
                     authority.actorTimedOut ||
-                    memberTimeout(client, authority.actor, now) !== "none" ||
-                    !authority.actorViewsChannel
+                    memberTimeout(client, authority.actor, now) !== "none"
                 ) {
-                    yield* refuseReaction()
+                    yield* refuseReaction(lfgRefusalText({ type: "refused", reason: "ineligible" }))
                     return
                 }
-                const bits = yield* Effect.try(() =>
-                    client.permissions.calculate({
-                        guild: authority.guild,
-                        member: authority.actor,
-                        roles: authority.roles,
-                        ...channelPermissionInput(authority),
-                    }),
-                ).pipe(Effect.catch(() => Effect.succeed(undefined)))
-                if (bits === undefined) {
-                    yield* refuseReaction()
-                    return
-                }
-                const canView = permissionBits.has(bits, "ViewChannel"),
-                    canReadHistory = permissionBits.has(bits, "ReadMessageHistory")
-                const facts = memberFacts(authority.actor, serverId, event.userId)
-                if (!canView || !canReadHistory || !facts || Date.parse(facts.joinedAt) > now) {
-                    yield* refuseReaction()
-                    return
-                }
-                const member: ChannelMemberContext = { ...facts, canView, canReadHistory }
                 const source = {
                     serverId,
                     originServerId: serverId,
@@ -186,17 +179,14 @@ export function handleLfgCardReaction(
                 })
                 if (result.type === "refused") {
                     if (result.reason === "missing") forgetLfgCard(client, serverId, event.id)
-                    yield* refuseReaction()
+                    yield* refuseReaction(lfgRefusalText(result))
                     return
                 }
                 if (result.type !== "group") return
                 const group = result.group
                 yield* updateLfgCard(client, serverId, group, { state: "open" })
-                if (group.memberIds.length >= group.size) {
-                    yield* startLfgGroup(store, rooms, client, source, event.userId, card.groupNo).pipe(
-                        Effect.catch((error) => warnFailure("A group filled by reaction could not start", error)),
-                    )
-                }
+                if (group.memberIds.length >= group.size)
+                    yield* openFullLfgGroup(store, rooms, client, source, event.userId, group)
             }),
             `lfg:${serverId}`,
         )
@@ -211,8 +201,9 @@ export function handleLfgCardReaction(
 export function followMissedLfgReactions(store: LfgStore, rooms: VoiceRuntime, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const listed = yield* store.query({ serverId, operation: { type: "list" } })
-        if (listed.type !== "groups" || !listed.settings.enabled || !listed.groups.length) return
+        if (listed.type !== "groups") return
         syncLfgCards(client, serverId, listed.settings, listed.groups, yield* Clock.currentTimeMillis)
+        if (!listed.settings.enabled || !listed.groups.length) return
         const botId = yield* readAuthenticatedBotId(client)
         let left = MISSED_REACTORS
         for (const { messageId, channelId, memberIds } of listed.groups) {
@@ -239,6 +230,7 @@ export function followMissedLfgReactions(store: LfgStore, rooms: VoiceRuntime, s
                             serverId,
                             client,
                             { ...message, guildId: serverId, userId, emoji: { name: lfgJoinEmoji } as ReactionEmoji },
+                            true,
                             true,
                         )
                     }

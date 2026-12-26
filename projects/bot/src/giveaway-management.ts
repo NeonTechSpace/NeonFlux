@@ -6,11 +6,12 @@ import {
     type Giveaway,
     type GiveawayOperation,
     type GiveawayProblem,
+    type GiveawayQueryResult,
     type GiveawaySettings,
     type GiveawaySettingsPatch,
 } from "@neonflux/contracts/giveaways"
 import { format, type BotEventContext } from "@neontechspace/fluxerly/effect"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { refusedReason } from "./backend-http.ts"
 import type { BotConfig } from "./config.ts"
 import { giveawayHelp, type GiveawayCommand } from "./giveaway-command.ts"
@@ -58,6 +59,8 @@ export function giveawayProblemText(problem: GiveawayProblem, giveaway: Giveaway
             return "Its card was deleted, so it ended"
         case "permission":
             return `NeonFlux needs View channel, Add reactions and Read message history in ${where}. It tries again on its own`
+        case "role":
+            return `The role needed to win was deleted, so nobody can win. \`!giveaway end ${giveaway.giveawayNo}\` draws without the role, and \`!giveaway cancel ${giveaway.giveawayNo}\` cancels it`
         case "post-failed":
             return `Fluxer refused its card in ${where}, so it never started`
         case "post-late":
@@ -89,15 +92,28 @@ export function giveawayList(giveaways: readonly Giveaway[], running: number, pr
               }),
     }
 }
-/** One giveaway in full. Each winner is a mention that does not notify */
-export function giveawayDetail(giveaway: Giveaway, prefix: string): Card {
+/** What a draw that is due waits for, in words, or undefined when nothing holds draws back */
+const drawWaits = (waits: GiveawayQueryResult["waits"]) =>
+    waits === "off"
+        ? "The draw waits until giveaways are turned on again"
+        : waits === "defcon"
+          ? "The draw waits until DEFCON is back at 3"
+          : undefined
+/** One giveaway in full. Each winner is a mention that does not notify. waits is what holds draws back now, which matters once the end passed */
+export function giveawayDetail(
+    giveaway: Giveaway,
+    prefix: string,
+    waits?: GiveawayQueryResult["waits"],
+    now = 0,
+): Card {
+    const held = giveaway.phase === "wait" && giveaway.endsAt <= now ? drawWaits(waits) : undefined
     const winners = giveaway.winners.map((winner) => format.userMention(winner.userId)),
         notTold = giveaway.winners.filter((winner) => winner.dm === "failed" || winner.dm === "uncertain")
     return {
         title: `Giveaway #${giveaway.giveawayNo}`,
         description: giveaway.prize,
         fields: [
-            ["Status", stateText(giveaway)],
+            ["Status", held ? `${stateText(giveaway)}. ${held}` : stateText(giveaway)],
             ["Channel", format.channelMention(giveaway.channelId)],
             ["Winners", winners.length ? winners.join(", ") : noWinnersText(giveaway)],
             ...(giveaway.hostId ? [["Host", format.userMention(giveaway.hostId)] as const] : []),
@@ -107,7 +123,7 @@ export function giveawayDetail(giveaway: Giveaway, prefix: string): Card {
             ...(giveaway.entrants !== undefined
                 ? [
                       [
-                          "Valid entries read",
+                          "Entries read",
                           `${giveaway.entrants}${giveaway.capped ? `. Only the first ${GIVEAWAY_ENTRANTS_TEXT} entries by account age were read` : ""}`,
                       ] as const,
                   ]
@@ -194,7 +210,10 @@ export function handleGiveawayCommand(
             return
         }
         if (command.type === "show") {
-            const found = (yield* store.query({ serverId, giveawayNo: command.giveawayNo })).giveaways[0]
+            const {
+                giveaways: [found],
+                waits,
+            } = yield* store.query({ serverId, giveawayNo: command.giveawayNo, waits: true })
             if (!found) {
                 yield* reply(`There is no giveaway #${command.giveawayNo}. Check !giveaway list`)
                 return
@@ -214,7 +233,7 @@ export function handleGiveawayCommand(
                     giveaway = rest
                 }
             }
-            yield* card(giveawayDetail(giveaway, prefix))
+            yield* card(giveawayDetail(giveaway, prefix, waits, yield* Clock.currentTimeMillis))
             return
         }
         const manage = (operation: GiveawayOperation) =>
@@ -255,6 +274,14 @@ export function handleGiveawayCommand(
                 return
             }
             const { type: _type, ...fields } = command
+            // The giveaway takes on the role needed to win, and with a deleted one nobody could
+            const { requiredRoleId } = (yield* store.query({ serverId })).settings
+            if (requiredRoleId && !authority.roles.some((role) => role.id === requiredRoleId)) {
+                yield* reply(
+                    "The role needed to win giveaways was deleted, so nobody could win. Choose another with `!giveaway role @role`, or `!giveaway role none`",
+                )
+                return
+            }
             const started = yield* manage({ type: "start", ...fields })
             if (started.type === "giveaway")
                 yield* reply(
@@ -264,9 +291,18 @@ export function handleGiveawayCommand(
             return
         }
         const no = command.giveawayNo
+        // An ended giveaway and a reroll draw at once, unless something holds draws back
+        const drawing = (text: string) =>
+            store.query({ serverId, giveawayNo: no, waits: true }).pipe(
+                Effect.map(({ waits }) => drawWaits(waits)),
+                Effect.catch(() => Effect.succeed(undefined)),
+                Effect.flatMap((held) =>
+                    reply(held ? `Giveaway #${no}: ${held}. Check it with \`!giveaway show ${no}\`` : text),
+                ),
+            )
         if (command.type === "end") {
             yield* manage({ type: "end", giveawayNo: no })
-            yield* reply(
+            yield* drawing(
                 `Giveaway #${no} is ending. Its winners appear on its card, and \`!giveaway show ${no}\` names them`,
             )
         } else if (command.type === "cancel") {
@@ -278,7 +314,7 @@ export function handleGiveawayCommand(
                 giveawayNo: no,
                 ...(command.count !== undefined ? { count: command.count } : {}),
             })
-            yield* reply(
+            yield* drawing(
                 `Giveaway #${no} is drawing again. New winners appear on its card, and \`!giveaway show ${no}\` names them`,
             )
         }

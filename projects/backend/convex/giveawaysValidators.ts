@@ -18,6 +18,7 @@ export const giveawayProblem = v.union(
     v.literal("channel"),
     v.literal("card"),
     v.literal("permission"),
+    v.literal("role"),
     v.literal("post-failed"),
     v.literal("post-late"),
     v.literal("post-uncertain"),

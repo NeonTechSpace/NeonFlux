@@ -36,5 +36,7 @@ export const MemberContentContext = Schema.Struct({
     isBot: Schema.Boolean,
     timeoutUntil: Schema.NullOr(IsoTime),
     botId: Id,
+    /** The membership the rules were accepted in. A bot from before this check does not send it */
+    joinedAt: Schema.optionalKey(IsoTime),
 })
 export type MemberContentContext = typeof MemberContentContext.Type

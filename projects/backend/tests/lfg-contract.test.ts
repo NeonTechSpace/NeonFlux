@@ -72,6 +72,21 @@ test("looking for group adapter round trips settings, groups, rooms and expiry t
         (await run(store.work({ serverId: "1" }))).groups.map((row: { activity: string }) => row.activity),
         ["Chess"],
     )
+    // A full group waits for its start time and is handed over once, and a member who left is taken out
+    await run(manage({ type: "create", activity: "Raid", size: 2, startsInMinutes: 60 }, member("23")))
+    await run(manage({ type: "join", groupNo: 3 }, member("24")))
+    assert.deepEqual((await run(store.work({ serverId: "1", rooms: true }))).rooms, [])
+    f.advance(55 * 60000)
+    assert.deepEqual(
+        (await run(store.work({ serverId: "1", rooms: true }))).rooms.map((row: { groupNo: number }) => row.groupNo),
+        [3],
+    )
+    assert.deepEqual(
+        (await run(store.work({ serverId: "1", left: "24" }))).left.map(
+            (row: { memberIds: string[] }) => row.memberIds,
+        ),
+        [["23"]],
+    )
     await f.reject(manage({ type: "settings", patch: { enabled: false } }), LfgStoreError, 403)
     await f.reject(createLfgStore(f.wrongConfig).work({ serverId: "1" }), LfgStoreError, 401)
     t.diagnostic(`${f.calls.length} real in-process HTTP calls, no real network`)

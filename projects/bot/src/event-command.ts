@@ -20,7 +20,7 @@ export type EventChange =
 export type EventCommand =
     | { type: "help" }
     | { type: "status" }
-    | { type: "list"; next: boolean }
+    | { type: "list"; next: boolean; past?: true }
     | { type: "show"; name: string }
     | { type: "dates"; name: string; next: boolean }
     | { type: "delivery-status"; name: string; next: boolean }
@@ -30,6 +30,7 @@ export type EventCommand =
     | { type: "create"; name: string; channelId: string; title: string; description: string }
     | { type: "module"; enabled: boolean }
     | { type: "threads"; enabled: boolean }
+    | { type: "mentions"; enabled: boolean }
     | { type: "time"; name: string; localMinute: string; zone: string; durationMinutes: number; fold: CivilFoldPolicy }
     | { type: "repeat"; name: string; recurrence: CivilRecurrence }
     | { type: "move"; name: string; occurrenceNo: number; localMinute: string; fold: CivilFoldPolicy }
@@ -48,20 +49,23 @@ const text = (v: string | undefined, max: number, empty = false) =>
 const paged = (args: readonly string[], at: number) =>
     args.length === at || (args.length === at + 1 && args[at] === "next")
 export function eventHelp() {
+    // Two weeks ahead, so an example somebody copies is never over
+    const start = `${new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)}T18:00`
     return [
-        "!event list [next]: Events in this channel",
+        "!event list [next]: Events in this channel, the next one first",
         "!event show <name>: One event",
         "!event dates <name> [next]: An event's dates and their numbers",
         "!event rsvp <name> [date] going|maybe|not-going|none: Answer for the next open date, or one date by its number",
         '!event create <name> #channel "title" ["description"]: Start a new event',
-        "!event time <name> YYYY-MM-DDTHH:mm <zone> <minutes>: Its first date and length, such as 2026-11-01T18:00 Europe/Berlin 60",
-        "!event publish|cancel <name>: Post the event card or cancel the event",
+        `!event time <name> YYYY-MM-DDTHH:mm <zone> <minutes>: Its first date and length, such as ${start} Europe/Berlin 60`,
+        "!event publish|cancel <name>: Post the event card, again if it was deleted, or cancel the event",
         "!event module on|off: Turn events on or off",
         "Send !event help all for the other commands",
     ].join("\n")
 }
 /** The forms !event help leaves out, listed by !event help all */
 export const eventHelpAll = [
+    "!event list past [next]: Events that are over",
     "!event mine: Your Going and Maybe answers for events here",
     "!event attendees <name> <date> [next]: Who is going, and the waitlist",
     "!event time <name> YYYY-MM-DDTHH:mm <zone> <minutes> earlier|later: Pick the time a clock change repeats",
@@ -73,6 +77,7 @@ export const eventHelpAll = [
     "!event capacity <name> <seats>|off: Limit Going seats",
     "!event reminders <name> <minutes> [minutes …] | off: Up to 20 reminders, in minutes before the start, up to 179 days for a repeat, less when it runs more often than weekly",
     "!event threads on|off: A discussion thread on each event card published afterwards",
+    "!event mentions on|off: Whether reminders mention the members who are going",
     "!event status [<name> [next]]: Whether events are on, or one event's card and reminders",
     "!event reconcile <name> [post-number]: Check a card or reminder that was not confirmed",
     "!event forget <name> [confirm]: Remove an ended event's data",
@@ -97,9 +102,15 @@ export function parseEventCommand(args: readonly string[]): EventCommand | { err
     const verb = args[0]?.toLowerCase()
     if (!verb || (verb === "help" && args.length === 1)) return { type: "help" }
     if (verb === "status" && args.length === 1) return { type: "status" }
+    if (verb === "list" && args[1]?.toLowerCase() === "past" && paged(args, 2))
+        return { type: "list", past: true, next: args.length === 3 }
     if (verb === "list" && paged(args, 1)) return { type: "list", next: args.length === 2 }
     if (verb === "mine" && args.length === 1) return { type: "mine" }
-    if ((verb === "module" || verb === "threads") && args.length === 2 && ["on", "off"].includes(args[1]!))
+    if (
+        (verb === "module" || verb === "threads" || verb === "mentions") &&
+        args.length === 2 &&
+        ["on", "off"].includes(args[1]!)
+    )
         return { type: verb, enabled: args[1] === "on" }
     // Event names are unique in a server, and any case names the same event
     const event = args[1]?.toLowerCase()

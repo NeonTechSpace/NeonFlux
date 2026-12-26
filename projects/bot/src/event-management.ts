@@ -7,7 +7,7 @@ import type {
     EventsMemberCursor,
     EventsDelivery,
 } from "@neonflux/contracts/events"
-import { format, links, type BotEventContext } from "@neontechspace/fluxerly/effect"
+import { errors, format, links, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Clock, Data, Effect } from "effect"
 import { neutralMentions } from "@neonflux/contracts/member-content"
 import type { BotConfig } from "./config.ts"
@@ -15,7 +15,7 @@ import { eventHelp, eventPublic, type EventCommand } from "./event-command.ts"
 import { createEventCalendar } from "./event-calendar.ts"
 import { CivilCalendarError, calendarFailure, expandCivilCalendar } from "./civil-calendar.ts"
 import { civilEvery } from "@neonflux/contracts/civil"
-import { eventDetail, eventAttendeeText, eventStates, eventTimes } from "./event-render.ts"
+import { eventDetail, eventAttendeeText, eventLine, eventStates, eventTimes } from "./event-render.ts"
 import { forgetEventCard, forgetEventCards, rememberEventCard, seedEventReactions } from "./event-reactions.ts"
 import { EventsStoreError, eventsErrorMessage, type EventsStore } from "./event-store.ts"
 import type { PublishingStore } from "./publishing-store.ts"
@@ -79,7 +79,9 @@ function eventChange(command: EventCommand, event: EventsDefinition, movedTo?: n
     if (change?.type === "template")
         return event.template ? `${name} now uses template ${event.template.name}` : `${name} no longer uses a template`
     if (change?.type === "destination") return `${name} now posts in ${format.channelMention(event.channelId)}`
-    return change?.type === "cancel" ? `${name} cancelled` : `${name} is ${eventStates[event.state].toLowerCase()}`
+    return change?.type === "cancel"
+        ? `${name} cancelled${event.cardPostNo ? ". Its card says so in a moment" : ""}${told ? `, and ${told}` : ""}`
+        : `${name} is ${eventStates[event.state].toLowerCase()}`
 }
 export function handleEventCommand(
     store: EventsStore,
@@ -160,7 +162,9 @@ export function handleEventCommand(
                             : post.outcome === "pending"
                               ? `Sending to ${where}`
                               : post.outcome === "failed"
-                                ? `Could not be posted in ${where}`
+                                ? post.messageId
+                                    ? `Posted in ${where}, but its last change did not reach it${link}`
+                                    : `Could not be posted in ${where}. Try again with ${code(`${prefix}event publish ${event.name}`)}`
                                 : `Not confirmed yet. Check it with ${code(`${prefix}event reconcile ${event.name}`)}`
                     }),
                     Effect.catch(() => Effect.succeed(`Published in ${where}`)),
@@ -168,23 +172,40 @@ export function handleEventCommand(
         }
         if (command.type === "list") {
             const current = yield* fresh(),
-                key = pageKey(config.serverId, message, "event", "list"),
-                before = command.next ? nextPosition<number>(key) : 0
-            if (before === undefined) {
-                yield* noNext("!event list")
+                list = command.past ? "event list past" : "event list",
+                key = pageKey(config.serverId, message, "event", command.past ? "past" : "list"),
+                position = command.next ? nextPosition<number>(key) : 0
+            if (position === undefined) {
+                yield* noNext(`!${list}`)
                 return
             }
-            const result = yield* ask(current, { type: "list", ...(before ? { beforeEventNo: before } : {}) })
-            if (result.type !== "events") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
-            rememberPosition(key, result.nextBeforeEventNo)
+            const result = yield* ask(current, {
+                type: "agenda",
+                ...(command.past ? { past: true, ...(position ? { beforeEventNo: position } : {}) } : {}),
+            })
+            if (result.type !== "agenda") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
+            // Past events come a page at a time, and the others all at once, so their position is how many were shown
+            const shown = command.past ? result.events : result.events.slice(position, position + 10),
+                nextPage = command.past
+                    ? result.nextBeforeEventNo
+                    : result.events.length > position + 10
+                      ? position + 10
+                      : undefined,
+                now = yield* Clock.currentTimeMillis
+            rememberPosition(key, nextPage)
             yield* card({
-                title: "Events",
+                title: command.past ? "Past events" : "Events",
                 description:
-                    result.events
-                        .map((e) => `**${e.name}** ${e.title}, ${eventStates[e.state].toLowerCase()}`)
-                        .join("\n") || "No events in this channel yet",
-                fields: next(result.nextBeforeEventNo ? "event list" : undefined),
-                ...(result.events.length ? { note: `Details: ${code(`${prefix}event show <name>`)}` } : {}),
+                    shown.map((event) => eventLine(event, now)).join("\n") ||
+                    (command.past ? "No past events in this channel" : "No events are planned in this channel"),
+                fields: next(nextPage ? list : undefined),
+                ...(shown.length
+                    ? {
+                          note: `Details: ${code(`${prefix}event show <name>`)}${command.past ? "" : `. Past events: ${code(`${prefix}event list past`)}`}`,
+                      }
+                    : command.past
+                      ? {}
+                      : { note: `Past events: ${code(`${prefix}event list past`)}` }),
             })
             return
         }
@@ -217,9 +238,8 @@ export function handleEventCommand(
             return
         }
         if (command.type === "show") {
+            // The owner and Administrators read an event from any channel, and everyone else is told where it is
             const event = yield* named(yield* fresh(), command.name)
-            if (event.channelId !== here)
-                return yield* Effect.fail(new ComposerPermissionError({ stage: "destination" }))
             yield* card(eventDetail(event, prefix, yield* Clock.currentTimeMillis))
             return
         }
@@ -227,8 +247,14 @@ export function handleEventCommand(
             const current = yield* fresh(),
                 event = yield* named(current, command.name),
                 calendar = event.calendar
-            if (event.channelId !== here || !calendar)
-                return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
+            if (!calendar) {
+                yield* reply(
+                    event.state === "draft"
+                        ? `Event ${event.name} has no dates yet. Set the first with ${code(`${prefix}event time ${event.name} …`)}`
+                        : `The dates of event ${event.name} are no longer stored`,
+                )
+                return
+            }
             const key = pageKey(config.serverId, message, "event", "dates", event.eventNo),
                 after = command.next ? nextPosition<number>(key) : 0
             if (after === undefined) {
@@ -291,7 +317,7 @@ export function handleEventCommand(
             return
         }
         if (command.type === "status") {
-            const result = yield* ask(yield* fresh(), { type: "status" })
+            const result = yield* ask(yield* fresh(), { type: "status", mentions: true })
             if (result.type !== "status") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
             // Limits show only once they are nearly reached
             yield* card({
@@ -299,6 +325,7 @@ export function handleEventCommand(
                 fields: [
                     ["Status", onOff(result.settings.enabled)],
                     ["Discussion threads", onOff(result.settings.threads)],
+                    ["Mentions in reminders", onOff(result.settings.mentions ?? true)],
                     ["Events", usage(result.definitions, 50)],
                 ],
             })
@@ -474,11 +501,11 @@ export function handleEventCommand(
         if (command.type === "create") {
             operation = { ...command }
             destination = command.channelId
-        } else if (command.type === "module" || command.type === "threads") {
+        } else if (command.type === "module" || command.type === "threads" || command.type === "mentions") {
             const current = yield* ask(yield* fresh(), { type: "settings" })
             if (current.type !== "settings") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
             operation = {
-                type: command.type === "module" ? "settings" : "threads",
+                type: command.type === "module" ? "settings" : command.type,
                 enabled: command.enabled,
                 expectedRevision: current.settings.revision,
             }
@@ -489,7 +516,55 @@ export function handleEventCommand(
             found = event
             destination = event.channelId
             if (command.type === "forget") operation = { type: "forget", ...target, confirm: "forget" }
-            else if (command.type === "change") {
+            else if (
+                command.type === "change" &&
+                command.change.type === "publish" &&
+                (event.state === "open" || event.state === "started") &&
+                event.cardPostNo
+            ) {
+                // The card was posted before, so it is posted again only once its message is gone
+                if (!publishing) {
+                    yield* reply(notSetUp("Publishing"))
+                    return
+                }
+                const tracked = yield* publishing.query({
+                    serverId: config.serverId,
+                    actor: staff.actor,
+                    operation: { type: "post-show", postNo: event.cardPostNo },
+                })
+                if (tracked.type !== "post") return yield* Effect.fail(new EventsHandlingError({ stage: "response" }))
+                const post = tracked.post
+                if (post.outcome === "pending" || (!post.messageId && post.outcome !== "failed")) {
+                    yield* reply(
+                        post.outcome === "pending"
+                            ? `The card of event ${event.name} is on its way`
+                            : `It is not known whether the card of event ${event.name} was posted, so no second one is. Check it with ${code(`${prefix}event reconcile ${event.name}`)}`,
+                    )
+                    return
+                }
+                const posted = post.messageId
+                    ? yield* client.messages
+                          .fetch({ channelId: post.channelId, id: post.messageId }, { timeoutMs: 5000 })
+                          .pipe(
+                              Effect.catch((error) =>
+                                  // A forum post that moderators deleted took its card with it. That NeonFlux can still post in the forum is
+                                  // checked below, since Fluxer reports a post it may not see as missing too
+                                  errors.isNotFound(error, "message") ||
+                                  (errors.isNotFound(error, "channel") && post.channelId !== event.channelId)
+                                      ? Effect.succeed(undefined)
+                                      : Effect.fail(error),
+                              ),
+                          )
+                    : undefined
+                if (posted) {
+                    const url = messageLink(posted.id, posted.channelId, config.serverId)
+                    yield* reply(
+                        `The card of event ${event.name} is still in ${format.channelMention(posted.channelId)}, so no second one is posted${url ? `. [Open it](${url})` : ""}`,
+                    )
+                    return
+                }
+                operation = { type: "repost", ...target, postNo: event.cardPostNo }
+            } else if (command.type === "change") {
                 const change = command.change
                 if (change.type === "destination") destination = change.channelId
                 if (change.type !== "template" || change.templateName === null) operation = { ...change, ...target }
@@ -581,6 +656,7 @@ export function handleEventCommand(
         }
         const isWrite =
             operation.type === "publish" ||
+            operation.type === "repost" ||
             operation.type === "destination" ||
             (found?.cardPostNo !== undefined && !["settings", "cancel", "forget", "reconcile"].includes(operation.type))
         if (!isWrite && operation.type !== "create") destination = here
@@ -608,19 +684,23 @@ export function handleEventCommand(
                     ? result.settings.threads
                         ? "Events published from now on get a discussion thread"
                         : "Discussion threads are off"
-                    : result.settings.enabled
-                      ? "Events are on. A reminder that came due while events were off still goes out if its five minutes have not passed"
-                      : "Events are off. Events and replies are kept",
+                    : command.type === "mentions"
+                      ? result.settings.mentions
+                          ? "Reminders mention the members who are going to that date, up to 50"
+                          : "Reminders mention nobody"
+                      : result.settings.enabled
+                        ? "Events are on. A reminder that came due while events were off still goes out if its five minutes have not passed"
+                        : "Events are off. Events and replies are kept",
             )
         } else if (result.type === "forgotten") {
             forgetEventCard(client, config.serverId, result.eventNo)
             yield* reply(
                 result.complete
                     ? `Event ${found!.name} forgotten. Posted messages stay`
-                    : `Event ${found!.name} is partly forgotten, because a large event takes more than one step\nContinue: ${code(`${prefix}event forget ${found!.name} confirm`)}`,
+                    : `Event ${found!.name} is being forgotten. It has many records, so NeonFlux deletes the rest in the background. Posted messages stay`,
             )
         } else {
-            if (command.type === "change" && command.change.type === "cancel")
+            if (command.type === "change" && (command.change.type === "cancel" || operation.type === "repost"))
                 forgetEventCard(client, config.serverId, result.event.eventNo)
             let posted: string | undefined
             if (result.grant) {
@@ -657,13 +737,15 @@ export function handleEventCommand(
                         messageId: outcome.messageId,
                     })
                 }
-                posted = grantOutcome(
-                    outcome,
-                    `The card of event ${result.event.name}`,
-                    result.grant,
-                    code(`${prefix}event reconcile ${result.event.name}`),
-                    status,
-                )
+                posted = outcome.missing
+                    ? `The card was deleted from the channel. Post it again with ${code(`${prefix}event publish ${result.event.name}`)}`
+                    : grantOutcome(
+                          outcome,
+                          `The card of event ${result.event.name}`,
+                          result.grant,
+                          code(`${prefix}event reconcile ${result.event.name}`),
+                          status,
+                      )
             }
             // A new event shows its whole detail. A change names what changed, followed by what happened to its posted card
             if (command.type === "create") {

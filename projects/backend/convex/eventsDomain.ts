@@ -1,5 +1,10 @@
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
-import { EventsCalendar, EventsReminderOffsets, type EventsResolvedDate } from "@neonflux/contracts/events"
+import {
+    EventsCalendar,
+    EventsReminderOffsets,
+    eventsRepeats,
+    type EventsResolvedDate,
+} from "@neonflux/contracts/events"
 import { civilRepeatText } from "@neonflux/contracts/civil"
 import { validateCivilCalendar } from "./civilDomain.ts"
 import { publishingContent, withFittingField } from "./publishingDomain.ts"
@@ -50,8 +55,8 @@ export function validateEventCalendar(value: unknown, now = Date.now()): EventsC
     }
 }
 /**
- * An event's card, or a reminder for one date. Both end with how to RSVP when the card has room for it. A card shows the event's
- * earliest date that has not ended, which is its first stored date until dates pass or move
+ * An event's card, or a reminder for one date. Both end with how to RSVP when the card has room for it. A card shows the date it takes RSVPs
+ * for, which is the event's first stored date until dates pass or move, and a cancelled event's card only says that it was cancelled
  */
 export function renderEvent(
     event: {
@@ -65,6 +70,7 @@ export function renderEvent(
     prefix: string,
     reminder?: { startsAt: number; endsAt: number; occurrenceNo: number },
     first?: { startsAt: number; endsAt: number },
+    cancelled = false,
 ): PublishingContent {
     const calendar = event.calendar
     if (!calendar?.dates.length) fail(409, "Calendar required")
@@ -73,6 +79,22 @@ export function renderEvent(
     // Fluxer shows timestamp markup in each reader's own time zone. The bot renders the same card
     const at = (ms: number) => `<t:${Math.floor(ms / 1000)}:f>`
     const rsvp = `${prefix}event rsvp ${event.name}${reminder ? ` ${reminder.occurrenceNo}` : ""}`
+    if (cancelled)
+        return publishingContent(
+            {
+                content: base.content,
+                embed: {
+                    ...base.embed,
+                    title: text(event.title, 256),
+                    description: event.description,
+                    fields: [
+                        ...(base.embed?.fields ?? []),
+                        { name: "Cancelled", value: "This event does not take place" },
+                    ],
+                },
+            },
+            true,
+        )
     return publishingContent(
         {
             content: base.content,
@@ -84,7 +106,7 @@ export function renderEvent(
                     fields: [
                         ...(base.embed?.fields ?? []),
                         {
-                            name: reminder ? "When" : "First date",
+                            name: reminder || !eventsRepeats(calendar.recurrence) ? "When" : "Next date",
                             value: `${at(date.startsAt)} to ${at(date.endsAt)}\nPlanned in ${calendar.zone} time`,
                         },
                         { name: "Dates", value: civilRepeatText(calendar.recurrence) },

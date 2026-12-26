@@ -14,6 +14,7 @@ import { Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { milestoneHelp, milestonePersonal, type MilestoneCommand } from "./milestone-command.ts"
 import {
+    MilestonesPermissionError,
     readMilestoneParticipant,
     resolveMilestoneChannel,
     readMilestonesContext,
@@ -225,13 +226,29 @@ export function handleMilestoneCommand(
                             ? [`Forget a finished post with ${command$(`forget ${command.route} <post> confirm`)}`]
                             : []),
                     ].join(". ")
+                    // Everyone who signed up waits for their day, which one line says instead of one row each
+                    const signUps = command.next
+                        ? undefined
+                        : yield* query({ type: "sign-ups", kind: command.route! }).pipe(
+                              Effect.catch(() => Effect.succeed(undefined)),
+                          )
                     yield* card({
                         title: kinds[command.route!],
                         description:
                             result.deliveries
                                 .map((d) => `**${format.userMention(d.userId)}, ${d.celebrationYear}:** ${state(d)}`)
-                                .join("\n") || "No celebrations planned yet",
-                        fields: result.nextCursor ? [["Next", code(`${list} next`)]] : [],
+                                .join("\n") || "No celebrations posted yet",
+                        fields: [
+                            ...(signUps?.type === "sign-ups"
+                                ? [
+                                      [
+                                          "Signed up",
+                                          `${signUps.waiting} member${signUps.waiting === 1 ? "" : "s"}${signUps.paused ? `, and ${signUps.paused} who have to sign up again after the channel changed` : ""}`,
+                                      ] as const,
+                                  ]
+                                : []),
+                            ...(result.nextCursor ? [["Next", code(`${list} next`)] as const] : []),
+                        ],
                         ...(note ? { note } : {}),
                     })
                 } else if (result.type === "status")
@@ -289,9 +306,14 @@ export function handleMilestoneCommand(
                         ),
                     )
             // A route that was never configured, or was cleared, has revision 0
+            let earlierChannelId: string | undefined
             const routeRevision = (kind: MilestonesKind) =>
                 settings().pipe(
-                    Effect.map((result) => result.routes.find((route) => route.kind === kind)?.revision ?? 0),
+                    Effect.map((result) => {
+                        const route = result.routes.find((found) => found.kind === kind)
+                        earlierChannelId = route?.channelId
+                        return route?.revision ?? 0
+                    }),
                 )
             let operation: MilestonesManageOperation
             if (command.type === "module")
@@ -421,9 +443,23 @@ export function handleMilestoneCommand(
             }
             if (worker) yield* worker.notify()
             if (result.type === "route") {
-                const [label, value] = milestoneRouteField(result.route)
+                const [label, value] = milestoneRouteField(result.route),
+                    { kind, channelId: where } = result.route
+                const moved =
+                    command.type === "configure" && earlierChannelId !== undefined && earlierChannelId !== where
+                // Members agreed to the old channel, and only staff can tell them, since a sign-up names no one publicly
+                const signUps = moved
+                    ? yield* query({ type: "sign-ups", kind }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+                    : undefined
+                const paused = signUps?.type === "sign-ups" ? signUps.paused : 0
+                const signUp =
+                    kind === "birthday"
+                        ? `!milestone${serverOption(config)} birthday set MM-DD confirm ${format.channelMention(where)}`
+                        : `!milestone${serverOption(config)} anniversary on confirm ${format.channelMention(where)}`
                 yield* reply(
-                    `${label}: ${value}. Changing the channel asks members to sign up again. Time and template changes apply to later celebrations`,
+                    paused
+                        ? `${label}: ${value}\n${paused === 1 ? "One member has" : `${paused} members have`} to sign up again, because they agreed to the old channel. Until then nobody congratulates them. Post this for them:\n${format.codeBlock(`${kinds[kind]} moved to ${format.channelMention(where)}. To stay in, send this to NeonFlux in a DM: ${signUp}`)}`
+                        : `${label}: ${value}${command.type === "configure" ? ". Time and template changes apply to later celebrations" : ""}`,
                 )
             } else if (result.type === "settings")
                 yield* reply(
@@ -455,7 +491,9 @@ export function handleMilestoneCommand(
                         ? milestonesErrorMessage(error)
                         : error instanceof PublishingStoreError
                           ? publishingErrorMessage(error)
-                          : `NeonFlux could not check this DM, your access, the member or the channel. Check ${command$("me")} or the staff status before you try again`
+                          : error instanceof MilestonesPermissionError && error.fix
+                            ? `NeonFlux cannot post celebrations there. ${error.fix}`
+                            : `NeonFlux could not check this DM, your access, the member or the channel. Check ${command$("me")} or the staff status before you try again`
                 return sendDm(message).pipe(Effect.andThen(sentByDm), Effect.catch(dmFailed))
             }),
         )

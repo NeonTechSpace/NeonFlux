@@ -489,3 +489,99 @@ test("leveling adapter round trips correction audits and reset fences without er
     assert.deepEqual(audits.audits, [serverReset.audit, reset.audit, adjusted.audit])
     assert.equal(audits.nextBeforeAuditNo, undefined)
 })
+
+test("clearing the channels and roles of a leveling list is confirmed through the real store", async (t) => {
+    const f = await fixture(t)
+    await f.enable()
+    const set = async (expectedRevision: number, patch: Record<string, string[]>) => {
+        const result = await f.manage({ type: "settings", expectedRevision, patch })
+        assert(!result.duplicate && result.type === "settings")
+        return result.settings
+    }
+    await set(2, { onlyChannelIds: ["30"], excludedChannelIds: ["31"], excludedRoleIds: ["40"] })
+    const cleared = await set(3, { onlyChannelIds: [], excludedChannelIds: [], excludedRoleIds: [] })
+    assert.deepEqual([cleared.onlyChannelIds ?? [], cleared.excludedChannelIds, cleared.excludedRoleIds], [[], [], []])
+})
+
+test("a member who left is on no leaderboard and in no rank until they are back, and their score stays", async (t) => {
+    const f = await fixture(t)
+    await f.enable()
+    const adjust = (userId: string, xp: number) => f.manage({ type: "adjust", userId, xp, reason: "Synthetic" })
+    for (const [userId, xp] of [
+        ["20", 100],
+        ["21", 5000],
+        ["22", 100],
+        ["23", 300],
+    ] as const)
+        await adjust(userId, xp)
+    const board = async () => {
+        const found = await f.query({ type: "leaderboard" })
+        assert(found.type === "leaderboard")
+        return found.profiles.map((profile) => profile.userId)
+    }
+    const rank = async (userId: string) => {
+        const found = await f.query({ type: "rank", userId })
+        assert(found.type === "rank" && found.rank.type === "exact")
+        return [found.profile.xp, found.rank.position, found.rank.tied]
+    }
+    const presence = (left: string[], back: string[]) => f.work({ type: "presence", left, back })
+    assert.deepEqual(
+        [await board(), await rank("20")],
+        [
+            ["21", "23", "22", "20"],
+            [100, 3, 1],
+        ],
+    )
+    assert.deepEqual(await presence(["21", "22", "99"], []), { type: "progress", recorded: true })
+    // A repeated report changes nothing
+    await presence(["21"], [])
+    assert.deepEqual(
+        [await board(), await rank("20"), await rank("23")],
+        [
+            ["23", "20"],
+            [100, 2, 0],
+            [300, 1, 0],
+        ],
+    )
+    // Asked about by name, they keep their score and the place they would come back to
+    assert.deepEqual(
+        [await rank("21"), await rank("22")],
+        [
+            [5000, 1, 0],
+            [100, 2, 1],
+        ],
+    )
+    // Staff can correct a score meanwhile without bringing it back
+    await adjust("22", 200)
+    assert.deepEqual(
+        [await board(), await rank("20")],
+        [
+            ["23", "20"],
+            [100, 2, 0],
+        ],
+    )
+    await presence([], ["21"])
+    assert.deepEqual(
+        [await board(), await rank("20"), await rank("23")],
+        [
+            ["21", "23", "20"],
+            [100, 3, 0],
+            [300, 2, 0],
+        ],
+    )
+    // A message that earns XP brings the member back as well
+    f.advance(60000)
+    const credited = await f.award(await f.awardInput(f.candidate("a", "22")))
+    assert(credited.awarded)
+    assert.deepEqual(
+        [await board(), await rank("20")],
+        [
+            ["21", "23", "22", "20"],
+            [100, 4, 0],
+        ],
+    )
+    // While leveling is off nothing is written, and the bot stops reporting for a while
+    await f.manage({ type: "settings", expectedRevision: 2, patch: { enabled: false } })
+    assert.deepEqual(await presence(["21"], []), { type: "progress", recorded: false })
+    assert.deepEqual(await board(), ["21", "23", "22", "20"])
+})

@@ -32,6 +32,7 @@ import {
     expiredMemberRequest,
     finishMemberRequest,
     memberContentContext,
+    memberHeldBack,
     memberRequestJob,
     publicMemberJob,
     queueMemberRequest,
@@ -274,6 +275,8 @@ export const apply = serviceMutation({
             return finish("You cannot use profiles in this server")
         if (await jailHolds(ctx, serverId, member.userId))
             return finish("You cannot change your profile while you are jailed")
+        const held = await memberHeldBack(ctx, serverId, member)
+        if (held) return finish(held)
         const { type, ...content } = job.operation as ProfileMemberOperation
         const rule = await blockingContentRule(ctx, serverId, profileText(content), member.roleIds)
         if (rule)

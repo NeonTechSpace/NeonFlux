@@ -10,7 +10,7 @@ import type {
 } from "@neonflux/contracts/milestones"
 import { civilReasons } from "@neonflux/contracts/milestones"
 import type { MilestonesDeliveryBinding, MilestonesKind, PublishingContent } from "@neonflux/contracts/publishing-base"
-import { currentTemplate } from "./publishing.ts"
+import { currentTemplate, dropUndispatchedPost } from "./publishing.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
@@ -81,7 +81,16 @@ export async function milestoneCount(
 ) {
     const row = await milestoneState(ctx, serverId),
         cap = { accounts: 1000, enrollments: 2000, deliveries: 4000, staffReceipts: 1000, memberReceipts: 10000 }[key]
-    if (row[key] + delta > cap) fail(429, "Milestone capacity reached")
+    if (row[key] + delta > cap)
+        fail(
+            429,
+            key === "accounts" || key === "enrollments"
+                ? "This server already has 1,000 members signed up for celebrations, its limit, so nobody else can sign up"
+                : key === "deliveries"
+                  ? "This server keeps 4,000 celebration posts, its limit. Staff can make room by forgetting finished ones"
+                  : "This server reached its limit of changes to celebrations for today. Try again tomorrow",
+            "REFUSED",
+        )
     if (row[key] + delta < 0) fail(503, "Milestone accounting unavailable")
     await ctx.db.patch(row._id, { [key]: row[key] + delta })
 }
@@ -627,5 +636,14 @@ export async function syncMilestonePublishing(
     const row = await boundMilestoneDelivery(ctx, attempt.serverId, attempt.consumer)
     if (row.attemptId !== attempt._id) fail(409, "Milestone attempt changed")
     if (!row.active && row.claimedAt === undefined && row.reason) return
+    // A post that never reached Fluxer is tried again a minute later, until its window ends
+    if (outcome === "failed" && attempt.dispatchedAt === undefined && row.active) {
+        const nextCheckAt = Date.now() + 60000
+        await dropUndispatchedPost(ctx, attempt)
+        await ctx.db.patch(row._id, { state: "queued", postNo: undefined, attemptId: undefined, nextCheckAt })
+        const enrollment = await milestoneEnrollment(ctx, row.serverId, row.userId, row.kind)
+        if (enrollment?.deliveryId === row._id) await ctx.db.patch(enrollment._id, { nextCheckAt })
+        return
+    }
     await ctx.db.patch(row._id, { state: outcome, active: false, historyExpiresAt: Date.now() + 30 * MILESTONES_DAY })
 }

@@ -19,6 +19,7 @@ export function readMemberContent(client: Client, serverId: string, userId: stri
             isBot: authority.actor.isBot,
             timeoutUntil: authority.actor.communicationDisabledUntil ?? null,
             botId: authority.botId,
+            joinedAt: authority.actor.joinedAt,
         })),
     )
 }

@@ -8,18 +8,20 @@ import type {
     EventsContext,
     EventsDefinition,
     EventsAutomationContext,
-    EventsManageOperation,
     EventsManageRequest,
-    EventsQueryRequest,
     EventsQueryResult,
     EventsOccurrence,
     EventsChoice,
     EventsRsvpRequest,
     EventsRsvpResult,
-    EventsWorkRequest,
     EventsWorkResult,
-    EventsDeliveryRequest,
     EventsDeliveryResult,
+} from "@neonflux/contracts/events"
+import {
+    EventsDeliveryRequest,
+    EventsManageOperation,
+    EventsQueryRequest,
+    EventsWorkRequest,
 } from "@neonflux/contracts/events"
 import type { ChannelMemberContext, ModerationActor } from "@neonflux/contracts/shared"
 import assert from "node:assert/strict"
@@ -335,7 +337,7 @@ test("the backend renders the public event card with times members read in their
     assert.deepEqual([text(filled), filled.fields!.at(-1)!.name], [5999, "Capacity"])
     const when = renderEvent(plain, "!").embed!.fields![0]!
     assert.deepEqual(when, {
-        name: "First date",
+        name: "Next date",
         value: `<t:${Date.parse("2026-10-24T16:00:00Z") / 1000}:f> to <t:${Date.parse("2026-10-24T17:00:00Z") / 1000}:f>\nPlanned in Europe/Berlin time`,
     })
     assert.doesNotMatch(JSON.stringify(renderEvent(plain, "!")), /UTC|\d{4}-\d\d-\d\dT/)
@@ -1251,4 +1253,218 @@ test("events adapter permits an authorized second admin to manage and dispatch a
     assert.equal(post.outcome, "sent")
     assert.equal(post.attempt.actorId, otherAdmin.userId)
     assert.equal(post.confirmedContent?.embed?.title, "Synthetic second-admin update")
+})
+
+// The store refuses an answer it does not expect, so a request nobody sends through it here could fail for every bot unseen
+test("every request of the bot gets an answer its store accepts", async (t) => {
+    const f = await fixture(t),
+        sent = new Set<string>()
+    const query = (operation: EventsQueryRequest["operation"], current = f.context()) => {
+        sent.add(`query ${operation.type}`)
+        return f.query(operation, current)
+    }
+    const work = (operation: EventsWorkRequest["operation"]) => {
+        sent.add(`work ${operation.type}`)
+        return f.work(operation)
+    }
+    const delivery = (operation: EventsDeliveryRequest["operation"]) => {
+        sent.add(`delivery ${operation.type}`)
+        return f.delivery(operation)
+    }
+    const manage = (operation: EventsManageOperation) => {
+        sent.add(`manage ${operation.type}`)
+        return f.manage(operation)
+    }
+    const revision = async (eventNo: number) => (await f.show({ eventNo })).revision
+    const change = async (
+        eventNo: number,
+        operation: { type: string } & Record<string, unknown>,
+    ): Promise<Extract<EventsManageResult, { type: "event" }>> =>
+        eventResult(
+            await manage({ ...operation, eventNo, expectedRevision: await revision(eventNo) } as EventsManageOperation),
+        )
+    await manage({ type: "settings", expectedRevision: 1, enabled: true })
+    await manage({ type: "threads", expectedRevision: 2, enabled: true })
+    const mentions = await manage({ type: "mentions", expectedRevision: 3, enabled: true })
+    assert(!mentions.duplicate && mentions.type === "settings" && mentions.settings.mentions === true)
+    const settings = await query({ type: "settings", mentions: true })
+    assert(settings.type === "settings" && settings.settings.mentions === true)
+    await query({ type: "status", mentions: true })
+
+    const eventNo = eventResult(await manage({ type: "create", name: "weekly", title: "Weekly", channelId: "30" }))
+        .event.eventNo
+    const repeat = calendar("2026-03-26T12:00", "UTC", "reject", { type: "weekly", interval: 1 })
+    await change(eventNo, { type: "calendar", calendar: repeat })
+    await change(eventNo, { type: "content", title: "Weekly round", description: "Synthetic" })
+    await change(eventNo, { type: "capacity", capacity: 1 })
+    await change(eventNo, { type: "reminders", offsets: [60] })
+    await change(eventNo, { type: "template", templateName: null })
+    const { grant } = await change(eventNo, { type: "publish" })
+    await f.sent(grant!)
+    const threads = await delivery({ type: "list" })
+    assert(threads.type === "deliveries" && threads.threads?.[0]?.action === "open")
+    await delivery({ type: "thread", eventNo, outcome: "opened", threadId: threads.threads[0].messageId })
+
+    // 26 reminders fill three pages, each with the ones that come next
+    const reminders: EventsDelivery[] = []
+    let after: string | undefined
+    do {
+        const page = await delivery({ type: "status", eventNo, ...(after ? { afterDeliveryId: after } : {}) })
+        assert(page.type === "deliveries")
+        reminders.push(...page.deliveries)
+        after = page.nextAfterDeliveryId
+    } while (after)
+    assert.equal(reminders.length, 26)
+    assert.deepEqual(
+        reminders.map((reminder) => reminder.dueAt),
+        reminders.map((reminder) => reminder.dueAt).toSorted((a, b) => a - b),
+    )
+    await delivery({ type: "show", eventNo })
+
+    const index = await work({ type: "card-index" })
+    assert(index.type === "card-index")
+    const { messageId, cardChannelId } = index.cards[0]!
+    const react = (userId: string) =>
+        f.run<EventsRsvpResult>(
+            f.store.rsvp({
+                serverId: "1",
+                messageId,
+                createdAt: f.now(),
+                context: f.context({ ...actor, userId }, member(userId)),
+                eventNo,
+                choice: "going",
+                reaction: { cardChannelId },
+            }),
+        )
+    assert.deepEqual(await work({ type: "answered" }), { type: "progress", recorded: false })
+    assert.equal((await react("20")).rsvp?.allocation, "seat")
+    assert.equal((await react("21")).rsvp?.allocation, "waitlist")
+    assert.deepEqual(await work({ type: "answered" }), { type: "progress", recorded: true })
+    assert.deepEqual(
+        await work({
+            type: "card-missed",
+            eventNo,
+            messageId,
+            held: [
+                { userId: "20", choice: "going" },
+                { userId: "22", choice: "maybe" },
+            ],
+            readAt: f.now(),
+        }),
+        { type: "card-missed", userIds: ["22"] },
+    )
+    assert((await work({ type: "card-answers", eventNo, messageId })).type === "card-answers")
+    const mine = await query({ type: "mine" }, f.context(actor, member()))
+    assert(mine.type === "mine" && mine.entries.length === 1)
+    const dates = await query({ type: "dates", eventNo })
+    assert(dates.type === "dates")
+    const date = dates.dates[0]!
+    await query({ type: "attendees", eventNo, occurrenceNo: date.occurrenceNo })
+    await query({ type: "show", name: "weekly" })
+    await query({ type: "list" })
+    const agenda = await query({ type: "agenda" })
+    assert(agenda.type === "agenda" && agenda.events[0]?.startsAt === date.startsAt)
+
+    // The seat goes to the member who waits, once by hand and once put off
+    const targets = await work({ type: "member-targets", userId: "20" })
+    assert(targets.type === "member-targets")
+    await work({
+        type: "observe",
+        ...targets.targets[0]!,
+        originServerId: "1",
+        observedAt: f.now(),
+        memberAbsent: true,
+    })
+    const claim = async () => {
+        const jobs = await work({ type: "list" })
+        assert(jobs.type === "jobs")
+        const { nextCheckAt, channelId, ...job } = jobs.jobs[0]!,
+            head = await work({ type: "claim", ...job, claimToken: "b".repeat(32) })
+        assert(head.type === "head" && head.claimed)
+        return head.binding
+    }
+    await work({ type: "defer", binding: await claim() })
+    f.advance(60000)
+    assert.deepEqual(
+        await work({
+            type: "promote",
+            binding: await claim(),
+            context: f.context(owner, member("21")),
+            seat: true,
+        }),
+        {
+            type: "progress",
+            recorded: true,
+            promoted: true,
+            seat: { title: "Weekly round", startsAt: date.startsAt },
+        },
+    )
+
+    f.advance(date.startsAt - 3600000 - f.now())
+    const due = await delivery({ type: "list" })
+    assert(due.type === "deliveries")
+    const binding = deliveryBinding(due.deliveries[0]!)
+    await delivery({ type: "defer", binding })
+    f.advance(60000)
+    const reserved = await delivery({
+        type: "reserve",
+        binding,
+        context: f.automationContext({ channelId: "30" }),
+    })
+    assert(reserved.type === "reservation" && reserved.status === "reserved")
+    assert.equal(reserved.grant.content.content, "<@21>")
+
+    f.advance(date.startsAt - f.now())
+    const claimed = await work({ type: "card-claim" })
+    assert(claimed.type === "card-work" && claimed.card?.reset)
+    const { postNo, generation } = claimed.card
+    await work({ type: "card-done", eventNo, postNo, generation, outcome: "shown", cleared: true })
+    const next = dates.dates[1]!
+    assert.equal((await react("23")).occurrence.occurrenceNo, next.occurrenceNo)
+    const moved = next.startsAt + 3600000
+    const move = await change(eventNo, {
+        type: "move",
+        occurrenceNo: next.occurrenceNo,
+        fold: "reject",
+        date: {
+            localMinute: new Date(moved).toISOString().slice(0, 16),
+            startsAt: moved,
+            endsAt: moved + 3600000,
+            offsetMinutes: 0,
+        },
+    })
+    await f.sent(move.grant!)
+    const again = await change(eventNo, { type: "repost", postNo })
+    assert.equal(again.grant?.action, "send")
+    await f.sent(again.grant)
+    await change(eventNo, { type: "reconcile" })
+    await change(eventNo, { type: "cancel" })
+    const notice = await work({ type: "notice-claim", cancelled: true })
+    assert(notice.type === "notices" && notice.page?.cancelled)
+    assert.deepEqual(
+        notice.page.targets.map((target) => target.userId),
+        ["23"],
+    )
+    await work({ type: "notice-outcome", eventNo, revision: notice.page.revision, sent: 1, failed: 0 })
+    const draft = await f.create("dropped", calendar("2026-06-01T12:00"))
+    const forgotten = await manage({
+        type: "forget",
+        eventNo: draft.eventNo,
+        expectedRevision: draft.revision,
+        confirm: "forget",
+    })
+    assert(!forgotten.duplicate && forgotten.type === "forgotten" && forgotten.complete)
+
+    const types = (union: { members: readonly { fields: { type: unknown } }[] }) =>
+        union.members.flatMap(({ fields: { type } }) => {
+            const one = type as { literal?: string; literals?: readonly string[] }
+            return one.literals ?? [one.literal!]
+        })
+    const all = [
+        ...types(EventsManageOperation).map((type) => `manage ${type}`),
+        ...types(EventsQueryRequest.fields.operation).map((type) => `query ${type}`),
+        ...types(EventsWorkRequest.fields.operation).map((type) => `work ${type}`),
+        ...types(EventsDeliveryRequest.fields.operation).map((type) => `delivery ${type}`),
+    ]
+    assert.deepEqual([...sent].sort(), [...new Set(all)].sort())
 })

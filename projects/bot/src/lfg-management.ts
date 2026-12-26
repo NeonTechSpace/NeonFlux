@@ -1,6 +1,14 @@
 import { visibleText } from "@neonflux/contracts/common"
-import type { LfgManageResult, LfgOperation, LfgSettings, LfgSettingsPatch } from "@neonflux/contracts/lfg"
-import type { ModerationActor } from "@neonflux/contracts/shared"
+import {
+    LFG_ROOM_LEAD_MINUTES,
+    lfgRoomAt,
+    type LfgGroup,
+    type LfgManageResult,
+    type LfgOperation,
+    type LfgSettings,
+    type LfgSettingsPatch,
+} from "@neonflux/contracts/lfg"
+import type { ChannelMemberContext, ModerationActor } from "@neonflux/contracts/shared"
 import {
     ChannelType,
     format,
@@ -18,6 +26,7 @@ import { LfgStoreError, type LfgStore } from "./lfg-store.ts"
 import {
     forgetLfgCard,
     lfgCard,
+    lfgCardIndex,
     rememberLfgCard,
     rememberLfgChannel,
     seedLfgReaction,
@@ -27,9 +36,15 @@ import {
 } from "./lfg-worker.ts"
 import { at, code, duration, notSetUp, onOff, replyCard, replyText, usage, type Card } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
+import { memberFacts } from "./member-evidence.ts"
 import { fixSentence, nativeFix, pauseFix } from "./permission-fix.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { channelPermissionInput, readAuthenticatedBotId, SafetyPermissionError } from "./safety-permissions.ts"
+import {
+    channelPermissionInput,
+    readAuthenticatedBotId,
+    readSafetyAuthority,
+    SafetyPermissionError,
+} from "./safety-permissions.ts"
 import { createRoomChannel, groupRoomGraceMs, voiceRoomLimit, type VoiceRuntime } from "./voice-worker.ts"
 import { warnFailure } from "./contained.ts"
 
@@ -39,7 +54,8 @@ const managerRule = "the server owner or members with Manage community"
 /** Open groups on one page of !lfg list */
 const GROUP_PAGE = 10
 
-function refusalText(result: Extract<LfgManageResult, { type: "refused" }>) {
+type LfgRefused = Extract<LfgManageResult, { type: "refused" }>
+export function lfgRefusalText(result: LfgRefused) {
     const limit = result.limit ?? 0
     switch (result.reason) {
         case "off":
@@ -61,13 +77,13 @@ function refusalText(result: Extract<LfgManageResult, { type: "refused" }>) {
         case "not-joined":
             return "You are not in that group"
         case "permission":
-            return `Only the host or ${managerRule} can do that while the group is not full`
+            return `Only the host or ${managerRule} can do that before the group is full and its start time is close`
         case "generator":
             return "No voice generator is chosen for group rooms. A manager chooses one with !lfg config generator #generator"
         case "room-limit":
             return `This server has reached its limit of ${voiceRoomLimit} temporary voice rooms. Try again when one is gone`
         case "ineligible":
-            return "You cannot join a group right now. Your permissions, verification, timeout or the DEFCON level do not allow it"
+            return "You cannot post or join groups right now. Accept the server rules first if you have not. If that does not help, ask staff"
     }
 }
 // A refusal the backend reported means nothing was written. No status, 429 and 5xx leave the outcome unknown
@@ -117,7 +133,7 @@ function settingsChange(patch: LfgSettingsPatch, s: LfgSettings) {
         return !s.enabled
             ? "Looking for group is off"
             : s.channelId
-              ? `Looking for group is on in ${format.channelMention(s.channelId)}`
+              ? `Looking for group is on in ${format.channelMention(s.channelId)}${s.generatorChannelId ? "" : ". Full groups get no room until a voice generator is chosen with `!lfg config generator #generator`"}`
               : "Looking for group is on. Members can post groups once a manager sets a group channel with `!lfg config channel #channel`"
     if (patch.channelId !== undefined)
         return s.channelId
@@ -198,6 +214,29 @@ export const lfgMemberActor = (serverId: string, userId: string): ModerationActo
     nativePermissionAuthorized: false,
 })
 
+/** The member as Fluxer shows them for a group channel, or undefined when they cannot read it, so cannot see its groups either */
+export function readLfgMember(client: Client, serverId: string, userId: string, channelId: string) {
+    return Effect.gen(function* () {
+        const authority = yield* readSafetyAuthority(client, serverId, userId, { channelId, cached: true }),
+            bits = yield* Effect.try({
+                try: () =>
+                    client.permissions.calculate({
+                        guild: authority.guild,
+                        member: authority.actor,
+                        roles: authority.roles,
+                        ...channelPermissionInput(authority),
+                    }),
+                catch: () => new SafetyPermissionError({ stage: "channel" }),
+            }),
+            canView = permissionBits.has(bits, "ViewChannel"),
+            canReadHistory = permissionBits.has(bits, "ReadMessageHistory"),
+            facts = memberFacts(authority.actor, serverId, userId)
+        const member: ChannelMemberContext | undefined =
+            facts && canView && canReadHistory ? { ...facts, canView, canReadHistory } : undefined
+        return { authority, member }
+    })
+}
+
 /**
  * Starts a full group or an early start by its host or a manager: creates the room, records it, limits visibility,
  * mentions the group once, updates the card and forgets the card from the open index. Shared by !lfg join, !lfg start
@@ -221,23 +260,25 @@ export function startLfgGroup(
             client.channels
                 .delete(channelId, { auditReason: "Group room could not be recorded" })
                 .pipe(Effect.catch(() => Effect.void))
+        const refused = (result: LfgRefused) => ({
+            ok: false as const,
+            reason: result.reason,
+            text: lfgRefusalText(result),
+        })
         const preview = yield* store.query({ serverId, operation: { type: "start", groupNo } })
-        if (preview.type !== "start" || !preview.group)
-            return { ok: false as const, text: refusalText({ type: "refused", reason: "missing" }) }
-        const group = preview.group
+        if (preview.type !== "start" || !preview.group) return refused({ type: "refused", reason: "missing" })
+        const group = preview.group,
+            now = yield* Clock.currentTimeMillis
         let actor = member,
             managerAuthorized = false
-        if (group.hostId !== userId && group.memberIds.length < group.size) {
-            if (!options.allowEarly)
-                return { ok: false as const, text: refusalText({ type: "refused", reason: "permission" }) }
+        if (group.hostId !== userId && (group.memberIds.length < group.size || (lfgRoomAt(group) ?? now) > now)) {
+            if (!options.allowEarly) return refused({ type: "refused", reason: "permission" })
             const read = yield* readServerManager(client, serverId, userId)
-            if (!read.manager)
-                return { ok: false as const, text: refusalText({ type: "refused", reason: "permission" }) }
+            if (!read.manager) return refused({ type: "refused", reason: "permission" })
             actor = read.actor
             managerAuthorized = true
         }
-        if (!preview.generator)
-            return { ok: false as const, text: refusalText({ type: "refused", reason: "generator" }) }
+        if (!preview.generator) return refused({ type: "refused", reason: "generator" })
         const created = yield* createRoomChannel(
             client,
             serverId,
@@ -261,6 +302,7 @@ export function startLfgGroup(
                 yield* deleteChannel(created.id)
                 return {
                     ok: false as const,
+                    reason: undefined,
                     text: `NeonFlux could not confirm that group #${groupNo} started, and its new room was not recorded, so the room was removed. Check !lfg list and start the group again if it is still open`,
                 }
             }
@@ -285,18 +327,17 @@ export function startLfgGroup(
             yield* deleteChannel(created.id)
             if (result.type === "refused" && result.reason === "missing")
                 forgetLfgCard(client, serverId, group.messageId)
-            return {
-                ok: false as const,
-                text:
-                    result.type === "refused"
-                        ? refusalText(result)
-                        : refusalText({ type: "refused", reason: "missing" }),
-            }
+            return refused(result.type === "refused" ? result : { type: "refused", reason: "missing" })
         }
         forgetLfgCard(client, serverId, result.group.messageId)
         const roomId = result.room.channelId,
             memberIds = result.group.memberIds
-        if (result.created) yield* rooms.adopt(result.room, groupRoomGraceMs)
+        // A room that opens before the group's start time waits that much longer for its first member
+        const early = Math.min(
+            LFG_ROOM_LEAD_MINUTES * 60000,
+            Math.max(0, (result.group.startsAt ?? now) - (yield* Clock.currentTimeMillis)),
+        )
+        if (result.created) yield* rooms.adopt(result.room, groupRoomGraceMs + early)
         else yield* deleteChannel(created.id)
         const problem = yield* shareRoom(
             client,
@@ -334,6 +375,60 @@ export function startLfgGroup(
     })
 }
 
+/**
+ * What follows the join that filled a group, and a full group whose start time came close: Its room opens, or the group waits until shortly
+ * before its start time. A room that cannot open says why on the card, since a reaction gets no reply
+ */
+export function openFullLfgGroup(
+    store: LfgStore,
+    rooms: VoiceRuntime,
+    client: Client,
+    source: LfgSource,
+    userId: string,
+    group: LfgGroup,
+) {
+    return Effect.gen(function* () {
+        const roomAt = lfgRoomAt(group)
+        if (roomAt !== undefined && roomAt > (yield* Clock.currentTimeMillis))
+            return `Group #${group.groupNo} is full. Its room opens ${at(roomAt)}`
+        const started = yield* startLfgGroup(store, rooms, client, source, userId, group.groupNo).pipe(
+            Effect.catch((error) =>
+                warnFailure("A full group could not start", error).pipe(
+                    Effect.as({ ok: false as const, reason: undefined, text: describe(error) }),
+                ),
+            ),
+        )
+        if (!started.ok && started.reason !== "missing")
+            yield* updateLfgCard(client, source.serverId, group, {
+                state: "open",
+                problem: withPrefix(started.text, replyPrefix(source.serverId, source.serverId)),
+            })
+        return started.text
+    })
+}
+
+/** Opens the room of a full group whose start time came close, on behalf of its host */
+export const openDueLfgGroup = (
+    store: LfgStore,
+    rooms: VoiceRuntime,
+    serverId: string,
+    client: Client,
+    group: LfgGroup,
+) =>
+    Clock.currentTimeMillis.pipe(
+        Effect.flatMap((createdAt) =>
+            openFullLfgGroup(
+                store,
+                rooms,
+                client,
+                { serverId, originServerId: serverId, messageId: group.messageId ?? group.channelId, createdAt },
+                group.hostId,
+                group,
+            ),
+        ),
+        Effect.asVoid,
+    )
+
 export function handleLfgCommand(
     store: LfgStore | undefined,
     rooms: VoiceRuntime | undefined,
@@ -370,6 +465,20 @@ export function handleLfgCommand(
         const member = lfgMemberActor(serverId, userId)
         const manage = (operation: LfgOperation, actor = member, managerAuthorized = false) =>
             store.manage({ ...source, actor, managerAuthorized, operation })
+        // Posting and joining need the same access as ✅ on a card: Read access to the group channel and accepted server rules
+        const asReader = (channelId: string | null | undefined, operation: LfgOperation) =>
+            Effect.gen(function* () {
+                if (!channelId) return yield* manage(operation)
+                const { member: read } = yield* readLfgMember(client, serverId, userId, channelId)
+                if (!read) return { type: "refused" as const, reason: "ineligible" as const }
+                return yield* store.manage({
+                    ...source,
+                    actor: member,
+                    managerAuthorized: false,
+                    member: read,
+                    operation,
+                })
+            })
         // Cancelling or starting another member's group needs a manager, read fresh only when the backend asks for it
         const asManager = (operation: LfgOperation) =>
             manage(operation).pipe(
@@ -415,7 +524,7 @@ export function handleLfgCommand(
                               .slice((page - 1) * GROUP_PAGE, page * GROUP_PAGE)
                               .map(
                                   (group) =>
-                                      `**#${group.groupNo}** ${group.activity}, ${group.memberIds.length} of ${group.size}, hosted by ${format.userMention(group.hostId)}, open until ${at(group.expiresAt)}`,
+                                      `**#${group.groupNo}** ${group.activity}, ${group.memberIds.length} of ${group.size}, hosted by ${format.userMention(group.hostId)}, ${group.startsAt === undefined ? "" : `starts ${at(group.startsAt)}, `}open until ${at(group.expiresAt)}`,
                               )
                               .join("\n"),
                           note: `Join one with ${code(`${prefix}lfg join <group>`)}`,
@@ -459,9 +568,16 @@ export function handleLfgCommand(
         }
         if (command.type === "create") {
             const { type: _type, ...fields } = command
-            const result = yield* manage({ type: "create", ...fields })
+            // The channel is read only when this process has not seen it yet
+            const index = lfgCardIndex(client, serverId)
+            if (index.channel() === undefined) {
+                const listed = yield* store.query({ serverId, operation: { type: "list" } })
+                if (listed.type === "groups")
+                    syncLfgCards(client, serverId, listed.settings, listed.groups, yield* Clock.currentTimeMillis)
+            }
+            const result = yield* asReader(index.channel(), { type: "create", ...fields })
             if (result.type === "refused") {
-                yield* reply(refusalText(result))
+                yield* reply(lfgRefusalText(result))
                 return
             }
             if (result.type !== "group") return
@@ -490,9 +606,15 @@ export function handleLfgCommand(
         }
         const groupNo = command.groupNo
         if (command.type === "join" || command.type === "leave") {
-            const result = yield* manage({ type: command.type, groupNo })
+            const channelId =
+                command.type === "join"
+                    ? yield* store
+                          .query({ serverId, operation: { type: "start", groupNo } })
+                          .pipe(Effect.map((found) => (found.type === "start" ? found.group?.channelId : undefined)))
+                    : undefined
+            const result = yield* asReader(channelId, { type: command.type, groupNo })
             if (result.type === "refused") {
-                yield* reply(refusalText(result))
+                yield* reply(lfgRefusalText(result))
                 return
             }
             if (result.type !== "group") return
@@ -513,11 +635,13 @@ export function handleLfgCommand(
                 yield* reply(`You joined group #${groupNo}, ${group.memberIds.length} of ${group.size} members`)
                 return
             }
+            yield* reply(yield* openFullLfgGroup(store, rooms, client, source, userId, group))
+            return
         }
         if (command.type === "cancel") {
             const result = yield* asManager({ type: "cancel", groupNo })
             if (result.type === "refused") {
-                yield* reply(refusalText(result))
+                yield* reply(lfgRefusalText(result))
                 return
             }
             if (result.type !== "closed") return
@@ -526,11 +650,7 @@ export function handleLfgCommand(
             yield* reply(`Group #${groupNo} cancelled`)
             return
         }
-        // A join that filled the group or a start command creates the room
-        const started = yield* startLfgGroup(store, rooms, client, source, userId, groupNo, {
-            allowEarly: command.type === "start",
-        })
-        yield* reply(started.text)
+        yield* reply((yield* startLfgGroup(store, rooms, client, source, userId, groupNo, { allowEarly: true })).text)
     }).pipe(
         Effect.catch((error) => reply(describe(error))),
         Effect.asVoid,

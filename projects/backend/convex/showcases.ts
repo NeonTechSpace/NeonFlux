@@ -35,12 +35,14 @@ import {
     expiredMemberRequest,
     finishMemberRequest,
     memberContentContext,
+    memberHeldBack,
     memberRequestJob,
     publicMemberJob,
     queueMemberRequest,
     readyMemberRequests,
     recentMemberRequests,
     unavailableMemberRequest,
+    waitText,
 } from "./memberContent.ts"
 import { memberGrant } from "./rolePickerStore.ts"
 import { actor } from "./moderationDomain.ts"
@@ -190,21 +192,23 @@ export const settings = serviceQuery({
         return showcaseState(ctx, decode(ShowcaseSettingsRequest, request).serverId)
     },
 })
-/** The ten newest showcases of the server or of one member, for !showcase list */
+/** Ten showcases of the server or of one member, newest first, for !showcase list */
 export const list = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<ShowcaseListResult> => {
-        const { serverId, authorId } = decode(ShowcaseListRequest, request)
+        const { serverId, authorId, beforeNo = Number.MAX_SAFE_INTEGER } = decode(ShowcaseListRequest, request)
         const rows =
             authorId === undefined
                 ? await ctx.db
                       .query("showcases")
-                      .withIndex("by_number", (q) => q.eq("serverId", serverId))
+                      .withIndex("by_number", (q) => q.eq("serverId", serverId).lt("showcaseNo", beforeNo))
                       .order("desc")
                       .take(11)
                 : await ctx.db
                       .query("showcases")
-                      .withIndex("by_author", (q) => q.eq("serverId", serverId).eq("authorId", authorId))
+                      .withIndex("by_author_number", (q) =>
+                          q.eq("serverId", serverId).eq("authorId", authorId).lt("showcaseNo", beforeNo),
+                      )
                       .order("desc")
                       .take(11)
         return {
@@ -399,6 +403,8 @@ export const start = serviceMutation({
             return finish("You cannot post showcases while you are timed out")
         if (await jailHolds(ctx, serverId, member.userId))
             return finish("You cannot post or change showcases while you are jailed")
+        const held = await memberHeldBack(ctx, serverId, member)
+        if (held) return finish(held)
         const parentChannelId = row?.channelId ?? settings.channelId
         if (!parentChannelId) return finish("No showcase channel is set yet. Ask a server manager to choose one")
         const content = { title: op.title, text: op.text, links: op.links }
@@ -450,7 +456,7 @@ export const start = serviceMutation({
                     : 0
             if (wait > 0)
                 return finish(
-                    `This server allows one showcase every ${settings.intervalMinutes} minutes. Try again in ${Math.ceil(wait / 60000)} minutes`,
+                    `Members wait ${waitText(settings.intervalMinutes!)} between showcases here. Try again in ${waitText(Math.ceil(wait / 60000))}`,
                 )
             const counter = (await settingsRow(ctx, serverId))!,
                 showcaseNo = counter.nextShowcaseNo

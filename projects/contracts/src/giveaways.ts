@@ -59,13 +59,14 @@ export const GiveawayPhase = Schema.Literals([
 export type GiveawayPhase = typeof GiveawayPhase.Type
 /**
  * What staff should know. channel and card mean the channel or the card was deleted, which ended the giveaway, and permission that
- * NeonFlux cannot read the entries or post, which it tries again. post-failed and post-uncertain concern the card's post, post-late a card whose giveaway ended before it could go out, result-failed and
+ * NeonFlux cannot read the entries or post, which it tries again. role means the role needed to win was deleted, so the draw waits for staff. post-failed and post-uncertain concern the card's post, post-late a card whose giveaway ended before it could go out, result-failed and
  * result-uncertain the edit that names the winners or the cancellation, and reaction the entry emoji NeonFlux could not add
  */
 export const GiveawayProblem = Schema.Literals([
     "channel",
     "card",
     "permission",
+    "role",
     "post-failed",
     "post-late",
     "post-uncertain",
@@ -130,11 +131,12 @@ export const GiveawayManageResult = Schema.Union([
     Schema.Struct({ type: Schema.Literal("giveaway"), giveaway: Giveaway }),
 ])
 export type GiveawayManageResult = typeof GiveawayManageResult.Type
-/** One giveaway by giveawayNo, or the page of the newest ones below beforeNo */
+/** One giveaway by giveawayNo, or the page of the newest ones below beforeNo. waits also asks what holds draws back now */
 export const GiveawayQueryRequest = Schema.Struct({
     serverId: Id,
     giveawayNo: Schema.optionalKey(Int(1)),
     beforeNo: Schema.optionalKey(Int(1)),
+    waits: Schema.optionalKey(Schema.Literal(true)),
 })
 export type GiveawayQueryRequest = typeof GiveawayQueryRequest.Type
 export const GiveawayQueryResult = Schema.Struct({
@@ -142,6 +144,8 @@ export const GiveawayQueryResult = Schema.Struct({
     running: Int(0, GIVEAWAY_RUNNING),
     giveaways: List(Giveaway, GIVEAWAY_PAGE),
     nextBeforeNo: Schema.optionalKey(Int(1)),
+    /** Why no giveaway draws now: Giveaways are off or DEFCON is below 3. Answered only when asked for */
+    waits: Schema.optionalKey(Schema.Literals(["off", "defcon"])),
 })
 export type GiveawayQueryResult = typeof GiveawayQueryResult.Type
 /** The dashboard's view: Settings, total running count and one page of the newest giveaways */
@@ -187,7 +191,7 @@ export const GiveawayWorkOperation = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("defer"),
         giveawayNo,
-        problem: Schema.optionalKey(Schema.Literal("permission")),
+        problem: Schema.optionalKey(Schema.Literals(["permission", "role"])),
     }),
     Schema.Struct({ type: Schema.Literal("draw-claim"), giveawayNo }),
     Schema.Struct({
