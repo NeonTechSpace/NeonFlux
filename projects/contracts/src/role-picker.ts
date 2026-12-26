@@ -1,6 +1,6 @@
 import { EmbedLimits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
-import { Id, Ids, Int, List, Millis, Name, Str, Token } from "./common.ts"
+import { Id, Ids, Int, List, Millis, Name, PlainLine, Str, Title, TITLE_LENGTH, Token } from "./common.ts"
 import {
     MemberAccessLists,
     MemberAccessOperation,
@@ -23,20 +23,8 @@ export const ROLE_PICKER_MENUS = 100,
 const name = Name
 const unique = (values: readonly unknown[]) => new Set(values).size === values.length
 const roleIds = (min: number) => Ids(ROLE_PICKER_MENU_ROLES).check(Schema.isMinLength(min), Schema.makeFilter(unique))
-// One line of plain text, without control or text direction characters
-const hidden = (code: number) =>
-    code < 32 ||
-    code === 127 ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2066 && code <= 0x2069) ||
-    code === 0xfeff
-const description = Str(200).check(Schema.isMinLength(1))
-const line = description.check(
-    Schema.makeFilter(
-        // oxlint-disable-next-line typescript/no-misused-spread -- Each hidden character is one code point
-        (value: string) => value === value.trim() && ![...value].some((char) => hidden(char.codePointAt(0)!)),
-    ),
-)
+const description = Str(200).check(Schema.isMinLength(1)),
+    line = PlainLine(200)
 
 export const RolePickerMode = Schema.Literals(["single", "multi"])
 export type RolePickerMode = typeof RolePickerMode.Type
@@ -47,9 +35,13 @@ export type RolePickerRoleDisplay = typeof RolePickerRoleDisplay.Type
 const display = List(RolePickerRoleDisplay, 1000).check(
     Schema.makeFilter((rows: readonly RolePickerRoleDisplay[]) => unique(rows.map((row) => row.roleId))),
 )
-/** At most 1,000 roles. Single mode lets a member hold one role of the menu at a time. Display keeps the role names the bot read at the last save */
+/**
+ * At most 1,000 roles. Single mode lets a member hold one role of the menu at a time. Display keeps the role names the bot read at the last
+ * save. Members read the title, which a menu made in chat or before titles existed lacks, and commands use the name
+ */
 export const RolePickerMenu = Schema.Struct({
     name,
+    title: Schema.optionalKey(Str(TITLE_LENGTH)),
     description: Schema.optionalKey(description),
     mode: RolePickerMode,
     roleIds: roleIds(0),
@@ -73,6 +65,8 @@ export const RolePickerOperation = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("menu-set"),
         name,
+        /** Absent keeps the title the menu has */
+        title: Schema.optionalKey(Title),
         description: Schema.optionalKey(line),
         mode: RolePickerMode,
         roleIds: roleIds(0),
@@ -146,8 +140,14 @@ export const RolePickerStartRequest = Schema.Struct({
 export type RolePickerStartRequest = typeof RolePickerStartRequest.Type
 export const RolePickerStartResult = Schema.Struct({ proceed: Schema.Boolean, job: RolePickerJob })
 export type RolePickerStartResult = typeof RolePickerStartResult.Type
-/** The member's roles read after the role change. The backend decides applied or failed from them and the recorded attempts */
-export const RolePickerCompleteRequest = RolePickerStartRequest
+/**
+ * The member's roles read after the role change. The backend decides applied or failed from them and the recorded attempts. waited says that
+ * Fluxer's limit held the change back, so it was never made and not refused
+ */
+export const RolePickerCompleteRequest = Schema.Struct({
+    ...RolePickerStartRequest.fields,
+    waited: Schema.optionalKey(Schema.Literal(true)),
+})
 export type RolePickerCompleteRequest = typeof RolePickerCompleteRequest.Type
 export const RolePickerCompleteResult = Schema.Struct({ job: RolePickerJob })
 export type RolePickerCompleteResult = typeof RolePickerCompleteResult.Type

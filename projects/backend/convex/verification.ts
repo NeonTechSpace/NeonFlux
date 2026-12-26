@@ -47,6 +47,8 @@ import { ringWork } from "./workSignal.ts"
 import { asksTurnstile, verifyTurnstileToken } from "./turnstile.ts"
 
 type Read = MutationCtx | QueryCtx
+/** What a link answers while the server raised DEFCON or turned verification off. The website shows its own text for it */
+const VERIFICATION_PAUSED = "Verification is paused"
 const clearedCaptcha = { motionSeed: undefined, motionDraw: undefined }
 async function rowById(ctx: Read, challengeId: string) {
     const id = ctx.db.normalizeId("verificationLinks", challengeId),
@@ -59,14 +61,13 @@ async function current(ctx: Read, row: Doc<"verificationLinks">) {
     await requireServed(ctx, row.serverId)
     const policy = await rolePolicy(ctx, row.serverId),
         panel = await rolePanel(ctx, row.serverId, row.panelName)
-    // Links bind to their panel revision and publication, so unrelated role settings and panel edits leave them valid
+    // The link works again once this ends, so the website tells it apart from one that is of no use any more
+    if (!policy.settings.verificationEnabled || policy.defcon !== 3) fail(403, VERIFICATION_PAUSED)
+    // Links bind to the posted rules message and its revision, so unrelated role settings and panel edits leave them valid
     if (
-        !policy.settings.verificationEnabled ||
-        policy.defcon !== 3 ||
         panel.kind !== "verification" ||
         !panel.enabled ||
         panel.withdrawing ||
-        panel.revision !== row.rulesRevision ||
         panel.published?.revision !== row.rulesRevision ||
         panel.published.messageId !== row.publishedMessageId
     )
@@ -321,7 +322,9 @@ export const issue = serviceMutation({
         fresh(input.createdAt, now)
         const member = memberContext(input.context),
             policy = await rolePolicy(ctx, serverId),
-            panel = await rolePanel(ctx, serverId, input.panelName, input.revision)
+            panel = await rolePanel(ctx, serverId, input.panelName),
+            published = panel.published
+        if (published && published.revision !== input.revision) fail(409, "Role panel changed")
         await participationAvailability(ctx, serverId, member)
         if (
             member.isBot ||
@@ -330,8 +333,7 @@ export const issue = serviceMutation({
             panel.kind !== "verification" ||
             !panel.enabled ||
             panel.withdrawing ||
-            panel.published?.revision !== panel.revision ||
-            panel.published.messageId !== input.messageId
+            published?.messageId !== input.messageId
         )
             fail(403, "Current verification reaction required")
         const previous = await ctx.db
@@ -344,7 +346,7 @@ export const issue = serviceMutation({
                 (row) =>
                     row.createdAt > now - VERIFICATION_ISSUE_COOLDOWN ||
                     (row.joinedAt === member.joinedAt &&
-                        row.rulesRevision === panel.revision &&
+                        row.rulesRevision === published.revision &&
                         ((row.status === "started" && (row.solveExpiresAt ?? 0) > now) ||
                             ((row.status === "solved" || row.status === "redeemed") &&
                                 row.deliveryOutcome === undefined))),
@@ -362,7 +364,11 @@ export const issue = serviceMutation({
                     .take(500)
             ).length >= 500
         )
-            fail(429, "Verification capacity reached")
+            fail(
+                429,
+                "This server gave out as many verification links as it can in one hour. Try again later, or ask server staff",
+                "REFUSED",
+            )
         for (const row of previous)
             if (row.status === "issued" || row.status === "started")
                 await ctx.db.patch(row._id, { status: "expired", ...clearedCaptcha })
@@ -381,8 +387,8 @@ export const issue = serviceMutation({
             userId: member.userId,
             joinedAt: member.joinedAt,
             panelName: panel.name,
-            rulesRevision: panel.revision,
-            publishedMessageId: panel.published.messageId,
+            rulesRevision: published.revision,
+            publishedMessageId: published.messageId,
             linkHash,
             sourceId: "",
             createdAt: now,
@@ -430,8 +436,8 @@ export const ready = serviceMutation({
                 deliveryDeadline(row) <= Date.now() ||
                 !panel?.enabled ||
                 panel.withdrawing ||
-                panel.revision !== row.rulesRevision ||
-                panel.published?.messageId !== row.publishedMessageId
+                panel.published?.revision !== row.rulesRevision ||
+                panel.published.messageId !== row.publishedMessageId
             ) {
                 await ctx.db.patch(row._id, { status: "expired" })
                 continue

@@ -57,14 +57,21 @@ function noteChannel(
         "A note about a greeting channel could not be posted",
     )
 }
+/** How long the greetings of a channel NeonFlux cannot post in wait: A minute at first, and twice as long after each further try, up to an hour */
+const CHANNEL_WAIT_MS = 60000,
+    CHANNEL_WAIT_MAX_MS = 3600000
 export function processGreetingsPass(
     store: GreetingsStore,
     serverId: string,
     client: Client,
     userId?: string,
     noted = new Set<string>(),
+    /** The channels nothing could be posted in at the last tries, with how many tries in a row */
+    blocked = new Map<string, number>(),
 ) {
     return Effect.gen(function* () {
+        // The channels this pass found closed, whose greetings were put off together
+        const closed = new Set<string>()
         let cursor: string | undefined
         let scanAt: number | undefined
         let considered = 0,
@@ -94,6 +101,7 @@ export function processGreetingsPass(
                         : Math.max(page.nextClaimAt, eligibilityWake ?? 0),
                 }
             for (const candidate of page.candidates) {
+                if (candidate.channelId && closed.has(candidate.channelId)) continue
                 if (considered >= greetingsCandidateBudget)
                     return { considered, nextWakeAt: (yield* Clock.currentTimeMillis) + 60000 }
                 considered++
@@ -101,13 +109,27 @@ export function processGreetingsPass(
                 if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause))
                     return yield* Effect.failCause(result.cause)
                 const channelId = candidate.channelId
-                if (channelId && Exit.isSuccess(result) && result.value === "sent") noted.delete(channelId)
-                if (channelId && Exit.isFailure(result) && !noted.has(channelId) && channelRefused(result.cause))
-                    yield* noteChannel(client, serverId, candidate, channelId, noted)
+                if (channelId && Exit.isSuccess(result) && result.value === "sent") {
+                    noted.delete(channelId)
+                    blocked.delete(channelId)
+                }
+                const refusedChannel =
+                    channelId && Exit.isFailure(result) && channelRefused(result.cause) ? channelId : undefined
+                if (refusedChannel && !noted.has(refusedChannel))
+                    yield* noteChannel(client, serverId, candidate, refusedChannel, noted)
                 if (Exit.isFailure(result)) {
+                    let wait: { channelWaitMs?: number } = {}
+                    if (refusedChannel) {
+                        const tries = blocked.get(refusedChannel) ?? 0
+                        blocked.set(refusedChannel, tries + 1)
+                        closed.add(refusedChannel)
+                        wait = {
+                            channelWaitMs: Math.min(CHANNEL_WAIT_MAX_MS, CHANNEL_WAIT_MS * 2 ** Math.min(tries, 6)),
+                        }
+                    }
                     // Only unclaimed candidates can defer. An already reserved delivery cannot replay.
                     yield* store
-                        .defer({ ...greetingsBinding(serverId, candidate), reason: "eligibility" })
+                        .defer({ ...greetingsBinding(serverId, candidate), reason: "eligibility", ...wait })
                         .pipe(
                             Effect.catchCause((cause) =>
                                 Cause.hasInterrupts(cause)
@@ -142,7 +164,8 @@ export function processGreetingsPass(
 export function startGreetingsWorker(store: GreetingsStore, serverId: string, client: Client) {
     return Effect.gen(function* () {
         const scope = yield* Effect.scope
-        const noted = new Set<string>()
+        const noted = new Set<string>(),
+            blocked = new Map<string, number>()
         let timer: Fiber.Fiber<void, never> | undefined
         let scheduledAt: number | undefined
         let discoveryCursor: string | undefined
@@ -182,6 +205,7 @@ export function startGreetingsWorker(store: GreetingsStore, serverId: string, cl
                         client,
                         key === "server" ? undefined : key,
                         noted,
+                        blocked,
                     )
                     return cursor
                         ? {

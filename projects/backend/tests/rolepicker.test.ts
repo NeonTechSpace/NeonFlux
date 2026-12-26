@@ -168,8 +168,9 @@ async function fixture() {
     const run = async (
         jobId: string,
         roleIds: string[],
-        outcome: "succeeded" | "uncertain" = "succeeded",
+        outcome: "succeeded" | "uncertain" | "failed" = "succeeded",
         display = serverRoles(),
+        waited = false,
     ): Promise<{ job: RolePickerJob; roleIds: string[] }> => {
         const ready = (await http("/rolepicker/ready", {})) as { jobs: RolePickerJob[] },
             job = ready.jobs.find((row) => row.id === jobId)
@@ -205,10 +206,8 @@ async function fixture() {
             current = grant.action === "add" ? [...current, grant.roleId] : current.filter((id) => id !== grant.roleId)
             continuationAttemptId = grant.attemptId
         }
-        return {
-            job: (await http("/rolepicker/complete", { jobId, actorId: "20", context: context(current), display })).job,
-            roleIds: current,
-        }
+        const done = { jobId, actorId: "20", context: context(current), display, ...(waited ? { waited } : {}) }
+        return { job: (await http("/rolepicker/complete", done)).job, roleIds: current }
     }
     // The servers the bot's one work dispatcher would wake for dashboard jobs
     const dueDashboard = async () =>
@@ -327,7 +326,10 @@ test("Menus keep their limits, reject unsafe roles and share one revision betwee
         name: "menu0",
         roleIds: Array.from({ length: 25 }, (_, index) => String(40 + index)),
     })
-    assert.equal((await f.manageRequest({ type: "menu-role-add", name: "menu1", roleIds: ["40"] })).status, 409)
+    const taken = await f.manageRequest({ type: "menu-role-add", name: "menu1", roleIds: ["40"] })
+    assert.equal(taken.status, 409)
+    // Staff read which role and which menu, however many menus there are
+    assert.match(((await taken.json()) as { error: string }).error, /^Role 40 is already in the menu menu0/)
     // The shared self-service rules refuse roles above the bot, staff permissions and staff roles
     const unsafe = [
         snapshots("10", (role) => (role.roleId === "70" ? { ...role, botCanManage: false } : role)),
@@ -645,6 +647,38 @@ test("Claims, drops and single-choice swaps use the shared role lifecycle and ne
     const attempts = await f.t.run((ctx) => ctx.db.query("roleAttempts").collect())
     assert.ok(attempts.every((row) => row.consumerKey.startsWith("picker:")))
     assert.equal(attempts.filter((row) => row.sourceId === `picker_${jobId}`).length, 1)
+})
+
+test("A role change Fluxer refused and one its limit held back read differently, and both can be asked for again", async () => {
+    const f = await fixture()
+    await f.manage({ type: "module", enabled: true })
+    await f.manage({ type: "menu-add", name: "games", mode: "multi" })
+    await f.manage({ type: "menu-role-add", name: "games", roleIds: ["45"] })
+    const { sessionToken } = await f.admit()
+    const claim = async (...rest: Parameters<typeof f.run> extends [string, ...infer R] ? R : never) =>
+        (await f.run((await f.ask(sessionToken, { type: "claim", menu: "games", roleId: "45" })).jobId, ...rest)).job
+    assert.match((await claim([], "failed")).error!, /refused.*ranks above/)
+    assert.match((await claim([], "failed", serverRoles(), true)).error!, /Try again shortly/)
+    assert.equal((await claim([])).state, "applied")
+})
+
+test("A role deleted in Fluxer leaves the member page at the next look, and asking for it before says why", async () => {
+    const f = await fixture()
+    await f.manage({ type: "module", enabled: true })
+    await f.manage({ type: "menu-add", name: "games", mode: "multi" })
+    await f.manage({ type: "menu-role-add", name: "games", roleIds: ["45", "46"] })
+    const { sessionToken } = await f.admit()
+    const without = (...deleted: string[]) => serverRoles().filter((role) => !deleted.includes(role.roleId))
+    const offered = async () => (await f.view(sessionToken)).menus[0]!.roleIds
+    await f.run((await f.ask(sessionToken, { type: "lookup" })).jobId, [], "succeeded", without("46"))
+    assert.deepEqual(await offered(), ["45"])
+    // The other one goes while the page still shows it
+    const late = await f.ask(sessionToken, { type: "claim", menu: "games", roleId: "45" })
+    assert.match((await f.run(late.jobId, [], "succeeded", without("45", "46"))).job.error!, /was deleted/)
+    assert.deepEqual(await offered(), [])
+    // A role staff add meanwhile shows at once, although the last look is older
+    await f.manage({ type: "menu-role-add", name: "games", roleIds: ["47"] })
+    assert.deepEqual(await offered(), ["47"])
 })
 
 test("An administrator's reconcile after the dispatch window unblocks a role whose change was not confirmed", async () => {

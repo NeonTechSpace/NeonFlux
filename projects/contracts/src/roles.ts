@@ -1,6 +1,22 @@
 import { permissionBits } from "@neontechspace/fluxerly/core"
 import { Schema } from "effect"
-import { Cursor, Id, Ids, Int, IsoTime, List, Millis, Name, NameInput, SERVER_ROLES, Token, origin } from "./common.ts"
+import {
+    Cursor,
+    Id,
+    Ids,
+    Int,
+    IsoTime,
+    List,
+    Millis,
+    Name,
+    NameInput,
+    SERVER_ROLES,
+    Str,
+    Title,
+    TITLE_LENGTH,
+    Token,
+    origin,
+} from "./common.ts"
 import { PublishingContent } from "./publishing-base.ts"
 import { ModerationActor, ModerationSource, RolesMemberContext, RolesRoleSnapshot } from "./shared.ts"
 
@@ -108,8 +124,8 @@ export const RolesMapping = Schema.Struct({
 export type RolesMapping = typeof RolesMapping.Type
 /**
  * Up to 20 mappings with distinct emojis and roles, as a request sends them. The backend drops repeated prerequisite and exclusion roles.
- * Every member reaction reads each mapped emoji's reactors once, and Fluxer allows 30 reaction reads per channel every 10 seconds
- * (CHANNEL_REACTIONS) and 30 different reactions on a message (MAX_REACTIONS_PER_MESSAGE)
+ * On a panel with one choice every member reaction reads each mapped emoji's reactors once, and Fluxer allows 30 reaction reads per channel
+ * every 10 seconds (CHANNEL_REACTIONS) and 30 different reactions on a message (MAX_REACTIONS_PER_MESSAGE)
  */
 export const RolesMappingsInput = List(RolesMapping, ROLES_PANEL_MAPPINGS).check(
     Schema.makeFilter((list) => distinct(list.map((row) => row.emoji)) && distinct(list.map((row) => row.roleId))),
@@ -139,6 +155,8 @@ export const RolesPanelSnapshot = Schema.Struct({
 export type RolesPanelSnapshot = typeof RolesPanelSnapshot.Type
 export const RolesPanel = Schema.Struct({
     name: panelName,
+    /** The name as a person typed it on the website. Commands use the name */
+    title: optional(Str(TITLE_LENGTH)),
     kind: RolesPanelKind,
     revision: Int(1),
     enabled: Schema.Boolean,
@@ -247,6 +265,7 @@ export const RolesManageOperation = Schema.Union([
     Schema.Struct({
         type: Schema.Literal("panel-create"),
         name: nameInput,
+        title: optional(Title),
         kind: RolesPanelKind,
         mappings: optional(RolesMappingsInput),
         roles: optional(snapshots),
@@ -337,7 +356,6 @@ export const RolesQueryRequest = Schema.Struct({
             joinedAt: optional(IsoTime),
             cursor: optional(Cursor),
         }),
-        Schema.Struct({ type: Schema.Literal("attempt-show"), attemptId: Schema.String }),
         Schema.Struct({
             type: Schema.Literal("withdrawal-show"),
             withdrawalId: Schema.String,
@@ -351,6 +369,8 @@ export const RolesQueryRequest = Schema.Struct({
             name: optional(nameInput),
             cursor: optional(Cursor),
         }),
+        /** The kept role changes of the named panel, or of autorole without a name, newest first */
+        Schema.Struct({ type: Schema.Literal("history"), name: optional(nameInput), cursor: optional(Cursor) }),
     ]),
 })
 export type RolesQueryRequest = typeof RolesQueryRequest.Type
@@ -360,11 +380,18 @@ export const RolesQueryResult = Schema.Union([
     Schema.Struct({ type: Schema.Literal("panel"), panel: RolesPanel }),
     Schema.Struct({ type: Schema.Literal("panels"), panels: List(RolesPanel, 10), page: Int(1), totalPages: Int(1) }),
     Schema.Struct({ type: Schema.Literal("claims"), claims: List(RolesClaim, 10), nextCursor }),
-    Schema.Struct({ type: Schema.Literal("attempt"), attempt: RolesAttempt }),
     Schema.Struct({ type: Schema.Literal("withdrawal"), withdrawal: RolesWithdrawal }),
     Schema.Struct({
         type: Schema.Literal("configurations"),
         references: List(Schema.Struct({ consumerKey: key, roleId: Id, postNo: optional(Int(1)) }), 10),
+        nextCursor,
+    }),
+    Schema.Struct({
+        type: Schema.Literal("history"),
+        changes: List(
+            Schema.Struct({ userId: Id, roleId: Id, action: RolesAction, outcome: RolesOutcome, at: Millis }),
+            10,
+        ),
         nextCursor,
     }),
 ])
@@ -384,6 +411,8 @@ export const RolesEvaluateOperation = Schema.Union([
         revision: Int(1),
         messageId: Id,
         presentEmojis: List(RolesEmoji, 20),
+        /** The emojis whose reactions were read, when not all of them were. The others keep the role they gave */
+        checkedEmojis: optional(List(RolesEmoji, 20)),
         panelVerified: Schema.Boolean,
         /** The posted panel's clearGeneration the bot read the reactions under, absent meaning 0. Another one is refused with PANEL_CHANGED */
         clearGeneration: optional(Int()),
@@ -488,7 +517,8 @@ export const RolesReconcileRequest = Schema.Struct({
         ...origin,
         observedAt: Millis,
         userId: Id,
-        joinedAt: IsoTime,
+        /** The membership Fluxer shows now, or null for someone who is not in the server any more */
+        joinedAt: Schema.NullOr(IsoTime),
         roleId: Id,
         present: Schema.Boolean,
     }),
@@ -512,7 +542,12 @@ export const RolesMemberQueryResult = Schema.Struct({
     acknowledgment: RolesAcknowledgment,
 })
 export type RolesMemberQueryResult = typeof RolesMemberQueryResult.Type
-export const RolesObserveRequest = Schema.Struct({ serverId: Id, mode: Schema.Literals(["restart", "aged"]) })
+export const RolesObserveRequest = Schema.Union([
+    /** The bot starts, so what it had reserved before is settled */
+    Schema.Struct({ serverId: Id, mode: Schema.Literal("restart") }),
+    /** A member left, so their role records go after 30 days unless they come back */
+    Schema.Struct({ serverId: Id, mode: Schema.Literal("left"), userId: Id, observedAt: Millis }),
+])
 export type RolesObserveRequest = typeof RolesObserveRequest.Type
 export const RolesObserveResult = Schema.Struct({ uncertainAttempts: Int() })
 export type RolesObserveResult = typeof RolesObserveResult.Type
@@ -531,6 +566,8 @@ export const RolesReactionJob = Schema.Struct({
     status: Schema.Literals(["queued", "running", "blocked", "complete", "cancelled"]),
     rerun: Schema.Boolean,
     leaseExpiresAt: optional(Int(1)),
+    /** The check takes no role from a member whose reaction is gone, such as after someone cleared the message */
+    keepsRoles: optional(Schema.Literal(true)),
 })
 export type RolesReactionJob = typeof RolesReactionJob.Type
 export const RolesReactionJobsRequest = Schema.Struct({
@@ -545,8 +582,19 @@ export const RolesReactionJobsRequest = Schema.Struct({
             messageId: Id,
             clearedEmojis: optional(List(RolesEmoji, 40)),
             clearGeneration: optional(Int()),
+            keepsRoles: optional(Schema.Literal(true)),
         }),
         Schema.Struct({ type: Schema.Literal("list") }),
+        /**
+         * Which of the people who reacted for a role of a panel and lack it NeonFlux never handled: No record of that role names them, or of any
+         * role where the panel gives one at a time, and for the rules no acceptance and no link of the last day
+         */
+        Schema.Struct({
+            type: Schema.Literal("unhandled"),
+            messageId: Id,
+            roleId: Id,
+            members: List(Schema.Struct({ userId: Id, joinedAt: IsoTime }), 50),
+        }),
         Schema.Struct({ type: Schema.Literal("claim"), jobId: Schema.String, claimToken: RolesClaimToken }),
         Schema.Struct({
             ...origin,
@@ -579,5 +627,51 @@ export const RolesReactionJobsResult = Schema.Union([
         targets: List(Schema.Struct({ userId: Id, joinedAt: IsoTime, sourceId: key }), 10),
         hasMore: Schema.Boolean,
     }),
+    Schema.Struct({ type: Schema.Literal("unhandled"), userIds: Ids(50) }),
 ])
 export type RolesReactionJobsResult = typeof RolesReactionJobsResult.Type
+
+/** Members one request puts on the waiting list for autoroles */
+export const ROLES_WAITS_PAGE = 100
+/** How long a member waits for autoroles at most, and how often one is looked at whom a hold still keeps from them */
+export const ROLES_WAIT_MS = 30 * 86400000,
+    ROLES_WAIT_RETRY_MS = 600000
+const waitingMember = { userId: Id, joinedAt: IsoTime }
+/**
+ * Members who still get their autoroles: A hold, such as a timeout, a quarantine or a DEFCON level below 3, kept them from the roles when they
+ * joined, or staff asked to catch up everyone who lacks them. until is the end of a timeout
+ */
+export const RolesWaitsRequest = Schema.Struct({
+    serverId: Id,
+    operation: Schema.Union([
+        /** The backend keeps nobody who gets the roles another way: Without autorole, or before the rules are accepted */
+        Schema.Struct({ type: Schema.Literal("add"), ...waitingMember, until: optional(Millis) }),
+        Schema.Struct({
+            type: Schema.Literal("catchup"),
+            actor: ModerationActor,
+            members: List(Schema.Struct({ ...waitingMember, until: optional(Millis) }), ROLES_WAITS_PAGE),
+        }),
+        /** Members whose turn it is, those a hold kept waiting first */
+        Schema.Struct({ type: Schema.Literal("due") }),
+        /** done takes the member off the list. Otherwise they stay while a hold keeps them from the roles */
+        Schema.Struct({
+            type: Schema.Literal("settle"),
+            ...waitingMember,
+            done: Schema.Boolean,
+            until: optional(Millis),
+        }),
+        Schema.Struct({ type: Schema.Literal("count"), actor: ModerationActor }),
+        /** Ends a catch-up. Members a hold kept waiting stay on the list */
+        Schema.Struct({ type: Schema.Literal("stop"), actor: ModerationActor }),
+    ]),
+})
+export type RolesWaitsRequest = typeof RolesWaitsRequest.Type
+export const RolesWaitsResult = Schema.Union([
+    Schema.Struct({ type: Schema.Literal("added"), added: Int() }),
+    Schema.Struct({ type: Schema.Literal("due"), members: List(Schema.Struct(waitingMember), 10) }),
+    Schema.Struct({ type: Schema.Literal("settled") }),
+    /** Members a catch-up still has to reach. more means that there are more than it counted */
+    Schema.Struct({ type: Schema.Literal("count"), waiting: Int(), more: Schema.Boolean }),
+    Schema.Struct({ type: Schema.Literal("stopped"), removed: Int(), more: Schema.Boolean }),
+])
+export type RolesWaitsResult = typeof RolesWaitsResult.Type

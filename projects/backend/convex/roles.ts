@@ -26,18 +26,17 @@ import {
     roleSnapshots,
     rolesCritical,
     ROLES_DAY,
-    ROLES_RETENTION,
     safeRole,
 } from "./rolesDomain.ts"
 import { rolePolicy } from "./roleClaims.ts"
 import {
+    keepRoleRemovalOpen,
+    forgetRoleOwner,
     ownerReferences,
-    publicRoleAttempt,
     publicRoleClaim,
     publicRolePanel,
     publicWithdrawal,
     readRolesSettings,
-    roleAttempt,
     rolePanel,
     rolesAcknowledgment,
     rolesReceipt,
@@ -54,6 +53,9 @@ import {
     recordScopeFieldRevisions,
     sourceFromAuditActor,
 } from "./configurationScopeRevisions.ts"
+
+/** Revisions of one panel or of autorole whose role changes its history reads */
+const HISTORY_REVISIONS = 100
 
 /**
  * Refuses a list with a role NeonFlux must not give. A role the list already held that was deleted since is let through: Nothing can
@@ -101,6 +103,7 @@ async function configReferences(
     }
 }
 async function withdrawBatch(ctx: MutationCtx, job: Doc<"roleWithdrawals">, now: number) {
+    await keepRoleRemovalOpen(ctx, job.serverId, job.consumerKey, now)
     await ctx.db.patch(job._id, { step: job.step + 1 })
     if (job.status === "complete") return publicWithdrawal(ctx, (await ctx.db.get(job._id))!)
     const panelName = job.consumerKey.startsWith("panel:") ? job.consumerKey.split(":")[1]! : undefined,
@@ -436,7 +439,14 @@ export async function applyRoleManagement(
                 .withIndex("by_server_name", (q) => q.eq("serverId", identity.serverId).eq("name", panelName))
                 .unique()
         )
-            fail(409, "Panel already exists")
+            // The commands that set the rules up explain a taken name themselves
+            if (kind === "verification") fail(409, "Panel already exists")
+            else
+                fail(
+                    409,
+                    `A role panel named ${panelName} already exists. Choose another name, or look at it with !roles show ${panelName}`,
+                    "REFUSED",
+                )
         if (
             (
                 await ctx.db
@@ -445,7 +455,13 @@ export async function applyRoleManagement(
                     .take(kind === "reaction" ? 51 : 2)
             ).length >= (kind === "reaction" ? 50 : 1)
         )
-            fail(429, "Panel capacity reached")
+            if (kind === "verification") fail(429, "Panel capacity reached")
+            else
+                fail(
+                    429,
+                    "This server has 50 role panels, the most it can have. Delete one you no longer need with !roles delete <name> first",
+                    "REFUSED",
+                )
         const maps = op.mappings === undefined ? [] : mappings(op.mappings)
         if (kind === "verification" && maps.length > 1) fail(400, "Verification requires one access role")
         if (maps.length) {
@@ -458,6 +474,7 @@ export async function applyRoleManagement(
         const id = await ctx.db.insert("rolePanels", {
             serverId: identity.serverId,
             name: panelName,
+            ...(op.title ? { title: op.title } : {}),
             kind,
             revision,
             enabled: true,
@@ -634,8 +651,9 @@ export async function applyRoleManagement(
         const job = await roleWithdrawal(ctx, identity.serverId, op.withdrawalId),
             { userId, joinedAt } = op
         requireReadMember(op, userId)
-        const observedAt = integer(op.observedAt, now - 60000, now + 1000)
+        integer(op.observedAt, now - 60000, now + 1000)
         if (op.currentJoinedAt === joinedAt) fail(409, "Membership epoch still current")
+        await keepRoleRemovalOpen(ctx, identity.serverId, job.consumerKey, now)
         const refs = await ctx.db
             .query("roleReferences")
             .withIndex("by_consumer", (q) =>
@@ -645,19 +663,8 @@ export async function applyRoleManagement(
         for (const ref of refs) {
             const owner = ref.ownershipId ? await ctx.db.get(ref.ownershipId) : null
             if (!owner || owner.userId !== userId || owner.joinedAt !== joinedAt) continue
-            const attempt = owner.attemptId ? await ctx.db.get(owner.attemptId) : null
-            if (
-                owner.status !== "idle" ||
-                attempt?.outcome === "pending" ||
-                (attempt?.outcome === "uncertain" && attempt.observationAt === undefined)
-            )
-                fail(409, "Unresolved role ownership preserved")
-            for (const old of await ownerReferences(ctx, owner._id)) {
-                await ctx.db.delete(old._id)
-            }
-            await ctx.db.delete(owner._id)
-            if (attempt)
-                await ctx.db.patch(attempt._id, { observationAt: observedAt, expiresAt: now + ROLES_RETENTION })
+            // The roles went with the membership, so a change that stayed unconfirmed is settled too, once nothing can carry it out any more
+            if (!(await forgetRoleOwner(ctx, owner, now))) fail(409, "Unresolved role ownership preserved")
         }
         const acknowledgment = await ctx.db
             .query("roleAcknowledgments")
@@ -720,8 +727,6 @@ export const query = serviceQuery({
                 ...(page.isDone ? {} : { nextCursor: page.continueCursor }),
             }
         }
-        if (op.type === "attempt-show")
-            return { type: "attempt", attempt: publicRoleAttempt(await roleAttempt(ctx, serverId, op.attemptId)) }
         if (op.type === "configuration-list") {
             const prefix = op.name === undefined ? "autorole:" : `panel:${name(op.name)}:`
             const rows = ctx.db
@@ -742,6 +747,47 @@ export const query = serviceQuery({
                     ...(row.postNo !== undefined ? { postNo: row.postNo } : {}),
                 })),
                 ...(page.isDone ? {} : { nextCursor: page.continueCursor }),
+            }
+        }
+        if (op.type === "history") {
+            // A panel keeps one consumer key for each revision that gave roles, so the newest changes of every key are read and merged
+            const prefix = op.name === undefined ? "autorole:" : `panel:${name(op.name)}:`,
+                before = op.cursor === undefined ? Infinity : Number(op.cursor),
+                changes: Doc<"roleAttempts">[] = []
+            if (Number.isNaN(before)) fail(400, "Invalid cursor")
+            let after = prefix
+            for (let revision = 0; revision < HISTORY_REVISIONS; revision++) {
+                const from = after,
+                    next = await ctx.db
+                        .query("roleAttempts")
+                        .withIndex("by_consumer", (q) =>
+                            q.eq("serverId", serverId).gt("consumerKey", from).lt("consumerKey", `${prefix}\uffff`),
+                        )
+                        .first()
+                if (!next) break
+                after = next.consumerKey
+                changes.push(
+                    ...(await ctx.db
+                        .query("roleAttempts")
+                        .withIndex("by_consumer", (q) => {
+                            const rows = q.eq("serverId", serverId).eq("consumerKey", next.consumerKey)
+                            return Number.isFinite(before) ? rows.lt("_creationTime", before) : rows
+                        })
+                        .order("desc")
+                        .take(11)),
+                )
+            }
+            changes.sort((a, b) => b._creationTime - a._creationTime)
+            return {
+                type: "history",
+                changes: changes.slice(0, 10).map((row) => ({
+                    userId: row.userId,
+                    roleId: row.roleId,
+                    action: row.action,
+                    outcome: row.outcome,
+                    at: row.finishedAt ?? row.createdAt,
+                })),
+                ...(changes.length > 10 ? { nextCursor: String(changes[9]!._creationTime) } : {}),
             }
         }
         if (op.type === "withdrawal-open") {

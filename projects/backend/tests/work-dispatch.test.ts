@@ -55,7 +55,7 @@ async function dueWork(ctx: Ctx, serverId: string) {
     await insertDocument(ctx, "dashboardConfigurationJobs", serverId, { state: "queued", ...live })
     await insertDocument(ctx, "dashboardRoleJobs", serverId, { state: "configured", ...live })
     await insertDocument(ctx, "roleSettings", serverId, {
-        config: { ...defaultRolesSettings(), verificationEnabled: true },
+        config: { ...defaultRolesSettings(), verificationEnabled: true, autoroleEnabled: true },
     })
     await insertDocument(ctx, "verificationLinks", serverId, { status: "solved", createdAt: now - 5000 })
     await insertDocument(ctx, "eventSettings", serverId, { enabled: true })
@@ -77,6 +77,7 @@ async function dueWork(ctx: Ctx, serverId: string) {
     await insertDocument(ctx, "cleanupPolicies", serverId, { enabled: true, nextCheckAt: now - 1000 })
     await insertDocument(ctx, "metadataLogRecords", serverId, { actionable: true, nextCheckAt: now - 1000 })
     await insertDocument(ctx, "levelingProfiles", serverId, { rewardDueAt: now - 1000 })
+    await insertDocument(ctx, "autoroleWaits", serverId, { nextCheckAt: now - 1000 })
     await insertDocument(ctx, "temporaryRoleGrants", serverId, { endsAt: now - 1000, nextCheckAt: now - 1000 })
     await insertDocument(ctx, "helpDeskPosts", serverId, { nudgeAt: now - 1000 })
     await insertDocument(ctx, "tickets", serverId, { transcriptDueAt: now - 1000 })
@@ -127,6 +128,8 @@ test("Each worker kind reports exactly the active servers its worker would find 
             expiresAt: now + 60000,
         })
         await insertDocument(ctx, "verificationLinks", "20", { status: "solved", createdAt: now - 5000 })
+        // A member who missed the roles on joining waits while autorole is off
+        await insertDocument(ctx, "autoroleWaits", "20", { nextCheckAt: now - 1000 })
         await insertDocument(ctx, "eventDeliveries", "20", {
             state: "queued",
             dueAt: now + 60000,
@@ -253,6 +256,28 @@ test("Due discussion threads wake the events worker of enabled servers and name 
     })
     const result = await work(t)
     assert.deepEqual(result.kinds.events, ["10"])
+    assert.equal(result.nextDueIn, 60000)
+})
+test("The due room of a full group wakes the group worker only while looking for group is on", async (tc) => {
+    tc.mock.method(Date, "now", () => now)
+    const t = backend()
+    await t.run(async (ctx) => {
+        for (const [serverId, enabled, roomDueAt] of [
+            ["10", true, now - 1000],
+            ["20", false, now - 1000],
+            ["30", true, now + 60000],
+            ["40", true, undefined],
+        ] as const) {
+            await install(ctx, serverId)
+            await insertDocument(ctx, "lfgSettings", serverId, { enabled })
+            await insertDocument(ctx, "lfgGroups", serverId, {
+                expiresAt: now + 3600000,
+                ...(roomDueAt !== undefined ? { roomDueAt } : {}),
+            })
+        }
+    })
+    const result = await work(t)
+    assert.deepEqual(result.kinds.lfg, ["10"])
     assert.equal(result.nextDueIn, 60000)
 })
 test("Due event notices wake the events worker only while events are on at DEFCON 3, and name their next time", async (tc) => {

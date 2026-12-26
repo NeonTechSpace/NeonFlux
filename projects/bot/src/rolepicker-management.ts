@@ -38,11 +38,25 @@ import {
 export type MemberFeature = { readonly command: string; readonly title: string }
 /** Access list entries on one page of an access allowed or blocked list */
 const ACCESS_PAGE = 10
+/** The server's roles as the bot just read them, which tell the deleted ones on a list apart */
+type ServerRoles = readonly { readonly id: string }[]
+/** Mentions of roles. A mention of a deleted role shows no name, so its ID stands there for the command that takes it off the list */
+const roleNames = (ids: readonly string[], serverRoles: ServerRoles) =>
+    ids
+        .map((id) => (serverRoles.some((role) => role.id === id) ? format.roleMention(id) : `${code(id)} (deleted)`))
+        .join(", ")
+/** Whether an allow list holds nothing but deleted roles, so nobody can use the feature */
+const onlyDeleted = (access: MemberAccessLists, serverRoles: ServerRoles) =>
+    access.allowRoleIds.length > 0 &&
+    !access.allowUserIds.length &&
+    !access.allowRoleIds.some((id) => serverRoles.some((role) => role.id === id))
 /** Who may use a member feature, by its allow and block lists */
-export const memberAccessWho = (access: MemberAccessLists) =>
+export const memberAccessWho = (access: MemberAccessLists, serverRoles: ServerRoles) =>
     !access.allowRoleIds.length && !access.allowUserIds.length
         ? "Every member who is not blocked"
-        : "Only allowed members who are not blocked"
+        : onlyDeleted(access, serverRoles)
+          ? "Nobody, because every role on the allow list was deleted"
+          : "Only allowed members who are not blocked"
 /** One list's size, such as 3 roles, 12 members or None */
 const accessCount = (roleIds: readonly string[], userIds: readonly string[]) =>
     (
@@ -58,7 +72,12 @@ const accessCount = (roleIds: readonly string[], userIds: readonly string[]) =>
         )
         .join(", ") || "None"
 /** The access lists of a member feature, such as the role picker, as counts. The lists themselves page with access allowed and access blocked */
-export function memberAccessCard(access: MemberAccessLists, feature: MemberFeature, prefix: string): Card {
+export function memberAccessCard(
+    access: MemberAccessLists,
+    feature: MemberFeature,
+    prefix: string,
+    serverRoles: ServerRoles,
+): Card {
     const listed =
         access.allowRoleIds.length +
             access.allowUserIds.length +
@@ -68,7 +87,7 @@ export function memberAccessCard(access: MemberAccessLists, feature: MemberFeatu
     return {
         title: `${feature.title} access`,
         fields: [
-            ["Who can use it", memberAccessWho(access)],
+            ["Who can use it", memberAccessWho(access, serverRoles)],
             ["Allowed", accessCount(access.allowRoleIds, access.allowUserIds)],
             ["Blocked", accessCount(access.blockRoleIds, access.blockUserIds)],
         ],
@@ -87,6 +106,7 @@ export function replyMemberAccessList(
     access: MemberAccessLists,
     command: MemberAccessListCommand,
     feature: MemberFeature,
+    serverRoles: ServerRoles,
 ) {
     const { message } = context,
         prefix = replyPrefix(serverId, message.guildId),
@@ -120,7 +140,7 @@ export function replyMemberAccessList(
             : {
                   title,
                   fields: [
-                      ...(roles.length ? [["Roles", roles.map(format.roleMention).join(", ")] as const] : []),
+                      ...(roles.length ? [["Roles", roleNames(roles, serverRoles)] as const] : []),
                       ...(members.length ? [["Members", members.map(format.userMention).join(", ")] as const] : []),
                       ...(page < pages
                           ? [["Next", code(`${prefix}${feature.command} access ${word} next`)] as const]
@@ -131,8 +151,15 @@ export function replyMemberAccessList(
     )
 }
 /** One access list change in one line, such as Added @Role to the block list for the role picker. An allow list change also says who can use the feature now */
-export function memberAccessChange(operation: MemberAccessOperation, access: MemberAccessLists, feature: string) {
-    const who = `${memberAccessWho(access)} can use ${feature}`
+export function memberAccessChange(
+    operation: MemberAccessOperation,
+    access: MemberAccessLists,
+    feature: string,
+    serverRoles: ServerRoles,
+) {
+    const who = onlyDeleted(access, serverRoles)
+        ? `Nobody can use ${feature} now, because every role on the allow list was deleted`
+        : `${memberAccessWho(access, serverRoles)} can use ${feature}`
     if (operation.type === "access-set") return who
     const names = operation.ids.map(operation.kind === "role" ? format.roleMention : format.userMention).join(", ")
     const line = `${operation.type === "access-add" ? `Added ${names} to` : `Removed ${names} from`} the ${operation.list} list for ${feature}`
@@ -152,17 +179,18 @@ const modeName = (mode: RolePickerMode) => modeLabel(mode).toLowerCase()
 /** One menu on one line, such as colors Single choice, 12 roles */
 const menuLine = (menu: Menu) => `**${menu.name}** ${modeLabel(menu.mode)}, ${roleCount(menu.roleIds.length)}`
 /** One menu with its mode, description and one page of its roles */
-function menuCard(menu: Menu, page: number, pages: number, prefix: string): Card {
+function menuCard(menu: Menu, page: number, pages: number, prefix: string, serverRoles: ServerRoles): Card {
     const roleIds = menu.roleIds.slice((page - 1) * ROLE_PAGE, page * ROLE_PAGE)
     return {
         title: `Menu ${menu.name}`,
         ...(menu.description ? { description: menu.description } : {}),
         fields: [
+            ...(menu.title ? [["Name for members", menu.title] as const] : []),
             ["Mode", modeLabel(menu.mode)],
             [
                 "Roles",
                 roleIds.length
-                    ? roles(roleIds)
+                    ? roleNames(roleIds, serverRoles)
                     : `None yet. Add some with ${code(`${prefix}rolepicker menu role add ${menu.name} @roles`)}`,
             ],
             ...(page < pages ? [["Next", code(`${prefix}rolepicker menu show ${menu.name} next`)] as const] : []),
@@ -170,7 +198,12 @@ function menuCard(menu: Menu, page: number, pages: number, prefix: string): Card
         ...(menu.roleIds.length ? { footer: roleCount(menu.roleIds.length) } : {}),
     }
 }
-const statusCard = (state: RolePickerState, prefix: string, page?: string): Card => ({
+const statusCard = (
+    state: RolePickerState,
+    prefix: string,
+    page: string | undefined,
+    serverRoles: ServerRoles,
+): Card => ({
     title: "Role picker",
     fields: [
         [
@@ -181,19 +214,25 @@ const statusCard = (state: RolePickerState, prefix: string, page?: string): Card
                     : "On. Members choose roles from these menus on the website"
                 : `Off. Turn it on with ${code(`${prefix}rolepicker on`)}`,
         ],
-        ["Who can use it", memberAccessWho(state.access)],
+        ["Who can use it", memberAccessWho(state.access, serverRoles)],
         ["Menus", usage(state.settings.menus.length, ROLE_PICKER_MENUS)],
     ],
 })
 /** One line that names what a change did */
-function savedReply(operation: RolePickerOperation, state: RolePickerState, prefix: string, page?: string) {
+function savedReply(
+    operation: RolePickerOperation,
+    state: RolePickerState,
+    prefix: string,
+    page: string | undefined,
+    serverRoles: ServerRoles,
+) {
     if (operation.type === "module")
         return operation.enabled
             ? page
                 ? `Role picker on. Members choose roles on the website: ${page}`
                 : "Role picker on. Members choose roles on the website"
             : "Role picker off"
-    if (!("name" in operation)) return memberAccessChange(operation, state.access, "the role picker")
+    if (!("name" in operation)) return memberAccessChange(operation, state.access, "the role picker", serverRoles)
     if (operation.type === "menu-remove")
         return `Menu ${operation.name} removed. Roles members already chose stay with them`
     const menu = state.settings.menus.find((row) => row.name === operation.name)
@@ -273,7 +312,14 @@ export function handleRolePickerCommand(
             const current = yield* store.settings({ serverId, actor }),
                 menus = current.settings.menus
             if (command.type === "access-list") {
-                yield* replyMemberAccessList(context, serverId, current.access, command, rolePickerFeature)
+                yield* replyMemberAccessList(
+                    context,
+                    serverId,
+                    current.access,
+                    command,
+                    rolePickerFeature,
+                    authority.roles,
+                )
                 return
             }
             if (command.type === "menu") {
@@ -295,7 +341,7 @@ export function handleRolePickerCommand(
                 const pages = Math.max(1, Math.ceil(menu.roleIds.length / ROLE_PAGE)),
                     page = Math.min(next, pages)
                 rememberPosition(key, page < pages ? page + 1 : undefined)
-                yield* card(menuCard(menu, page, pages, prefix))
+                yield* card(menuCard(menu, page, pages, prefix, authority.roles))
                 return
             }
             if (command.type === "list") {
@@ -329,8 +375,8 @@ export function handleRolePickerCommand(
             }
             yield* card(
                 command.type === "access"
-                    ? memberAccessCard(current.access, rolePickerFeature, prefix)
-                    : statusCard(current, prefix, page),
+                    ? memberAccessCard(current.access, rolePickerFeature, prefix, authority.roles)
+                    : statusCard(current, prefix, page, authority.roles),
             )
             return
         }
@@ -375,7 +421,7 @@ export function handleRolePickerCommand(
             display: rolePickerDisplay(serverId, authority.roles),
             operation,
         })
-        yield* reply(savedReply(operation, saved, prefix, page))
+        yield* reply(savedReply(operation, saved, prefix, page, authority.roles))
     }).pipe(
         Effect.catch((error) =>
             reply(

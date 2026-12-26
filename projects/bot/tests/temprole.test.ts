@@ -21,6 +21,7 @@ import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/te
 import { Clock, Deferred, Effect, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { createBotOptions } from "../src/bot.ts"
+import { reloadServerRuntime } from "../src/runtime-reload.ts"
 import { audiences, helpCard } from "../src/help.ts"
 import { RolesStoreError } from "../src/roles-store.ts"
 import { TemporaryRoleStoreError } from "../src/temprole-store.ts"
@@ -451,6 +452,10 @@ test("A rejoin gives running temporary roles back once, and a server without gra
                 const works = t.works.length
                 yield* join()
                 assert.equal(t.works.length, works)
+                // A role given on the website goes past the chat's store, so the applied change makes the next join look again
+                yield* reloadServerRuntime(bot.client, serverId, "temproles")
+                yield* join()
+                assert.equal(t.works.filter((op) => op.type === "rejoin").length, 2)
                 assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
@@ -764,6 +769,52 @@ test("A problem before a grant ends is listed without a retry promise, and a fai
                     replies().at(-1),
                     `Could not give <@&${p.role.id}>, so no temporary role was saved. NeonFlux could not read the member or the server's roles. Run the command again once it is fixed`,
                 )
+                assert.equal(bot.failures().length, 0)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("A grant for a bot or for someone who is not in the server says so, and one for a member who has to wait promises nothing", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const roles = rolesBoundary(),
+                    t = temporaryBoundary(),
+                    serverId = createFixtures().ids.guild
+                roles.store.evaluate = () =>
+                    Effect.fail(new RolesStoreError({ operation: "evaluate", status: 403, code: "MEMBER_NOT_READY" }))
+                const bot = yield* createTestBot(
+                        createBotOptions({ token, serverId }, { roles: roles.store, temporaryRoles: t.store }),
+                    ),
+                    f = bot.fixtures,
+                    p = nativeRoles(bot),
+                    otherBot = f.nextId(),
+                    absent = f.nextId()
+                bot.rest.respond(`GET /guilds/${serverId}/members/${otherBot}`, {
+                    body: f.member({ user: f.user({ id: otherBot, bot: true }) }),
+                })
+                bot.rest.respond(`GET /guilds/${serverId}/members/${absent}`, {
+                    status: 404,
+                    body: { code: "UNKNOWN_MEMBER", message: "Synthetic absent" },
+                })
+                yield* bot.ready()
+                const add = (userId: string) =>
+                    bot
+                        .emit(
+                            "MESSAGE_CREATE",
+                            f.message({ content: `!temprole add <@${userId}> <@&${p.role.id}> 7d` }),
+                        )
+                        .pipe(
+                            Effect.andThen(bot.idle()),
+                            Effect.map(() => reply(p.send.requests().at(-1)!)),
+                        )
+                assert.equal(yield* add(otherBot), "Bots cannot get temporary roles")
+                assert.equal(yield* add(absent), "That member is not in this server. Check the mention or ID")
+                assert.equal(t.manages.length, 0)
+                const waits = (yield* add(p.targetId)) as string
+                assert.match(waits, /no temporary role was saved\. They need to accept the rules/)
+                assert.doesNotMatch(waits, /tries again/)
                 assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
@@ -1405,12 +1456,22 @@ test("An administrator's reconcile records the member's current role once, then 
                     (reply(p.send.requests().at(-1)!) as { description: string }).description.split("\n")[0],
                     "No unconfirmed temporary role change for this member",
                 )
-                // A member who left has no roles to check, and their stored grant is still settled
                 p.target.remove()
                 bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${p.targetId}`, {
                     status: 404,
                     body: { code: "UNKNOWN_MEMBER", message: "Synthetic absent" },
                 })
+                // An unconfirmed change of a member who left is settled, since the role went with them
+                const answers = roles.store.query
+                roles.store.query = () => Effect.succeed({ type: "claims", claims: [claim] })
+                yield* bot.emit("MESSAGE_CREATE", f.message({ content: `!temprole reconcile <@${p.targetId}>` }))
+                yield* bot.idle()
+                assert.deepEqual(
+                    [reconciled.at(-1)!.observation.joinedAt, reconciled.at(-1)!.observation.present],
+                    [null, false],
+                )
+                roles.store.query = answers
+                // Without one, only their stored grant is settled
                 const ends = t.works.length
                 yield* bot.emit("MESSAGE_CREATE", f.message({ content: `!temprole reconcile <@${p.targetId}>` }))
                 yield* bot.idle()

@@ -15,8 +15,14 @@ import { defaultLevelingSettings } from "../convex/levelingDomain.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { insertDocument, serverIndexes, tableNames } from "./schema-documents.ts"
 import { botCall } from "./bot-service.ts"
-import { admitMetadata, metadataState, removeMetadataRecord } from "../convex/metadataLogsStore.ts"
-import type { MetadataLogsEvent } from "@neonflux/contracts/metadata-logs"
+import {
+    admitMetadata,
+    metadataState,
+    publicMetadataRecord,
+    removeMetadataRecord,
+} from "../convex/metadataLogsStore.ts"
+import { MetadataLogsRecord, type MetadataLogsEvent } from "@neonflux/contracts/metadata-logs"
+import { Schema } from "effect"
 import { scopedTest, setTestEnv } from "./test-env.ts"
 
 const secret = "synthetic-member-data-secret-0000000000000000000"
@@ -158,6 +164,25 @@ test("A member sees their own data per server and feature and exports it in boun
     assert.ok(!JSON.stringify(records).includes("synthetic-digest"))
     assert.ok(!JSON.stringify(records).includes("Another member"))
     assert.equal((await botCall(t, "/service/member-data/list", { userId: "70" }, { secret: null })).status, 401)
+})
+
+test("Roles NeonFlux gave stay while the member is in the server, and go on request once they left", async () => {
+    const t = backend()
+    await t.run(async (ctx) => {
+        await insertDocument(ctx, "roleOwnership", "10", { userId: "70", status: "idle", owned: true })
+        await insertDocument(ctx, "roleOwnership", "10", { userId: "71", status: "idle", owned: true })
+    })
+    const body = { userId: "70", userName: "Synthetic member", serverId: "10" },
+        listed = async (left: object) =>
+            (await call<MemberDataList>(t, "/service/member-data/list", { userId: "70", serverId: "10", ...left }))
+                .servers[0]?.features[0]
+    assert.match((await listed({}))!.kept!, /30 days after you leave/)
+    assert.equal((await listed({ left: true }))!.kept, null)
+    const rows = async () => (await t.run((ctx) => ctx.db.query("roleOwnership").collect())).map((row) => row.userId)
+    await call(t, "/service/member-data/delete", { ...body, cursor: null })
+    assert.deepEqual(await rows(), ["70", "71"])
+    await call(t, "/service/member-data/delete", { ...body, cursor: null, left: true })
+    assert.deepEqual(await rows(), ["71"])
 })
 
 test("A member's birthday sign-up export says whether their profile shows it", async () => {
@@ -534,6 +559,34 @@ test("A bulk deletion's authors and a member's membership records reach their ow
             }),
         )
     })
+    // The deletion's post was sent, so the record and its attempt keep what it showed
+    await t.run(async (ctx) => {
+        const row = (await ctx.db.query("metadataLogRecords").first())!
+        const { state: _, nextCheckAt, ...binding } = row.delivery!
+        const delivery = {
+            ...binding,
+            nextCheckAt,
+            state: "sent" as const,
+            claimedAt: now,
+            finishedAt: now,
+            messageId: "900",
+            grant: {
+                ...binding,
+                botId: "999",
+                dispatchExpiresAt: now + 60000,
+                nativeDeadlineMs: 5000 as const,
+                content: "" as const,
+                embed: row.presentation.embed,
+            },
+        }
+        await ctx.db.patch(row._id, { delivery, actionable: false })
+        await ctx.db.insert("metadataLogAttempts", {
+            serverId: row.serverId,
+            recordNo: row.recordNo,
+            generation: binding.generation,
+            delivery,
+        })
+    })
     const { records } = await exportAll(t, "70", "10")
     assert.deepEqual(
         records.filter((item) => item.feature.endsWith("logs")),
@@ -563,6 +616,8 @@ test("A bulk deletion's authors and a member's membership records reach their ow
     const left = await t.run(async (ctx) => ({
         records: await ctx.db.query("metadataLogRecords").collect(),
         authors: await ctx.db.query("metadataLogAuthors").collect(),
+        attempts: await ctx.db.query("metadataLogAttempts").collect(),
+        shown: publicMetadataRecord((await ctx.db.query("metadataLogRecords").first())!),
     }))
     assert.deepEqual(
         left.records.map((row) => [row.recordNo, row.event.details]),
@@ -570,6 +625,8 @@ test("A bulk deletion's authors and a member's membership records reach their ow
     )
     assert.doesNotMatch(left.records[0]!.presentation.embed.description, /<@70>/)
     assert.match(left.records[0]!.presentation.embed.description, /<@71>/)
+    assert.doesNotMatch(JSON.stringify([left.records, left.attempts]), /<@70>/)
+    assert.ok(Schema.is(MetadataLogsRecord)(left.shown), "The bot can still read the record")
     assert.deepEqual(
         left.authors.map((row) => row.userId),
         ["71"],

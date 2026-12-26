@@ -113,7 +113,10 @@ test("Verification start passes on a bounded browser token and shows the site ke
         assert.equal((await handler(request({ ...start, turnstileToken }))).status, 400)
     assert.equal(seen.length, 0)
     const inspected = await (await handler(request({ operation: "inspect", linkToken: "a".repeat(32) }))).json()
-    assert.deepEqual(inspected, { ...view, turnstileSiteKey: "synthetic-public-key" })
+    // The website's clock comes along, since the page counts down by it
+    const { now, ...answer } = inspected as { now: number }
+    assert.deepEqual(answer, { ...view, turnstileSiteKey: "synthetic-public-key" })
+    assert.ok(Math.abs(Date.now() - now) < 60000)
     asked = false
     const alone = await (await handler(request({ operation: "inspect", linkToken: "a".repeat(32) }))).json()
     assert.equal((alone as { turnstileSiteKey?: string }).turnstileSiteKey, undefined)
@@ -229,6 +232,13 @@ test("Verification maps final backend rejections to final messages and keeps tra
     const transient = await handlerFor(failure())(request())
     assert.equal(transient.status, 503)
     assert.equal(((await transient.json()) as { final?: boolean }).final, undefined)
+    // While staff hold newcomers back the link stays good, so the page offers another try
+    const paused = await handlerFor(
+        Object.assign(new Error("synthetic pause"), { data: { status: 403, error: "Verification is paused" } }),
+    )(request())
+    const { error, final } = (await paused.json()) as { error: string; final?: boolean }
+    assert.deepEqual([paused.status, final], [403, undefined])
+    assert.match(error, /Try again in a few minutes/)
 })
 
 test("Verification tells a member signed in as another account to switch accounts instead of asking for a new link", async () => {
@@ -340,7 +350,7 @@ test("Verification enforces __Host- session cookie on HTTPS, Sec-Fetch-Site, rat
     assert.equal(ok.status, 200)
     assert.equal(ok.headers.get("cache-control"), "private, no-store")
     assert.equal(ok.headers.get("x-frame-options"), "DENY")
-    assert.equal(ok.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+    assert.equal(ok.headers.get("strict-transport-security"), "max-age=31536000")
     const limited = await handler(
         makeReq({
             origin: "https://dashboard.example.test",

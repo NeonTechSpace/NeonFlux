@@ -14,7 +14,9 @@ import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./rol
 import { SafetyPermissionError } from "./safety-permissions.ts"
 import { moderationActor } from "./moderation.ts"
 import { startSignalledWorker } from "./signalled-worker.ts"
-import { warnFailure } from "./contained.ts"
+import { contained, warnFailure } from "./contained.ts"
+import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { postServerNote } from "./install-note.ts"
 
 export class VerificationHandlingError extends Data.TaggedError("VerificationHandlingError")<{
     readonly stage: "configuration" | "panel" | "membership" | "delivery"
@@ -41,9 +43,13 @@ export function reviewVerificationRequest(
             (panel) =>
                 panel.kind === "verification" &&
                 panel.name === request.panelName &&
-                panel.revision === request.revision,
+                panel.published?.revision === request.revision,
         )
         if (!panel) return yield* Effect.fail(new VerificationHandlingError({ stage: "panel" }))
+        // A review only promises a role NeonFlux can give
+        yield* readRoleAuthority(client, config.serverId, actorId, {
+            roleIds: panel.published!.mappings.map((mapping) => mapping.roleId),
+        })
         yield* verifyRolePanel(client, config.serverId, actorId, panel)
         return yield* store.review({
             serverId: config.serverId,
@@ -72,10 +78,55 @@ export function verificationReviewFailure(error: unknown) {
     if (error instanceof VerificationStoreError && error.status === 403)
         return "Rules verification is not open right now, or the rules panel changed since the link was sent"
     return (
-        (error instanceof RolePermissionError && rolePermissionFix(error)) ||
+        (error instanceof RolePermissionError && accessRoleFix(error)) ||
         "NeonFlux couldn't record the review. Try again in a minute"
     )
 }
+/** What staff change so that NeonFlux can give the access role again */
+const accessRoleFix = (error: RolePermissionError) =>
+    error.stage === "role" && error.reason === "missing"
+        ? "The role members get for accepting the rules was deleted. Choose another one with `!verify set`"
+        : rolePermissionFix(error)
+
+// The notes about newcomers who cannot get in that a server already has, until one got in again or after a restart
+const staffNotes = new WeakMap<Client, Map<string, Set<"role" | "limit">>>()
+function notesOf(client: Client, serverId: string) {
+    let servers = staffNotes.get(client)
+    if (!servers) staffNotes.set(client, (servers = new Map()))
+    let notes = servers.get(serverId)
+    if (!notes) servers.set(serverId, (notes = new Set()))
+    return notes
+}
+/** Tells the server once that newcomers cannot get in, since nothing else shows it to staff */
+function noteStaff(client: Client, serverId: string, about: "role" | "limit", text: string) {
+    const notes = notesOf(client, serverId)
+    if (notes.has(about)) return Effect.void
+    notes.add(about)
+    return contained(
+        postServerNote(client, serverId, withPrefix(text, replyPrefix(serverId, serverId))),
+        "A note about the rules check could not be posted",
+    )
+}
+/** Names what keeps NeonFlux from giving the access role, when that is something staff can change */
+const noteAccessRole = (client: Client, serverId: string, userId: string, roleIds: readonly string[]) =>
+    readRoleAuthority(client, serverId, userId, { roleIds }).pipe(
+        Effect.asVoid,
+        Effect.catchIf(
+            (error) => error instanceof RolePermissionError,
+            (error) => {
+                const fix = accessRoleFix(error)
+                return fix
+                    ? noteStaff(
+                          client,
+                          serverId,
+                          "role",
+                          `New members pass the rules check, but NeonFlux cannot let them in. ${fix}. Members who tried meanwhile react to the rules again or send \`!verify\``,
+                      )
+                    : Effect.void
+            },
+        ),
+        Effect.catch(() => Effect.void),
+    )
 
 type LinkReply =
     | "sent"
@@ -86,6 +137,7 @@ type LinkReply =
     | "refused"
     | "republish"
     | "limit"
+    | "server-limit"
     | "undelivered"
     | "failed"
 
@@ -101,6 +153,8 @@ export const verificationLinkReplies = {
         "so check your direct messages or try again in a minute",
     republish: "The rules panel was removed or changed after it was published. Ask server staff to publish it again",
     limit: "You asked for too many verification links. Try again in an hour or ask server staff",
+    "server-limit":
+        "This server gave out as many verification links as it can in one hour. Try again later or ask server staff",
     undelivered:
         "NeonFlux could not send your verification link. Allow direct messages from this server, " +
         "then send !verify again in a minute. If it keeps failing, ask server staff",
@@ -112,10 +166,44 @@ export function verificationLinkFailure(error: unknown): LinkReply {
     if (error instanceof RoleHandlingError && (error.stage === "panel" || error.stage === "snapshot"))
         return "republish"
     if (error instanceof VerificationStoreError && error.status === 403) return "unavailable"
-    if (error instanceof VerificationStoreError && error.status === 429) return "limit"
+    // The server's own limit is refused with a sentence, and a member's without one
+    if (error instanceof VerificationStoreError && error.status === 429)
+        return error.code === "REFUSED" ? "server-limit" : "limit"
     if (error instanceof VerificationHandlingError && error.stage === "delivery") return "undelivered"
     return "failed"
 }
+
+/** A link request whose failure is an answer for the member as well. Staff hear once that the server gave out all of its links */
+export const answerVerificationLink = (...args: Parameters<typeof requestVerificationLink>) => {
+    const [, , config, client] = args
+    return requestVerificationLink(...args).pipe(
+        Effect.catchCause((cause) =>
+            Cause.hasInterrupts(cause)
+                ? Effect.failCause(cause)
+                : warnFailure("A verification link could not be delivered", cause).pipe(
+                      Effect.as(verificationLinkFailure(Cause.squash(cause))),
+                  ),
+        ),
+        Effect.tap((link) =>
+            link === "server-limit"
+                ? noteStaff(
+                      client,
+                      config.serverId,
+                      "limit",
+                      "This server gave out 500 verification links within one hour, the most it can, so newcomers have to wait. If many accounts are joining at once, look at `!security status`",
+                  )
+                : Effect.void,
+        ),
+    )
+}
+/**
+ * What a member who reacted to the rules message reads under it, in the words of !verify. Nothing when the link went to their direct messages,
+ * when they are in already or when they took the reaction off again
+ */
+export const verificationReactionNote = (serverId: string, link: LinkReply) =>
+    link === "sent" || link === "verified" || link === "react-first"
+        ? {}
+        : { note: withPrefix(verificationLinkReplies[link], replyPrefix(serverId, serverId)) }
 
 /** Sends a member their verification link. It is the member's own role request, so callers run it in the member's line with memberRoleWork */
 export function requestVerificationLink(
@@ -140,9 +228,7 @@ export function requestVerificationLink(
         if (!panel && target) return undefined
         if (!panel?.enabled || panel.withdrawing || !current.settings.verificationEnabled) return "unavailable" as const
         if (current.acknowledgment.acknowledged && current.acknowledgment.accessRolePresent)
-            return current.acknowledgment.accessConfirmed && panel.published?.revision === panel.revision
-                ? ("verified" as const)
-                : ("pending" as const)
+            return current.acknowledgment.accessConfirmed ? ("verified" as const) : ("pending" as const)
         if (!config.websiteUrl) return yield* Effect.fail(new VerificationHandlingError({ stage: "configuration" }))
         const snapshot = yield* verifyRolePanel(client, config.serverId, userId, panel).pipe(
             // Staff deleted the rules message or its channel
@@ -162,7 +248,7 @@ export function requestVerificationLink(
             createdAt: yield* Clock.currentTimeMillis,
             context: fresh.context,
             panelName: panel.name,
-            revision: panel.revision,
+            revision: snapshot.revision,
             messageId: snapshot.messageId,
             panelVerified: true,
             reactionPresent: true,
@@ -225,10 +311,11 @@ export function processVerificationRequest(
                 (panel) =>
                     panel.kind === "verification" &&
                     panel.name === request.panelName &&
-                    panel.revision === request.revision &&
-                    panel.published?.messageId === request.messageId,
+                    panel.published?.revision === request.revision &&
+                    panel.published.messageId === request.messageId,
             )
-            if (!panel) return yield* Effect.fail(new VerificationHandlingError({ stage: "panel" }))
+            if (!panel?.published) return yield* Effect.fail(new VerificationHandlingError({ stage: "panel" }))
+            const accessRoleIds = panel.published.mappings.map((mapping) => mapping.roleId)
             yield* verifyRolePanel(client, config.serverId, request.userId, panel)
             const claimed = yield* store.claim({
                 serverId: config.serverId,
@@ -247,7 +334,7 @@ export function processVerificationRequest(
                     {
                         type: "verify",
                         name: panel.name,
-                        revision: panel.revision,
+                        revision: request.revision,
                         messageId: request.messageId,
                         panelVerified: true,
                         reactionPresent: true,
@@ -257,14 +344,15 @@ export function processVerificationRequest(
                     request.joinedAt,
                 ),
             )
-            if (Exit.isFailure(applied) && Cause.hasInterrupts(applied.cause))
-                return yield* Effect.failCause(applied.cause)
-            // The proof stays discoverable until the autoroles it unlocks are applied
-            if (Exit.isSuccess(applied) && applied.value.autoroleFailed)
-                return yield* Effect.fail(new VerificationHandlingError({ stage: "delivery" }))
+            if (Exit.isFailure(applied)) {
+                if (Cause.hasInterrupts(applied.cause)) return yield* Effect.failCause(applied.cause)
+                yield* warnFailure("The role for a passed rules check could not be given yet", applied.cause)
+            }
             const after = yield* roleMemberContext(client, config.serverId, request.userId)
             if (after.context.joinedAt !== request.joinedAt) return yield* settle("failed")
-            if (!panel.mappings.every((mapping) => after.context.roleIds.includes(mapping.roleId))) return
+            if (!accessRoleIds.every((roleId) => after.context.roleIds.includes(roleId)))
+                return yield* noteAccessRole(client, config.serverId, request.userId, accessRoleIds)
+            notesOf(client, config.serverId).delete("role")
             // A native role can be present while its change is still unconfirmed in the backend.
             const confirmed = yield* roles.memberQuery({ serverId: config.serverId, context: after.context })
             if (
@@ -277,7 +365,6 @@ export function processVerificationRequest(
                         item.enabled &&
                         !item.withdrawing &&
                         item.name === request.panelName &&
-                        item.revision === request.revision &&
                         item.published?.revision === request.revision &&
                         item.published.messageId === request.messageId,
                 )

@@ -68,6 +68,12 @@ const mapping = (roleId = "40", emoji = "✅"): RolesMapping => ({
     prerequisiteRoleIds: [],
     exclusionRoleIds: [],
 })
+/** A role attempt as the backend keeps it, or null once it is gone */
+const storedAttempt = (f: ReturnType<typeof fixture>, attemptId: string) =>
+    f.t.run(async (ctx) => {
+        const id = ctx.db.normalizeId("roleAttempts", attemptId)
+        return id ? await ctx.db.get(id) : null
+    })
 function fixture(test: TestContext) {
     let now = 1700000000000,
         sequence = 1000,
@@ -253,6 +259,50 @@ async function status(response: Response, expected: number) {
     assert.equal(body.includes(secret), false)
     assert.equal(body.includes("Synthetic private"), false)
 }
+test("Role records and accepted rules go 30 days after a member left, and someone who came back keeps the new ones", async (test) => {
+    const f = fixture(test),
+        rules = await f.ready("rules", [mapping("41")], "verification"),
+        panel = await f.ready()
+    await read(await f.settings({ panelsEnabled: true, verificationEnabled: true }))
+    const enter = async (member: RolesMemberContext) => {
+        const accepted = await read(await f.evaluate({ type: "verify", name: rules.name, revision: 1 }, member)),
+            verified = await f.applied(accepted.grant, member)
+        return f.applied(await grant(await f.choose(panel, "40", true, verified)), verified)
+    }
+    const leave = async (userId: string) =>
+        read(await f.http("/roles/observe", { serverId: "1", mode: "left", userId, observedAt: f.now() }))
+    const kept = (userId: string) =>
+        f.t.run(async (ctx) => [
+            (await ctx.db.query("roleOwnership").collect()).filter((row) => row.userId === userId).length,
+            (await ctx.db.query("roleAcknowledgments").collect()).filter((row) => row.userId === userId).length,
+        ])
+    await enter(context)
+    await enter({ ...context, userId: "21" })
+    f.advance(1000)
+    await leave("20")
+    await leave("21")
+    // Nothing is known of this one, so nothing is noted either
+    await leave("22")
+    assert.equal((await f.t.run((ctx) => ctx.db.query("roleDepartures").collect())).length, 2)
+    f.advance(ROLES_DAY)
+    const back = { ...context, userId: "21", joinedAt: new Date(f.now()).toISOString() }
+    await enter(back)
+    const clean = () => f.t.run((ctx) => retentionPass(ctx, cleanupRoles))
+    f.advance(28 * ROLES_DAY)
+    await clean()
+    assert.deepEqual(await kept("20"), [2, 1])
+    f.advance(ROLES_DAY + 1)
+    await clean()
+    assert.deepEqual(
+        [await kept("20"), await kept("21")],
+        [
+            [0, 0],
+            [2, 1],
+        ],
+    )
+    assert.deepEqual(await f.t.run((ctx) => ctx.db.query("roleDepartures").collect()), [])
+    assert.deepEqual((await f.claims(back)).map((claim: { roleId: string }) => claim.roleId).sort(), ["40", "41"])
+})
 test("User ID reservations join default roles, persist across rejoin and never grant another user's reservation", async (test) => {
     const f = fixture(test)
     const saved = await read(
@@ -544,6 +594,25 @@ test("Role routes authenticate first, bind the configured server and expose disa
     await status(await f.settings({ constructor: true }), 400)
     await status(await f.http("/roles/manage", { serverId: "1", private: "x".repeat(262145) }), 413)
 })
+test("A role message keeps the name people typed beside the one for commands, and a change of its roles leaves it", async (test) => {
+    const f = fixture(test)
+    const panelOf = async (response: Response) => (await read(response)).panel as RolesPanel
+    const made = { type: "panel-create", name: "lander", kind: "reaction", exclusive: false, roles: snapshots }
+    await status(await f.manage({ ...made, title: " ", mappings: [mapping()] }), 400)
+    const panel = await panelOf(await f.manage({ ...made, title: "Länder 🌍", mappings: [mapping()] }))
+    assert.deepEqual([panel.name, panel.title], ["lander", "Länder 🌍"])
+    const changed = await panelOf(
+        await f.manage({
+            type: "panel-update",
+            name: "lander",
+            expectedRevision: panel.revision,
+            patch: { exclusive: true },
+            roles: snapshots,
+        }),
+    )
+    assert.equal(changed.title, "Länder 🌍")
+})
+
 test("Role configuration rejects privileged, unknown, everyone, inaccessible and staff roles including zero permissions", async (test) => {
     const f = fixture(test)
     for (const roles of [
@@ -1470,8 +1539,7 @@ test("Reconcile unlocks an uncertain addition after its window and never turns a
     assert.equal(unlocked.recorded, true)
     assert.equal(unlocked.claim.status, "idle")
     assert.equal(unlocked.claim.owned, false)
-    const attempted = await read(await f.query({ type: "attempt-show", attemptId: value.attemptId }))
-    assert.equal(attempted.attempt.outcome, "uncertain")
+    assert.equal((await storedAttempt(f, value.attemptId))?.outcome, "uncertain")
 })
 test("Explicit withdrawals stay available with grants disabled, use bounded steps and preserve shared-role consumers", async (test) => {
     const f = fixture(test),
@@ -1514,18 +1582,15 @@ test("Settled departed withdrawal retires only the old epoch without native gran
     assert.equal((await f.claims()).length, 0)
     assert.equal((await f.t.run((c) => c.db.query("roleAttempts").collect())).length, 1)
 })
-test("Departed or rejoined unknown ownership remains retained after aging and blocks staff-role assignment", async (test) => {
+test("An unconfirmed change of someone who left blocks the role until nothing can carry it out any more, and then settles", async (test) => {
     const f = fixture(test),
         panel = await f.ready()
     await read(await f.settings({ panelsEnabled: true }))
     const value = await grant(await f.choose(panel))
     await read(await f.dispatch(value))
-    f.advance(190001)
-    await read(await f.http("/roles/observe", { serverId: "1", mode: "restart" }))
-    const job = await f.withdrawal(panel, true)
-    for (const currentJoinedAt of [null, "2023-11-14T21:00:00Z"])
-        await status(
-            await f.manage({
+    const job = await f.withdrawal(panel, true),
+        departed = async (currentJoinedAt: string | null) =>
+            f.manage({
                 type: "withdraw-departed",
                 withdrawalId: job.withdrawalId,
                 userId: "20",
@@ -1533,16 +1598,20 @@ test("Departed or rejoined unknown ownership remains retained after aging and bl
                 currentJoinedAt,
                 observedAt: f.now(),
             }),
-            409,
-        )
+        staffRole = async () =>
+            f.http(
+                "/moderation/manage",
+                f.manageRequest({ type: "settings", patch: { staffRoleIds: { security: ["40"] } } }),
+            )
+    // The change may still reach Fluxer, whether the member is gone or back
+    for (const currentJoinedAt of [null, "2023-11-14T21:00:00Z"]) await status(await departed(currentJoinedAt), 409)
+    await status(await staffRole(), 409)
+    f.advance(190001)
+    await read(await f.http("/roles/observe", { serverId: "1", mode: "restart" }))
     assert.equal((await f.claims())[0].status, "uncertain")
-    await status(
-        await f.http(
-            "/moderation/manage",
-            f.manageRequest({ type: "settings", patch: { staffRoleIds: { security: ["40"] } } }),
-        ),
-        409,
-    )
+    assert.equal((await read(await departed(null))).withdrawal.status, "complete")
+    assert.deepEqual(await f.claims(), [])
+    await read(await staffRole())
 })
 test("A later membership epoch releases settled earlier acknowledgments and ownership but keeps unresolved ownership", async (test) => {
     const f = fixture(test),
@@ -1597,20 +1666,17 @@ test("Unclaimed expiry proves non-dispatch, claimed aging preserves uncertainty,
         claimed = await grant(await f.choose(panel, "40", true, secondMember))
     await read(await f.dispatch(claimed, secondMember))
     f.advance(190001)
-    await read(await f.http("/roles/observe", { serverId: "1", mode: "aged" }))
-    const first = await read(await f.query({ type: "attempt-show", attemptId: unclaimed.attemptId })),
-        second = await read(await f.query({ type: "attempt-show", attemptId: claimed.attemptId }))
-    assert.equal(first.attempt.outcome, "failed")
-    assert.equal(first.attempt.noDispatch, true)
-    assert.equal(second.attempt.outcome, "uncertain")
+    await read(await f.http("/roles/observe", { serverId: "1", mode: "restart" }))
+    const first = await storedAttempt(f, unclaimed.attemptId),
+        second = await storedAttempt(f, claimed.attemptId)
+    assert.equal(first?.outcome, "failed")
+    assert.equal(first?.noDispatch, true)
+    assert.equal(second?.outcome, "uncertain")
     assert.equal((await read(await f.dispatch(unclaimed))).claimed, false)
     f.advance(181 * ROLES_DAY)
     await f.t.run((ctx) => retentionPass(ctx, cleanupRoles))
-    await status(await f.query({ type: "attempt-show", attemptId: unclaimed.attemptId }), 404)
-    assert.equal(
-        (await read(await f.query({ type: "attempt-show", attemptId: claimed.attemptId }))).attempt.outcome,
-        "uncertain",
-    )
+    assert.equal(await storedAttempt(f, unclaimed.attemptId), null)
+    assert.equal((await storedAttempt(f, claimed.attemptId))?.outcome, "uncertain")
     assert.equal((await f.t.run((c) => c.db.query("roleReceipts").collect())).length, 0)
 })
 test("An undispatched source is never evaluated again for a later membership epoch", async (test) => {
@@ -1626,7 +1692,7 @@ test("An undispatched source is never evaluated again for a later membership epo
     }
     await grant(await f.evaluate(operation, context, { sourceId: "epoch-source" }))
     f.advance(190001)
-    await read(await f.http("/roles/observe", { serverId: "1", mode: "aged" }))
+    await read(await f.http("/roles/observe", { serverId: "1", mode: "restart" }))
     const rejoined = { ...context, joinedAt: new Date(f.now() - 1000).toISOString() }
     const replay = await read(await f.evaluate(operation, rejoined, { sourceId: "epoch-source" }))
     assert.equal(replay.duplicate, true)

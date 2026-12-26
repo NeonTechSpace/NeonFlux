@@ -605,10 +605,10 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
                 }
             }),
     },
-    // An action still reads the server, its roles, both members and the channel from Fluxer before it deletes. The author's earlier
-    // message told the bot that they have no AFK status, so the deleted message asks nothing about it
+    // The deletion is its only Fluxer request, since it uses what the evaluation just worked out from memory. The author's earlier message
+    // told the bot that they have no AFK status, so the deleted message asks nothing about it
     "a message automod deletes in a warm server": {
-        expected: { fluxer: 6, backend: 3, delivered: 1 },
+        expected: { fluxer: 1, backend: 3, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native, _, moderation) => {
                 const spam = ordinary(bot, "Synthetic spam", native.targetId)
@@ -746,9 +746,10 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             }),
     },
     // The reaction is evaluated from cached copies. The role grant reads Fluxer, and the evaluation after it uses that read
-    // A reaction on a role panel skips the verification read the verification panel needs
+    // A reaction on a role panel skips the verification read the verification panel needs. The first member event asks once which greetings are
+    // on, so the greeting calls fall away while none is
     "a reaction on a role panel": {
-        expected: { fluxer: 6, backend: 9, delivered: 1 },
+        expected: { fluxer: 6, backend: 10, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native, panels) => ({
                 prepare: warmUp(bot, native.targetId),
@@ -759,7 +760,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // also reads the server's ticket panels, report channel, open LFG groups and open event cards once, so later reactions on other messages
     // cost nothing for them
     "the first reaction on a role panel": {
-        expected: { fluxer: 9, backend: 14, delivered: 1 },
+        expected: { fluxer: 9, backend: 15, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native, panels) => ({
                 event: reactionAdd(
@@ -774,13 +775,13 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     "the first reaction on a role panel, without the reactor's member": {
-        expected: { fluxer: 10, backend: 14, delivered: 1 },
+        expected: { fluxer: 10, backend: 15, delivered: 1 },
         run: (t) => measure(t, (bot, native, panels) => ({ event: reactionAdd(panels.reaction, native.targetId) })),
     },
     // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, analytics
     // checks its switch lazily on first activity, and the first join asks once whether the member has temporary roles to get back
     "a member join": {
-        expected: { fluxer: 6, backend: 9, delivered: 1 },
+        expected: { fluxer: 6, backend: 10, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => {
                 const userId = bot.fixtures.nextId()
@@ -801,7 +802,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // With jail on and nobody jailed a join reads only memory, so it costs what any join costs
     "a member join with jail on": {
         // Its pass at startup already read what the join's role check would read again
-        expected: { fluxer: 3, backend: 9, delivered: 1 },
+        expected: { fluxer: 3, backend: 10, delivered: 1 },
         run: (t) => {
             jailOn = true
             t.after(() => {
@@ -846,9 +847,10 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
                 return { prepare: bot.emit(first[0], first[1]), event: join() }
             }),
     },
-    // Greeting discovery runs only after an observation that recorded a change. Analytics checks its switch lazily on first activity
+    // Greeting discovery runs only after an observation that recorded a change. Analytics checks its switch lazily on first activity. The away
+    // status of someone who left goes with one call, unless they are known to have none
     "a member leave": {
-        expected: { fluxer: 3, backend: 5, delivered: 1 },
+        expected: { fluxer: 3, backend: 9, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => ({
                 event: [
@@ -858,7 +860,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     "a member update": {
-        expected: { fluxer: 0, backend: 3, delivered: 1 },
+        expected: { fluxer: 0, backend: 4, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native) => ({
                 event: [

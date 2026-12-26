@@ -9,7 +9,6 @@ import { processRoleReactionJob, startRoleReactionWorker } from "../src/role-rec
 import { RolesStoreError } from "../src/roles-store.ts"
 import { boundary, token } from "./moderation-fixture.ts"
 import { rolesBoundary } from "./roles-fixture.ts"
-import { greetingsBoundary } from "./welcome-fixture.ts"
 import { nativeRoles, savedPanel } from "./roles-native-fixture.ts"
 
 test("cleared reaction jobs persist blocked unknown targets while later targets and pages progress", async () => {
@@ -39,8 +38,7 @@ test("cleared reaction jobs persist blocked unknown targets while later targets 
                 p.remove.remove()
                 const remove = bot.rest.respond("DELETE /guilds/:id/members/:id/roles/:id", (request) => {
                     const userId = request.path.split("/")[4]!
-                    if (userId === users[0])
-                        return { status: 403, body: { message: "Synthetic unconfirmed provider rejection" } }
+                    if (userId === users[0]) return { status: 502, body: { message: "Synthetic lost answer" } }
                     membership.get(userId)!.delete(p.role.id)
                     return { status: 204 }
                 })
@@ -181,105 +179,59 @@ for (const expiryAlreadyReached of [false, true])
     })
 
 for (const eventName of ["MESSAGE_REACTION_REMOVE_ALL", "MESSAGE_REACTION_REMOVE_EMOJI"] as const)
-    test(
-        `${eventName} resumes bounded known consumers through the native gateway entry point${eventName === "MESSAGE_REACTION_REMOVE_EMOJI" ? " with greeting hooks" : ""}`,
-        { timeout: 10000 },
-        async () => {
-            const f = createFixtures(),
-                remote = rolesBoundary(),
-                moderation = boundary(),
-                greetings = eventName === "MESSAGE_REACTION_REMOVE_EMOJI" ? greetingsBoundary() : undefined
-            await Effect.runPromise(
-                Effect.scoped(
-                    Effect.gen(function* () {
-                        const completed = yield* Deferred.make<void>()
-                        const bot = yield* createTestBot(
-                            createBotOptions(
-                                { token, serverId: f.ids.guild },
-                                { moderation: moderation.store, roles: remote.store, greetings: greetings?.store },
-                            ),
-                        )
-                        const p = nativeRoles(bot),
-                            panel = savedPanel(bot, p, remote)
-                        remote.current.panelsEnabled = true
-                        p.roleIds.add(p.role.id)
-                        const joinedAt = (yield* bot.client.members.fetch({ guildId: f.ids.guild, userId: p.targetId }))
-                            .joinedAt
-                        bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
-                            body: { items: [], has_more: false, next_after: null },
-                        })
-                        const job: Types.Mutable<RolesReactionJob> = {
-                            jobId: "synthetic_gateway_job",
-                            name: panel.name,
-                            revision: panel.revision,
-                            messageId: panel.published!.messageId,
-                            channelId: f.ids.channel,
-                            generation: 1,
-                            pageStep: 1,
-                            status: "queued",
-                            rerun: false,
-                        }
-                        remote.store.reactionJobs = (input) =>
-                            Effect.gen(function* () {
-                                remote.calls.push({ method: "reactionJobs", input })
-                                const op = input.operation
-                                if (op.type === "list") return { type: "jobs", jobs: [] }
-                                if (op.type === "enqueue") {
-                                    assert.equal(op.messageId, job.messageId)
-                                    return { type: "job", job: { ...job } }
-                                }
-                                if (op.type === "claim") {
-                                    job.status = "running"
-                                    job.leaseExpiresAt = (yield* Clock.currentTimeMillis) + 600000
-                                    return {
-                                        type: "page",
-                                        claimed: true,
-                                        job: { ...job },
-                                        hasMore: false,
-                                        targets: [{ userId: p.targetId, joinedAt, sourceId: `job_${job.jobId}_1_1_0` }],
-                                    }
-                                }
-                                assert.equal(op.type, "checkpoint")
-                                if (op.type !== "checkpoint") throw new Error("Synthetic checkpoint expected")
-                                assert.equal(op.blocked, false)
-                                job.status = "complete"
-                                yield* Deferred.succeed(completed, undefined)
-                                return { type: "job", job: { ...job } }
-                            })
-                        yield* bot.ready()
-                        const event = {
-                            guild_id: f.ids.guild,
-                            channel_id: f.ids.channel,
-                            message_id: job.messageId,
-                            emoji: { name: "✅" },
-                        }
-                        yield* bot.emit(eventName, { ...event, guild_id: bot.fixtures.nextId() })
-                        yield* bot.idle()
-                        assert.equal(
-                            remote.calls.some(
-                                (call) =>
-                                    call.method === "reactionJobs" &&
-                                    (call.input as RolesReactionJobsRequest).operation.type === "enqueue",
-                            ),
-                            false,
-                        )
-                        yield* bot.emit(eventName, event)
-                        yield* bot.idle()
-                        yield* Deferred.await(completed)
-                        assert.equal(p.remove.requests().length, 1)
-                        assert.equal(p.roleIds.has(p.role.id), false)
-                        assert.equal(p.roleIds.has(p.targetRole.id), true)
-                        assert.equal(
-                            remote.calls
-                                .filter((call) => call.method === "evaluate")
-                                .every((call) => (call.input as RolesEvaluateRequest).reactionJob?.jobId === job.jobId),
-                            true,
-                        )
-                    }),
-                ),
-            )
-        },
-    )
+    test(`${eventName} on a panel puts the bot's reaction back and takes no role from anyone`, async () => {
+        const f = createFixtures(),
+            remote = rolesBoundary(),
+            moderation = boundary()
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const bot = yield* createTestBot(
+                        createBotOptions(
+                            { token, serverId: f.ids.guild },
+                            { moderation: moderation.store, roles: remote.store },
+                        ),
+                    )
+                    const p = nativeRoles(bot),
+                        panel = savedPanel(bot, p, remote),
+                        own = bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
+                    remote.current.panelsEnabled = true
+                    p.roleIds.add(p.role.id)
+                    yield* bot.ready()
+                    yield* bot.idle()
+                    const event = {
+                        guild_id: f.ids.guild,
+                        channel_id: f.ids.channel,
+                        message_id: panel.published!.messageId,
+                        emoji: { name: "✅" },
+                    }
+                    const clear = (changes: Record<string, unknown> = {}) =>
+                        bot.emit(eventName, { ...event, ...changes }).pipe(Effect.andThen(bot.idle()))
+                    yield* clear({ guild_id: bot.fixtures.nextId() })
+                    yield* clear({ message_id: bot.fixtures.nextId() })
+                    assert.equal(own.requests().length, 0)
+                    yield* clear()
+                    assert.deepEqual(
+                        own.requests().map((request) => decodeURIComponent(request.path.split("/").at(-2)!)),
+                        ["✅"],
+                    )
+                    // Another bot that keeps clearing the message gets no race
+                    yield* clear()
+                    assert.equal(own.requests().length, 1)
+                    assert.equal(p.roleIds.has(p.role.id), true)
+                    assert.deepEqual(
+                        remote.calls.filter(
+                            (call) =>
+                                call.method === "evaluate" ||
+                                (call.method === "reactionJobs" &&
+                                    (call.input as RolesReactionJobsRequest).operation.type === "enqueue"),
+                        ),
+                        [],
+                    )
+                }),
+            ),
+        )
+    })
 
 test("a cancelled current panel job stops before any member or native role operation", async () => {
     const f = createFixtures(),

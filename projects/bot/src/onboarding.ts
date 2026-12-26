@@ -12,6 +12,12 @@ const VIEW_MS = 600000,
 /** Memberships seen finished in this process, so their later role changes cost nothing */
 const FINISHED_LIMIT = 10000
 
+type MemberRoles = {
+    readonly userId: string
+    readonly joinedAt: string
+    readonly roleIds: readonly string[]
+    readonly isBot: boolean
+}
 export type OnboardingRuntime = ReturnType<typeof createOnboardingRuntime>
 /** Each running server's onboarding runtime, so dashboard changes applied by the bot reach it */
 export const onboardingRuntimes = new Map<string, OnboardingRuntime>()
@@ -29,13 +35,24 @@ export function createOnboardingRuntime(store: OnboardingStore, roles: RolesStor
         loadedAt = Number.NEGATIVE_INFINITY
     // The join time each finished member finished at. A member who leaves and rejoins has a new membership to finish
     const finished = new Map<string, string>()
-    const current = Effect.gen(function* () {
+    // Members whose roles changed while the checklist could not be read. They are looked at once it can
+    const missed = new Map<string, MemberRoles>()
+    const miss = (member: MemberRoles) => {
+        if (missed.size < FINISHED_LIMIT) missed.set(member.userId, member)
+    }
+    const read = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        if (now - loadedAt >= (view ? VIEW_MS : RETRY_MS)) {
-            loadedAt = now
-            view = yield* store.get({ serverId })
-        }
+        // Counts as failed until it answers, so the next one may follow after a minute
+        loadedAt = view ? now - VIEW_MS + RETRY_MS : now
+        view = yield* store.get({ serverId })
+        loadedAt = now
         return view
+    })
+    // Between two reads the last answer counts, also while a new one fails
+    const current = Effect.gen(function* () {
+        if ((yield* Clock.currentTimeMillis) - loadedAt < (view ? VIEW_MS : RETRY_MS)) return view
+        const last = view
+        return yield* last ? read.pipe(Effect.catch(() => Effect.succeed(last))) : read
     })
     // Members whose check waits for its turn. It reads the member when it starts, so a role change meanwhile needs no other check
     const waiting = new Set<string>()
@@ -97,10 +114,49 @@ export function createOnboardingRuntime(store: OnboardingStore, roles: RolesStor
             ? Effect.failCause(cause)
             : warnFailure("Newcomer checklist progress could not be checked. The member can run !onboarding", cause),
     )
+    const memberUpdated = (client: Client, member: MemberRoles): Effect.Effect<void, unknown> =>
+        Effect.gen(function* () {
+            if (member.isBot || finished.get(member.userId) === member.joinedAt) return
+            const checklist = yield* current.pipe(Effect.tapError(() => Effect.sync(() => miss(member))))
+            if (!checklist) return miss(member)
+            const before = [...missed.values()]
+            missed.clear()
+            for (const other of before)
+                if (other.userId !== member.userId) yield* memberUpdated(client, other).pipe(unchecked)
+            if (
+                !checklist.settings.enabled ||
+                !checklist.roleSteps.length ||
+                !checklist.roleSteps.every((ids) => ids.some((id) => member.roleIds.includes(id)))
+            )
+                return
+            if (waiting.has(member.userId)) return
+            waiting.add(member.userId)
+            yield* memberRoleWork(
+                client,
+                serverId,
+                member.userId,
+                Effect.sync(() => waiting.delete(member.userId)).pipe(
+                    Effect.andThen(check(client, member.userId)),
+                    unchecked,
+                ),
+            )
+        })
     return {
         current,
+        /** The checklist as it is now, for staff who ask for it */
+        read,
         updated,
         check,
+        /** A channel was deleted. A link step to it leaves what members see */
+        channelDeleted: (channelId: string) =>
+            current.pipe(
+                Effect.flatMap((checklist) =>
+                    checklist?.settings.steps.some((step) => step.type === "link" && step.channelId === channelId)
+                        ? store.gone({ serverId, channelIds: [channelId] })
+                        : Effect.void,
+                ),
+                Effect.asVoid,
+            ),
         reload: () =>
             Effect.suspend(() => {
                 loadedAt = Number.NEGATIVE_INFINITY
@@ -108,31 +164,7 @@ export function createOnboardingRuntime(store: OnboardingStore, roles: RolesStor
                 return current
             }).pipe(Effect.asVoid),
         /** A gateway member update. Only a member who may have just finished the last step causes a backend request */
-        memberUpdated: (
-            client: Client,
-            member: { userId: string; joinedAt: string; roleIds: readonly string[]; isBot: boolean },
-        ) =>
-            Effect.gen(function* () {
-                if (member.isBot || finished.get(member.userId) === member.joinedAt) return
-                const checklist = yield* current
-                if (
-                    !checklist?.settings.enabled ||
-                    !checklist.roleSteps.length ||
-                    !checklist.roleSteps.every((ids) => ids.some((id) => member.roleIds.includes(id)))
-                )
-                    return
-                if (waiting.has(member.userId)) return
-                waiting.add(member.userId)
-                yield* memberRoleWork(
-                    client,
-                    serverId,
-                    member.userId,
-                    Effect.sync(() => waiting.delete(member.userId)).pipe(
-                        Effect.andThen(check(client, member.userId)),
-                        unchecked,
-                    ),
-                )
-            }).pipe(unchecked),
+        memberUpdated: (client: Client, member: MemberRoles) => memberUpdated(client, member).pipe(unchecked),
     }
 }
 /** Registers a server's runtime while its scope is open. The checklist is read on first use */

@@ -44,7 +44,7 @@ import { publicRights, readRights } from "./rightsStore.ts"
 import { alertActions, type AlertAction } from "@neonflux/contracts/alerts"
 import { alertKinds } from "./alertsDomain.ts"
 import { metadataTypes } from "./metadataLogsDomain.ts"
-import { publicMetadataSettings } from "./metadataLogsStore.ts"
+import { publicMetadataSettings, securityLogChannels } from "./metadataLogsStore.ts"
 
 /** How long the bot has to answer a dashboard permission check (leaves headroom past Convex's 60-second socket inactivity timeout plus 30-second fallback polling) */
 export const SETUP_CHECK_MS = 120000
@@ -234,7 +234,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             roles.verificationEnabled &&
             rules?.enabled &&
             !rules.withdrawing &&
-            rules.published?.revision === rules.revision &&
+            rules.published &&
             // Without Turnstile keys the website check works alone. Only keys that cannot work keep members out
             (!roles.turnstileEnabled || turnstileSetup() !== "broken"),
         )
@@ -276,12 +276,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
                         .eq("withdrawing", false)
                         .gte("published.revision", 0),
                 )
-                .filter((q) =>
-                    q.and(
-                        q.eq(q.field("published.revision"), q.field("revision")),
-                        q.neq(q.field("published.mappings"), []),
-                    ),
-                )
+                .filter((q) => q.neq(q.field("published.mappings"), []))
                 .first(),
         ),
         configured(schedules?.enabled, () =>
@@ -320,15 +315,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
     const routed = (routes: Array<{ enabled: boolean; channelId?: string }>) =>
         routes.some((route) => route.enabled && route.channelId)
     const normalizedLogs = logs ? publicMetadataSettings(logs) : null
-    const securityRouted = Boolean(
-        normalizedLogs?.enabled &&
-        (routed(normalizedLogs.routes.filter((route) => route.category === "security")) ||
-            routed(
-                normalizedLogs.eventRoutes.filter((route) =>
-                    (metadataTypes.security as readonly string[]).includes(route.eventType),
-                ),
-            )),
-    )
+    const securityRouted = securityLogChannels(normalizedLogs).length > 0
     const moderationRouted = Boolean(
         normalizedLogs?.enabled &&
         (routed(normalizedLogs.routes.filter((route) => route.category === "moderation")) ||
@@ -368,11 +355,20 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
             id: "onboarding",
             state: state(
                 onboarding.enabled,
-                onboarding.steps.some((step) => step.type !== "link"),
+                // The list goes out with a greeting, so nobody gets it while that one is off
+                onboarding.steps.some((step) => step.type !== "link") && greetings.routes[onboarding.delivery].enabled,
             ),
         },
         { id: "publishing", state: state(exists(draftRow)) },
-        { id: "greetings", state: state(Object.values(greetings.routes).some((route) => route.enabled)) },
+        // A greeting after the verification is never sent while nobody can verify
+        {
+            id: "greetings",
+            state: state(
+                Object.values(greetings.routes).some((route) => route.enabled),
+                rulesOpen ||
+                    !Object.values(greetings.routes).some((route) => route.enabled && route.timing === "verified"),
+            ),
+        },
         { id: "schedules", state: schedulesState },
         { id: "tickets", state: ticketsState },
         { id: "leveling", state: state(leveling.enabled) },
@@ -748,15 +744,21 @@ export const ready = serviceQuery({
     },
 })
 
-/** The bot's answer to a waiting check. A late answer is dropped, since the website already reports that the bot did not answer */
+/**
+ * The bot's answer to a waiting check. A late answer is dropped, since the website already reports that the bot did not answer. A check
+ * that !health made is stored as the latest one whether or not the website waits, so the recovery inbox shows what is wrong now
+ */
 export const record = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<SetupRecordResult> => {
-        const { serverId, problems } = decode(SetupRecordRequest, request, "Invalid permission check"),
+        const { serverId, problems, unasked } = decode(SetupRecordRequest, request, "Invalid permission check"),
             row = await readCheck(ctx, serverId),
-            now = Date.now()
-        if (row?.state !== "queued" || row.expiresAt <= now) return { recorded: false }
-        await ctx.db.patch(row._id, { state: "done", checkedAt: now, problems })
+            now = Date.now(),
+            done = { state: "done" as const, checkedAt: now, problems }
+        if (row && ((row.state === "queued" && row.expiresAt > now) || unasked)) await ctx.db.patch(row._id, done)
+        else if (unasked)
+            await ctx.db.insert("dashboardSetupJobs", { serverId, createdAt: now, expiresAt: now, ...done })
+        else return { recorded: false }
         return { recorded: true }
     },
 })

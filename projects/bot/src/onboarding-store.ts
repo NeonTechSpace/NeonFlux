@@ -1,7 +1,9 @@
 import {
+    OnboardingGoneResult,
     OnboardingProgress,
     OnboardingView,
     type OnboardingGetRequest,
+    type OnboardingGoneRequest,
     type OnboardingManageRequest,
     type OnboardingMemberRequest,
 } from "@neonflux/contracts/onboarding"
@@ -18,6 +20,7 @@ export interface OnboardingStore {
     get(input: OnboardingGetRequest): Effect.Effect<OnboardingView, OnboardingStoreError>
     manage(input: OnboardingManageRequest): Effect.Effect<OnboardingView, OnboardingStoreError>
     member(input: OnboardingMemberRequest): Effect.Effect<OnboardingProgress, OnboardingStoreError>
+    gone(input: OnboardingGoneRequest): Effect.Effect<null, OnboardingStoreError>
 }
 export function createOnboardingStore(config: BackendConfig): OnboardingStore {
     const request = createBackendRequest(config)
@@ -37,5 +40,6 @@ export function createOnboardingStore(config: BackendConfig): OnboardingStore {
         get: (input) => call("get", input, OnboardingView),
         manage: (input) => call("manage", input, OnboardingView),
         member: (input) => call("member", input, OnboardingProgress),
+        gone: (input) => call("gone", input, OnboardingGoneResult),
     }
 }

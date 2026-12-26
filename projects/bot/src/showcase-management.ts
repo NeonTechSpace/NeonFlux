@@ -1,10 +1,17 @@
 import { MEMBER_ACCESS_ROLES, MEMBER_ACCESS_USERS } from "@neonflux/contracts/shared"
-import type { ShowcaseOperation, ShowcaseSettings, ShowcaseState, ShowcaseStatus } from "@neonflux/contracts/showcases"
-import { format, Permissions, type BotEventContext } from "@neontechspace/fluxerly/effect"
+import type {
+    Showcase,
+    ShowcaseOperation,
+    ShowcaseSettings,
+    ShowcaseState,
+    ShowcaseStatus,
+} from "@neonflux/contracts/showcases"
+import { format, links, Permissions, type BotEventContext } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { readServerManager, replyPrefix, withPrefix } from "./general-settings.ts"
 import { dashboardUrl } from "./install-note.ts"
+import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, permissionNames } from "./permission-fix.ts"
 import { forumType, postChannel } from "./publishing-permissions.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -45,7 +52,12 @@ function settingsChange(
         ? `Members now wait ${duration(intervalMinutes * 60)} between showcases`
         : "Members can now post showcases without waiting"
 }
-function statusCard(state: ShowcaseState, prefix: string, page?: string): Card {
+function statusCard(
+    state: ShowcaseState,
+    prefix: string,
+    page: string | undefined,
+    serverRoles: Parameters<typeof memberAccessWho>[1],
+): Card {
     const { settings } = state
     return {
         title: "Showcases",
@@ -59,7 +71,7 @@ function statusCard(state: ShowcaseState, prefix: string, page?: string): Card {
         fields: [
             ["Status", onOff(settings.enabled)],
             ["Channel", settings.channelId ? format.channelMention(settings.channelId) : "Not set"],
-            ["Who can use it", memberAccessWho(state.access)],
+            ["Who can use it", memberAccessWho(state.access, serverRoles)],
             ["Between posts", settings.intervalMinutes ? duration(settings.intervalMinutes * 60) : "No wait"],
             ["Per member", settings.maxPerMember ? String(settings.maxPerMember) : "No limit"],
         ],
@@ -70,6 +82,16 @@ const statusLabel: Record<ShowcaseStatus, string> = {
     posted: "",
     unconfirmed: ", not confirmed yet",
     failed: ", not posted",
+}
+/** A showcase's title, which leads to its message once it was posted */
+function titleLink({ title, messageId, channelId }: Showcase, serverId: string) {
+    const shown = clip(title, 100)
+    if (!messageId) return shown
+    try {
+        return `[${shown.replace(/[[\]]/g, "\\$&")}](${links.message({ id: messageId, channelId }, { id: channelId, guildId: serverId })})`
+    } catch {
+        return shown
+    }
 }
 function describe(error: unknown, prefix: string) {
     if (error instanceof ShowcaseStoreError) {
@@ -117,17 +139,31 @@ export function handleShowcaseCommand(
             return
         }
         if (command.type === "list") {
-            const listed = yield* store.list({ serverId, ...(command.authorId ? { authorId: command.authorId } : {}) })
+            const whose = command.authorId ? ` ${command.authorId}` : "",
+                key = pageKey(serverId, message, "showcase", "list", command.authorId ?? ""),
+                before = command.next ? nextPosition<number>(key) : undefined
+            if (command.next && before === undefined) {
+                yield* reply(withPrefix(noNextPage(`!showcase list${whose}`), prefix))
+                return
+            }
+            const listed = yield* store.list({
+                serverId,
+                ...(command.authorId ? { authorId: command.authorId } : {}),
+                ...(before ? { beforeNo: before } : {}),
+            })
+            rememberPosition(key, listed.more ? listed.showcases.at(-1)?.showcaseNo : undefined)
             yield* card({
                 title: "Showcases",
                 description:
                     listed.showcases
                         .map(
                             (row) =>
-                                `**#${row.showcaseNo}** ${clip(row.title, 100)}, by ${format.userMention(row.authorId)} in ${format.channelMention(row.channelId)}${statusLabel[row.status]}`,
+                                `**#${row.showcaseNo}** ${titleLink(row, serverId)}, by ${format.userMention(row.authorId)} in ${format.channelMention(row.channelId)}${statusLabel[row.status]}`,
                         )
                         .join("\n") || (command.authorId ? "That member has no showcases" : "No showcases yet"),
-                ...(listed.more ? { footer: "The 10 newest are shown" } : {}),
+                ...(listed.more
+                    ? { fields: [["Next", code(`${prefix}showcase list${whose} next`)]] as NonNullable<Card["fields"]> }
+                    : {}),
             })
             return
         }
@@ -143,11 +179,11 @@ export function handleShowcaseCommand(
         if (command.type !== "change") {
             const state = yield* store.settings({ serverId })
             yield* command.type === "access-list"
-                ? replyMemberAccessList(context, serverId, state.access, command, showcaseFeature)
+                ? replyMemberAccessList(context, serverId, state.access, command, showcaseFeature, authority.roles)
                 : card(
                       command.type === "access"
-                          ? memberAccessCard(state.access, showcaseFeature, prefix)
-                          : statusCard(state, prefix, page),
+                          ? memberAccessCard(state.access, showcaseFeature, prefix, authority.roles)
+                          : statusCard(state, prefix, page, authority.roles),
                   )
             return
         }
@@ -196,7 +232,7 @@ export function handleShowcaseCommand(
         yield* reply(
             operation.type === "settings"
                 ? settingsChange(operation, saved.settings, prefix, forum)
-                : memberAccessChange(operation, saved.access, "showcases"),
+                : memberAccessChange(operation, saved.access, "showcases", authority.roles),
         )
     }).pipe(
         Effect.catch((error) => reply(describe(error, prefix))),

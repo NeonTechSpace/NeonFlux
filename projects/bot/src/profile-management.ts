@@ -25,14 +25,19 @@ import {
 const cooldowns = new Map<string, { readonly shownAt: number; readonly until: number }>()
 const COOLDOWN_ENTRIES = 10000
 const profileFeature: MemberFeature = { command: "profile", title: "Profile" }
-const statusCard = (state: ProfileState, prefix: string, page?: string): Card => ({
+const statusCard = (
+    state: ProfileState,
+    prefix: string,
+    page: string | undefined,
+    serverRoles: Parameters<typeof memberAccessWho>[1],
+): Card => ({
     title: "Profiles",
     description: state.settings.enabled
         ? `Members edit their profile on the website${page ? ` (${page})` : ""} and show it with ${code(`${prefix}profile`)}`
         : `Members cannot use profiles until ${code(`${prefix}profile on`)}`,
     fields: [
         ["Status", onOff(state.settings.enabled)],
-        ["Who can use it", memberAccessWho(state.access)],
+        ["Who can use it", memberAccessWho(state.access, serverRoles)],
         ["Cooldown", state.settings.cooldownSeconds ? duration(state.settings.cooldownSeconds) : "None"],
     ],
 })
@@ -155,11 +160,11 @@ export function handleProfileCommand(
         if (command.type !== "change") {
             const state = yield* store.settings({ serverId })
             yield* command.type === "access-list"
-                ? replyMemberAccessList(context, serverId, state.access, command, profileFeature)
+                ? replyMemberAccessList(context, serverId, state.access, command, profileFeature, authority.roles)
                 : card(
                       command.type === "access"
-                          ? memberAccessCard(state.access, profileFeature, prefix)
-                          : statusCard(state, prefix, page),
+                          ? memberAccessCard(state.access, profileFeature, prefix, authority.roles)
+                          : statusCard(state, prefix, page, authority.roles),
                   )
             return
         }
@@ -186,7 +191,7 @@ export function handleProfileCommand(
         const { enabled, cooldownSeconds } = saved.settings
         yield* reply(
             operation.type !== "settings"
-                ? memberAccessChange(operation, saved.access, "profiles")
+                ? memberAccessChange(operation, saved.access, "profiles", authority.roles)
                 : operation.enabled !== undefined
                   ? `Profiles are ${onOff(enabled).toLowerCase()}`
                   : cooldownSeconds

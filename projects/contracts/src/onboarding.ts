@@ -66,7 +66,11 @@ export const OnboardingManageRequest = Schema.Struct({
     operation: OnboardingOperation,
 })
 export type OnboardingManageRequest = typeof OnboardingManageRequest.Type
-/** done and open steps need finishing, and info is a link step. Steps whose panel, menu or rules verification is unavailable are left out */
+/** Channels of link steps that the bot found deleted. Their steps leave what members see */
+export const OnboardingGoneRequest = Schema.Struct({ serverId: Id, channelIds: List(Id, ONBOARDING_STEPS) })
+export type OnboardingGoneRequest = typeof OnboardingGoneRequest.Type
+export const OnboardingGoneResult = Schema.Null
+/** done and open steps need finishing, and info is a link step. Steps whose panel, menu, rules verification or channel is unavailable are left out */
 export const OnboardingStepState = Schema.Literals(["done", "open", "info"])
 export type OnboardingStepState = typeof OnboardingStepState.Type
 export const OnboardingMemberRequest = Schema.Struct({ serverId: Id, context: RolesMemberContext })

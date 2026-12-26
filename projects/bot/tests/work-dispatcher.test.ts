@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
-import { Effect, Queue, Redacted } from "effect"
+import { Effect, Logger, Queue, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import type { ServiceWork, ServiceWorkKind } from "@neonflux/contracts/service"
 import type { BackendClient } from "../src/config.ts"
+import { METADATA_BATCH_WINDOW_MS } from "../src/metadata-log-worker.ts"
 import { deriveServiceKey } from "../src/backend-http.ts"
 import { parseServerScope } from "@neonflux/contracts/service"
 import { createBotOptions } from "../src/bot.ts"
@@ -334,6 +335,7 @@ const workerPaths: Record<ServiceWorkKind, string> = {
     cleanup: "/cleanup/work",
     metadata: "/metadata-logs/work",
     levels: "/levels/work",
+    autorole: "/roles/waits",
     temproles: "/temproles/work",
     helpdesk: "/helpdesk/work",
     tickets: "/tickets/work",
@@ -449,10 +451,15 @@ test("the bot's one dispatcher wakes every polled worker of a reported server an
                 )
                 yield* Effect.promise(() =>
                     Promise.all([
-                        ...Object.values(workerPaths).map((path) => state.called(path, serverA)),
+                        ...Object.values(workerPaths)
+                            .filter((path) => path !== workerPaths.metadata)
+                            .map((path) => state.called(path, serverA)),
                         state.called("/levels/work", serverB),
                     ]),
                 )
+                // Log posts of one moment go out together, so their worker looks a moment later than the others
+                yield* TestClock.adjust(METADATA_BATCH_WINDOW_MS)
+                yield* Effect.promise(() => state.called(workerPaths.metadata, serverA))
                 assert.deepEqual(new Set(state.workerCalls(serverA)), new Set(Object.values(workerPaths)))
                 assert.deepEqual(state.workerCalls(serverB), ["/levels/work"])
                 assert.equal(
@@ -590,6 +597,49 @@ test("a silent WebSocket disconnect drops safety polling to 30 seconds and recon
             assert.equal(sentAt(yield* backend.next), workDegradedPollMs + workMinGapMs + workSafetyPollMs)
         }),
     ))
+
+test("push trouble is logged once when it begins and once when it ends, and a slow first connection is no trouble", () => {
+    const lines: string[] = []
+    return run(
+        Effect.gen(function* () {
+            // Work that is due right away starts a second pass while the first connection is still on its way
+            const backend = yield* scripted([work({}, null, 0)])
+            yield* startWorkDispatcher(backend.backend, () => Effect.void)
+            yield* backend.connected(false)
+            yield* backend.next
+            yield* TestClock.adjust(workMinGapMs)
+            yield* backend.next
+            yield* TestClock.adjust(workMinGapMs)
+            yield* backend.connected(true)
+            yield* backend.signal(1)
+            yield* TestClock.adjust(workMinGapMs)
+            yield* backend.next
+            assert.equal(lines.length, 0)
+            yield* backend.connected(false)
+            yield* TestClock.adjust(workDegradedPollMs)
+            yield* backend.next
+            assert.equal(lines.length, 1)
+            yield* backend.connected(true)
+            yield* TestClock.adjust(workMinGapMs)
+            yield* backend.next
+            assert.equal(lines.length, 2)
+            yield* TestClock.adjust(workSafetyPollMs)
+            yield* backend.next
+            assert.deepEqual(
+                lines.map((line) => line.split(" ")[0]),
+                ["Warn", "Info"],
+            )
+        }).pipe(
+            Effect.provide(
+                Logger.layer([
+                    Logger.make(({ logLevel, message }) => {
+                        lines.push(`${logLevel} ${String(message)}`)
+                    }),
+                ]),
+            ),
+        ),
+    )
+})
 
 test("when the WebSocket never connects at startup, polling stays at 30 seconds until it connects", () =>
     run(

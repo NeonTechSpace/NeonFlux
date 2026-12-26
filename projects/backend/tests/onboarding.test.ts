@@ -215,6 +215,23 @@ test("Checklist changes need the owner or an Administrator, name existing panels
     await f.manage({ type: "module", enabled: false })
 })
 
+test("Steps name a menu and a message with roles the way their titles were typed", async (context) => {
+    const f = fixture(context)
+    await f.features()
+    await f.manage({ type: "steps", steps })
+    await f.t.run(async (ctx) => {
+        const panel = (await ctx.db.query("rolePanels").collect()).find((row) => row.name === "colors")!,
+            picker = (await ctx.db.query("rolePickerSettings").first())!
+        await ctx.db.patch(panel._id, { title: "Färben" })
+        await ctx.db.patch(picker._id, { menus: picker.menus.map((menu) => ({ ...menu, title: "Sprachen & Länder" })) })
+    })
+    const { steps: shown } = await f.call("/onboarding/member", { serverId: "1", context: f.member("20", []) })
+    assert.deepEqual(shown.map((step: { text: string }) => step.text).slice(1, 3), [
+        "Pick your Färben roles in <#31>",
+        "Choose your Sprachen & Länder roles in the role picker on the NeonFlux website",
+    ])
+})
+
 test("Progress comes from the features' records, and a completion is recorded and counted once", async (context) => {
     const f = fixture(context)
     await f.features()
@@ -409,6 +426,12 @@ test("A new member's greeting carries the checklist of its route", async (contex
         "Welcome Synthetic\n\n**Getting started**\n1. Accept the server rules in <#30>\n2. Pick your colors roles in <#31>\n" +
             "3. Choose your langs roles in the role picker on the NeonFlux website\n4. <#32> Say hello\nSend !onboarding in the server to see what is left",
     )
+    // A step for a channel that was deleted leaves the list, and a channel no step names changes nothing
+    await f.call("/onboarding/gone", { serverId: "1", channelIds: ["32", "33"] })
+    f.advance(1000)
+    await join("22")
+    assert.doesNotMatch(await content(), /<#32>/)
+    assert.match(await content(), /3\. Choose your langs roles/)
     // A checklist sent by DM leaves the channel welcome as it is
     await f.manage({ type: "delivery", delivery: "dm" })
     f.advance(1000)

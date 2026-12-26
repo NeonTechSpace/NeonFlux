@@ -2,7 +2,7 @@ import { MOTION_CAPTCHA_VERSION, isSparkPath } from "@neonflux/contracts/motion-
 import { anyApi, type FunctionArgs, type FunctionReturnType } from "convex/server"
 import type { VerificationApi } from "@neonflux/backend/verification-contracts"
 import { cookieValue, sameOrigin, sessionCookieName } from "./auth.ts"
-import { securityHeaderContext, webRuntime } from "./auth-runtime.ts"
+import { NotConfigured, securityHeaderContext, webRuntime } from "./auth-runtime.ts"
 import {
     clientIpKey,
     createSlidingWindowRateLimiter,
@@ -277,8 +277,9 @@ export function createVerificationHandler(
                     releaseVelocity?.()
                     throw startError
                 }
+                // The page counts down by this clock, since the one of the member's device can be minutes off
                 return Response.json(
-                    { ...view, ...(view.turnstile && turnstileSiteKey ? { turnstileSiteKey } : {}) },
+                    { ...view, now: now(), ...(view.turnstile && turnstileSiteKey ? { turnstileSiteKey } : {}) },
                     { headers },
                 )
             }
@@ -330,6 +331,12 @@ export function createVerificationHandler(
                     },
                     { status, headers },
                 )
+            // The link works again once the pause ends, so the page offers another try
+            if (status === 403 && data?.error === "Verification is paused" && !riding)
+                return Response.json(
+                    { error: "The server takes in nobody new right now. Try again in a few minutes" },
+                    { status, headers },
+                )
             if (status === 429)
                 return Response.json(
                     { error: "Verification request limit reached. Contact server staff for assistance", final: true },
@@ -338,7 +345,7 @@ export function createVerificationHandler(
             if (typeof status === "number" && status >= 400 && status < 500)
                 return Response.json(
                     {
-                        error: "This verification link can no longer be used. Return to the server and react to the verification panel for a new link",
+                        error: "This link can no longer be used. For a new one, take your reaction off the rules message in the server and add it again",
                         final: true,
                     },
                     { status, headers },
@@ -369,10 +376,15 @@ export async function verificationRoute(request: Request): Promise<Response> {
                 trustProxy: settings.trustProxy,
             },
         )(request)
-    } catch {
+    } catch (error) {
         const origin = securityHeaderContext().websiteUrl ?? request.url
         return Response.json(
-            { error: "Verification is not configured" },
+            {
+                error:
+                    error instanceof NotConfigured
+                        ? "Verification is not configured"
+                        : "Verification does not answer right now. Try again shortly",
+            },
             { status: 503, headers: apiSecurityHeaders(origin) },
         )
     }

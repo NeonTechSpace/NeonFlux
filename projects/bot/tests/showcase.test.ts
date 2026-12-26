@@ -7,6 +7,7 @@ import {
     type PublishingGrant,
 } from "@neonflux/contracts/publishing-base"
 import type {
+    Showcase,
     ShowcaseCompleteRequest,
     ShowcaseJob,
     ShowcaseListRequest,
@@ -36,6 +37,7 @@ const access = { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUser
 function showcaseBoundary(
     jobs: ShowcaseJob[],
     start: (input: ShowcaseStartRequest) => Omit<ShowcaseStartResult, "job">,
+    listed: Showcase[] = [],
 ) {
     const started: ShowcaseStartRequest[] = [],
         completed: ShowcaseCompleteRequest[] = [],
@@ -61,7 +63,7 @@ function showcaseBoundary(
         list: (input) =>
             Effect.sync(() => {
                 lists.push(input)
-                return { showcases: [], more: false }
+                return { showcases: input.beforeNo ? [] : listed, more: listed.length > 0 && !input.beforeNo }
             }),
         ready: () => Effect.sync(() => ({ jobs: jobs.splice(0) })),
         start: (input) =>
@@ -169,6 +171,9 @@ test("Access cards show counts with one hint, and access allowed or blocked list
                     ),
                     f = runtime.fixtures
                 const p = platform(runtime, { actorOwner: false, actorPermissions: Permissions.ManageGuild })
+                runtime.rest.respond("GET /guilds/:id/roles", {
+                    body: [...p.roles, ...ids(1, 100).map((id) => f.role({ id }))],
+                })
                 yield* runtime.ready()
                 const send = (content: string) =>
                     runtime.emit("MESSAGE_CREATE", f.message({ content })).pipe(Effect.andThen(runtime.idle()))
@@ -412,6 +417,49 @@ test("!showcase channel checks the bot can post there, and !showcase list is ope
                     ],
                 )
                 assert.deepEqual([b.manages.length, b.lists.length], [0, 1])
+            }),
+        ),
+    )
+})
+
+test("!showcase list links each posted showcase and goes on with next", async () => {
+    const serverId = createFixtures().ids.guild,
+        row: Showcase = {
+            showcaseNo: 4,
+            authorId: "20",
+            title: "My [first] game",
+            text: "Text",
+            links: [],
+            channelId: "40",
+            postNo: 1,
+            messageId: "500",
+            status: "posted",
+            createdAt: 0,
+            updatedAt: 0,
+        },
+        { messageId, ...unsent } = row,
+        b = showcaseBoundary([], () => ({}), [row, { ...unsent, showcaseNo: 3, status: "failed" }])
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const runtime = yield* createTestBot(createBotOptions({ token, serverId }, { showcases: b.store })),
+                    p = platform(runtime, { actorOwner: false })
+                yield* runtime.ready()
+                const send = (content: string) =>
+                    runtime.emit("MESSAGE_CREATE", runtime.fixtures.message({ content })).pipe(
+                        Effect.andThen(runtime.idle()),
+                        Effect.map(() => JSON.stringify(p.replies.requests().at(-1)!.body)),
+                    )
+                const first = yield* send("!showcase list <@20>")
+                assert.match(first, new RegExp(`/channels/${serverId}/40/${messageId}\\)`))
+                assert.equal(first.match(/\]\(/g)!.length, 1)
+                assert.match(first, /!showcase list 20 next/)
+                yield* send("!showcase list <@20> next")
+                assert.deepEqual(b.lists, [
+                    { serverId, authorId: "20" },
+                    { serverId, authorId: "20", beforeNo: 3 },
+                ])
+                assert.match(yield* send("!showcase list next"), /There is no next page/)
             }),
         ),
     )

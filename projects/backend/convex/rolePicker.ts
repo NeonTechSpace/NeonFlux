@@ -63,7 +63,10 @@ import { ringWork } from "./workSignal.ts"
 
 const unconfirmed =
     "Fluxer did not confirm the role change, and it is never retried automatically. Check your roles before trying again"
-const refused = "Fluxer refused the role change. Ask a moderator to check the bot's role position"
+const refused =
+    "Fluxer refused the role change. Ask a moderator to check that the bot may manage roles and that its role ranks above this one"
+const notMade = "The bot could not change the role just now. Try again shortly"
+const deletedRole = "This role was deleted. Ask a moderator to take it out of the menu"
 async function rolePickerState(ctx: Pick<QueryCtx, "db">, serverId: string): Promise<RolePickerState> {
     return {
         revision: await configurationRevision(ctx as QueryCtx, serverId, "rolepicker"),
@@ -86,8 +89,18 @@ async function applyRolePicker(
     const find = (menuName: string) => settings.menus.find((menu) => menu.name === menuName)
     const required = (menuName: string) => find(menuName) ?? fail(404, "Menu not found")
     const placeable = async (menuName: string, roleIds: string[]) => {
-        if (settings.menus.some((menu) => menu.name !== menuName && menu.roleIds.some((id) => roleIds.includes(id))))
-            fail(409, "A role can belong to only one menu")
+        const holder = settings.menus.find(
+            (menu) => menu.name !== menuName && menu.roleIds.some((id) => roleIds.includes(id)),
+        )
+        if (holder) {
+            const taken = holder.roleIds.find((id) => roleIds.includes(id)),
+                named = [...(display ?? []), ...(holder.display ?? [])].find((role) => role.roleId === taken)
+            fail(
+                409,
+                `${named?.name ?? `The role ${taken}`} is already in the menu ${holder.name}, and a role can be in one menu only`,
+                "REFUSED",
+            )
+        }
         if (!roleIds.length) return
         const policy = await rolePolicy(ctx, serverId),
             observed = roleSnapshots(roles)
@@ -106,8 +119,10 @@ async function applyRolePicker(
             if (!existing && settings.menus.length >= ROLE_PICKER_MENUS)
                 fail(429, `A server can have at most ${ROLE_PICKER_MENUS} menus`)
             await placeable(op.name, roleIds)
+            const title = (op.type === "menu-set" ? op.title : undefined) ?? existing?.title
             const menu = {
                 name: op.name,
+                ...(title ? { title } : {}),
                 mode: op.mode,
                 roleIds,
                 ...(op.description ? { description: op.description } : {}),
@@ -343,7 +358,10 @@ export const member = query({
                       expiresAt: row.expiresAt,
                   }
                 : null
-        return { serverId, menus: settings.menus, snapshot, requests: requests.map(publicPickerJob) }
+        // A role the bot's last look did not find was deleted, so nobody can choose it
+        const gone = new Set(snapshot ? row?.missingRoleIds : undefined),
+            menus = settings.menus.map((menu) => ({ ...menu, roleIds: menu.roleIds.filter((id) => !gone.has(id)) }))
+        return { serverId, menus, snapshot, requests: requests.map(publicPickerJob) }
     },
 })
 export const expireRequest = internalMutation({
@@ -406,6 +424,11 @@ export const start = serviceMutation({
         }
         const menu = settings.menus.find((row) => row.name === op.menu)
         if (!menu?.roleIds.includes(op.roleId)) return finish("This role is no longer in that menu")
+        if (display && !display.some((role) => role.roleId === op.roleId)) {
+            // The page leaves the role out from now on
+            await writeSnapshot(ctx, serverId, member, now, settings, display)
+            return finish(deletedRole)
+        }
         if (!accessAllowed(await readAccess(ctx, serverId, ROLE_PICKER_FEATURE), member))
             return finish("You cannot use the role picker in this server")
         try {
@@ -459,7 +482,7 @@ export const complete = serviceMutation({
         else if (op.type === "claim" ? !member.roleIds.includes(op.roleId) : member.roleIds.includes(op.roleId)) {
             if (owner && owner.status !== "idle")
                 error = "An earlier change to this role is still unconfirmed. Ask a moderator to check it"
-            else if (attempt?.outcome === "failed") error = refused
+            else if (attempt?.outcome === "failed") error = attempt.noDispatch || input.waited ? notMade : refused
             else if (op.type === "claim") error = "The role could not be added"
             else if (refs.some((ref) => ref.desired && ref.consumerKey !== pickerKey(op.menu)))
                 error = "Another NeonFlux feature still uses this role, so it stays"

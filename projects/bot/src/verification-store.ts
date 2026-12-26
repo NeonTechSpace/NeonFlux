@@ -13,12 +13,14 @@ import {
     type VerificationReviewRequest,
 } from "@neonflux/contracts/verification"
 import { Data, Effect, Schema } from "effect"
-import { createBackendRequest } from "./backend-http.ts"
+import { createBackendRequest, failureFields } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 
 export class VerificationStoreError extends Data.TaggedError("VerificationStoreError")<{
     readonly operation: string
     readonly status: number | null
+    readonly code?: string
+    readonly reason?: string
 }> {}
 export interface VerificationStore {
     issue(input: VerificationIssueRequest): Effect.Effect<VerificationIssueResult, VerificationStoreError>
@@ -33,13 +35,7 @@ export function createVerificationStore(config: BackendConfig): VerificationStor
     const call = <A>(operation: string, input: unknown, codec: Schema.Codec<A>) =>
         request(`/verification/${operation}`, input).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(codec, { onExcessProperty: "error" })),
-            Effect.mapError(
-                (error) =>
-                    new VerificationStoreError({
-                        operation,
-                        status: "status" in error && typeof error.status === "number" ? error.status : null,
-                    }),
-            ),
+            Effect.mapError((error) => new VerificationStoreError({ operation, ...failureFields(error) })),
         )
     return {
         issue: (input) => call("issue", input, VerificationIssueResult),

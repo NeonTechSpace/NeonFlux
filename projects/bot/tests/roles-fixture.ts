@@ -75,6 +75,7 @@ export function rolesBoundary(publishing?: PublishingStore, overrides: Partial<R
                         const pending = (pendingClear ?? []).filter((x) => !op.clearedEmojis!.includes(x))
                         panel.published = { ...published, ...(pending.length ? { pendingClear: pending } : {}) }
                     }
+            if (op.type === "unhandled") return Effect.succeed({ type: "unhandled", userIds: [] })
             return op.type === "list" || (op.type === "enqueue" && op.clearedEmojis)
                 ? Effect.succeed({ type: "jobs", jobs: [] })
                 : missing("reaction-jobs")
@@ -86,6 +87,21 @@ export function rolesBoundary(publishing?: PublishingStore, overrides: Partial<R
         observe: (input) => {
             record("observe", input)
             return Effect.succeed({ uncertainAttempts: 0 })
+        },
+        waits: (input) => {
+            record("waits", input)
+            const op = input.operation
+            return Effect.succeed(
+                op.type === "due"
+                    ? { type: "due", members: [] }
+                    : op.type === "count"
+                      ? { type: "count", waiting: 0, more: false }
+                      : op.type === "stop"
+                        ? { type: "stopped", removed: 0, more: false }
+                        : op.type === "settle"
+                          ? { type: "settled" }
+                          : { type: "added", added: op.type === "add" ? 1 : op.members.length },
+            )
         },
         query: (input) => {
             record("query", input)
@@ -102,12 +118,9 @@ export function rolesBoundary(publishing?: PublishingStore, overrides: Partial<R
                     page: op.page ?? 1,
                     totalPages: 1,
                 })
-            if (op.type === "attempt-show") {
-                const attempt = attempts.get(op.attemptId)
-                return attempt ? Effect.succeed({ type: "attempt", attempt }) : missing("query")
-            }
             if (op.type === "claim-list") return Effect.succeed({ type: "claims", claims: [] })
             if (op.type === "configuration-list") return Effect.succeed({ type: "configurations", references: [] })
+            if (op.type === "history") return Effect.succeed({ type: "history", changes: [] })
             return missing("query")
         },
         manage: (input) =>

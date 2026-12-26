@@ -286,6 +286,21 @@ test("A rich greeting grant keeps the authored embed, and its canonical copy car
     assert.equal(projected.grant.canonicalContent.embed.color, 0)
     assert.deepEqual((await read(await f.reserve(g, current))).grant, g)
 })
+test("Names keep their characters where Fluxer shows plain text, and are escaped where it formats", async (test) => {
+    const f = fixture(test),
+        greeting = {
+            content: "Hi {user.name}",
+            embed: { title: "Welcome {user.name}", description: "{user.name}", footer: { text: "{user.name}" } },
+        }
+    await f.configure("welcome", "join", "greeting", await f.template(greeting))
+    const current = f.member({ userName: "snake_case_*star*" })
+    await read(await f.join(current))
+    const { content, embed } = (await reserved(f, current)).content
+    assert.equal(embed!.title, "Welcome snake_case_*star*")
+    assert.equal(embed!.footer!.text, "snake_case_*star*")
+    assert.match(content, /^Hi snake\\_case/)
+    assert.match(embed!.description!, /^snake\\_case/)
+})
 test("Greeting HTTP authenticates before input, binds server and keeps disabled defaults without observation storage", async (test) => {
     const f = fixture(test)
     for (const path of [
@@ -545,16 +560,25 @@ test("Claim capability and exact binding reject cross-user revision and destinat
     assert.equal((await read(await f.outcome(g))).recorded, false)
     await status(await f.outcome(g, "uncertain"), 409)
 })
-test("Claimed rejection cannot claim failure without actual non-dispatch evidence", async (test) => {
+test("A claimed greeting Fluxer refused counts as not sent, and one that never left says so", async (test) => {
     const f = fixture(test)
     await f.template()
     await f.configure()
-    const current = f.member()
-    await read(await f.join(current))
-    const g = await reserved(f, current)
-    await read(await f.dispatch(g, current))
-    await status(await f.outcome(g, "failed"), 400)
-    assert.equal((await read(await f.outcome(g, "failed", { noDispatch: true }))).recorded, true)
+    for (const [userId, evidence] of [
+        ["20", {}],
+        ["21", { noDispatch: true }],
+    ] as const) {
+        const current = f.member({ userId })
+        await read(await f.join(current))
+        f.advance(10000)
+        const g = await reserved(f, current)
+        // Nobody may claim that a greeting left the bot and did not
+        await status(await f.outcome(g, "uncertain", { noDispatch: true }), 400)
+        assert.equal((await read(await f.dispatch(g, current))).claimed, true)
+        assert.equal((await read(await f.outcome(g, "failed", evidence))).recorded, true)
+        const { delivery } = await read(await f.query({ type: "delivery", deliveryNo: g.deliveryNo }))
+        assert.deepEqual([delivery.state, delivery.noDispatch], ["failed", userId === "21" ? true : undefined])
+    }
 })
 test("Unclaimed expiry cannot dispatch and claim winning first ages uncertain with no resend", async (test) => {
     const f = fixture(test)

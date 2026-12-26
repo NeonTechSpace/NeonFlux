@@ -623,7 +623,7 @@ test("a won ride is refused when the rules changed while it ran", async (test) =
     await f.check(challengeId)
     await f.t.run(async (ctx) => {
         const panel = (await ctx.db.query("rolePanels").first())!
-        await ctx.db.patch(panel._id, { revision: 2 })
+        await ctx.db.patch(panel._id, { revision: 2, published: { ...panel.published!, revision: 2 } })
     })
     await assert.rejects(async () => {
         for (;;) if ((await f.check(challengeId)).view) return
@@ -1185,7 +1185,7 @@ test("pending Turnstile success cannot override changed account, session, policy
                         await ctx.db.patch(row._id, { config: { ...row.config, verificationEnabled: false } })
                     } else {
                         const row = (await ctx.db.query("rolePanels").first())!
-                        await ctx.db.patch(row._id, { revision: 2 })
+                        await ctx.db.patch(row._id, { revision: 2, published: { ...row.published!, revision: 2 } })
                     }
                 })
             release()

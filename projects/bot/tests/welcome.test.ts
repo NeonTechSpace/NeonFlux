@@ -9,7 +9,12 @@ import type {
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Clock, Deferred, Effect, Fiber } from "effect"
 import { createBotOptions } from "../src/bot.ts"
-import { observeGreetingJoin, observeGreetingMembership } from "../src/welcome-events.ts"
+import {
+    createGreetingGate,
+    greetingUpdate,
+    observeGreetingJoin,
+    observeGreetingMembership,
+} from "../src/welcome-events.ts"
 import { performGreetingsGrant, processGreetingsCandidate } from "../src/welcome.ts"
 import { greetingsHelp, parseGreetingsCommand } from "../src/welcome-command.ts"
 import { GreetingsStoreError } from "../src/welcome-store.ts"
@@ -407,7 +412,7 @@ test("native greeting eligibility completes before reserve and dispatch without 
     )
 })
 
-test("DM channel open and recipient verification remain separate from uncertain delivery and never replay", async () => {
+test("a DM greeting Fluxer refuses was not sent, whether at opening the conversation or at the message, and never replays", async () => {
     for (const mismatch of [false, true]) {
         const f = createFixtures(),
             remote = greetingsBoundary()
@@ -433,8 +438,10 @@ test("DM channel open and recipient verification remain separate from uncertain 
                     yield* bot.ready()
                     assert.equal(
                         yield* processGreetingsCandidate(remote.store, f.ids.guild, bot.client, item),
-                        "uncertain",
+                        "failed",
                     )
+                    // Only the refused message carries no proof of its own, which keeps closed direct messages out of the recovery list
+                    assert.equal(remote.outcomes.get(item.deliveryId)?.noDispatch, mismatch ? true : undefined)
                     const grant = remote.grants.get(item.deliveryId)!
                     const again = yield* performGreetingsGrant(remote.store, f.ids.guild, bot.client, grant)
                     assert.equal(again.recorded, false)
@@ -470,8 +477,8 @@ test("identity-verified message ID survives canonical mismatch with actual wire 
     )
 })
 
-test("invoked native rejection and unusable success are uncertain, local SDK nondispatch is the only failed proof", async () => {
-    for (const mode of ["rejected", "response", "input"] as const) {
+test("a refused greeting was not sent, while an answer NeonFlux cannot use or none at all stays uncertain", async () => {
+    for (const mode of ["rejected", "response", "lost", "input"] as const) {
         const f = createFixtures(),
             remote = greetingsBoundary()
         await Effect.runPromise(
@@ -485,12 +492,16 @@ test("invoked native rejection and unusable success are uncertain, local SDK non
                     p.sent.remove()
                     const transport = bot.rest.respond(
                         "POST /channels/:id/messages",
-                        mode === "rejected" ? { status: 403, body: { message: "Synthetic rejected" } } : { body: {} },
+                        mode === "rejected"
+                            ? { status: 403, body: { message: "Synthetic rejected" } }
+                            : mode === "lost"
+                              ? { status: 502, body: { message: "Synthetic lost answer" } }
+                              : { body: {} },
                     )
                     if (mode === "input") remote.settings.routes.welcome.content = { content: "" }
                     yield* bot.ready()
                     const result = yield* processGreetingsCandidate(remote.store, f.ids.guild, bot.client, item)
-                    assert.equal(result, mode === "input" ? "failed" : "uncertain")
+                    assert.equal(result, mode === "input" || mode === "rejected" ? "failed" : "uncertain")
                     assert.equal(transport.requests().length, mode === "input" ? 0 : 1)
                     assert.equal(remote.outcomes.get(item.deliveryId)?.noDispatch, mode === "input" ? true : undefined)
                 }),
@@ -909,4 +920,33 @@ test("quoted greeting grammar requires explicit timings and never exposes a DM a
         ["dm", "history", "next", "next"],
     ])
         assert.ok("error" in parseGreetingsCommand("welcome", args))
+})
+
+test("member events cost no greeting call while no greeting is on, and one that is turned on counts at once", async () => {
+    const remote = greetingsBoundary()
+    let reads = 0
+    const policy = remote.store.policy
+    remote.store.policy = (input) => {
+        reads++
+        return policy(input)
+    }
+    for (const route of ["welcome", "dm", "goodbye", "verified"] as const) remote.policy[route] = false
+    const gate = createGreetingGate(remote.store, "1")
+    const f = createFixtures(),
+        member = (change: object) => ({ ...f.member({}), roleIds: [], communicationDisabledUntil: null, ...change }),
+        update = (before: object, after: object) =>
+            greetingUpdate(gate, member(after) as never, member(before) as never)
+    await Effect.runPromise(
+        Effect.gen(function* () {
+            assert.deepEqual([yield* gate.any, yield* gate.verified], [false, false])
+            assert.equal(yield* update({}, { roleIds: ["40"] }), false)
+            assert.equal(reads, 1)
+            // Turned on in chat, on the website or by a backup
+            Object.assign(remote.policy, { welcome: true, verified: true })
+            gate.forget()
+            assert.equal(yield* update({}, { roleIds: ["40"] }), true)
+            assert.equal(yield* update({}, { avatar: "synthetic" }), false)
+            assert.equal(reads, 2)
+        }),
+    )
 })

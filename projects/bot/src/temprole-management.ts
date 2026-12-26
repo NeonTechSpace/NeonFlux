@@ -16,7 +16,7 @@ import { ago, at, code, duration, notSetUp, replyCard, replyText, type Card } fr
 import { readRoleAuthority, rolePermissionFix, RolePermissionError } from "./role-permissions.ts"
 import { backgroundRoleWork, reconcileRoleChange, roleSnapshots, RoleHandlingError, withRoleMember } from "./roles.ts"
 import type { RolesStore } from "./roles-store.ts"
-import { readSafetyAuthority } from "./safety-permissions.ts"
+import { readSafetyAuthority, SafetyPermissionError } from "./safety-permissions.ts"
 import { temporaryRoleHelp, type TemporaryRoleCommand } from "./temprole-command.ts"
 import {
     temporaryRoleErrorMessage,
@@ -58,7 +58,12 @@ const DEFAULTS_PAGE = 10,
 const failureText = (error: unknown, prefix: string) =>
     error instanceof TemporaryRoleStoreError
         ? withPrefix(temporaryRoleErrorMessage(error), prefix)
-        : (error instanceof RolePermissionError && rolePermissionFix(error)) || undefined
+        : error instanceof SafetyPermissionError && error.operation === "target" && error.memberAbsent
+          ? "That member is not in this server. Check the mention or ID"
+          : // The staff member was read before, so a member who cannot take part is the one the command names
+            error instanceof RolePermissionError && error.stage === "member"
+            ? "Bots cannot get temporary roles"
+            : (error instanceof RolePermissionError && rolePermissionFix(error)) || undefined
 
 export function handleTemporaryRoleCommand(
     store: TemporaryRoleStore | undefined,
@@ -353,7 +358,7 @@ export function handleTemporaryRoleCommand(
                 ? "The member left or the role was deleted, so the temporary role ended"
                 : command.type === "add"
                   ? `Could not give ${mentionRole(roleId)}, so no temporary role was saved. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}. Run the command again once it is fixed`
-                  : `Could not give ${mentionRole(roleId)}. ${temporaryRoleProblemText(settled.problem, roleId, prefix, false)}`,
+                  : `Could not give ${mentionRole(roleId)}. ${temporaryRoleProblemText(settled.problem, roleId, prefix, settled.problem === "waiting")}`,
         )
     }).pipe(
         Effect.catch((error) =>
@@ -364,8 +369,8 @@ export function handleTemporaryRoleCommand(
 }
 
 // Reads the member once more after an unconfirmed role change, records what Fluxer shows and then settles the member's grants.
-// The shared role recovery records one observation per command, so a second unconfirmed role needs another run. A member who
-// left has no roles to read, so only their stored grants are settled
+// The shared role recovery records one observation per command, so a second unconfirmed role needs another run. It settles an
+// unconfirmed change of a member who left as well
 function reconcileMember(
     store: TemporaryRoleStore,
     roles: RolesStore,
@@ -380,36 +385,36 @@ function reconcileMember(
     return Effect.gen(function* () {
         const client = context.client
         const member = (yield* readNativeMember(client, serverId, userId)).member
-        const recorded = member
-            ? yield* withRoleMember(
-                  client,
-                  userId,
-                  Effect.gen(function* () {
-                      const source = { messageId, createdAt: yield* Clock.currentTimeMillis }
-                      return yield* reconcileRoleChange(
-                          roles,
-                          serverId,
-                          client,
-                          actor,
-                          source,
-                          userId,
-                          (key) => key === "temporary",
-                      )
-                  }),
-                  serverId,
-              )
-            : "The member is not in the server, so only their temporary roles were checked"
+        const recorded = yield* withRoleMember(
+            client,
+            userId,
+            Effect.gen(function* () {
+                const source = { messageId, createdAt: yield* Clock.currentTimeMillis }
+                return yield* reconcileRoleChange(
+                    roles,
+                    serverId,
+                    client,
+                    actor,
+                    source,
+                    userId,
+                    (key) => key === "temporary",
+                )
+            }),
+            serverId,
+        )
         const lines = [
-            recorded === "No unconfirmed role change for this member"
-                ? "No unconfirmed temporary role change for this member"
-                : recorded,
+            recorded !== "No unconfirmed role change for this member"
+                ? recorded
+                : member
+                  ? "No unconfirmed temporary role change for this member"
+                  : "The member is not in the server, so only their temporary roles were checked",
         ]
         const grants = yield* store.query({ serverId, actor, operation: { type: "list", userId } })
         const now = yield* Clock.currentTimeMillis
         for (const grant of grants.type === "grants" ? grants.grants : []) {
             const outcome = yield* settleTemporaryRole(store, roles, serverId, client, grant, actor.userId)
             lines.push(
-                `${mentionRole(grant.roleId)}: ${outcome.state === "problem" ? temporaryRoleProblemText(outcome.problem, grant.roleId, prefix, grant.endsAt <= now) : settledWords[outcome.state]}`,
+                `${mentionRole(grant.roleId)}: ${outcome.state === "problem" ? temporaryRoleProblemText(outcome.problem, grant.roleId, prefix, grant.endsAt <= now || outcome.problem === "waiting") : settledWords[outcome.state]}`,
             )
         }
         yield* card({

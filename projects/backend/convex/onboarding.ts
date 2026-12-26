@@ -4,6 +4,7 @@ import type { RolesEvaluateResult } from "@neonflux/contracts/roles"
 import type { RolesMemberContext } from "@neonflux/contracts/shared"
 import {
     OnboardingGetRequest,
+    OnboardingGoneRequest,
     OnboardingManageRequest,
     OnboardingMemberRequest,
     OnboardingOperation,
@@ -42,13 +43,21 @@ async function stepViews(
     member?: Member,
 ): Promise<StepView[]> {
     const roles = (await readRolesSettings(ctx, serverId))?.config ?? defaultRolesSettings(),
-        picker = await readRolePicker(ctx, serverId)
+        picker = await readRolePicker(ctx, serverId),
+        gone = settings.steps.some((step) => step.type === "link")
+            ? (await onboardingRow(ctx, serverId))?.goneChannelIds
+            : undefined
     const held = (roleIds: string[]): OnboardingStepState =>
         member && roleIds.some((id) => member.roleIds.includes(id)) ? "done" : "open"
     const views: StepView[] = []
     for (const step of settings.steps) {
         if (step.type === "link") {
-            views.push({ step, text: `<#${step.channelId}> ${step.text}`, state: "info", roleIds: [] })
+            views.push({
+                step,
+                text: `<#${step.channelId}> ${step.text}`,
+                state: gone?.includes(step.channelId) ? "unavailable" : "info",
+                roleIds: [],
+            })
             continue
         }
         if (step.type === "menu") {
@@ -59,7 +68,7 @@ async function stepViews(
                 menu
                     ? {
                           step,
-                          text: `Choose your ${step.name} roles in the role picker on the NeonFlux website`,
+                          text: `Choose your ${menu.title ?? step.name} roles in the role picker on the NeonFlux website`,
                           state: held(menu.roleIds),
                           roleIds: menu.roleIds,
                       }
@@ -88,7 +97,7 @@ async function stepViews(
         if (step.type === "panel") {
             views.push({
                 step,
-                text: `Pick your ${step.name} roles in <#${published.channelId}>`,
+                text: `Pick your ${panel?.title ?? step.name} roles in <#${published.channelId}>`,
                 state: held(roleIds),
                 roleIds,
             })
@@ -209,6 +218,20 @@ export const get = serviceQuery({
     handler: async (ctx, { request }): Promise<OnboardingView> => {
         const { serverId } = decode(OnboardingGetRequest, request)
         return onboardingView(ctx, serverId)
+    },
+})
+
+/** The bot saw that these channels were deleted. A deleted channel never comes back, so only the steps staff kept matter */
+export const gone = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }) => {
+        const { serverId, channelIds } = decode(OnboardingGoneRequest, request),
+            row = await onboardingRow(ctx, serverId)
+        const linked = (row?.steps ?? []).flatMap((step) => (step.type === "link" ? [step.channelId] : [])),
+            known = row?.goneChannelIds ?? [],
+            next = linked.filter((id) => known.includes(id) || channelIds.includes(id))
+        if (row && next.some((id) => !known.includes(id))) await ctx.db.patch(row._id, { goneChannelIds: next })
+        return null
     },
 })
 

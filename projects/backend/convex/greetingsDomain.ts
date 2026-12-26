@@ -36,15 +36,16 @@ export function greetingContext(context: GreetingsContext, now: number, userId: 
     integer(context.observedAt, now - 60000, now + 1000)
     return { ...context, member: context.member && greetingMember(context.member) }
 }
-function mapText(content: PublishingContent, transform: (value: string) => string): PublishingContent {
+/** Changes every text of a message. raw marks the ones Fluxer shows as they are: An embed's title, author and footer */
+function mapText(content: PublishingContent, transform: (value: string, raw?: true) => string): PublishingContent {
     const result: Types.DeepMutable<PublishingContent> = structuredClone(content),
         e = result.embed
     result.content = transform(result.content)
     if (e) {
-        if (e.title !== undefined) e.title = transform(e.title)
+        if (e.title !== undefined) e.title = transform(e.title, true)
         if (e.description !== undefined) e.description = transform(e.description)
-        if (e.author) e.author.name = transform(e.author.name)
-        if (e.footer) e.footer.text = transform(e.footer.text)
+        if (e.author) e.author.name = transform(e.author.name, true)
+        if (e.footer) e.footer.text = transform(e.footer.text, true)
         if (e.image?.description !== undefined) e.image.description = transform(e.image.description)
         if (e.thumbnail?.description !== undefined) e.thumbnail.description = transform(e.thumbnail.description)
         for (const field of e.fields ?? []) {
@@ -92,22 +93,31 @@ export function renderGreeting(
     member: Pick<GreetingsMemberContext, "userId" | "userName" | "serverName">,
     channelId?: string,
 ) {
-    const escape = (value: string) => value.replace(/[\u000c\u202e]/g, "").replace(/[[\]()\\*_~`@#\-|:<>]/gu, "\\$&")
+    const clean = (value: string) => value.replace(/[\u000c\u202e]/g, ""),
+        escape = (value: string) => clean(value).replace(/[[\]()\\*_~`@#\-|:<>]/gu, "\\$&")
+    const names = { "user.name": member.userName, "server.name": member.serverName }
     const values: Record<string, string> = {
-        "user.name": escape(member.userName),
+        "user.name": escape(names["user.name"]),
         "user.id": member.userId,
         "user.mention": `<@${member.userId}>`,
-        "server.name": escape(member.serverName),
+        "server.name": escape(names["server.name"]),
         "server.id": serverId,
         ...(destination !== "dm" && channelId ? { "channel.id": channelId } : {}),
+    }
+    // Without formatting a name needs no protection from it, and the backslashes would show
+    const rawValues: Record<string, string> = {
+        ...values,
+        "user.name": clean(names["user.name"]),
+        "server.name": clean(names["server.name"]),
     }
     const template = greetingTemplate(content, destination),
         fits = Schema.is(PublishingContent)
     // A saved template is within Fluxer's limits but its filled-in text may not be. The text or the embed that would pass them has each of its texts
     // cut back to its template length, never splitting a character, so a valid template always renders
     const fill = (cut: boolean) =>
-        mapText(template, (value) => {
-            const filled = value.replace(/\{([^{}]+)\}/g, (_, key: string) => values[key] ?? "")
+        mapText(template, (value, raw) => {
+            const from = raw ? rawValues : values,
+                filled = value.replace(/\{([^{}]+)\}/g, (_, key: string) => from[key] ?? "")
             return cut && filled.length > value.length ? cutText(filled, value.length) : filled
         })
     const full = fill(false),

@@ -90,8 +90,8 @@ export function performGreetingsGrant(
         let claimRequested = false
         let ownsClaim = false
         let nativeInvoked = false
-        let dmOpenInvoked = false
         let nativeStage = false
+        let refused = false
         let messageId: string | undefined
         let channelId: string | undefined
         const write = Effect.gen(function* () {
@@ -114,8 +114,14 @@ export function performGreetingsGrant(
             ownsClaim = true
             const verifiedChannel = facts.verifiedChannel
             if (grant.route === "dm") {
-                dmOpenInvoked = true
-                const dm = yield* client.directMessages.open(grant.userId, { timeoutMs: 5000 })
+                // Opening the conversation sends nothing, so whatever goes wrong here, no greeting went out
+                const dm = yield* client.directMessages.open(grant.userId, { timeoutMs: 5000 }).pipe(
+                    Effect.tapError((error) =>
+                        Effect.sync(() => {
+                            refused = errors.outcome(error) === "rejected"
+                        }),
+                    ),
+                )
                 yield* verifyWelcomePrivateChannel(dm, grant.userId, grant.botId)
                 channelId = dm.id
             } else {
@@ -149,12 +155,13 @@ export function performGreetingsGrant(
         })
         const result = yield* Effect.exit(write)
         if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
-        const nativeNoDispatch =
-            Exit.isFailure(result) && nativeStage && errors.outcome(result.cause) === "notDispatched"
-        const noDispatch = Exit.isFailure(result) && ((!nativeInvoked && !dmOpenInvoked) || nativeNoDispatch)
+        const native = Exit.isFailure(result) && nativeStage ? errors.outcome(result.cause) : undefined
+        // Fluxer's no, such as to a member with closed direct messages, means that nothing was sent, like a greeting that never left the bot
+        if (native === "rejected") refused = true
+        const noDispatch = Exit.isFailure(result) && !refused && (!nativeInvoked || native === "notDispatched")
         const outcome = Exit.isSuccess(result)
             ? ("sent" as const)
-            : noDispatch
+            : noDispatch || refused
               ? ("failed" as const)
               : ("uncertain" as const)
         const failure = Exit.isFailure(result)
@@ -205,7 +212,11 @@ export function processGreetingsCandidate(
         const reserved = yield* store.reserve({ ...greetingsBinding(serverId, candidate), context: facts.context })
         if (reserved.status !== "reserved") return reserved.status
         const result = yield* performGreetingsGrant(store, serverId, client, reserved.grant, facts)
-        if (result.diagnostic) yield* Effect.logWarning("Greeting delivery could not be confirmed", result.diagnostic)
+        if (result.diagnostic)
+            yield* Effect.logWarning(
+                result.outcome === "failed" ? "A greeting was not sent" : "Greeting delivery could not be confirmed",
+                result.diagnostic,
+            )
         return result.recorded ? result.outcome : "uncertain"
     })
 }

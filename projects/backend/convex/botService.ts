@@ -49,6 +49,7 @@ import * as appeals from "./appeals.ts"
 import * as publishing from "./publishing.ts"
 import * as schedules from "./schedules.ts"
 import * as schedulesDeliveryModule from "./schedulesDelivery.ts"
+import * as autoroleWaits from "./autoroleWaits.ts"
 import * as roles from "./roles.ts"
 import * as roleReactions from "./roleReactions.ts"
 import * as roleParticipation from "./roleParticipation.ts"
@@ -382,7 +383,7 @@ export const serviceMemberDataList = query({
             if (scope.mode === "single" && body.serverId !== undefined && body.serverId !== scope.serverIds[0])
                 scopeDenied()
             const serverId = scope.mode === "single" ? scope.serverIds[0] : body.serverId
-            return memberDataList(ctx, body.userId, serverId)
+            return memberDataList(ctx, body.userId, serverId, body.left && body.serverId === serverId)
         }),
 })
 export const serviceMemberDataServers = query({
@@ -417,6 +418,7 @@ export const serviceMemberDataDelete = mutation({
                     { userId: body.userId, name },
                     body.serverId,
                     memberDataCursor(body.cursor),
+                    body.left,
                 ),
             }
         }),
@@ -476,6 +478,7 @@ export const rolesDispatch = botMutation(262144, roleLifecycle.dispatch)
 export const rolesOutcome = botMutation(262144, roleLifecycle.outcome)
 export const rolesReconcile = botMutation(262144, roleLifecycle.reconcile)
 export const rolesObserve = botMutation(262144, roleLifecycle.observe)
+export const rolesWaits = botMutation(65536, autoroleWaits.manage)
 
 export const greetingsQuery = botQuery(65536, greetings.query)
 export const greetingsMember = botQuery(65536, greetings.member)
@@ -487,6 +490,7 @@ export const greetingsReserve = botMutation(65536, greetingLifecycle.reserve)
 export const greetingsDispatch = botMutation(65536, greetingLifecycle.dispatch)
 export const greetingsOutcome = botMutation(65536, greetingLifecycle.outcome)
 export const greetingsDefer = botMutation(65536, greetingLifecycle.defer)
+export const greetingsPolicy = botQuery(4096, greetings.policy)
 
 export const ticketsQuery = botQuery(262144, tickets.query)
 export const ticketsManage = botMutation(262144, tickets.manage)
@@ -497,6 +501,7 @@ export const ticketsWork = botQuery(4096, ticketTranscripts.work)
 export const ticketsDispatch = botMutation(262144, ticketLifecycle.dispatch)
 export const ticketsOutcome = botMutation(262144, ticketLifecycle.outcome)
 export const ticketsReconcile = botMutation(262144, ticketLifecycle.reconcile)
+export const ticketsChannelDeleted = botMutation(4096, ticketLifecycle.channelDeleted)
 
 export const levelsQuery = botQuery(262144, leveling.query)
 export const levelsPreflight = botQuery(262144, leveling.preflight)
@@ -629,6 +634,7 @@ export const backupPreviewFailed = botMutation(4096, backup.previewFailed)
 export const backupPreviewReconciled = botMutation(4096, backup.previewReconciled)
 export const backupRunStep = botMutation(4096, backup.runStep)
 export const backupOutcomeClaim = botMutation(4096, backup.outcomeClaim)
+export const backupSettleOrigins = botMutation(1048576, backup.settleOrigins)
 export const structureReady = botQuery(4096, structure.ready)
 export const structureAnswer = botMutation(524288, structure.answer)
 export const structureClaim = botMutation(262144, structure.claim)
@@ -658,6 +664,7 @@ export const dashboardRolesExecute = botMutation(65536, dashboardRoles.execute)
 export const dashboardRolesReserve = botMutation(65536, dashboardRoles.reserve)
 export const dashboardRolesComplete = botMutation(65536, dashboardRoles.complete)
 export const dashboardRolesFail = botMutation(65536, dashboardRoles.failJob)
+export const dashboardRolesProgress = botMutation(4096, dashboardRoles.progress)
 
 export const rolepickerSettings = botQuery(4096, rolePicker.settings)
 export const rolepickerManage = botMutation(262144, rolePicker.manage)
@@ -672,6 +679,7 @@ export const temprolesWork = botMutation(4096, temporaryRoles.work)
 export const onboardingGet = botQuery(4096, onboarding.get)
 export const onboardingManage = botMutation(262144, onboarding.manage)
 export const onboardingMember = botMutation(262144, onboarding.member)
+export const onboardingGone = botMutation(4096, onboarding.gone)
 export const presetPlans = botQuery(4096, presets.plans)
 export const presetApply = botMutation(8192, presets.apply)
 export const showcaseManage = botMutation(8192, showcases.manage)

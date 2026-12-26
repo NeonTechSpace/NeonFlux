@@ -6,13 +6,13 @@ import { MOTION_CAPTCHA_VERSION, VERIFICATION_SOLVE_TTL } from "@neonflux/contra
 import { clearCatalogCache } from "./catalog"
 import { parseAuthError, type AuthError } from "./dashboard-location"
 import { clearAllDrafts } from "./drafts"
-import { SessionProvider, SignIn, useSession, type SessionBootstrap } from "./session"
+import { SessionProvider, SignIn, signOutAddress, useSession, type SessionBootstrap } from "./session"
 import { MotionCanvas, type SendRide } from "./motion-canvas"
 import { ArtEmblem } from "./neonflux-art"
 import { AccountContext, TopBar, type Account } from "./shell"
 import { Turnstile } from "./turnstile"
 
-type VerificationPageView = VerificationView & { turnstileSiteKey?: string }
+type VerificationPageView = VerificationView & { turnstileSiteKey?: string; now?: number }
 const solveSeconds = VERIFICATION_SOLVE_TTL / 1000
 const triesText = (count: number) => count + (count === 1 ? " try" : " tries")
 const heading = "One quick check"
@@ -142,13 +142,13 @@ function VerificationSession({
         const result = await session.refetch()
         return result.data === null
     }, [session.refetch])
-    const signOut = async () => {
+    const signOut = async (everywhere = false) => {
         if (signingOutRef.current || signingOut) return
         signingOutRef.current = true
         setSigningOut(true)
         setLogoutError("")
         try {
-            const response = await fetch("/api/session", { method: "DELETE" })
+            const response = await fetch(signOutAddress(everywhere), { method: "DELETE" })
             if (!response.ok) throw new Error()
             clearAllDrafts()
             clearCatalogCache()
@@ -167,6 +167,7 @@ function VerificationSession({
               avatar: session.data.user.avatar,
               signingOut,
               onSignOut: () => void signOut(),
+              onSignOutEverywhere: () => void signOut(true),
           }
         : undefined
     const servers = session.data ? [...session.data.servers, ...(session.data.memberServers ?? [])] : []
@@ -186,7 +187,10 @@ function VerificationSession({
                                 <div className="gate-result" data-tone="problem" role="alert">
                                     <ArtEmblem src="/art/b-25-errors-beacon.webp" motion="swing" size={132} />
                                     <h1>This link does not work</h1>
-                                    <p>React to the rules message in the server for a new one</p>
+                                    <p>
+                                        For a new one, take your reaction off the rules message in the server and add it
+                                        again
+                                    </p>
                                 </div>
                             }
                         />
@@ -266,6 +270,9 @@ export function VerificationChallenge({
         [final, setFinal] = useState("")
     const [turnstileToken, setTurnstileToken] = useState(""),
         [turnstileReset, setTurnstileReset] = useState(0)
+    // How far the website's clock is ahead of the one of this device, which can be minutes off
+    const clockAhead = useRef(0),
+        clock = () => Date.now() + clockAhead.current
     const [now, setNow] = useState(Date.now()),
         [assistanceOpen, setAssistanceOpen] = useState(false),
         [lost, setLost] = useState(false)
@@ -341,7 +348,8 @@ export function VerificationChallenge({
             }
             const next = (await response.json()) as VerificationPageView
             if (!mountedRef.current || seqRef.current !== seq) return
-            setNow(Date.now())
+            clockAhead.current = next.now === undefined ? 0 : next.now - Date.now()
+            setNow(clock())
             setView(next)
         } catch {
             if (!mountedRef.current || seqRef.current !== seq || controller.signal.aborted) return
@@ -401,7 +409,7 @@ export function VerificationChallenge({
             setFinal("")
             setTurnstileToken("")
             setTurnstileReset((value) => value + 1)
-            setNow(Date.now())
+            setNow(clock())
         }
         void request("inspect", { force: true })
         return () => {
@@ -419,7 +427,7 @@ export function VerificationChallenge({
     const ticking = (view?.status === "issued" || view?.status === "started") && !expired && !final
     useEffect(() => {
         if (!ticking) return
-        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        const timer = window.setInterval(() => setNow(clock()), 1000)
         return () => window.clearInterval(timer)
     }, [ticking])
     const active = view?.status === "started" && !expired && !final,
@@ -447,7 +455,7 @@ export function VerificationChallenge({
         }
     }, [pending, busy, error, token, view])
     const server = view && serverName?.(view.serverId)
-    const again = "React to the rules message in the server for a new link"
+    const again = "For a new link, take your reaction off the rules message in the server and add it again"
     const failure = (operation: typeof failedOperation) => (
         <p className="notice error" role="alert">
             <span>{error}</span>
@@ -559,7 +567,7 @@ export function VerificationChallenge({
                                   ["b-39-support-lifebuoy", "spin"],
                                   "You passed, but nobody confirmed it",
                                   <>
-                                      Send <code>{view.prefix ?? "!"}verify status</code> in the server
+                                      Send <code>{view.prefix ?? "!"}verify</code> in the server, or ask its staff
                                   </>,
                               )
                             : result("problem", ["b-25-errors-beacon", "swing"], "Time is up", again)}
@@ -656,7 +664,7 @@ export function VerificationChallenge({
                         paused={assistanceOpen || busy}
                         send={sendRide}
                         onEnd={(next) => {
-                            setNow(Date.now())
+                            setNow(clock())
                             setLost(next.status === "started")
                             // The field that waits stays the same for the next try, so it is not sent again
                             setView({ ...next, ...(next.status === "started" ? { motion: view.motion! } : {}) })

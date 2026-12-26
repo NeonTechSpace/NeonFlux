@@ -395,6 +395,10 @@ test("Role picker replies stay short at their limits: menus page at 20 with one 
                 const runtime = yield* createTestBot(createBotOptions({ token, serverId }, { rolePicker: b.store })),
                     f = runtime.fixtures
                 const p = platform(runtime)
+                // The roles shown exist, except the blocked ones, which were deleted since
+                runtime.rest.respond("GET /guilds/:id/roles", {
+                    body: [...p.roles, ...[...ids(1, 25), ...ids(20, 100)].map((id) => f.role({ id }))],
+                })
                 yield* runtime.ready()
                 const send = (content: string) =>
                     runtime.emit("MESSAGE_CREATE", f.message({ content })).pipe(Effect.andThen(runtime.idle()))
@@ -483,7 +487,12 @@ test("Role picker replies stay short at their limits: menus page at 20 with one 
                     ...accent,
                     title: "Role picker block list",
                     fields: [
-                        { name: "Roles", value: roles(22, 0, 3) },
+                        {
+                            name: "Roles",
+                            value: ids(22, 3)
+                                .map((id) => `\`${id}\` (deleted)`)
+                                .join(", "),
+                        },
                         { name: "Members", value: users(23, 0, 7) },
                         { name: "Next", value: "`!rolepicker access blocked next`" },
                     ],
@@ -506,6 +515,11 @@ test("Role picker replies stay short at their limits: menus page at 20 with one 
                     ],
                     footer: { text: "100 roles, 100 members" },
                 })
+                // An allow list of deleted roles only lets nobody in, and the replies say so
+                b.state.access.allowUserIds.length = 0
+                b.state.access.allowRoleIds.splice(0, 100, ...ids(22, 3))
+                yield* send("!rolepicker access")
+                assert.match(JSON.stringify(last()), /Nobody, because every role on the allow list was deleted/)
                 assert.equal(
                     p.replies
                         .requests()

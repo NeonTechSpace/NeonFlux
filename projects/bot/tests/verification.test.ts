@@ -3,7 +3,7 @@ import test from "node:test"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Clock, Effect } from "effect"
 import { createBotOptions } from "../src/bot.ts"
-import { processVerificationRequest, requestVerificationLink } from "../src/verification.ts"
+import { answerVerificationLink, processVerificationRequest, requestVerificationLink } from "../src/verification.ts"
 import { VerificationStoreError, type VerificationStore } from "../src/verification-store.ts"
 import { rolesBoundary } from "./roles-fixture.ts"
 import { RolesStoreError } from "../src/roles-store.ts"
@@ -51,6 +51,9 @@ function verificationBoundary() {
         outcomes,
         allowIssue: () => {
             issued = false
+        },
+        allowClaim: () => {
+            claimed = false
         },
     }
 }
@@ -135,7 +138,7 @@ test("gateway advanced verification leaves unrelated reaction-role events intact
     )
 })
 
-test("a failed autorole after web verification keeps the proof retryable", async () => {
+test("an autorole NeonFlux cannot give never keeps a passed check from being recorded", async () => {
     const remote = rolesBoundary(),
         verification = verificationBoundary()
     await Effect.runPromise(
@@ -152,7 +155,13 @@ test("a failed autorole after web verification keeps the proof retryable", async
                     ...remote.store,
                     evaluate: (input: Parameters<typeof remote.store.evaluate>[0]) =>
                         input.operation.type === "join"
-                            ? Effect.fail(new RolesStoreError({ operation: "evaluate", status: 503 }))
+                            ? Effect.fail(
+                                  new RolesStoreError({
+                                      operation: "evaluate",
+                                      status: 403,
+                                      code: "ROLE_NOT_ELIGIBLE",
+                                  }),
+                              )
                             : // The backend reports a completed verification as acknowledged
                               remote.store
                                   .evaluate(input)
@@ -168,25 +177,87 @@ test("a failed autorole after web verification keeps the proof retryable", async
                     guildId: bot.fixtures.ids.guild,
                     userId: native.targetId,
                 })
-                const request = {
-                    challengeId: "synthetic-request-id",
-                    userId: native.targetId,
-                    joinedAt: member.joinedAt,
-                    panelName: rules.name,
-                    revision: rules.revision,
-                    messageId: rules.published!.messageId,
-                }
-                const result = yield* Effect.exit(
-                    processVerificationRequest(
-                        verification.store,
-                        store,
-                        { token, serverId: bot.fixtures.ids.guild },
-                        bot.client,
-                        request,
-                    ),
+                // The backend confirms access once the member holds the role
+                Object.assign(remote.acknowledgment, { accessConfirmed: true, accessRolePresent: true })
+                yield* processVerificationRequest(
+                    verification.store,
+                    store,
+                    { token, serverId: bot.fixtures.ids.guild },
+                    bot.client,
+                    {
+                        challengeId: "synthetic-request-id",
+                        userId: native.targetId,
+                        joinedAt: member.joinedAt,
+                        panelName: rules.name,
+                        revision: rules.revision,
+                        messageId: rules.published!.messageId,
+                    },
                 )
-                assert.equal(result._tag, "Failure")
-                assert.equal(verification.outcomes.length, 0)
+                yield* bot.idle()
+                assert.equal(native.roleIds.has(native.role.id), true)
+                assert.deepEqual(
+                    verification.outcomes.map((item) => item.outcome),
+                    ["succeeded"],
+                )
+            }),
+        ),
+    )
+})
+
+test("staff read once in the server that NeonFlux cannot give the access role, and that its links for this hour are used up", async () => {
+    const remote = rolesBoundary(),
+        verification = verificationBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-verification-native-token" }),
+                    native = nativeRoles(bot),
+                    f = bot.fixtures,
+                    config = { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.example.test" },
+                    rules = savedPanel(bot, native, remote, "verification")
+                remote.current.verificationEnabled = true
+                bot.rest.respond((request) => new URL(request.url).pathname.endsWith("/users"), {
+                    body: { items: [f.user({ id: native.targetId })], has_more: false, next_after: null },
+                })
+                // The access role was deleted
+                bot.rest.respond("GET /guilds/:id/roles", { body: native.roles })
+                bot.rest.respond("GET /guilds/:id/channels", { body: [f.channel({ id: f.ids.channel })] })
+                const member = yield* bot.client.members.fetch({ guildId: f.ids.guild, userId: native.targetId })
+                const pass = Effect.suspend(() => {
+                    verification.allowClaim()
+                    return processVerificationRequest(verification.store, remote.store, config, bot.client, {
+                        challengeId: "synthetic-request-id",
+                        userId: native.targetId,
+                        joinedAt: member.joinedAt,
+                        panelName: rules.name,
+                        revision: rules.revision,
+                        messageId: rules.published!.messageId,
+                    }).pipe(Effect.ignore, Effect.andThen(bot.idle()))
+                })
+                const said = () => native.send.requests().map((row) => (row.body as { content: string }).content)
+                yield* pass
+                yield* pass
+                assert.equal(native.roleIds.has(native.role.id), false)
+                assert.equal(said().length, 1)
+                assert.match(said()[0]!, /cannot let them in\. The role .* was deleted\..*!verify set/)
+
+                verification.store.issue = () =>
+                    Effect.fail(new VerificationStoreError({ operation: "issue", status: 429, code: "REFUSED" }))
+                const ask = answerVerificationLink(
+                    verification.store,
+                    remote.store,
+                    config,
+                    bot.client,
+                    native.targetId,
+                )
+                assert.deepEqual([yield* ask, yield* ask], ["server-limit", "server-limit"])
+                assert.equal(said().length, 2)
+                assert.match(said()[1]!, /500 verification links within one hour/)
+                // One member's own limit is no news for staff
+                verification.store.issue = () =>
+                    Effect.fail(new VerificationStoreError({ operation: "issue", status: 429 }))
+                assert.equal(yield* ask, "limit")
+                assert.equal(said().length, 2)
             }),
         ),
     )
@@ -499,10 +570,12 @@ test("!verify with advanced verification answers the member in the channel for e
                 verification.store.issue = issue
                 const republish =
                     "The rules panel was removed or changed after it was published. Ask server staff to publish it again"
+                // A change that waits for a new message leaves the posted rules as they are
                 panel.revision = 2
-                assert.equal(yield* answer(), republish)
+                verification.allowIssue()
+                yield* answer()
+                assert.equal(verification.issues.at(-1)?.revision, 1)
                 // A rules message staff deleted needs staff, not the member's direct messages
-                panel.revision = 1
                 const issued = verification.issues.length
                 const deletedMessage = bot.rest.respond(
                     `GET /channels/${panel.published!.channelId}/messages/${panel.published!.messageId}`,

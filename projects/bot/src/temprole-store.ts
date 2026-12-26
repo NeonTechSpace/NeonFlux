@@ -85,7 +85,7 @@ export function temporaryRoleProblemText(problem: TemporaryRoleProblem, roleId: 
         case "unavailable":
             return `NeonFlux could not read the member or the server's roles${retries ? ". It tries again within 10 minutes" : ""}`
         case "waiting":
-            return "They need to accept the rules, or a timeout, quarantine or the DEFCON level blocks the role. NeonFlux tries again within 10 minutes"
+            return `They need to accept the rules, or a timeout, quarantine or the DEFCON level blocks the role${retries ? ". NeonFlux tries again within 10 minutes" : ""}`
     }
 }
 export function temporaryRoleErrorMessage(error: TemporaryRoleStoreError) {

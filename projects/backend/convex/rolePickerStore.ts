@@ -93,8 +93,15 @@ export async function writeSnapshot(
         .unique()
     const menuRoles = new Set(settings.menus.flatMap((menu) => menu.roleIds)),
         roles = (display ?? row?.roles ?? []).filter((role) => menuRoles.has(role.roleId))
+    const found = display && new Set(display.map((role) => role.roleId))
     const expiresAt = now + ROLE_PICKER_SNAPSHOT_MS,
-        value = { roleIds: [...member.roleIds], roles, observedAt: now, expiresAt }
+        value = {
+            roleIds: [...member.roleIds],
+            roles,
+            missingRoleIds: found ? [...menuRoles].filter((id) => !found.has(id)) : (row?.missingRoleIds ?? []),
+            observedAt: now,
+            expiresAt,
+        }
     const id = row?._id ?? (await ctx.db.insert("rolePickerSnapshots", { serverId, userId: member.userId, ...value }))
     if (row) await ctx.db.patch(row._id, value)
     await ctx.scheduler.runAt(expiresAt, internal.rolePicker.expireSnapshot, { id })

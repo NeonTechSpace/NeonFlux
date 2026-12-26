@@ -1,5 +1,6 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import type { Doc, TableNames } from "./_generated/dataModel.js"
+import { internal } from "./_generated/api.js"
 import { Schema } from "effect"
 import {
     MEMBER_DATA_EXPORT_RECORDS,
@@ -25,6 +26,7 @@ import { cancelMemberRequests } from "./memberContent.ts"
 import { PROFILE_FAMILY } from "./profilesDomain.ts"
 import { removeReminder } from "./remindersStore.ts"
 import { releaseGiveawayPost } from "./giveawaysStore.ts"
+import { forgetRoleOwner } from "./rolesStore.ts"
 import { decode } from "./validation.ts"
 
 // Member data rights. Every table that stores data about a member under their user ID is listed here with an index
@@ -41,6 +43,8 @@ type Entry = {
     feature: string
     view: (row: Row) => Record<string, unknown>
     keep?: string
+    /** Deletes a kept row all the same for someone who is not in the server any more */
+    removeOnceGone?: Removal
     remove?: Removal
 }
 function entry<T extends TableNames>(
@@ -48,14 +52,21 @@ function entry<T extends TableNames>(
     field: string,
     feature: string,
     view: (row: Doc<T>) => Record<string, unknown>,
-    rule: { keep: string } | { remove: (ctx: MutationCtx, row: Doc<T>) => Promise<number | string> },
+    rule:
+        | { keep: string; removeOnceGone?: (ctx: MutationCtx, row: Doc<T>) => Promise<number | string> }
+        | { remove: (ctx: MutationCtx, row: Doc<T>) => Promise<number | string> },
 ): Entry {
     return {
         table,
         field,
         feature,
         view: view as unknown as Entry["view"],
-        ...("keep" in rule ? { keep: rule.keep } : { remove: rule.remove as unknown as Removal }),
+        ...("keep" in rule
+            ? {
+                  keep: rule.keep,
+                  ...(rule.removeOnceGone ? { removeOnceGone: rule.removeOnceGone as unknown as Removal } : {}),
+              }
+            : { remove: rule.remove as unknown as Removal }),
     }
 }
 const deleteRow = {
@@ -446,8 +457,16 @@ export const MEMBER_DATA: readonly Entry[] = [
         "Roles NeonFlux gave you",
         (row) => ({ roleId: row.roleId, status: row.status, owned: row.owned, updatedAt: row.updatedAt }),
         {
-            keep: "NeonFlux removes only roles it can prove it gave, so this stays while you may hold them. Settled history expires after 180 days",
+            keep: "NeonFlux removes only roles it can prove it gave, so this stays while you are in the server. It is deleted 30 days after you leave, or right away when you ask after leaving",
+            removeOnceGone: async (ctx, row) => ((await forgetRoleOwner(ctx, row, Date.now())) ? 1 : IN_PROGRESS),
         },
+    ),
+    entry(
+        "autoroleWaits",
+        "userId",
+        "Waiting for roles on joining",
+        (row) => ({ joinedAt: row.joinedAt, createdAt: row.createdAt }),
+        deleteRow,
     ),
     entry(
         "onboardingCompletions",
@@ -655,6 +674,8 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     verificationLinks: SECURITY,
     roleAttempts: ROLE_LEDGER,
     roleReferences: ROLE_LEDGER,
+    roleDepartures:
+        "Only when you left a server, kept 30 days so NeonFlux knows when to delete the roles it gave you there",
     ticketEntries: TICKET_PART,
     ticketTranscriptPages: TICKET_PART,
     ticketAttempts: TICKET_PART,
@@ -771,7 +792,12 @@ export const memberDataCursor = (value: MemberDataCursor | null): MemberDataCurs
 
 const LIST_LIMIT = 50
 /** What is stored about a member, per server and feature, or in one server. Each table reads at most 51 rows */
-export async function memberDataList(ctx: QueryCtx, userId: string, serverId?: string): Promise<MemberDataList> {
+export async function memberDataList(
+    ctx: QueryCtx,
+    userId: string,
+    serverId?: string,
+    left = false,
+): Promise<MemberDataList> {
     const servers = new Map<string, MemberDataList["servers"][number]["features"]>()
     let complete = true
     for (const item of MEMBER_DATA) {
@@ -784,7 +810,7 @@ export async function memberDataList(ctx: QueryCtx, userId: string, serverId?: s
         for (const [serverId, count] of counts)
             servers.set(serverId, [
                 ...(servers.get(serverId) ?? []),
-                { feature: item.feature, count, kept: item.keep ?? null },
+                { feature: item.feature, count, kept: left && item.removeOnceGone ? null : (item.keep ?? null) },
             ])
     }
     return {
@@ -869,6 +895,7 @@ export async function memberDataDelete(
     member: { userId: string; name?: string | undefined },
     serverId: string,
     cursor: MemberDataCursor | null,
+    left = false,
 ): Promise<MemberDataDeletePage> {
     const deleted = new Map<string, number>(),
         kept = new Map<string, { count: number; reason: string }>()
@@ -886,6 +913,19 @@ export async function memberDataDelete(
     if (deletion) {
         if (deletion.deletedAt !== now) await ctx.db.patch(deletion._id, { deletedAt: now })
     } else await ctx.db.insert("memberDataDeletions", { serverId, userId: member.userId, deletedAt: now })
+    // The restore checks a server still stores hold the archive's XP, so the member leaves those too
+    if (
+        cursor === null &&
+        (await ctx.db
+            .query("backupPlans")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .first())
+    )
+        await ctx.scheduler.runAfter(0, internal.backup.forgetMember, {
+            serverId,
+            userId: member.userId,
+            cursor: null,
+        })
     if (cancelled) deleted.set("Profile saves waiting for the bot", cancelled)
     scan: for (
         let table = cursor?.table ?? 0, after = cursor?.after ?? 0;
@@ -903,7 +943,8 @@ export async function memberDataDelete(
             reads += found.length
             for (const row of found) {
                 after = row._creationTime
-                const result = item.keep ?? (await item.remove!(ctx, row))
+                const remove = left && item.removeOnceGone ? item.removeOnceGone : item.remove,
+                    result = remove ? await remove(ctx, row) : item.keep!
                 if (typeof result === "string")
                     kept.set(item.feature, { count: (kept.get(item.feature)?.count ?? 0) + 1, reason: result })
                 else if (result > 0) {

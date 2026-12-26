@@ -53,12 +53,14 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                         return yield* Effect.failCause(applied.cause)
                     // The backend decides applied or failed from the member's roles after the change and the recorded attempts
                     const after = yield* roleMemberContext(client, serverId, job.actorId)
+                    const waited = Exit.isSuccess(applied) && applied.value.outcome?.retryAfterMs !== undefined
                     yield* store.complete({
                         serverId,
                         jobId: job.id,
                         actorId: job.actorId,
                         context: after.context,
                         display: rolePickerDisplay(serverId, after.authority.roles),
+                        ...(waited ? { waited } : {}),
                     })
                 }),
                 serverId,

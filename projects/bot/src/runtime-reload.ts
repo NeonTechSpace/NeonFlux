@@ -23,6 +23,8 @@ import { moderationRechecks } from "./protections.ts"
 import { reportRuntimes } from "./reports.ts"
 import { responsesRechecks } from "./responses.ts"
 import { stickyRuntimes } from "./sticky-worker.ts"
+import { temporaryRoleRechecks } from "./temprole-worker.ts"
+import { greetingRechecks } from "./welcome-events.ts"
 import { forgetEventCards } from "./event-reactions.ts"
 import { forgetSuggestionCards } from "./suggestion-reactions.ts"
 import { voiceRuntimes } from "./voice-worker.ts"
@@ -113,6 +115,12 @@ export function reloadServerRuntime(
         // Counting stops while analytics is off, so the recorder reads the switch again and counts at once when it turned on
         case "analytics":
             return analyticsRuntimes.get(serverId)?.reload() ?? Effect.void
+        // Member events cost nothing while no greeting is on, which the next one learns again
+        case "greetings":
+            return Effect.sync(() => greetingRechecks.get(serverId)?.())
+        // A role given on the website is given back at a rejoin too
+        case "temproles":
+            return Effect.sync(() => temporaryRoleRechecks.get(serverId)?.())
         // The prefix, reply style and command rules are read again by the next command
         case "general":
         case "commandrules":

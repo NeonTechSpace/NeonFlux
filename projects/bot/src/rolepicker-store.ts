@@ -16,7 +16,7 @@ import {
 } from "@neonflux/contracts/role-picker"
 import { MEMBER_ACCESS_ROLES, MEMBER_ACCESS_USERS } from "@neonflux/contracts/shared"
 import { Data, Effect, Schema } from "effect"
-import { createBackendRequest, failureFields } from "./backend-http.ts"
+import { createBackendRequest, failureFields, refusedReason } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 import { clip } from "./reply-style.ts"
 
@@ -37,6 +37,7 @@ export class RolePickerStoreError extends Data.TaggedError("RolePickerStoreError
     readonly operation: string
     readonly status: number | null
     readonly code?: string
+    readonly reason?: string
 }> {}
 export interface RolePickerStore {
     manage(input: RolePickerManageRequest): Effect.Effect<RolePickerState, RolePickerStoreError>
@@ -85,6 +86,8 @@ export function createRolePickerStore(config: BackendConfig): RolePickerStore {
     }
 }
 export function rolePickerErrorMessage(error: RolePickerStoreError) {
+    const refused = refusedReason(error)
+    if (refused) return refused
     if (error.code === "ROLE_NOT_ELIGIBLE")
         return "Choose a role below the NeonFlux role and your own highest role, with only ordinary member permissions and not a staff role"
     if (error.status === 403)

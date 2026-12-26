@@ -10,6 +10,7 @@ import {
     safeRole,
 } from "./rolesDomain.ts"
 import {
+    forgetRoleOwner,
     ownerReferences,
     publicRoleGrant,
     readRolesSettings,
@@ -83,6 +84,34 @@ export async function participationAvailability(ctx: RolesRead, serverId: string
     await participationProtection(ctx, serverId, member.userId, member.timeoutUntil, policy.defcon)
     return policy
 }
+/**
+ * Whether the member accepted the rules every feature that gives something waits for, which are set up as soon as the rules panel has a role or a
+ * posted message, also while verification is off
+ */
+export async function rulesAccepted(
+    ctx: RolesRead,
+    serverId: string,
+    member: Pick<RolesMemberContext, "userId" | "joinedAt">,
+) {
+    const panel = await ctx.db
+        .query("rolePanels")
+        .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
+        .unique()
+    if (!panel || (!panel.published && !panel.mappings.length)) return true
+    const ack = await ctx.db
+        .query("roleAcknowledgments")
+        .withIndex("by_server_member", (q) =>
+            q.eq("serverId", serverId).eq("userId", member.userId).eq("joinedAt", member.joinedAt),
+        )
+        .unique()
+    return (
+        !!panel.published &&
+        !!ack &&
+        ack.panelName === panel.name &&
+        ack.rulesRevision === panel.published.revision &&
+        ack.advancedVerified === true
+    )
+}
 export async function grantEligibility(
     ctx: RolesRead,
     serverId: string,
@@ -93,27 +122,9 @@ export async function grantEligibility(
 ) {
     const policy = await participationAvailability(ctx, serverId, member)
     safeRole(serverId, roleId, member.roles, policy.staffRoleIds, false)
-    const verifyPanel = await ctx.db
-        .query("rolePanels")
-        .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
-        .unique()
     // Configured verification gates grants even when its participation switch is off
-    if (!verification && verifyPanel && (verifyPanel.published || verifyPanel.mappings.length)) {
-        const ack = await ctx.db
-            .query("roleAcknowledgments")
-            .withIndex("by_server_member", (q) =>
-                q.eq("serverId", serverId).eq("userId", member.userId).eq("joinedAt", member.joinedAt),
-            )
-            .unique()
-        if (
-            !verifyPanel.published ||
-            !ack ||
-            ack.panelName !== verifyPanel.name ||
-            ack.rulesRevision !== verifyPanel.published.revision ||
-            ack.advancedVerified !== true
-        )
-            fail(403, "Rules acknowledgment required", "MEMBER_NOT_READY")
-    }
+    if (!verification && !(await rulesAccepted(ctx, serverId, member)))
+        fail(403, "Rules acknowledgment required", "MEMBER_NOT_READY")
     if (consumerKey.startsWith("autorole:")) {
         if (
             !policy.settings.autoroleEnabled ||
@@ -129,6 +140,10 @@ export async function grantEligibility(
         const level = state ? levelForXp(currentXp(state.config, profile)) : 0
         if (!state?.config.enabled || !isDesiredLevelRole(state.config, level, roleId))
             fail(403, "Leveling reward unavailable")
+        const verifyPanel = await ctx.db
+            .query("rolePanels")
+            .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
+            .unique()
         if (verifyPanel && (verifyPanel.published || verifyPanel.mappings.length)) {
             const acknowledgment = await rolesAcknowledgment(
                 ctx,
@@ -143,7 +158,7 @@ export async function grantEligibility(
                 verifyPanel.withdrawing ||
                 !acknowledgment.accessConfirmed
             )
-                fail(403, "Verified access required for leveling rewards")
+                fail(403, "Verified access required for leveling rewards", "MEMBER_NOT_READY")
         }
     } else if (consumerKey.startsWith("picker:")) {
         await pickerMenu(ctx, serverId, member, consumerKey.slice(7), roleId)
@@ -212,7 +227,7 @@ export async function ensureOwner(
     return (await ctx.db.get(id))!
 }
 // A member has one current membership epoch, and rows of an earlier epoch never authorize work again.
-// The first ownership or acknowledgment of a later epoch releases settled earlier rows, while unresolved ownership stays until it is reconciled
+// The first ownership or acknowledgment of a later epoch releases the earlier rows, except one whose change may still reach Fluxer
 export async function releaseEarlierEpochs(
     ctx: MutationCtx,
     serverId: string,
@@ -225,19 +240,7 @@ export async function releaseEarlierEpochs(
             q.eq("serverId", serverId).eq("userId", member.userId).lt("joinedAt", member.joinedAt),
         )
         .take(ROLES_BATCH)
-    for (const owner of owners.filter(earlier)) {
-        const attempt = owner.attemptId ? await ctx.db.get(owner.attemptId) : null
-        if (
-            owner.status !== "idle" ||
-            attempt?.outcome === "pending" ||
-            (attempt?.outcome === "uncertain" && attempt.observationAt === undefined)
-        )
-            continue
-        for (const ref of await ownerReferences(ctx, owner._id)) {
-            await ctx.db.delete(ref._id)
-        }
-        await ctx.db.delete(owner._id)
-    }
+    for (const owner of owners.filter(earlier)) await forgetRoleOwner(ctx, owner, Date.now())
     const acknowledgments = await ctx.db
         .query("roleAcknowledgments")
         .withIndex("by_server_member", (q) =>

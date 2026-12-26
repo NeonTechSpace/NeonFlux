@@ -1,7 +1,7 @@
 import { isName, isToken } from "@neonflux/contracts/common"
-import { ROLES_MAPPING_SCOPE, ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
+import { ROLES_AUTOROLES, ROLES_MAPPING_SCOPE, ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument, typedText } from "./command-arguments.ts"
+import { argument, switchedOn, typedText } from "./command-arguments.ts"
 
 export type RoleCommandName = "roles" | "verify" | "autorole"
 export type RoleCommand =
@@ -38,7 +38,9 @@ export type RoleCommand =
     | { type: "configure"; roleId: string; emoji: string }
     | { type: "verify" }
     | { type: "verification-review"; challengeId: string }
-    | { type: "autorole"; operation: "add" | "remove"; roleId: string }
+    | { type: "autorole"; operation: "add" | "remove"; roleIds: string[] }
+    /** Gives the autoroles to members who are already in and lack them, or shows how far that is while it runs */
+    | { type: "catchup"; action: "start" | "status" | "stop" }
     | { type: "reservation"; userId: string; roleIds: string[] }
     | { type: "reservations"; next?: true }
     | { type: "member"; operation: "reconcile" | "withdraw"; name?: string; userId?: string; next?: true }
@@ -98,19 +100,24 @@ function parseRolePost(args: readonly string[]): RoleCommand | { error: string }
     return { type: "post", channelId, exclusive: mode === "exclusive", text, mappings }
 }
 /**
- * !verify set #channel @role <emoji> "text" [confirm], with the channel and the role in either order. A final confirm posts a new panel
- * in place of the one members accepted
+ * !verify set [confirm] #channel @role <emoji> "text" [confirm], with the channel and the role in either order. confirm posts a new panel
+ * in place of the one members accepted. At the end it counts only after a text in quotes, since rules often end with that word
  */
 function parseVerifySet(args: readonly string[], source?: string): RoleCommand | { error: string } {
-    const isRole = /^<@&\d+>$/.test(args[1] ?? ""),
-        [channel, role] = isRole ? [args[2], args[1]] : [args[1], args[2]]
+    const first = args[1]?.toLowerCase() === "confirm" ? 2 : 1,
+        isRole = /^<@&\d+>$/.test(args[first] ?? ""),
+        [channel, role] = isRole ? [args[first + 1], args[first]] : [args[first], args[first + 1]]
     const channelId = commands.parseArgument(channel, argument.channel),
         roleId = commands.parseArgument(role, argument.role),
-        emoji = args[3],
-        confirmed = args.length > 5 && args.at(-1)!.toLowerCase() === "confirm",
-        text = confirmed
-            ? typedText(args.slice(0, -1), 4, source?.trimEnd().slice(0, -"confirm".length))
-            : typedText(args, 4, source)
+        emoji = args[first + 2],
+        last =
+            args.length === first + 5 &&
+            args.at(-1)!.toLowerCase() === "confirm" &&
+            (source === undefined || /["']\s+confirm\s*$/i.test(source)),
+        confirmed = first === 2 || last,
+        text = last
+            ? typedText(args.slice(0, -1), first + 3, source?.trimEnd().slice(0, -"confirm".length))
+            : typedText(args, first + 3, source)
     if (!channelId || !roleId || !emoji || !text.trim())
         return { error: `Name the channel, the access role, the emoji and the text, such as ${verifySetExample}` }
     if (text.length > POST_LENGTH) return { error: `The text holds up to ${POST_LENGTH} characters` }
@@ -128,8 +135,9 @@ export function roleHelp(name: RoleCommandName) {
         ].join("\n")
     if (name === "autorole")
         return [
-            "!autorole add|remove @role: Give new members a role, or stop",
+            "!autorole add|remove @roles: Give new members one or more roles, or stop",
             "!autorole list: The roles new members get",
+            "!autorole catchup: Give the roles to members who are already in and lack them",
             "!autorole humans on|off: Give the roles to people only, or to bots too",
             "!autorole reserve <user-id> @roles: Roles a user gets when they join or rejoin",
             "!autorole reservations [next]: The users with reserved roles",
@@ -156,7 +164,7 @@ export const roleHelpAll = {
         "!roles mode <name> toggle|exclusive: Allow any combination or one choice",
         "!roles status: Whether reaction roles are on and how the panels are doing",
         "!roles retire|next <name>: Retire a published panel and take back its roles, or continue if that stopped",
-        "!roles history <name> [next]: A panel's role changes",
+        "!roles history <name> [next]: Who got or lost a role through a panel",
         "!roles reactions|resume <name> | jobs: Recheck or finish updating a panel's reactions",
         "!roles reconcile <name> [@user] [next] | withdraw <name> [@user]: Check members' panel roles a page at a time, or take a member's back, for Administrators",
     ],
@@ -170,7 +178,8 @@ export const roleHelpAll = {
     autorole: [
         "!autorole unreserve <user-id>: Remove a user's reserved roles",
         "!autorole status: Whether autorole is on and its settings",
-        "!autorole history [next]: Recent autorole role changes",
+        "!autorole history [next]: Who got a role on joining, or lost it again",
+        "!autorole catchup status|stop: How far that is, or stop it",
         "!autorole retire | next: Take back the roles autorole gave, or continue if that stopped",
         "!autorole reconcile @user [next] | withdraw @user: Check a member's autorole roles a page at a time, or take them all back, for Administrators",
     ],
@@ -190,8 +199,8 @@ export function parseRoleCommand(
     if (verb === "jobs" && args.length === 1) return { type: "jobs" }
     if (verb === "resume" && args.length === 2 && nameValue(args[1]))
         return { type: "resume", name: nameValue(args[1])! }
-    if (verb === "module" && args.length === 2 && ["on", "off"].includes(args[1]!))
-        return { type: "module", enabled: args[1] === "on" }
+    const switched = args.length === 1 ? switchedOn(verb) : verb === "module" ? switchedOn(args[1]) : undefined
+    if (switched !== undefined && args.length <= 2) return { type: "module", enabled: switched }
     if (verb === "list" && (args.length === 1 || (args.length === 2 && args[1] === "next")))
         return { type: "list", ...(args[1] ? { next: true } : {}) }
     if (name === "autorole") {
@@ -208,13 +217,16 @@ export function parseRoleCommand(
         }
         if (verb === "history" && (args.length === 1 || (args.length === 2 && args[1] === "next")))
             return { type: "history", ...(args[1] ? { next: true } : {}) }
-        if (verb === "humans" && args.length === 2 && ["on", "off"].includes(args[1]!))
-            return { type: "humans", humansOnly: args[1] === "on" }
+        const humansOnly = verb === "humans" && args.length === 2 ? switchedOn(args[1]) : undefined
+        if (humansOnly !== undefined) return { type: "humans", humansOnly }
         if (verb === "retire" && args.length === 1) return { type: "retire" }
-        const roleId = commands.parseArgument(args[1], argument.role),
+        const action = args.length === 1 ? "start" : args[1]!.toLowerCase()
+        if (verb === "catchup" && args.length <= 2 && (action === "start" || action === "status" || action === "stop"))
+            return { type: "catchup", action }
+        const roleIds = verb === "add" || verb === "remove" ? scopes(args.slice(1), ROLES_AUTOROLES) : undefined,
             member = memberPage(args.slice(1), verb)
-        if ((verb === "add" || verb === "remove") && args.length === 2 && roleId)
-            return { type: "autorole", operation: verb, roleId }
+        if ((verb === "add" || verb === "remove") && roleIds?.length)
+            return { type: "autorole", operation: verb, roleIds }
         if ((verb === "reconcile" || verb === "withdraw") && member?.userId)
             return { type: "member", operation: verb, ...member }
         return error
@@ -222,8 +234,8 @@ export function parseRoleCommand(
     if (name === "verify") {
         if (verb === "set") return parseVerifySet(args, source)
         const member = memberPage(args.slice(1), verb)
-        if (verb === "cloudflare" && args.length === 2 && ["on", "off"].includes(args[1]!))
-            return { type: "cloudflare", enabled: args[1] === "on" }
+        const cloudflare = verb === "cloudflare" && args.length === 2 ? switchedOn(args[1]) : undefined
+        if (cloudflare !== undefined) return { type: "cloudflare", enabled: cloudflare }
         if (verb === "review" && args.length === 2 && isToken(args[1]))
             return { type: "verification-review", challengeId: args[1]! }
         if (verb === "retire" && args.length === 1) return { type: "retire" }

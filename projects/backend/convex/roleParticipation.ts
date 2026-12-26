@@ -23,11 +23,19 @@ import {
     roleOwner,
     rolePolicy,
 } from "./roleClaims.ts"
-import { ownerReferences, roleAttempt, rolePanel, rolesAcknowledgment, roleWithdrawal } from "./rolesStore.ts"
+import {
+    keepRoleRemovalOpen,
+    ownerReferences,
+    roleAttempt,
+    rolePanel,
+    rolesAcknowledgment,
+    roleWithdrawal,
+} from "./rolesStore.ts"
 import { requireAdministrator } from "./moderationStore.ts"
 import { decode, fail } from "./validation.ts"
 import { completeReactionTarget, reactionFence } from "./roleReactions.ts"
 import { evaluateLevelRole } from "./levelingRoles.ts"
+import { wakeHeldRewards } from "./levelingStore.ts"
 import { pickIntent } from "./rolePickerRoles.ts"
 import { evaluateTemporaryRole } from "./temporaryRoles.ts"
 import { wakeTemporaryGrants } from "./temporaryRolesStore.ts"
@@ -167,6 +175,7 @@ export const evaluate = serviceMutation({
                     ? (await roleWithdrawal(ctx, identity.serverId, op.withdrawalId)).consumerKey
                     : op.consumerKey
             consideredRoleIds = [op.roleId]
+            if (op.type === "withdraw") await keepRoleRemovalOpen(ctx, identity.serverId, key, now)
             const acknowledgment = await ctx.db
                 .query("roleAcknowledgments")
                 .withIndex("by_server_member", (q) =>
@@ -277,6 +286,7 @@ export const evaluate = serviceMutation({
                 }
                 await wakeGreetings(ctx, identity.serverId, member.userId, member.joinedAt)
                 await wakeTemporaryGrants(ctx, identity.serverId, member.userId, member.joinedAt)
+                await wakeHeldRewards(ctx, identity.serverId, member.userId, now)
             } else if (op.type === "reaction") {
                 if (panel.kind !== "reaction" || op.messageId !== published.messageId || !op.panelVerified)
                     fail(400, "Invalid current panel reaction")
@@ -293,6 +303,12 @@ export const evaluate = serviceMutation({
                 const present = [...new Set(op.presentEmojis)].filter((x) => !published.pendingClear?.includes(x))
                 desiredRoleIds = published.mappings.filter((x) => present.includes(x.emoji)).map((x) => x.roleId)
                 if (published.exclusive && desiredRoleIds.length > 1) return result("ambiguous")
+                // Emojis whose reactions were not read say nothing about their roles, which stay. A pick on a panel with one choice still
+                // replaces the earlier one
+                if (op.checkedEmojis && !(published.exclusive && desiredRoleIds.length)) {
+                    const checked = [...op.checkedEmojis, ...present]
+                    consideredRoleIds = published.mappings.filter((x) => checked.includes(x.emoji)).map((x) => x.roleId)
+                }
                 keepsEarlier = !published.exclusive
             } else {
                 if (panel.kind !== "reaction") fail(400, "Invalid role panel choice")
@@ -314,12 +330,18 @@ export const evaluate = serviceMutation({
                 )) {
                     const owner = await roleOwner(ctx, identity.serverId, member, roleId),
                         refs = owner ? await ownerReferences(ctx, owner._id) : []
-                    if (
-                        !owner?.owned ||
-                        owner.status !== "idle" ||
-                        refs.some((x) => x.desired && !x.consumerKey.startsWith(panelKeys!))
-                    )
-                        fail(409, "Conflicting role is not exclusively owned")
+                    if (owner && owner.status !== "idle")
+                        fail(
+                            409,
+                            `Your last change of <@&${roleId}> is not confirmed yet, and only one role is allowed here. Ask server staff to check it`,
+                            "REFUSED",
+                        )
+                    if (!owner?.owned || refs.some((x) => x.desired && !x.consumerKey.startsWith(panelKeys!)))
+                        fail(
+                            409,
+                            `Only one of these roles is allowed, and you already have <@&${roleId}> from somewhere else. Ask server staff to remove it first`,
+                            "REFUSED",
+                        )
                 }
                 // A role the panel granted under an earlier revision is still one of its choices. The release
                 // below keeps it when another consumer wants it
@@ -346,6 +368,7 @@ export const evaluate = serviceMutation({
                     .take(1001))
                     if (
                         !consideredRoleIds.includes(owner.roleId) &&
+                        !published.mappings.some((x) => x.roleId === owner.roleId) &&
                         (await ownerReferences(ctx, owner._id)).some((x) => x.desired && x.consumerKey === key)
                     )
                         consideredRoleIds.push(owner.roleId)

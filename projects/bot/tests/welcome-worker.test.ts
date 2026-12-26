@@ -127,10 +127,10 @@ test("one candidate pass has a finite read budget and progresses past fresh elig
             Effect.gen(function* () {
                 const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
                     p = platform(bot)
-                p.channel.remove()
-                const channel = bot.rest.respond(`GET /channels/${f.ids.channel}`, {
+                p.target.remove()
+                const members = bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${p.targetId}`, {
                     status: 403,
-                    body: { message: "Synthetic inaccessible destination" },
+                    body: { message: "Synthetic unreadable member" },
                 })
                 let deferred = 0
                 remote.store.pending = () =>
@@ -159,12 +159,61 @@ test("one candidate pass has a finite read budget and progresses past fresh elig
                 const result = yield* processGreetingsPass(remote.store, f.ids.guild, bot.client)
                 assert.equal(result.considered, greetingsCandidateBudget)
                 assert.equal(deferred, greetingsCandidateBudget)
-                // One more read finds the reason the server is told
-                assert.equal(channel.requests().length, greetingsCandidateBudget + 1)
+                assert.equal(members.requests().length, greetingsCandidateBudget)
                 assert.equal(p.replies.requests().length, 0)
                 assert.equal(
                     remote.calls.some((c) => c.method === "reserve" || c.method === "dispatch"),
                     false,
+                )
+            }),
+        ),
+    )
+})
+
+test("a closed greeting channel is asked about once a pass for all its greetings, and less often after every try", async () => {
+    const f = createFixtures(),
+        remote = greetingsBoundary()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(createBotOptions({ token, serverId: f.ids.guild })),
+                    p = platform(bot)
+                p.channel.remove()
+                const channel = bot.rest.respond(`GET /channels/${f.ids.channel}`, {
+                    status: 404,
+                    body: { code: "UNKNOWN_CHANNEL", message: "Unknown channel" },
+                })
+                const waits: (number | undefined)[] = []
+                remote.store.pending = () =>
+                    Effect.succeed({
+                        scanAt: 0,
+                        nextClaimAt: 0,
+                        candidates: Array.from({ length: 10 }, (_, i) => ({
+                            deliveryId: `synthetic_${i}`,
+                            route: "welcome" as const,
+                            routeRevision: 1,
+                            userId: p.targetId,
+                            joinedAt: "2026-01-01T00:00:00Z",
+                            memberGeneration: 1,
+                            channelId: f.ids.channel,
+                            hasEmbed: false,
+                        })),
+                    })
+                remote.store.defer = (input) =>
+                    Effect.sync(() => {
+                        waits.push(input.channelWaitMs)
+                        return { deferred: true }
+                    })
+                yield* bot.ready()
+                // The channel was named to the server before, so nothing but the greetings reads it
+                const noted = new Set([f.ids.channel]),
+                    blocked = new Map<string, number>()
+                for (let pass = 0; pass < 8; pass++)
+                    yield* processGreetingsPass(remote.store, f.ids.guild, bot.client, undefined, noted, blocked)
+                assert.equal(channel.requests().length, 8)
+                assert.deepEqual(
+                    waits,
+                    [1, 2, 4, 8, 16, 32, 60, 60].map((minutes) => minutes * 60000),
                 )
             }),
         ),

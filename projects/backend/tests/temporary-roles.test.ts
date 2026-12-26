@@ -245,7 +245,7 @@ test("Renewing or shortening a grant fences a removal reserved for its older ver
     assert.equal((await f.evaluateRequest(grant, context(["40"]))).status, 409)
     // The old attempt never reached Fluxer, so it ages out as failed and the renewed grant keeps the role
     now += 10 * MINUTE
-    await f.call("/roles/observe", { mode: "aged" })
+    await f.call("/roles/observe", { mode: "restart" })
     assert.equal((await f.evaluate(renewed, context(["40"]))).status, "unchanged")
     // Shortening counts from now, and removing early ends the grant at once
     const shortened = (

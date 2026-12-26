@@ -10,6 +10,56 @@ export const argument = {
     id: { type: "id" },
     positive: { type: "integer", min: 1 },
 } as const
+/** What on or off means, in either case, and undefined for any other word */
+export const switchedOn = (token: string | undefined) => {
+    const word = token?.toLowerCase()
+    return word === "on" ? true : word === "off" ? false : undefined
+}
+const curly = /[“”„‟]/
+/**
+ * A command with the curly quotes that phones and Macs type around an argument as the straight ones the quoted parser reads. Quotes inside
+ * an argument, or inside straight ones, stay as they are
+ */
+export function straightQuotes(source: string) {
+    if (!curly.test(source)) return source
+    const starts = (at: number) => at === 0 || /\s/.test(source[at - 1]!),
+        ends = (at: number) => at + 1 === source.length || /\s/.test(source[at + 1]!)
+    const closing = (from: number, closes: (character: string) => boolean) => {
+        for (let at = from + 1; at < source.length; at++) if (closes(source[at]!) && ends(at)) return at
+        return undefined
+    }
+    let result = "",
+        inside = false,
+        // Once nothing closes a curly quote, nothing closes a later one either
+        open = true
+    for (let at = 0; at < source.length; at++) {
+        const character = source[at]!
+        if (character === "\\") {
+            result += source.slice(at, at + 2)
+            at++
+            continue
+        }
+        if (character === '"') inside = !inside
+        if (!inside && starts(at)) {
+            const single = character === "'" ? closing(at, (value) => value === "'") : undefined
+            if (single !== undefined) {
+                result += source.slice(at, single + 1)
+                at = single
+                continue
+            }
+            const end = open && curly.test(character) ? closing(at, (value) => curly.test(value)) : undefined
+            if (end !== undefined) {
+                const text = source.slice(at + 1, end).replace(/\\[\s\S]|"/g, (part) => (part === '"' ? '\\"' : part))
+                result += `"${text}"`
+                at = end
+                continue
+            }
+            if (curly.test(character)) open = false
+        }
+        result += character
+    }
+    return result
+}
 /** A whole number in a range */
 export const wholeNumber = (token: string | undefined, min: number, max: number) =>
     commands.parseArgument(token, { type: "integer", min, max })
@@ -22,7 +72,7 @@ export const freeText = (args: readonly string[], from: number) => args.slice(fr
 export function typedText(args: readonly string[], from: number, source?: string) {
     const before = source === undefined ? null : new RegExp(`^\\s*(?:\\S+\\s+){${from + 1}}`).exec(source),
         typed = before ? source!.slice(before[0].length).trim() : undefined
-    return typed === undefined || (args.length === from + 1 && /^["']/.test(typed)) ? freeText(args, from) : typed
+    return typed === undefined || (args.length === from + 1 && /^["'“”„‟]/.test(typed)) ? freeText(args, from) : typed
 }
 /** A duration in whole seconds from min through max, written in the units the SDK reads, in either case */
 export function durationSeconds(value: string | undefined, min: number, max: number) {

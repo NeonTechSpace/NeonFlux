@@ -3,6 +3,7 @@ import type {
     GreetingsMember,
     GreetingsOutcomeRequest,
     GreetingsPendingResult,
+    GreetingsPolicyResult,
     GreetingsSettings,
 } from "@neonflux/contracts/greetings"
 import { Clock, Effect, type Types } from "effect"
@@ -27,6 +28,14 @@ export function greetingsBoundary(overrides: Partial<GreetingsStore> = {}) {
         claimed = new Set<string>()
     const record = (method: string, input: unknown) => calls.push({ method, input })
     let nextClaimAt = 0
+    // Every greeting counts as on unless a test turns it off, so member events reach the store
+    const policy: Types.Mutable<GreetingsPolicyResult> = {
+        welcome: true,
+        dm: true,
+        goodbye: true,
+        verified: true,
+        rulesOpen: true,
+    }
     const store: GreetingsStore = {
         manage: (input) =>
             Effect.sync(() => {
@@ -79,6 +88,7 @@ export function greetingsBoundary(overrides: Partial<GreetingsStore> = {}) {
                 }
                 return yield* Effect.fail(new GreetingsStoreError({ operation: "query", status: 404 }))
             }),
+        policy: () => Effect.sync(() => ({ ...policy })),
         member: (input) =>
             Effect.sync(() => {
                 record("member", input)
@@ -198,5 +208,5 @@ export function greetingsBoundary(overrides: Partial<GreetingsStore> = {}) {
             }),
         ...overrides,
     }
-    return { store, settings, calls, members, candidates, grants, outcomes, claimed }
+    return { store, settings, policy, calls, members, candidates, grants, outcomes, claimed }
 }

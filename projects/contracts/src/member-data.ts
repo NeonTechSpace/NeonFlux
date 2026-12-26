@@ -51,7 +51,12 @@ export const MemberDataDeletePage = Schema.Struct({
 export type MemberDataDeletePage = typeof MemberDataDeletePage.Type
 
 /** serverId limits the list to one server, whose rows are counted before the cap on the whole list */
-export const MemberDataListRequest = Schema.Struct({ userId: Id, serverId: Schema.optionalKey(Id) })
+export const MemberDataListRequest = Schema.Struct({
+    userId: Id,
+    serverId: Schema.optionalKey(Id),
+    /** The bot read that the member is not in serverId any more, so nothing of what they had there is in use */
+    left: Schema.optionalKey(Schema.Literal(true)),
+})
 export type MemberDataListRequest = typeof MemberDataListRequest.Type
 export const MemberDataServersRequest = Schema.Struct({ userId: Id, cursor: Schema.NullOr(MemberDataServerCursor) })
 export type MemberDataServersRequest = typeof MemberDataServersRequest.Type
@@ -67,5 +72,6 @@ export const MemberDataDeleteRequest = Schema.Struct({
     userName: Schema.String,
     serverId: Id,
     cursor: Schema.NullOr(MemberDataCursor),
+    left: Schema.optionalKey(Schema.Literal(true)),
 })
 export type MemberDataDeleteRequest = typeof MemberDataDeleteRequest.Type

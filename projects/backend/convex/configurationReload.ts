@@ -29,10 +29,12 @@ const RELOADABLE_FAMILIES = new Set([
     "suggestions",
     "presets",
     "onboarding",
+    "greetings",
     "lockdown",
     "antinuke",
     "jail",
     "rights",
+    "voiceGenerator",
 ])
 
 /** Records that a server's running bot must reload its in-memory cache for family and rings the shared work signal */

@@ -29,6 +29,8 @@ import {
     GREETING_MARGIN,
     GREETING_BATCH,
 } from "./greetingsDomain.ts"
+/** Greetings of a channel NeonFlux cannot post in that are put off together */
+const CHANNEL_BATCH = 100
 type GreetingRead = MutationCtx | QueryCtx
 export const readGreetingSettings = (ctx: GreetingRead, serverId: string) =>
     ctx.db
@@ -180,19 +182,14 @@ async function greetingEligible(ctx: GreetingRead, row: Doc<"greetingDeliveries"
                 .query("rolePanels")
                 .withIndex("by_server_kind", (q) => q.eq("serverId", row.serverId).eq("kind", "verification"))
                 .unique()
-        if (
-            !settings?.config.verificationEnabled ||
-            !panel?.enabled ||
-            panel.withdrawing ||
-            !panel.published ||
-            panel.revision !== panel.published.revision
-        )
+        if (!settings?.config.verificationEnabled || !panel?.enabled || panel.withdrawing || !panel.published)
             return false
         const ack = await rolesAcknowledgment(ctx, row.serverId, row.userId, row.joinedAt, member!.roleIds)
         if (!ack.acknowledged || !ack.accessConfirmed || !ack.accessRolePresent) return false
     }
     return true
 }
+/** Has the member's waiting greetings looked at now, and answers whether there was one */
 export async function wakeGreetings(ctx: MutationCtx, serverId: string, userId: string, joinedAt: string) {
     const rows = await ctx.db
         .query("greetingDeliveries")
@@ -200,7 +197,9 @@ export async function wakeGreetings(ctx: MutationCtx, serverId: string, userId: 
             q.eq("serverId", serverId).eq("userId", userId).eq("joinedAt", joinedAt).eq("state", "waiting"),
         )
         .take(4)
-    for (const row of rows) if (row.active) await ctx.db.patch(row._id, { state: "ready", nextCheckAt: Date.now() })
+    const active = rows.filter((row) => row.active)
+    for (const row of active) await ctx.db.patch(row._id, { state: "ready", nextCheckAt: Date.now() })
+    return active.length > 0
 }
 export const reserve = serviceMutation({
     args: { request: v.any() },
@@ -318,10 +317,23 @@ export const defer = serviceMutation({
             row = await boundGreeting(ctx, input)
         if (!row.active || row.claimedAt !== undefined || row.state === "reserved") return { deferred: false }
         if (!(await currentGreeting(ctx, row)).valid) return { deferred: false }
+        const now = Date.now()
+        if (input.channelWaitMs !== undefined && row.channelId) {
+            // The rows a pass would read next, a bounded page of them. Later ones are put off by their own look at the channel
+            const due = await ctx.db
+                .query("greetingDeliveries")
+                .withIndex("by_ready", (q) =>
+                    q.eq("serverId", row.serverId).eq("state", "ready").lte("nextCheckAt", now),
+                )
+                .take(CHANNEL_BATCH)
+            for (const other of due)
+                if (other.channelId === row.channelId && other.active && other.claimedAt === undefined)
+                    await ctx.db.patch(other._id, { reason: "eligibility", nextCheckAt: now + input.channelWaitMs })
+        }
         await ctx.db.patch(row._id, {
             state: input.reason === "verification" ? "waiting" : "ready",
             reason: input.reason,
-            nextCheckAt: Date.now() + 60000,
+            nextCheckAt: now + (input.channelWaitMs ?? 60000),
         })
         return { deferred: true }
     },

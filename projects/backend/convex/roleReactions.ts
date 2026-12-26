@@ -9,7 +9,7 @@ import { serviceMutation } from "./serviceGuard.ts"
 import type { MutationCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
 import { consumerKey, ROLES_DAY } from "./rolesDomain.ts"
-import { readRolesSettings, type RolesRead } from "./rolesStore.ts"
+import { ownerReferences, readRolesSettings, type RolesRead } from "./rolesStore.ts"
 import { decode, fail, requireReadMember, integer } from "./validation.ts"
 
 const LEASE_MS = 600000
@@ -25,6 +25,7 @@ export function publicReactionJob(row: Doc<"roleReactionJobs">): RolesReactionJo
         status: row.status,
         rerun: row.rerun,
         ...(row.leaseExpiresAt !== undefined ? { leaseExpiresAt: row.leaseExpiresAt } : {}),
+        ...(row.keepsRoles ? { keepsRoles: true as const } : {}),
     }
 }
 async function job(ctx: RolesRead, serverId: string, value: unknown) {
@@ -45,7 +46,6 @@ async function current(
     return (
         !!panel?.enabled &&
         !panel.withdrawing &&
-        panel.revision === row.revision &&
         panel.published?.revision === row.revision &&
         panel.published.messageId === row.messageId &&
         panel.published.channelId === row.channelId &&
@@ -105,6 +105,53 @@ async function cancel(ctx: MutationCtx, row: Doc<"roleReactionJobs">, now: numbe
     })
     return (await ctx.db.get(row._id))!
 }
+/** Roles one member holds or held in a membership that are looked at, as many as a server can have */
+const MEMBER_ROLES = 251
+/** Whether NeonFlux keeps a role of the panel for the member's membership, any or one, which it does also once staff took it by hand */
+async function panelGave(
+    ctx: MutationCtx,
+    serverId: string,
+    member: { userId: string; joinedAt: string },
+    roleId: string | undefined,
+    panelName: string,
+) {
+    const owners = await ctx.db
+        .query("roleOwnership")
+        .withIndex("by_server_member_role", (q) => {
+            const membership = q.eq("serverId", serverId).eq("userId", member.userId).eq("joinedAt", member.joinedAt)
+            return roleId === undefined ? membership : membership.eq("roleId", roleId)
+        })
+        .take(MEMBER_ROLES)
+    for (const owner of owners)
+        if ((await ownerReferences(ctx, owner._id)).some((x) => x.consumerKey.startsWith(`panel:${panelName}:`)))
+            return true
+    return false
+}
+/**
+ * Whether a member who reacted to the rules got an answer: They accepted them, or got a link. Links are kept for a day, so a member who joined
+ * earlier counts as answered, since nothing tells apart who never went on and whose reaction NeonFlux missed
+ */
+async function verificationSeen(
+    ctx: MutationCtx,
+    serverId: string,
+    member: { userId: string; joinedAt: string },
+    now: number,
+) {
+    if (now - Date.parse(member.joinedAt) >= ROLES_DAY) return true
+    const [accepted, link] = [
+        await ctx.db
+            .query("roleAcknowledgments")
+            .withIndex("by_server_member", (q) =>
+                q.eq("serverId", serverId).eq("userId", member.userId).eq("joinedAt", member.joinedAt),
+            )
+            .first(),
+        await ctx.db
+            .query("verificationLinks")
+            .withIndex("by_member", (q) => q.eq("serverId", serverId).eq("userId", member.userId))
+            .first(),
+    ]
+    return Boolean(accepted || link)
+}
 export const manage = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<RolesReactionJobsResult> => {
@@ -144,7 +191,7 @@ export const manage = serviceMutation({
                     published: { ...published, ...(pendingClear.length ? { pendingClear } : {}) },
                 })
             }
-            if (!panel?.published || panel.revision !== panel.published.revision) {
+            if (!panel?.published) {
                 if (cleared) return { type: "jobs", jobs: [] }
                 fail(404, "Current reaction panel not found")
             }
@@ -168,13 +215,19 @@ export const manage = serviceMutation({
                 pageDone: [],
                 createdAt: now,
                 updatedAt: now,
+                ...(op.keepsRoles ? { keepsRoles: true as const } : {}),
             }
             if (!(await current(ctx, base))) {
                 if (cleared) return { type: "jobs", jobs: [] }
                 fail(403, "Reaction panel unavailable")
             }
             if (old?.active && old.revision === base.revision && old.messageId === messageId) {
-                await ctx.db.patch(old._id, { rerun: true, updatedAt: now })
+                // A check that also takes roles back does everything one that keeps them would
+                await ctx.db.patch(old._id, {
+                    rerun: true,
+                    updatedAt: now,
+                    ...(old.keepsRoles && !op.keepsRoles ? { keepsRoles: undefined } : {}),
+                })
                 return { type: "job", job: publicReactionJob((await ctx.db.get(old._id))!) }
             }
             const active = await ctx.db
@@ -195,6 +248,30 @@ export const manage = serviceMutation({
             const id = old?._id ?? (await ctx.db.insert("roleReactionJobs", base))
             if (old) await ctx.db.replace(old._id, base)
             return { type: "job", job: publicReactionJob((await ctx.db.get(id))!) }
+        }
+        if (op.type === "unhandled") {
+            const panel = await ctx.db
+                    .query("rolePanels")
+                    .withIndex("by_server_message", (q) =>
+                        q.eq("serverId", serverId).eq("published.messageId", op.messageId),
+                    )
+                    .unique(),
+                userIds: string[] = []
+            if (!panel?.published || !panel.enabled || panel.withdrawing) return { type: "unhandled", userIds }
+            for (const member of op.members) {
+                const handled =
+                    panel.kind === "verification"
+                        ? await verificationSeen(ctx, serverId, member, now)
+                        : await panelGave(
+                              ctx,
+                              serverId,
+                              member,
+                              panel.published.exclusive ? undefined : op.roleId,
+                              panel.name,
+                          )
+                if (!handled) userIds.push(member.userId)
+            }
+            return { type: "unhandled", userIds }
         }
         if (op.type === "skip") {
             const { row, index } = await reactionFence(ctx, serverId, op.binding),

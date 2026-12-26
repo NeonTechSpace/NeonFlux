@@ -12,6 +12,7 @@ import { memberDataHelp, parseMemberDataCommand } from "./member-data-command.ts
 import type { MemberDataStore } from "./member-data-store.ts"
 import { verifyPrivateAuthor } from "./safety-permissions.ts"
 import { levelingForgets } from "./leveling.ts"
+import { readNativeMember } from "./member-evidence.ts"
 import { code, notSetUp, renderEmbeds, replyText, type Card } from "./reply-style.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 
@@ -213,7 +214,7 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
                             },
                         ],
                     },
-                    { timeoutMs: 5000 },
+                    { timeoutMs: 30000 },
                 )
                 .pipe(
                     Effect.as(true),
@@ -240,8 +241,13 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
             )
             return
         }
+        // Someone who left holds nothing there any more, so what stays only while they are a member may go too
+        const left = yield* readNativeMember(client, serverId, userId).pipe(
+            Effect.map((read) => (read.member ? {} : { left: true as const })),
+            Effect.catch(() => Effect.succeed({})),
+        )
         if (command.type === "show" || !command.confirm) {
-            const list = yield* store.list({ userId, serverId }),
+            const list = yield* store.list({ userId, serverId, ...left }),
                 server = list.servers.find((item) => item.serverId === serverId)
             // The name is read only once the author has data there, so an ID never reveals another server's name
             if (!server) {
@@ -319,6 +325,7 @@ export function handleMemberDataCommand(store: MemberDataStore | undefined, cont
                     userName: message.author.username,
                     serverId,
                     cursor,
+                    ...left,
                 })
                 .pipe(Effect.catch(() => Effect.succeed(undefined)))
             if (!page) {

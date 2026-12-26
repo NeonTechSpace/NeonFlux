@@ -12,8 +12,10 @@ import type {
     RolesWithdrawal,
 } from "@neonflux/contracts/roles"
 import { ROLES_PANEL_MAPPINGS } from "@neonflux/contracts/roles"
+import type { ModerationActor } from "@neonflux/contracts/shared"
 import {
     format,
+    links,
     permissionBits,
     type BotEventContext,
     type Client,
@@ -23,9 +25,9 @@ import { Cause, Clock, Effect } from "effect"
 import type { BotConfig } from "./config.ts"
 import { moderationActor } from "./moderation.ts"
 import { sourceTimestamp } from "./responses.ts"
-import { code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
+import { ago, code, notSetUp, onOff, replyCard, replyText, type Card } from "./reply-style.ts"
 import { readNativeMember } from "./member-evidence.ts"
-import { roleHelp, type RoleCommand, type RoleCommandName } from "./role-command.ts"
+import { roleHelp, rolePostExample, verifySetExample, type RoleCommand, type RoleCommandName } from "./role-command.ts"
 import { readRoleAuthority, RolePermissionError, rolePermissionFix } from "./role-permissions.ts"
 import { channelPermissionInput, readSafetyAuthority, type SafetyAuthority } from "./safety-permissions.ts"
 import {
@@ -49,14 +51,15 @@ import type { startRoleReactionWorker } from "./role-reconciliation.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
 import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts"
 import { fixSentence, sentenceList } from "./permission-fix.ts"
-import { warnFailure } from "./contained.ts"
+import { contained, warnFailure } from "./contained.ts"
+import { catchUpAutoroles } from "./autorole-worker.ts"
 
 // Printed with the server's prefix when the verification panel cannot be created because another panel has its name
 const rulesNameTaken = (command: "configure" | "set") =>
     "A role panel named rules already exists, so NeonFlux cannot create the verification panel. " +
     "Delete it with !roles delete rules, or create the verification panel on the dashboard under another name, " +
     `then send !verify ${command} again`
-/** A reaction panel's name from its text, such as pick-a-color. The name rules stays free for the rules panel */
+/** A reaction panel's name from a text, such as pick-a-color. The name rules stays free for the rules panel, and a text without Latin letters gives none */
 const panelNameOf = (text: string) => {
     const name = text
         .normalize("NFKD")
@@ -66,10 +69,8 @@ const panelNameOf = (text: string) => {
         .replace(/^-/, "")
         .slice(0, 28)
         .replace(/-$/, "")
-    return name && name !== "rules" ? name : "role-panel"
+    return name && name !== "rules" ? name : undefined
 }
-/** How many names a new panel tries, so panels with the same text get a number each */
-const PANEL_NAMES = 20
 /** The text of a panel one command posts, with a line for each emoji and its role unless the text already names every role */
 const panelText = (text: string, rows: readonly { emoji: string; roleId: string }[]) =>
     rows.every((row) => text.includes(format.roleMention(row.roleId)))
@@ -113,7 +114,7 @@ const panelCard = (panel: RolesPanel, prefix: string): Card => ({
             "Posted",
             !panel.published
                 ? "Not posted yet"
-                : `In ${format.channelMention(panel.published.channelId)}, post #${panel.published.postNo}${panel.published.revision === panel.revision ? "" : ". Changed since then, so publish it again to apply the change"}`,
+                : `In ${format.channelMention(panel.published.channelId)}, post #${panel.published.postNo}${panel.published.revision === panel.revision ? "" : ". Changed since then. The posted message keeps its old settings until the panel is posted again"}`,
         ],
         ...(panel.published?.pendingClear?.length
             ? [["Reactions to update", panel.published.pendingClear.join(" ")] as const]
@@ -121,7 +122,7 @@ const panelCard = (panel: RolesPanel, prefix: string): Card => ({
     ],
 })
 /** The one change a panel command made, with its new value. A change that waits for a new panel message says so */
-function panelChange(command: RoleCommand, panel: RolesPanel) {
+function panelChange(command: RoleCommand, panel: RolesPanel, prefix: string) {
     const name = `Role panel ${panel.name}`,
         mapped = (emoji: string) => `${emoji} on role panel ${panel.name}`
     const line =
@@ -143,9 +144,28 @@ function panelChange(command: RoleCommand, panel: RolesPanel) {
                         ? `${name} posted in ${format.channelMention(panel.published.channelId)}`
                         : `${name} saved`
     return panel.published && panel.published.revision !== panel.revision
-        ? `${line}. Publish it again to apply the change`
+        ? `${line}. This applies once the panel is posted again with ${code(`${prefix}${panel.kind === "verification" ? "verify publish" : `roles publish ${panel.name}`} #channel <draft-name>`)}. The message in ${format.channelMention(panel.published.channelId)} works as before until then`
         : line
 }
+/** Where a panel's message stands, for staff who want to remove or keep it */
+const panelLink = (serverId: string, published: { channelId: string; messageId: string }) =>
+    links.message(
+        { id: published.messageId, channelId: published.channelId },
+        { id: published.channelId, guildId: serverId },
+    )
+/**
+ * Deletes the posted message of a deleted panel, since members would go on reacting to it without any effect. It answers false when the message
+ * could not be deleted and still stands
+ */
+export const deletePanelMessage = (client: Client, panel: Pick<RolesPanel, "published">) =>
+    panel.published
+        ? client.messages
+              .delete({ id: panel.published.messageId, channelId: panel.published.channelId }, { timeoutMs: 5000 })
+              .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) => Effect.succeed(panelMessageGone(error))),
+              )
+        : Effect.succeed(true)
 /** Up to five names and how many more, joined for a sentence */
 const someNames = (names: readonly string[]) =>
     sentenceList(names.length > 5 ? [...names.slice(0, 4), `${names.length - 4} more`] : names)
@@ -202,8 +222,27 @@ function requestText(result: RolesEvaluateResult, outcome?: { outcome: string; a
               ? "Nothing to change"
               : "Your role change is still in progress"
 }
-const configuration = (consumerKey: string) =>
-    consumerKey.startsWith("autorole:") ? "Autorole" : `Panel ${consumerKey.split(":")[1]}`
+/** One kept role change of a panel or autorole */
+const historyLine = (change: Extract<RolesQueryResult, { type: "history" }>["changes"][number]) => {
+    const role = format.roleMention(change.roleId),
+        member = format.userMention(change.userId),
+        added = change.action === "add"
+    const what =
+        change.outcome === "succeeded"
+            ? added
+                ? `${member} got ${role}`
+                : `${member} lost ${role}`
+            : change.outcome === "failed"
+              ? `${role} could not be ${added ? `given to ${member}` : `taken from ${member}`}`
+              : `${role} ${added ? "for" : "of"} ${member} is not confirmed`
+    return `${what}, ${ago(change.at)}`
+}
+/** Role removals one run handles before it goes on in a new one, which lets the server's other role work go first and says how far it is */
+const WITHDRAWAL_ROUNDS = 50
+/** A long removal says how far it is after this many roles */
+const REMOVALS_PER_NOTE = 1000
+/** How often a removal waits for Fluxer's role limit before it counts as one that needs a look */
+const LIMITED_REMOVALS = 5
 
 export function processRoleWithdrawal(
     store: RolesStore,
@@ -234,39 +273,55 @@ export function processRoleWithdrawal(
                 })
                 return retired.duplicate || retired.type !== "withdrawal" || retired.withdrawal.status !== "blocked"
             }
-            const applied = yield* evaluateRoleRequest(
-                store,
-                serverId,
-                client,
-                {
-                    ...source,
-                    sourceId: roleEventSource(
-                        "withdraw",
-                        source.sourceId,
-                        withdrawal.withdrawalId,
+            for (let round = 0; ; round++) {
+                const applied: Effect.Success<ReturnType<typeof evaluateRoleRequest>> = yield* evaluateRoleRequest(
+                        store,
+                        serverId,
+                        client,
+                        {
+                            // The work may run long after the command, and every try is a source of its own
+                            createdAt: yield* Clock.currentTimeMillis,
+                            sourceId: roleEventSource(
+                                "withdraw",
+                                source.sourceId,
+                                withdrawal.withdrawalId,
+                                target.userId,
+                                target.joinedAt,
+                                target.roleId,
+                                ...(round ? [String(round)] : []),
+                            ),
+                        },
                         target.userId,
+                        { type: "withdraw", withdrawalId: withdrawal.withdrawalId, roleId: target.roleId },
+                        actorId,
+                        native.isBot,
                         target.joinedAt,
-                        target.roleId,
-                    ),
-                },
-                target.userId,
-                { type: "withdraw", withdrawalId: withdrawal.withdrawalId, roleId: target.roleId },
-                actorId,
-                native.isBot,
-                target.joinedAt,
-            ).pipe((effect) => withRoleMember(client, target.userId, effect, serverId))
-            return (
-                applied.result.status !== "blocked" &&
-                (!applied.outcome || (applied.outcome.outcome === "succeeded" && applied.outcome.acknowledged))
-            )
+                    ).pipe((effect) => withRoleMember(client, target.userId, effect, serverId)),
+                    outcome = applied.outcome
+                // Fluxer's role limit held the removal back before it happened
+                if (
+                    outcome?.outcome === "failed" &&
+                    outcome.retryAfterMs !== undefined &&
+                    outcome.acknowledged &&
+                    round < LIMITED_REMOVALS
+                ) {
+                    yield* Effect.sleep(`${outcome.retryAfterMs} millis`)
+                    continue
+                }
+                return (
+                    applied.result.status !== "blocked" &&
+                    (!outcome || (outcome.outcome === "succeeded" && outcome.acknowledged))
+                )
+            }
         })
     return Effect.gen(function* () {
         let current = withdrawal,
             conflicts = 0,
+            settledTargets = 0,
             cursor: string | undefined
         const skipped = new Set<string>()
         // One bounded run pages through the withdrawal itself and moves past targets that cannot be confirmed
-        for (let round = 0; round < 50 && current.status !== "complete"; round++) {
+        for (let round = 0; round < WITHDRAWAL_ROUNDS && current.status !== "complete"; round++) {
             const targets = current.targets.filter(
                 (target) => !skipped.has(`${target.userId}:${target.joinedAt}:${target.roleId}`),
             )
@@ -274,7 +329,8 @@ export function processRoleWithdrawal(
                 const done = yield* withdrawTarget(target).pipe(
                     Effect.match({ onFailure: () => false, onSuccess: (value) => value }),
                 )
-                if (!done) {
+                if (done) settledTargets++
+                else {
                     conflicts++
                     skipped.add(`${target.userId}:${target.joinedAt}:${target.roleId}`)
                 }
@@ -302,9 +358,17 @@ export function processRoleWithdrawal(
             if (settled.duplicate || settled.type !== "withdrawal") break
             current = settled.withdrawal
         }
-        return { withdrawal: current, conflicts }
+        return { withdrawal: current, conflicts, settledTargets }
     })
 }
+/** Whether a removal that is not done yet goes on in another run: It stopped only because it ran long, or a run took care of someone */
+export const withdrawalGoesOn = (run: { withdrawal: RolesWithdrawal; settledTargets: number }) =>
+    run.withdrawal.status !== "complete" && run.settledTargets > 0
+/** A source for a further run of the same removal, since a message counts once for each step */
+export const furtherSource = Effect.map(Clock.currentTimeMillis, (now): RolesSource => ({
+    sourceId: String(BigInt(now) * 1000n + BigInt(Math.floor(Math.random() * 1000))),
+    createdAt: now,
+}))
 
 /**
  * Withdraws every retained revision of a panel or autorole, oldest first, stopping at the first incomplete revision.
@@ -438,8 +502,8 @@ export function handleRoleCommand(
     worker?: Effect.Success<ReturnType<typeof startRoleReactionWorker>>,
     // The membership the author sent !roles choose or !verify from, which the request is bound to however long it waits
     joinedAt?: string,
-    // Set when the command already runs as the server's background role work
-    background = false,
+    // Set when the command already runs as the server's background role work, with how many roles its earlier runs took care of
+    background?: { readonly settled: number },
 ): Effect.Effect<void | undefined, SendError> {
     const prefix = replyPrefix(config.serverId, context.message.guildId)
     const reply = (content: string) => replyText(context, content),
@@ -460,7 +524,9 @@ export function handleRoleCommand(
             return
         }
         const { client, message } = context
-        const source = { sourceId: message.id, createdAt: yield* sourceTimestamp(message) }
+        const source = background?.settled
+            ? yield* furtherSource
+            : { sourceId: message.id, createdAt: yield* sourceTimestamp(message) }
         const selfService =
             command.type === "verify" || command.type === "choose" || (name === "verify" && command.type === "status")
         const authority = yield* readSafetyAuthority(client, config.serverId, message.author.id)
@@ -488,22 +554,37 @@ export function handleRoleCommand(
         // named
         const verificationPanel = Effect.gen(function* () {
             const panel = (yield* memberPanels).find((p) => p.kind === "verification")
-            if (!panel) return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
+            if (!panel)
+                return yield* Effect.fail(
+                    new RoleHandlingError({
+                        stage: "panel",
+                        answer: withPrefix(
+                            `The rules are not set up yet. Post them with \`${verifySetExample}\``,
+                            prefix,
+                        ),
+                    }),
+                )
             return panel
         })
         const findPanel = (panelName: string) =>
             Effect.gen(function* () {
-                if (selfService) {
-                    const panel = (yield* memberPanels).find((p) => p.name === panelName)
-                    if (!panel) return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
-                    return panel
-                }
-                const value = yield* query({ type: "panel-show", name: panelName })
+                const value = yield* query({ type: "panel-show", name: panelName }).pipe(
+                    Effect.catchIf(
+                        (error) => error.status === 404,
+                        () =>
+                            Effect.fail(
+                                new RoleHandlingError({
+                                    stage: "panel",
+                                    answer: `There is no role panel named ${panelName}. See them all with ${code(`${prefix}roles list`)}`,
+                                }),
+                            ),
+                    ),
+                )
                 if (value.type !== "panel") return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
                 return value.panel
             })
         // A posted reaction panel changes under its posted message, except a switch to one choice, which members holding
-        // several of its roles would conflict with
+        // several of its roles would conflict with. That one waits for a new message, and the posted one works as before until then
         const inPlace = (panel: RolesPanel, patch: Extract<RolesManageOperation, { type: "panel-update" }>["patch"]) =>
             panel.kind === "reaction" &&
             panel.published?.revision === panel.revision &&
@@ -514,21 +595,26 @@ export function handleRoleCommand(
             Effect.gen(function* () {
                 const published = panel.published
                 if (!published) return undefined
-                const cleared = yield* syncPanelReactions(client, panel)
-                if (!cleared.length && !check) return undefined
-                const generation = published.clearGeneration
-                yield* worker
-                    ? worker.enqueue(published.messageId, cleared, generation)
-                    : store.reactionJobs({
-                          serverId: config.serverId,
-                          operation: {
-                              type: "enqueue",
-                              messageId: published.messageId,
-                              clearedEmojis: cleared,
-                              ...(generation !== undefined ? { clearGeneration: generation } : {}),
-                          },
-                      })
-                return undefined
+                const { cleared, missing } = yield* syncPanelReactions(client, panel),
+                    generation = published.clearGeneration
+                // An accepted rules message stays accepted without its reaction, so there is nobody to check. A check after a change takes only the
+                // roles the panel no longer gives, since a missing reaction can also mean that someone cleared the message
+                if (panel.kind === "reaction" && (cleared.length || check))
+                    yield* worker
+                        ? worker.enqueue(published.messageId, cleared, generation, !check)
+                        : store.reactionJobs({
+                              serverId: config.serverId,
+                              operation: {
+                                  type: "enqueue",
+                                  messageId: published.messageId,
+                                  clearedEmojis: cleared,
+                                  ...(generation !== undefined ? { clearGeneration: generation } : {}),
+                                  ...(check ? {} : { keepsRoles: true as const }),
+                              },
+                          })
+                return missing.length
+                    ? `NeonFlux could not add ${missing.length === published.mappings.length ? "its reactions, so members see nothing to click" : `its reaction for ${missing.join(" ")}`}. ${fixSentence({ permissions: ["AddReactions", "ReadMessageHistory"], channelId: published.channelId })}, then send ${code(`${prefix}roles reactions ${panel.name}`)}`
+                    : undefined
             }).pipe(
                 Effect.catch((error) =>
                     Effect.succeed(
@@ -597,6 +683,24 @@ export function handleRoleCommand(
         // command. Fluxer removes 20 roles per server every 10 seconds, so a removal its limit holds back waits for it. Each removal is its
         // own source, a retried one too, so a redelivered message applies nothing twice, and counts from when it runs, since the work may
         // wait behind other role work
+        // A reaction left on a panel would give its role back when NeonFlux next looks for reactions it missed
+        const takeReactionsOff = (name: string, userId: string, roleIds: ReadonlySet<string>, actor: ModerationActor) =>
+            contained(
+                Effect.gen(function* () {
+                    const found = yield* query({ type: "panel-show", name }, actor),
+                        published = found.type === "panel" ? found.panel.published : undefined
+                    if (found.type !== "panel" || found.panel.kind !== "reaction" || !published) return
+                    for (const { emoji, roleId } of published.mappings)
+                        if (roleIds.has(roleId))
+                            yield* client.messages.removeUserReaction(
+                                { id: published.messageId, channelId: published.channelId },
+                                emoji,
+                                userId,
+                                { timeoutMs: 5000 },
+                            )
+                }),
+                `Reactions of a member whose roles were taken back are still on role panel ${name}. Remove them by hand`,
+            )
         const withdrawMember = (userId: string, joinedAt: string, consumerPrefix: string, start: string) =>
             Effect.gen(function* () {
                 const member = format.userMention(userId),
@@ -748,6 +852,14 @@ export function handleRoleCommand(
                         )
                         return
                     }
+                    const panelName = /^panel:(.+):$/.exec(consumerPrefix)?.[1]
+                    if (panelName)
+                        yield* takeReactionsOff(
+                            panelName,
+                            userId,
+                            new Set(operations.map((operation) => operation.roleId)),
+                            moderationActor(authority),
+                        )
                     yield* card({
                         title: "Role removal",
                         description: summary(operations, claims, roleIds),
@@ -769,6 +881,21 @@ export function handleRoleCommand(
                 yield* backgroundRoleWork(client, config.serverId, work)
                 yield* reply(`Removing the roles ${feature} gave ${member}. NeonFlux replies here when it is done`)
             })
+        // Runs this command again as the server's background role work, once at first and then for each further part of a long removal
+        const runInBackground = (settled: number) =>
+            backgroundRoleWork(
+                client,
+                config.serverId,
+                handleRoleCommand(store, publishing, config, name, command, context, worker, joinedAt, {
+                    settled,
+                }).pipe(
+                    Effect.catchCause((cause) =>
+                        Cause.hasInterrupts(cause)
+                            ? Effect.failCause(cause)
+                            : warnFailure("A role removal could not be answered", cause),
+                    ),
+                ),
+            )
         if (command.type === "jobs" || command.type === "resume") {
             const current = yield* store.reactionJobs({ serverId: config.serverId, operation: { type: "list" } })
             if (current.type !== "jobs") return yield* Effect.fail(new RoleHandlingError({ stage: "claim" }))
@@ -799,7 +926,97 @@ export function handleRoleCommand(
             const failed = yield* syncReactions(panel, true)
             yield* reply(
                 failed ??
-                    `Checking the members panel ${panel.name} gave a role. They get or lose its roles to match their reactions, and anyone else reacts again`,
+                    (panel.kind === "verification"
+                        ? "NeonFlux's reaction is on the rules message"
+                        : `Checking the members panel ${panel.name} gave a role. They get or lose its roles to match their reactions, and anyone else reacts again`),
+            )
+            return
+        }
+        if (command.type === "catchup") {
+            if (command.action === "stop") {
+                let removed = 0,
+                    more = true
+                while (more) {
+                    const stopped = yield* store.waits({
+                        serverId: config.serverId,
+                        operation: { type: "stop", actor },
+                    })
+                    if (stopped.type !== "stopped") return
+                    removed += stopped.removed
+                    more = stopped.more
+                }
+                yield* reply(
+                    removed
+                        ? `Stopped. ${removed} ${removed === 1 ? "member" : "members"} did not get the autoroles yet`
+                        : "Nobody is waiting for the autoroles",
+                )
+                return
+            }
+            const waiting = yield* store.waits({ serverId: config.serverId, operation: { type: "count", actor } })
+            if (waiting.type !== "count") return
+            const minutes = (count: number, roles: number) => {
+                const wait = Math.max(1, Math.ceil((count * Math.max(1, roles) * 1.5) / 60))
+                return `about ${wait} ${wait === 1 ? "minute" : "minutes"}`
+            }
+            const follow = `See how far it is with ${code(`${prefix}autorole catchup`)}, or stop it with ${code(`${prefix}autorole catchup stop`)}`
+            if (waiting.waiting) {
+                yield* reply(
+                    `${waiting.more ? "More than " : ""}${waiting.waiting} ${waiting.waiting === 1 && !waiting.more ? "member still gets" : "members still get"} the autoroles, one after the other. Stop it with ${code(`${prefix}autorole catchup stop`)}`,
+                )
+                return
+            }
+            if (command.action === "status") {
+                yield* reply(`Nobody is waiting for the autoroles. Start with ${code(`${prefix}autorole catchup`)}`)
+                return
+            }
+            const found = yield* query({ type: "settings" })
+            if (found.type !== "settings") return
+            const { settings } = found,
+                listed = [
+                    ...new Set([
+                        ...settings.autoroleIds,
+                        ...(settings.reservations ?? []).flatMap((row) => row.roleIds),
+                    ]),
+                ]
+            if (!settings.autoroleEnabled || !listed.length) {
+                yield* reply(
+                    `Autorole has nothing to give yet. ${listed.length ? `Turn it on with ${code(`${prefix}autorole on`)}` : `Add a role with ${code(`${prefix}autorole add @role`)}`} first`,
+                )
+                return
+            }
+            const fresh = yield* readRoleAuthority(client, config.serverId, actor.userId, { readOnly: true }),
+                givable = listed.filter((id) => fresh.eligibleRoleIds.includes(id))
+            if (!givable.length) {
+                yield* reply(
+                    `NeonFlux can give none of the autoroles right now. ${code(`${prefix}health permissions`)} says what to change`,
+                )
+                return
+            }
+            yield* reply(
+                "Looking for members without the autoroles. NeonFlux replies here once it knows how many there are",
+            )
+            yield* client.schedule(
+                catchUpAutoroles(store, config.serverId, client, moderationActor(fresh), settings, givable).pipe(
+                    Effect.flatMap((count) =>
+                        reply(
+                            count
+                                ? `${count} ${count === 1 ? "member gets" : "members get"} the autoroles now, in ${minutes(count, givable.length)}. ${follow}`
+                                : `Everyone has the autoroles already. Members who still have to accept the rules, or whom a timeout or a quarantine holds back, get them after that`,
+                        ),
+                    ),
+                    Effect.catchCause((cause) =>
+                        Cause.hasInterrupts(cause)
+                            ? Effect.failCause(cause)
+                            : warnFailure("Members without the autoroles could not all be found", cause).pipe(
+                                  Effect.andThen(
+                                      reply(
+                                          `NeonFlux could not look through all members. The ones it found get the autoroles. Send ${code(`${prefix}autorole catchup`)} again later for the rest`,
+                                      ),
+                                  ),
+                                  Effect.ignore,
+                              ),
+                    ),
+                ),
             )
             return
         }
@@ -810,14 +1027,25 @@ export function handleRoleCommand(
         if (name === "verify" && command.type === "status") {
             const fresh = yield* roleMemberContext(client, config.serverId, actor.userId)
             const current = yield* store.memberQuery({ serverId: config.serverId, context: fresh.context }),
+                { acknowledged, accessRolePresent, accessConfirmed } = current.acknowledgment,
+                rules = current.panels.find((panel) => panel.kind === "verification"),
                 yes = (value: boolean) => (value ? "Yes" : "No")
             yield* card({
                 title: "Your verification",
                 fields: [
-                    ["Rules accepted", yes(current.acknowledgment.acknowledged)],
-                    ["Access role", current.acknowledgment.accessRolePresent ? "You have it" : "You don't have it"],
-                    ["Access confirmed", yes(current.acknowledgment.accessConfirmed)],
+                    ["Rules accepted", yes(acknowledged)],
+                    ["Access role", accessRolePresent ? "You have it" : "You don't have it"],
+                    ["Access confirmed", yes(accessConfirmed)],
                 ],
+                note: accessConfirmed
+                    ? "Nothing is left to do"
+                    : !rules?.published || !rules.enabled || !current.settings.verificationEnabled
+                      ? "Verification is not open right now. Ask server staff"
+                      : acknowledged && accessRolePresent
+                        ? "Ask server staff to check your access"
+                        : acknowledged
+                          ? `Send ${code(`${prefix}verify`)} for a new link, or ask server staff for the role`
+                          : `React to the rules in ${format.channelMention(rules.published.channelId)}, then send ${code(`${prefix}verify`)} if no link reached you`,
             })
             return
         }
@@ -929,22 +1157,20 @@ export function handleRoleCommand(
                 return
             }
             const found = yield* query({
-                type: "configuration-list",
+                type: "history",
                 ...(command.name ? { name: command.name } : {}),
                 ...(cursor ? { cursor } : {}),
             })
-            if (found.type !== "configurations") return
+            if (found.type !== "history") return
+            // A panel that never gave a role and one that does not exist both have no history
+            if (command.name && !found.changes.length) yield* findPanel(command.name)
             rememberPosition(key, found.nextCursor)
             yield* card({
-                title: "Role history",
+                title: command.name ? `Roles from panel ${command.name}` : "Roles given on joining",
                 description:
-                    found.references
-                        .map(
-                            (r) =>
-                                `${configuration(r.consumerKey)}: ${format.roleMention(r.roleId)}${r.postNo ? `, post #${r.postNo}` : ""}`,
-                        )
-                        .join("\n") || "No role history yet",
+                    found.changes.map(historyLine).join("\n") || "No role was given or taken in the last 180 days",
                 fields: found.nextCursor ? [["Next", code(`${start} next`)]] : [],
+                footer: "NeonFlux keeps role changes for 180 days",
             })
             return
         }
@@ -975,6 +1201,27 @@ export function handleRoleCommand(
                 },
                 fresh ? moderationActor(fresh) : actor,
             )
+            // On alone does nothing yet, so the answer names what is missing
+            if (command.enabled && !result.duplicate && result.type === "settings") {
+                const { autoroleIds, reservations } = result.settings
+                if (name === "autorole" && !autoroleIds.length && !reservations?.length)
+                    notes.push(`It has no role to give yet. Add one with ${code(`${prefix}autorole add @role`)}`)
+                if (name !== "autorole") {
+                    const posted = (yield* memberPanels).some(
+                        (panel) =>
+                            panel.kind === (name === "verify" ? "verification" : "reaction") &&
+                            panel.enabled &&
+                            !panel.withdrawing &&
+                            panel.published,
+                    )
+                    if (!posted)
+                        notes.push(
+                            name === "verify"
+                                ? `No rules message is posted yet, so nobody can accept them. Post it with ${code(withPrefix(verifySetExample, prefix))}`
+                                : `No role panel is posted yet. Post one with ${code(withPrefix(rolePostExample, prefix))}`,
+                        )
+                }
+            }
         }
         if (command.type === "cloudflare")
             result = yield* manage({ type: "settings", patch: { turnstileEnabled: command.enabled } })
@@ -1014,21 +1261,28 @@ export function handleRoleCommand(
                 yield* reply(
                     `${command.type === "delete" ? "Deleting" : command.type === "retire" ? "Retiring" : "Continuing the role removal of"} ${panel ? `panel ${panel.name}` : "autorole"}. NeonFlux replies here when it is done`,
                 )
-                yield* backgroundRoleWork(
-                    client,
-                    config.serverId,
-                    handleRoleCommand(store, publishing, config, name, command, context, worker, joinedAt, true).pipe(
-                        Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : warnFailure("A role removal could not be answered", cause),
-                        ),
-                    ),
-                )
+                yield* runInBackground(0)
                 return
             }
             // A panel continues through every revision, because an earlier one may be what stopped
             withdrawn = panel ? yield* withdrawPanel(panel, deletePanel) : yield* withdrawAutorole
+            // A long removal goes on by itself, behind the role work that waited for it, and says now and then how far it is
+            if (withdrawn && withdrawalGoesOn(withdrawn)) {
+                const settled = background.settled + withdrawn.settledTargets
+                if (Math.floor(settled / REMOVALS_PER_NOTE) > Math.floor(background.settled / REMOVALS_PER_NOTE))
+                    yield* reply(
+                        `${settled} roles are taken back so far. NeonFlux goes on and replies here when it is done`,
+                    )
+                yield* runInBackground(settled)
+                return
+            }
+            if (withdrawn?.withdrawal.status === "complete" && panel?.published) {
+                const link = panelLink(config.serverId, panel.published)
+                if (!withdrawn.withdrawal.deletePanel)
+                    notes.push(`Its message still stands, and reactions there do nothing: ${link}`)
+                else if (!(yield* deletePanelMessage(client, panel)))
+                    notes.push(`Its message could not be deleted and still stands: ${link}`)
+            }
         }
         if (command.type === "create")
             result = yield* manage({
@@ -1042,8 +1296,8 @@ export function handleRoleCommand(
             if (found.type !== "settings") return yield* Effect.fail(new RoleHandlingError({ stage: "identity" }))
             const roleIds =
                 command.operation === "add"
-                    ? [...new Set([...found.settings.autoroleIds, command.roleId])]
-                    : found.settings.autoroleIds.filter((id) => id !== command.roleId)
+                    ? [...new Set([...found.settings.autoroleIds, ...command.roleIds])]
+                    : found.settings.autoroleIds.filter((id) => !command.roleIds.includes(id))
             const fresh = yield* readRoleAuthority(client, config.serverId, actor.userId, {
                 configuration: true,
                 roleIds,
@@ -1234,24 +1488,35 @@ export function handleRoleCommand(
                     moderationActor(current),
                 )
             })
-        // The free name of a new reaction panel, or its panel when an earlier try saved it without posting it
-        const panelFor = (text: string) =>
+        // The free name of a new reaction panel, or its panel when an earlier try of the same command saved it without posting it. A panel that
+        // was prepared by hand has other emojis or roles and stays as it is
+        const panelFor = (post: Extract<RoleCommand, { type: "post" }>, sender: SafetyAuthority) =>
             Effect.gen(function* () {
-                const base = panelNameOf(text)
-                for (let at = 1; at <= PANEL_NAMES; at++) {
-                    const panelName = at === 1 ? base : `${base}-${at}`
-                    const panel = yield* findPanel(panelName).pipe(
-                        Effect.catch((error) =>
-                            error instanceof RolesStoreError && error.status === 404
-                                ? Effect.succeed(undefined)
-                                : Effect.fail(error),
-                        ),
+                const taken = new Map((yield* memberPanels).map((panel) => [panel.name, panel])),
+                    base =
+                        panelNameOf(post.text) ??
+                        panelNameOf(sender.channel?.name ?? "") ??
+                        panelNameOf(sender.roles.find((role) => role.id === post.mappings[0]!.roleId)?.name ?? "") ??
+                        "role-panel"
+                const left = (panel: RolesPanel) =>
+                    panel.kind === "reaction" &&
+                    !panel.published &&
+                    !panel.withdrawing &&
+                    panel.exclusive === post.exclusive &&
+                    panel.mappings.length === post.mappings.length &&
+                    panel.mappings.every(
+                        (mapping, index) =>
+                            mapping.emoji === post.mappings[index]!.emoji &&
+                            mapping.roleId === post.mappings[index]!.roleId &&
+                            !mapping.prerequisiteRoleIds.length &&
+                            !mapping.exclusionRoleIds.length,
                     )
+                for (let at = 1; ; at++) {
+                    const panelName = at === 1 ? base : `${base}-${at}`,
+                        panel = taken.get(panelName)
                     if (!panel) return { name: panelName }
-                    if (panel.kind === "reaction" && !panel.published && !panel.withdrawing)
-                        return { name: panelName, panel }
+                    if (left(panel)) return { name: panelName, panel }
                 }
-                return undefined
             })
         // One command sets a panel up: It saves the panel, posts its message and turns both on once the post is confirmed. Every permission is
         // checked before anything is saved, and a try that stopped halfway goes on when the command is sent again
@@ -1282,13 +1547,7 @@ export function handleRoleCommand(
             }
             const state = command.type === "set" ? yield* memberState : undefined,
                 rules = state?.panels.find((panel) => panel.kind === "verification")
-            const place = command.type === "post" ? yield* panelFor(command.text) : { name: "rules", panel: rules }
-            if (!place) {
-                yield* reply(
-                    `This server already has ${PANEL_NAMES} role panels with that text. Delete one with ${code(`${prefix}roles delete <name>`)} or change the text`,
-                )
-                return
-            }
+            const place = command.type === "post" ? yield* panelFor(command, sender) : { name: "rules", panel: rules }
             // Members accept the exact text they saw, so any other rules message asks everyone again
             const posted = rules?.published
             if (command.type === "set" && posted && !command.confirmed) {
@@ -1302,9 +1561,9 @@ export function handleRoleCommand(
                         rules.mappings[0]!.roleId === command.roleId
                 yield* reply(
                     !same
-                        ? `The rules panel is already posted in ${where}. A new one asks every member to accept the rules again, and features such as autorole and birthdays wait for each member until then. To post it, send the same command with ${code("confirm")} at the end`
+                        ? `The rules panel is already posted in ${where}. A new one asks every member to accept the rules again, and features such as autorole and birthdays wait for each member until then. To post it, send the same command, but start it with ${code(`${prefix}verify set confirm`)}`
                         : state!.settings.verificationEnabled && rules.enabled
-                          ? `Rules verification is already on with that panel in ${where}. If its message is gone, send the same command with ${code("confirm")} at the end`
+                          ? `Rules verification is already on with that panel in ${where}. If its message is gone, send the same command, but start it with ${code(`${prefix}verify set confirm`)}`
                           : `That rules panel is already posted in ${where}. Turn it on with ${code(rules.enabled ? `${prefix}verify module on` : `${prefix}roles enable ${rules.name}`)}`,
                 )
                 return
@@ -1426,6 +1685,13 @@ export function handleRoleCommand(
                 command.channelId,
                 !!draft.draft.content.embed,
             )
+            const missing = missingForReactions(client, fresh)
+            if (missing.length) {
+                yield* reply(
+                    `NeonFlux adds the reactions members click. ${fixSentence({ permissions: missing, channelId: command.channelId })}`,
+                )
+                return
+            }
             const reserved = yield* sendPanel(fresh, command.channelId, draft.draft.content, (postContext) => ({
                 type: "send",
                 kind: "draft",
@@ -1437,11 +1703,14 @@ export function handleRoleCommand(
             if (!reserved) return
             result = yield* bindPanel(panel, reserved.post)
             if (result && !result.duplicate && result.type === "panel") {
-                if (panel.published) notes.push("The earlier message no longer gives roles")
-                if (panel.kind === "reaction") {
-                    const failed = yield* syncReactions(result.panel)
-                    if (failed) notes.push(failed)
-                }
+                if (panel.published)
+                    notes.push(
+                        panel.kind === "verification"
+                            ? "Members accept the rules again on this message, and the earlier one no longer counts"
+                            : "The earlier message no longer gives roles",
+                    )
+                const failed = yield* syncReactions(result.panel)
+                if (failed) notes.push(failed)
             }
         }
         // The bot answers !verify with a link before it gets here, unless there is no website to link to
@@ -1450,30 +1719,33 @@ export function handleRoleCommand(
             return
         }
         if (command.type === "choose") {
-            const panel = (yield* memberPanels).find((p) => p.name === command.name)
-            if (!panel) return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
-            // The backend binds the published revision, so a command needs no panel message re-read
-            if (panel.published?.revision !== panel.revision) {
+            const open = (yield* memberPanels).filter((p) => p.kind === "reaction" && p.published && p.enabled),
+                panel = open.find((p) => p.name === command.name),
+                // The backend binds the posted settings, so a command needs no panel message re-read
+                published = panel?.published
+            if (!panel || !published) {
                 yield* reply(
-                    `Panel ${panel.name} was edited after it was published. An administrator must publish it again`,
+                    open.length
+                        ? `There is no role panel named ${command.name} to choose from. This server has ${someNames(open.map((p) => p.name))}`
+                        : "This server has no role panel to choose from",
                 )
                 return
             }
             const choices =
                 command.emoji === null
-                    ? panel.mappings.map((m) => ({
+                    ? published.mappings.map((m) => ({
                           type: "choose" as const,
                           name: panel.name,
-                          revision: panel.revision,
+                          revision: published.revision,
                           roleId: m.roleId,
                           selected: false,
                       }))
-                    : panel.mappings
+                    : published.mappings
                           .filter((m) => m.emoji === command.emoji)
                           .map((m) => ({
                               type: "choose" as const,
                               name: panel.name,
-                              revision: panel.revision,
+                              revision: published.revision,
                               roleId: m.roleId,
                               selected: true,
                           }))
@@ -1481,12 +1753,16 @@ export function handleRoleCommand(
                 yield* reply(`That emoji gives no role on panel ${panel.name}`)
                 return
             }
+            // One answer for all emojis. A change says more than the emojis that had nothing to take, and a change that did not work ends it
+            let answer: string | undefined
             for (let index = 0; index < choices.length; index++) {
-                const applied = yield* evaluateCommand(actor.userId, choices[index]!, index)
-                if (applied.result.duplicate) continue
-                yield* reply(requestText(applied.result, applied.outcome))
-                if (applied.outcome && applied.outcome.outcome !== "succeeded") break
+                const { result: chosen, outcome } = yield* evaluateCommand(actor.userId, choices[index]!, index)
+                if (chosen.duplicate) continue
+                if (answer === undefined || outcome || chosen.status !== "unchanged")
+                    answer = requestText(chosen, outcome)
+                if (outcome && outcome.outcome !== "succeeded") break
             }
+            if (answer) yield* reply(answer)
             return
         }
         if (command.type === "member") {
@@ -1502,8 +1778,13 @@ export function handleRoleCommand(
                 yield* reply(noNextPage(start))
                 return
             }
-            const fresh = yield* roleMemberContext(client, config.serverId, userId, actor.userId)
-            if (command.operation === "withdraw") {
+            // Someone who left took their roles along, so a reconcile settles their unconfirmed changes without a role read
+            const left =
+                command.operation === "reconcile" && !(yield* readNativeMember(client, config.serverId, userId)).member
+            const fresh = left
+                ? { context: { joinedAt: null, roleIds: [] as string[] }, authority: undefined }
+                : yield* roleMemberContext(client, config.serverId, userId, actor.userId)
+            if (command.operation === "withdraw" && fresh.context.joinedAt !== null) {
                 yield* withdrawMember(userId, fresh.context.joinedAt, consumerPrefix, start)
                 return
             }
@@ -1512,10 +1793,9 @@ export function handleRoleCommand(
                 {
                     type: "claim-list",
                     userId,
-                    ...(command.operation === "reconcile" ? {} : { joinedAt: fresh.context.joinedAt }),
                     ...(cursor ? { cursor } : {}),
                 },
-                moderationActor(fresh.authority),
+                fresh.authority ? moderationActor(fresh.authority) : actor,
             )
             if (claims.type !== "claims") return yield* Effect.fail(new RoleHandlingError({ stage: "identity" }))
             rememberPosition(key, claims.nextCursor)
@@ -1549,7 +1829,9 @@ export function handleRoleCommand(
                     },
                 })
                 lines.push(
-                    `${format.roleMention(recorded.claim.roleId)}: ${claimStates[recorded.claim.status]}, ${recorded.claim.owned ? "given by NeonFlux" : "not confirmed as given by NeonFlux"}`,
+                    left
+                        ? `${format.roleMention(recorded.claim.roleId)}: Settled, since the member left the server`
+                        : `${format.roleMention(recorded.claim.roleId)}: ${claimStates[recorded.claim.status]}, ${recorded.claim.owned ? "given by NeonFlux" : "not confirmed as given by NeonFlux"}`,
                 )
             }
             yield* card({
@@ -1575,7 +1857,9 @@ export function handleRoleCommand(
             const { withdrawal: current, conflicts } = withdrawn
             yield* reply(
                 current.status === "complete"
-                    ? `${current.deletePanel ? "Deleted" : "Retired"}. The roles it gave are removed`
+                    ? [`${current.deletePanel ? "Deleted" : "Retired"}. The roles it gave are removed`, ...notes].join(
+                          ". ",
+                      )
                     : `${current.status === "blocked" ? "Stopped" : "Still removing roles"}, at least ${current.remainingAtLeast} left${conflicts ? `, ${conflicts} not confirmed` : ""}\nContinue: ${again(current)}`,
             )
             return
@@ -1585,18 +1869,25 @@ export function handleRoleCommand(
         if (result.type === "panel")
             yield* command.type === "create"
                 ? card(panelCard(result.panel, prefix))
-                : reply([panelChange(command, result.panel), ...notes].join(". "))
+                : reply([panelChange(command, result.panel, prefix), ...notes].join(". "))
         if (result.type === "settings") {
             const s = result.settings
             yield* reply(
                 command.type === "module"
-                    ? `${name === "roles" ? "Role panels" : name === "verify" ? "Rules verification" : "Autorole"} ${command.enabled ? "on" : "off"}`
+                    ? [
+                          `${name === "roles" ? "Role panels are" : name === "verify" ? "Rules verification is" : "Autorole is"} ${command.enabled ? "on" : "off"}`,
+                          ...notes,
+                      ].join(". ")
                     : command.type === "cloudflare"
                       ? `The web check ${command.enabled ? "asks Cloudflare too" : "no longer asks Cloudflare"}`
                       : command.type === "humans"
                         ? `Autorole now gives roles to ${s.humansOnly ? "humans only" : "humans and bots"}`
                         : command.type === "autorole"
-                          ? `${format.roleMention(command.roleId)} ${command.operation === "add" ? "added to" : "removed from"} autorole`
+                          ? `${roles(command.roleIds)} ${command.operation === "add" ? "added to" : "removed from"} autorole${
+                                command.operation === "add" && !s.autoroleEnabled
+                                    ? `. Autorole is off, so turn it on with ${code(`${prefix}autorole on`)}`
+                                    : ""
+                            }`
                           : command.type === "reservation"
                             ? command.roleIds.length
                                 ? `${format.userMention(command.userId)} gets ${roles(command.roleIds)} on joining`
@@ -1608,14 +1899,16 @@ export function handleRoleCommand(
         Effect.catch((error) =>
             reply(
                 error instanceof RolesStoreError
-                    ? rolesErrorMessage(error)
-                    : error instanceof PublishingStoreError
-                      ? // Posting the panel was refused, which says nothing about its roles
-                        publishingErrorMessage(error)
-                      : error instanceof PublishingPermissionError && error.stage === "destination" && panelChannel
-                        ? `NeonFlux posts panels in a text or announcement channel. ${fixSentence({ permissions: ["ViewChannel", "SendMessages"], channelId: panelChannel })}`
-                        : (error instanceof RolePermissionError && rolePermissionFix(error)) ||
-                          "NeonFlux couldn't confirm the member's roles or the panel. Check them before you try again",
+                    ? withPrefix(rolesErrorMessage(error), prefix)
+                    : error instanceof RoleHandlingError && error.answer
+                      ? error.answer
+                      : error instanceof PublishingStoreError
+                        ? // Posting the panel was refused, which says nothing about its roles
+                          publishingErrorMessage(error)
+                        : error instanceof PublishingPermissionError && error.stage === "destination" && panelChannel
+                          ? `NeonFlux posts panels in a text or announcement channel. ${fixSentence({ permissions: ["ViewChannel", "SendMessages"], channelId: panelChannel })}`
+                          : (error instanceof RolePermissionError && rolePermissionFix(error)) ||
+                            "NeonFlux couldn't confirm the member's roles or the panel. Check them before you try again",
             ),
         ),
     )

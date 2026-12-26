@@ -14,11 +14,20 @@ import { serviceMutation } from "./serviceGuard.ts"
 import type { MutationCtx } from "./_generated/server.js"
 import type { Doc } from "./_generated/dataModel.js"
 import { internal } from "./_generated/api.js"
-import { memberContext, ROLES_BATCH, ROLES_MARGIN, ROLES_RETENTION, safeRole } from "./rolesDomain.ts"
+import { memberContext, ROLES_BATCH, ROLES_DAY, ROLES_RETENTION, safeRole } from "./rolesDomain.ts"
 import { dropUndesiredReferences, grantEligibility, participationAvailability, rolePolicy } from "./roleClaims.ts"
-import { ownerReferences, publicRoleClaim, roleAttempt, rolesAcknowledgment, rolesReceipt } from "./rolesStore.ts"
+import {
+    dispatchClosedAt,
+    forgetRoleOwner,
+    ownerReferences,
+    publicRoleClaim,
+    roleAttempt,
+    rolesAcknowledgment,
+    rolesReceipt,
+} from "./rolesStore.ts"
 import { requireAdministrator } from "./moderationStore.ts"
 import { decode, fail, requireServer, integer, source } from "./validation.ts"
+import { cleanupAutoroleWaits } from "./autoroleWaits.ts"
 import { reactionFence } from "./roleReactions.ts"
 import { levelAttemptFence, levelRemovalEligibility } from "./levelingRoles.ts"
 import { pickerAttemptFence, pickerRemovalEligibility } from "./rolePickerRoles.ts"
@@ -131,8 +140,7 @@ export const dispatch = serviceMutation({
                     !panel?.enabled ||
                     panel.withdrawing ||
                     !policy.settings.panelsEnabled ||
-                    panel.published?.revision !== operation.revision ||
-                    panel.revision !== operation.revision
+                    panel.published?.revision !== operation.revision
                 )
                     fail(403, "Role panel unavailable")
                 panelChanged(panel)
@@ -205,11 +213,10 @@ export const reconcile = serviceMutation({
         // One command reconciles each unconfirmed role of a member once
         if (!(await rolesReceipt(ctx, identity.serverId, `${identity.messageId}:reconcile:${attempt._id}`, now)))
             return { recorded: false, claim: await publicRoleClaim(ctx, owner) }
-        const closedAt =
-            attempt.dispatchExpiresAt +
-            (attempt.dispatchedAt === undefined ? 0 : attempt.nativeDeadlineMs + ROLES_MARGIN)
+        const closedAt = dispatchClosedAt(attempt)
         if (attempt.outcome === "pending" || observedAt < closedAt || now < closedAt)
             fail(409, "Role dispatch window remains open")
+        // Someone who left, whose observation names no membership, took the role along like someone who rejoined
         const sameEpoch = observedEpoch === owner.joinedAt
         if (attempt.outcome !== "uncertain" && sameEpoch && observation.present)
             return { recorded: false, claim: await publicRoleClaim(ctx, owner) }
@@ -266,20 +273,69 @@ export const observe = serviceMutation({
     handler: async (ctx, { request }): Promise<RolesObserveResult> => {
         const input = decode(RolesObserveRequest, request),
             serverId = input.serverId
+        if (input.mode === "left") {
+            const now = Date.now()
+            await recordDeparture(ctx, serverId, input.userId, integer(input.observedAt, now - 60000, now + 1000))
+            return { uncertainAttempts: 0 }
+        }
         // A restarted bot holds no unclaimed verification grant, so the proof can reserve it again within its own window
-        if (input.mode === "restart")
-            for (const attempt of await ctx.db
-                .query("roleAttempts")
-                .withIndex("by_server_pending", (q) => q.eq("serverId", serverId).eq("outcome", "pending"))
-                .take(ROLES_BATCH))
-                if (attempt.dispatchedAt === undefined && attempt.sourceId.startsWith("verify_"))
-                    await expire(ctx, attempt, Date.now())
+        for (const attempt of await ctx.db
+            .query("roleAttempts")
+            .withIndex("by_server_pending", (q) => q.eq("serverId", serverId).eq("outcome", "pending"))
+            .take(ROLES_BATCH))
+            if (attempt.dispatchedAt === undefined && attempt.sourceId.startsWith("verify_"))
+                await expire(ctx, attempt, Date.now())
         const aged = await age(ctx, Date.now(), serverId)
         if (aged.processed === ROLES_BATCH)
             await ctx.scheduler.runAfter(0, internal.roleLifecycle.observe, { request: input })
         return { uncertainAttempts: aged.uncertain }
     },
 })
+/** Role records and an accepted rules message stay this long after their member left */
+const DEPARTED_MS = 30 * ROLES_DAY
+/** Members who left whose records one cleanup pass deletes, and role records of one of them it reads */
+const DEPARTED_BATCH = 8
+const roleRows = (ctx: MutationCtx, serverId: string, userId: string) =>
+    ctx.db
+        .query("roleOwnership")
+        .withIndex("by_server_member_role", (q) => q.eq("serverId", serverId).eq("userId", userId))
+const acknowledgmentRows = (ctx: MutationCtx, serverId: string, userId: string) =>
+    ctx.db
+        .query("roleAcknowledgments")
+        .withIndex("by_server_member", (q) => q.eq("serverId", serverId).eq("userId", userId))
+/** Notes that a member left. Someone NeonFlux keeps no role record or acceptance of needs no note */
+async function recordDeparture(ctx: MutationCtx, serverId: string, userId: string, leftAt: number) {
+    if (!(await roleRows(ctx, serverId, userId).first()) && !(await acknowledgmentRows(ctx, serverId, userId).first()))
+        return
+    const old = await ctx.db
+            .query("roleDepartures")
+            .withIndex("by_server_member", (q) => q.eq("serverId", serverId).eq("userId", userId))
+            .unique(),
+        value = { leftAt, expiresAt: leftAt + DEPARTED_MS }
+    if (old) await ctx.db.patch(old._id, value)
+    else await ctx.db.insert("roleDepartures", { serverId, userId, ...value })
+}
+/** Deletes the role records and acceptances of memberships that ended 30 days ago. A member who came back keeps the ones of the new membership */
+async function cleanupDepartures(ctx: MutationCtx, now: number) {
+    const departures = await ctx.db
+        .query("roleDepartures")
+        .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
+        .take(DEPARTED_BATCH)
+    let more = departures.length === DEPARTED_BATCH
+    for (const departure of departures) {
+        const { serverId, userId, leftAt } = departure,
+            ended = (row: { joinedAt: string }) => Date.parse(row.joinedAt) <= leftAt
+        // Memberships follow each other in the index, so the ended ones come first
+        const owners = await roleRows(ctx, serverId, userId).take(ROLES_BATCH)
+        for (const owner of owners.filter(ended)) await forgetRoleOwner(ctx, owner, now)
+        for (const row of (await acknowledgmentRows(ctx, serverId, userId).take(ROLES_BATCH)).filter(ended))
+            await ctx.db.delete(row._id)
+        // The rest of a member with more records goes with the next pass
+        if (owners.length === ROLES_BATCH && owners.every(ended)) more = true
+        else await ctx.db.delete(departure._id)
+    }
+    return more
+}
 export async function cleanupRoles(ctx: MutationCtx, now: number) {
     const aged = await age(ctx, now)
     const attempts = await ctx.db
@@ -320,14 +376,19 @@ export async function cleanupRoles(ctx: MutationCtx, now: number) {
         .withIndex("by_expiry", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
         .take(ROLES_BATCH)
     for (const job of reactions) if (!job.active) await ctx.db.delete(job._id)
+    const waits = await cleanupAutoroleWaits(ctx, now),
+        departed = await cleanupDepartures(ctx, now)
     return {
-        more: [
-            aged.processed,
-            attempts.length,
-            receipts.length,
-            participation.length,
-            jobs.length,
-            reactions.length,
-        ].some((x) => x === ROLES_BATCH),
+        more:
+            departed ||
+            [
+                aged.processed,
+                attempts.length,
+                receipts.length,
+                participation.length,
+                jobs.length,
+                reactions.length,
+                waits,
+            ].some((x) => x === ROLES_BATCH),
     }
 }

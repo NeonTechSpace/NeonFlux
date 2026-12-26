@@ -20,7 +20,7 @@ import { createBotOptions } from "../src/bot.ts"
 import { audiences, helpCard } from "../src/help.ts"
 import type { HelpDeskStore } from "../src/helpdesk-store.ts"
 import { onboardingCritical, onboardingPublic, parseOnboardingCommand } from "../src/onboarding-command.ts"
-import type { OnboardingStore } from "../src/onboarding-store.ts"
+import { OnboardingStoreError, type OnboardingStore } from "../src/onboarding-store.ts"
 import { createOnboardingRuntime } from "../src/onboarding.ts"
 import { withRoleMember } from "../src/roles.ts"
 import { parsePresetCommand } from "../src/preset-command.ts"
@@ -31,12 +31,14 @@ import type { ResponseStore } from "../src/responses-store.ts"
 import { boundary, platform, token } from "./moderation-fixture.ts"
 import { rolesBoundary } from "./roles-fixture.ts"
 import { nativeRoles } from "./roles-native-fixture.ts"
+import { greetingsBoundary } from "./welcome-fixture.ts"
 
 // An in-memory onboarding backend. progress answers each member, and every request is kept
 function onboardingBoundary(view: OnboardingView, progress: (context: RolesMemberContext) => OnboardingProgress) {
     const gets: OnboardingGetRequest[] = [],
         manages: OnboardingManageRequest[] = [],
-        members: OnboardingMemberRequest[] = []
+        members: OnboardingMemberRequest[] = [],
+        gone: string[][] = []
     const store: OnboardingStore = {
         get: (input) =>
             Effect.sync(() => {
@@ -53,8 +55,13 @@ function onboardingBoundary(view: OnboardingView, progress: (context: RolesMembe
                 members.push(structuredClone(input))
                 return progress(input.context)
             }),
+        gone: (input) =>
+            Effect.sync(() => {
+                gone.push([...input.channelIds])
+                return null
+            }),
     }
-    return { store, gets, manages, members }
+    return { store, gets, manages, members, gone }
 }
 const settings = (roleId: string): OnboardingSettings => ({
     enabled: true,
@@ -68,6 +75,7 @@ const settings = (roleId: string): OnboardingSettings => ({
 
 test("Commands parse as the help describes, and only the member checklist is public", () => {
     assert.deepEqual(parseOnboardingCommand([]), { type: "progress" })
+    assert.deepEqual(parseOnboardingCommand(["reconcile", "<@123>"]), { type: "reconcile", userId: "123" })
     assert.deepEqual(parseOnboardingCommand(["add", "panel", "Colors"]), {
         type: "add",
         step: { type: "panel", name: "colors" },
@@ -389,6 +397,106 @@ test("The checklist is read again after ten minutes, and a changed checklist is 
                 })
                 assert.equal((yield* runtime.current)?.settings.enabled, false)
                 assert.equal(remote.gets.length, 2)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("A failed read keeps the last checklist, and members who changed roles before the first one are looked at later", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const remote = onboardingBoundary({ revision: 1, settings: settings("1"), roleSteps: [["5"]] }, () => ({
+                        enabled: true,
+                        steps: [],
+                        complete: false,
+                    })),
+                    works = remote.store.get
+                const bot = yield* createTestBot({ token: "synthetic-onboarding-token" }),
+                    p = nativeRoles(bot),
+                    runtime = createOnboardingRuntime(remote.store, undefined, bot.fixtures.ids.guild)
+                const fails = () => Effect.fail(new OnboardingStoreError({ operation: "get", status: 503 }))
+                const changed = (userId: string, roleIds: string[]) =>
+                    runtime
+                        .memberUpdated(bot.client, {
+                            userId,
+                            roleIds,
+                            joinedAt: "2026-10-10T00:00:00.000Z",
+                            isBot: false,
+                        })
+                        .pipe(Effect.andThen(bot.idle()))
+                remote.store.get = fails
+                yield* changed(p.targetId, ["5"])
+                yield* changed(p.targetId, ["5"])
+                assert.equal(remote.members.length, 0)
+                // Staff who ask read it again at once, and the next role change of anyone brings the missed member along
+                remote.store.get = works
+                assert.equal((yield* runtime.read).revision, 1)
+                yield* changed(bot.fixtures.ids.user, [])
+                assert.deepEqual(
+                    remote.members.map((row) => row.context.userId),
+                    [p.targetId],
+                )
+                remote.store.get = fails
+                yield* TestClock.adjust("10 minutes")
+                assert.equal((yield* runtime.current)?.revision, 1)
+                remote.store.get = works
+                const reads = remote.gets.length
+                yield* TestClock.adjust("1 minute")
+                yield* runtime.current
+                assert.equal(remote.gets.length, reads + 1)
+            }),
+        ).pipe(Effect.provide(TestClock.layer())),
+    )
+})
+
+test("Staff read that the checklist's greeting is off and that a step's channel is gone, and settle an unconfirmed completion role", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const roles = rolesBoundary(),
+                    serverId = createFixtures().ids.guild
+                const remote = onboardingBoundary({ revision: 1, settings: settings("9"), roleSteps: [["9"]] }, () => ({
+                    enabled: true,
+                    steps: [],
+                    complete: false,
+                }))
+                const greetings = greetingsBoundary()
+                greetings.policy.welcome = false
+                const bot = yield* createTestBot(
+                        createBotOptions(
+                            { token, serverId },
+                            { roles: roles.store, onboarding: remote.store, greetings: greetings.store },
+                        ),
+                    ),
+                    f = bot.fixtures,
+                    p = nativeRoles(bot)
+                bot.rest.respond("GET /guilds/:id/channels", { body: [f.channel({ id: f.ids.channel })] })
+                yield* bot.ready()
+                const send = (content: string) =>
+                    bot.emit("MESSAGE_CREATE", f.message({ content })).pipe(
+                        Effect.andThen(bot.idle()),
+                        Effect.map(() => JSON.stringify(p.send.requests().at(-1)!.body)),
+                    )
+                assert.match(
+                    yield* send("!onboarding on"),
+                    /checklist is on\. The welcome greeting is off, so new members/,
+                )
+                const status = yield* send("!onboarding status")
+                assert.match(status, /The welcome greeting is off/)
+                assert.match(status, /2\. Say hello\. Its channel was deleted/)
+                assert.deepEqual(remote.gone, [["70"]])
+                greetings.policy.welcome = true
+                assert.doesNotMatch(yield* send("!onboarding on"), /greeting is off/)
+                // The channel's delete event takes the step off the list without a command
+                yield* bot.emit("CHANNEL_DELETE", f.channel({ id: "70" })).pipe(Effect.andThen(bot.idle()))
+                yield* bot.emit("CHANNEL_DELETE", f.channel({ id: f.nextId() })).pipe(Effect.andThen(bot.idle()))
+                assert.deepEqual(remote.gone, [["70"], ["70"]])
+                assert.match(
+                    yield* send(`!onboarding reconcile <@${p.targetId}>`),
+                    /No unconfirmed role change for this member/,
+                )
+                assert.equal(bot.failures().length, 0)
             }),
         ).pipe(Effect.provide(TestClock.layer())),
     )

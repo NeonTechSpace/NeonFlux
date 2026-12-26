@@ -13,6 +13,7 @@ import {
     DashboardReadyRequest,
     DashboardRoleExecuteRequest,
     DashboardRoleOperation,
+    DashboardRoleProgressRequest,
     type DashboardPublishingReserveResult,
     type DashboardRoleCompleteResult,
     type DashboardRoleExecuteResult,
@@ -22,20 +23,28 @@ import {
 import { liveGrant, recordCreatorCheck, renewedDashboardSession, verifiedManager } from "./dashboard.ts"
 import { renewalIdentity } from "./dashboardProvider.ts"
 import { evaluateRolesMerge, validExpectedBase } from "./configurationMerge.ts"
-import { MAX_ACTIVE_DASHBOARD_JOBS, activeDashboardJobStatus, configurationScopes } from "./configurationScope.ts"
+import {
+    MAX_ACTIVE_DASHBOARD_JOBS,
+    activeDashboardJobStatus,
+    configurationScopes,
+    requestTargets,
+    retriedRequests,
+} from "./configurationScope.ts"
 import { validExpectedFieldRevs } from "./configurationScopeRevisions.ts"
-import { publicRolePanel, readRolesSettings } from "./rolesStore.ts"
+import { publicRolePanel, readRolesSettings, ROLE_PUBLICATION_EXPIRY_MS } from "./rolesStore.ts"
 import { applyRoleManagement, changeRoles } from "./roles.ts"
 import { mappings, rolesCritical } from "./rolesDomain.ts"
 import { publishingContent } from "./publishingDomain.ts"
 import { canonicalJson, decode, fail, requireId, name, integer } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
-import type { MutationCtx } from "./_generated/server.js"
-import type { FieldConflictDetail } from "../dashboard-contracts.js"
+import type { MutationCtx, QueryCtx } from "./_generated/server.js"
+import type { DashboardListedRoleJob, FieldConflictDetail } from "../dashboard-contracts.js"
+import { requestSubject } from "./auditLog.ts"
 import { publicAttempt, reservePublishing } from "./publishing.ts"
 
 const ROLE_JOB_EXPIRY_MS = 60000
-const ROLE_PUBLICATION_EXPIRY_MS = 120000
+/** How long a running role removal may say nothing. The bot reports after every 500 roles, which Fluxer's limit stretches to about four minutes */
+const ROLE_REMOVAL_QUIET_MS = 600000
 
 export function publicDashboardRoleJob(row: Doc<"dashboardRoleJobs">): DashboardRoleJob {
     return {
@@ -51,7 +60,30 @@ export function publicDashboardRoleJob(row: Doc<"dashboardRoleJobs">): Dashboard
         ...(row.conflictKeys?.length ? { conflictKeys: row.conflictKeys } : {}),
         ...(row.state === "failed" && row.result !== undefined ? { saved: true as const } : {}),
         ...(row.publication ? { publication: row.publication } : {}),
+        ...(row.done !== undefined ? { done: row.done } : {}),
     }
+}
+const roleTargets = (row: Doc<"dashboardRoleJobs">) => {
+    const targets = requestTargets("roles", row.operation)
+    // A message that was not posted is not made up for by a change that posts none
+    return row.publication ? [...targets, `${targets[0]}:posted`] : targets
+}
+/** The newest role requests of a server, as pages and AI keys read them, without their content */
+export async function recentRoleJobs(ctx: QueryCtx, serverId: string): Promise<DashboardListedRoleJob[]> {
+    const rows = await ctx.db
+            .query("dashboardRoleJobs")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .order("desc")
+            .take(10),
+        retried = retriedRequests(rows, roleTargets)
+    return rows.map((row) => {
+        const { operation, publication: _, ...job } = publicDashboardRoleJob(row)
+        return {
+            ...job,
+            subject: requestSubject(operation),
+            ...(retried.has(row) ? { retried: true as const } : {}),
+        }
+    })
 }
 // Each section changes only its own settings
 const sectionSettings: Record<"reaction" | "autorole" | "verification", string[]> = {
@@ -65,7 +97,9 @@ const isWithdrawalOperation = (op: DashboardRoleOperation) =>
 function operation(value: unknown, section: "reaction" | "autorole" | "verification"): DashboardRoleOperation {
     const op = decode(DashboardRoleOperation, value)
     if (op.type === "settings") {
-        if (Object.keys(op.patch).some((key) => !sectionSettings[section].includes(key))) fail(400, "Invalid request")
+        const other = Object.keys(op.patch).find((key) => !sectionSettings[section].includes(key))
+        if (other)
+            fail(400, `The section ${section} has no setting ${other}. It has ${sectionSettings[section].join(", ")}`)
         return op
     }
     if (op.type === "autorole-retire") {
@@ -310,6 +344,7 @@ export const queue = action({
         })
     },
 })
+const UNCONFIRMED_POST = "NeonFlux could not confirm whether the panel posted. Check the channel before trying again"
 export const expire = internalMutation({
     args: { id: v.id("dashboardRoleJobs") },
     handler: async (ctx, { id }) => {
@@ -317,7 +352,11 @@ export const expire = internalMutation({
         if (row && (row.state === "queued" || row.state === "configured") && row.expiresAt <= Date.now())
             await ctx.db.patch(id, {
                 state: "failed",
-                error: "The bot did not finish this change in time. Check that it is online and try again",
+                error: row.attemptId
+                    ? UNCONFIRMED_POST
+                    : row.state === "configured" && isWithdrawalOperation(row.operation as DashboardRoleOperation)
+                      ? "The bot stopped before all roles were taken back. Check that it is online, then continue"
+                      : "The bot did not finish this change in time. Check that it is online and try again",
             })
     },
 })
@@ -413,6 +452,21 @@ export const execute = serviceMutation({
         return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!), result }
     },
 })
+/** The bot still takes roles back. A removal takes longer than other changes, so its request stays open while the bot reports on it */
+export const progress = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }) => {
+        const input = decode(DashboardRoleProgressRequest, request),
+            id = ctx.db.normalizeId("dashboardRoleJobs", input.jobId),
+            job = id ? await ctx.db.get(id) : null
+        if (!job || job.serverId !== input.serverId) fail(403, "Dashboard grant mismatch")
+        if (job.state !== "configured" || !isWithdrawalOperation(job.operation as DashboardRoleOperation)) return null
+        const expiresAt = Date.now() + ROLE_REMOVAL_QUIET_MS
+        await ctx.db.patch(job._id, { expiresAt, done: input.done })
+        await ctx.scheduler.runAt(expiresAt, internal.dashboardRoles.expire, { id: job._id })
+        return null
+    },
+})
 export const failJob = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }) => {
@@ -424,7 +478,7 @@ export const failJob = serviceMutation({
             await ctx.db.patch(job._id, {
                 state: "failed",
                 error: job.attemptId
-                    ? "NeonFlux could not confirm whether the panel posted. Check the channel before trying again"
+                    ? UNCONFIRMED_POST
                     : job.state === "configured" && job.publication
                       ? `The panel was not published${input.reason ? `: ${input.reason}` : ""}. Publish it from the panel's own form`
                       : (input.reason ??
@@ -539,8 +593,9 @@ export const complete = serviceMutation({
         const jobOp = job.operation as DashboardRoleOperation
         if (isWithdrawalOperation(jobOp)) {
             if (job.state === "applied") return { job: publicDashboardRoleJob(job) }
-            if (job.state !== "configured") fail(409, "Dashboard role withdrawal job changed")
-            await ctx.db.patch(job._id, { state: "applied" })
+            // A removal that went on after its request ran out is done all the same
+            if (job.state !== "configured" && job.state !== "failed") fail(409, "Dashboard role withdrawal job changed")
+            await ctx.db.patch(job._id, { state: "applied", error: undefined })
             return { job: publicDashboardRoleJob((await ctx.db.get(job._id))!) }
         }
         if (!job.attemptId) fail(409, "Dashboard panel job changed")

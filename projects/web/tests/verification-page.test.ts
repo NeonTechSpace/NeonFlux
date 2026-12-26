@@ -383,9 +383,22 @@ test("Staff assistance pauses the canvas and expiry shows how to get a new link"
         tick?.()
     })
     assert.ok(ui.getByRole("heading", { name: "Time is up" }))
-    assert.ok(ui.getByText(/rules message.*for a new link/))
+    assert.ok(ui.getByText(/new link.*reaction off the rules message/))
     assert.ok(ui.queryByRole("application") === null)
     assert.equal(motion.pending(), 0)
+})
+
+test("A device whose clock is minutes off counts down the real time that is left", async (context) => {
+    // The check ends at 190000, and this device is four minutes ahead of the website
+    context.mock.method(Date, "now", () => 340000)
+    motionCanvas(context)
+    context.mock.method(globalThis, "fetch", async () => Response.json({ ...activeView(), now: 100000 }))
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    assert.equal(ui.queryByRole("heading", { name: "Time is up" }), null)
+    assert.ok(ui.getByRole("application"))
 })
 
 test("The assistance block gives the request reference until the request is solved", async (context) => {
@@ -990,6 +1003,6 @@ test("A staff review is available before starting and a timed out role grant poi
     await act(async () => {
         fireEvent.click(ui.getByRole("button", { name: "Check again" }))
     })
-    assert.match(ui.getByRole("alert").textContent!, /\$\$verify status/)
+    assert.match(ui.getByRole("alert").textContent!, /Send \$\$verify in the server/)
     assert.equal(ui.queryByRole("button", { name: "Copy review command" }), null)
 })

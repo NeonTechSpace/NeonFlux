@@ -11,6 +11,7 @@ import { createDashboardPanelPublisher, startDashboardRolesWorker } from "../src
 import { fakeClient, mockBackend } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
+import { rolesBoundary } from "./roles-fixture.ts"
 
 test("Native dashboard publication preserves Manage community authority and seeds only the bound panel message", async (t) => {
     for (const resume of [false, true])
@@ -222,6 +223,51 @@ test("A role message for a channel NeonFlux cannot write in fails with the missi
                     yield* Deferred.await(failed),
                     `Grant Send messages to the NeonFlux role and allow it in <#${f.ids.channel}>`,
                 )
+            }),
+        ),
+    )
+})
+
+test("A website change of the autorole list goes on while the list still holds a deleted role", async (t) => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-dashboard-native-token" }),
+                    p = platform(bot, { actorOwner: true }),
+                    f = bot.fixtures,
+                    now = yield* Clock.currentTimeMillis
+                const job: DashboardRoleJob = {
+                    id: "synthetic_dashboard_job",
+                    actorId: f.ids.user,
+                    section: "autorole",
+                    expectedRevision: 0,
+                    state: "queued",
+                    createdAt: now,
+                    expiresAt: now + 120000,
+                    operation: { type: "settings", patch: { autoroleIds: [p.targetRole.id, f.nextId()] } },
+                }
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: f.user({ id: f.ids.user }) })
+                const answered = yield* Deferred.make<string>()
+                let served = 0
+                mockBackend(t, async (call) => {
+                    if (call.path === "/dashboard-roles/ready") return { jobs: served++ ? [] : [job] }
+                    await Effect.runPromise(Deferred.succeed(answered, call.path))
+                    return call.path === "/dashboard-roles/execute" ? { job: { ...job, state: "applied" } } : null
+                })
+                const worker = yield* startDashboardRolesWorker(
+                    {
+                        token,
+                        serverId: f.ids.guild,
+                        backend: {
+                            url: "https://synthetic-dashboard.convex.cloud",
+                            secret: Redacted.make("synthetic-dashboard-service-secret"),
+                        },
+                    },
+                    bot.client,
+                )
+                yield* worker.notify(["roles"])
+                // The backend decides about the deleted role, since it knows whether the list held it before
+                assert.equal(yield* Deferred.await(answered), "/dashboard-roles/execute")
             }),
         ),
     )
@@ -475,6 +521,96 @@ test("Dashboard panel-retire refuses non-admin ManageGuild actors and runs withd
                 assert.equal(completedId, "job_retire_admin")
                 assert.equal((executePayloads[0] as { adminAuthorized?: boolean }).adminAuthorized, true)
                 assert.equal(managePayloads[0]?.source, "dashboard")
+            }),
+        ),
+    )
+})
+
+test("A website removal of more roles than one run takes goes on by itself and says how far it is", async (t) => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: Redacted.value(token) }),
+                    f = bot.fixtures
+                platform(bot, { actorOwner: false, actorPermissions: Permissions.Administrator })
+                bot.rest.respond(`GET /users/${f.ids.user}`, { body: f.user({ id: f.ids.user }) })
+
+                const now = yield* Clock.currentTimeMillis,
+                    done = yield* Deferred.make<void>(),
+                    progress: number[] = [],
+                    left = Array.from({ length: 53 }, () => ({
+                        userId: f.nextId(),
+                        joinedAt: "2024-01-01T00:00:00.000Z",
+                        roleId: "40",
+                    }))
+                // Everyone who had a role left the server
+                for (const { userId } of left)
+                    bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${userId}`, {
+                        status: 404,
+                        body: { code: "UNKNOWN_MEMBER", message: "Synthetic absent" },
+                    })
+                const job: DashboardRoleJob = {
+                    id: "job_long_removal",
+                    actorId: f.ids.user,
+                    section: "autorole",
+                    expectedRevision: 1,
+                    state: "configured",
+                    createdAt: now,
+                    expiresAt: now + 120000,
+                    operation: { type: "autorole-retire" },
+                }
+                const withdrawal = () => ({
+                    type: "withdrawal",
+                    withdrawal: {
+                        withdrawalId: "w1",
+                        consumerKey: "autorole:1",
+                        step: 1,
+                        status: left.length ? "pending" : "complete",
+                        remainingAtLeast: Math.min(1, left.length),
+                        hasMore: left.length > 1,
+                        deletePanel: false,
+                        targets: left.slice(0, 1),
+                    },
+                })
+                let served = false
+                mockBackend(t, (call) => {
+                    const op = (call.body as { operation?: { type: string } }).operation
+                    if (call.path === "/dashboard-roles/ready") {
+                        const jobs = served ? [] : [job]
+                        served = true
+                        return { jobs }
+                    }
+                    if (call.path === "/roles/query" && op!.type === "configuration-list")
+                        return { type: "configurations", references: [] }
+                    if (call.path === "/roles/query" && op!.type === "settings")
+                        return { type: "settings", settings: rolesBoundary().current, turnstile: false }
+                    if (call.path === "/roles/query") return withdrawal()
+                    if (call.path === "/roles/manage") {
+                        if (op!.type === "withdraw-departed") left.shift()
+                        return { duplicate: false, ...withdrawal() }
+                    }
+                    if (call.path === "/dashboard-roles/progress") {
+                        progress.push((call.body as { done: number }).done)
+                        return null
+                    }
+                    if (call.path === "/dashboard-roles/complete") {
+                        Deferred.doneUnsafe(done, Effect.void)
+                        return { job: { ...job, state: "applied" }, result: null }
+                    }
+                    throw new Error(`Unexpected path: ${call.path} ${JSON.stringify(call.body)}`)
+                })
+                yield* bot.ready()
+                const worker = yield* startDashboardRolesWorker(
+                    {
+                        token,
+                        serverId: f.ids.guild,
+                        backend: { url: "https://synthetic-dashboard.convex.cloud", secret: Redacted.make("secret") },
+                    },
+                    bot.client,
+                )
+                yield* worker.notify(["roles"])
+                yield* Deferred.await(done)
+                assert.deepEqual([left.length, progress], [0, [0, 50]])
             }),
         ),
     )

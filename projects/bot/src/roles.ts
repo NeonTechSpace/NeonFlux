@@ -35,6 +35,8 @@ import { refusedReason } from "./backend-http.ts"
 
 export class RoleHandlingError extends Data.TaggedError("RoleHandlingError")<{
     readonly stage: "identity" | "eligibility" | "snapshot" | "claim" | "panel"
+    /** What a command answers when it knows more than that something could not be confirmed */
+    readonly answer?: string
 }> {}
 export const roleEventSource = (kind: string, ...values: string[]) =>
     `${kind}_${createHash("sha256").update(values.join("\u0000")).digest("hex")}`
@@ -146,8 +148,9 @@ export function backgroundRoleWork(client: Client, serverId: string, work: Effec
  * Runs a member's own role request from an event, such as a panel reaction, !roles choose or !verify, beside the event handlers, so no later
  * event waits for it. It takes its place in the member's line at once, so it runs after the member's earlier role work and requests, in the
  * order they came, and holds it while it runs. Then it waits only for the server's earlier requests of this kind, which run one at a time as
- * their handlers did, never for another member's autorole pass. waiting runs first when the member's line is busy. Like the server's
- * background role work it is a client task owned by the server runtime's scope
+ * their handlers did, never for another member's autorole pass. waiting runs first when the member's line is busy. line keeps the links of the
+ * rules check apart from the picks on role panels, so newcomers never wait behind a rush for roles. Like the server's background role work it
+ * is a client task owned by the server runtime's scope
  */
 export function memberRoleWork(
     client: Client,
@@ -155,6 +158,7 @@ export function memberRoleWork(
     userId: string,
     work: Effect.Effect<void, unknown>,
     waiting: Effect.Effect<unknown, unknown> = Effect.void,
+    line: "roles" | "rules" = "roles",
 ) {
     return Effect.uninterruptibleMask(() =>
         Effect.suspend(() => {
@@ -163,7 +167,7 @@ export function memberRoleWork(
                 release = Effect.sync(turn.release)
             const run = (turn.granted ? Effect.void : Effect.ignore(waiting)).pipe(
                 Effect.andThen(turn.take),
-                Effect.andThen(inLine(client, `self:${serverId}`, work)),
+                Effect.andThen(inLine(client, `self:${line}:${serverId}`, work)),
             )
             return client
                 .schedule(
@@ -232,7 +236,7 @@ export function roleMemberContext(
 /**
  * Reads the member again and records what Fluxer shows for the first unconfirmed role change of one feature, which
  * unlocks that role for the next request. It records one change per command, so the reply says when another
- * unconfirmed role needs another run
+ * unconfirmed role needs another run. Someone who left took the role along, which settles their change too
  */
 export function reconcileRoleChange(
     roles: RolesStore,
@@ -244,7 +248,8 @@ export function reconcileRoleChange(
     ownConsumer: (consumerKey: string) => boolean,
 ) {
     return Effect.gen(function* () {
-        const fresh = yield* roleMemberContext(client, serverId, userId, actor.userId)
+        const native = yield* readNativeMember(client, serverId, userId)
+        const fresh = native.member ? yield* roleMemberContext(client, serverId, userId, actor.userId) : undefined
         const unconfirmed = []
         let cursor: string | undefined
         do {
@@ -262,7 +267,7 @@ export function reconcileRoleChange(
         } while (cursor)
         const claim = unconfirmed[0]
         if (!claim?.attempt) return "No unconfirmed role change for this member"
-        const present = fresh.context.roleIds.includes(claim.roleId)
+        const present = fresh?.context.roleIds.includes(claim.roleId) === true
         const recorded = yield* roles
             .reconcile({
                 serverId,
@@ -274,7 +279,7 @@ export function reconcileRoleChange(
                     originServerId: serverId,
                     observedAt: yield* Clock.currentTimeMillis,
                     userId,
-                    joinedAt: fresh.context.joinedAt,
+                    joinedAt: fresh?.context.joinedAt ?? null,
                     roleId: claim.roleId,
                     present,
                 },
@@ -289,7 +294,7 @@ export function reconcileRoleChange(
         if (recorded && !recorded.recorded)
             return "Nothing new was recorded for that role. Send the command again as a new message"
         return recorded
-            ? `Recorded that ${format.roleMention(claim.roleId)} is ${present ? "on" : "not on"} ${format.userMention(userId)}${unconfirmed.length > 1 ? ". Another role change is still unconfirmed, so send the command again" : ""}`
+            ? `${fresh ? `Recorded that ${format.roleMention(claim.roleId)} is ${present ? "on" : "not on"} ${format.userMention(userId)}` : `${format.userMention(userId)} left the server, so the change of ${format.roleMention(claim.roleId)} is settled`}${unconfirmed.length > 1 ? ". Another role change is still unconfirmed, so send the command again" : ""}`
             : "The last role change is still within its few-minute window. Try again shortly"
     })
 }
@@ -297,8 +302,7 @@ export function reconcileRoleChange(
 export function verifyRolePanel(client: Client, serverId: string, userId: string, panel: RolesPanel) {
     return Effect.gen(function* () {
         const snapshot = panel.published
-        if (!snapshot || snapshot.revision !== panel.revision)
-            return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
+        if (!snapshot) return yield* Effect.fail(new RoleHandlingError({ stage: "panel" }))
         const authority = yield* readSafetyAuthority(client, serverId, userId, { channelId: snapshot.channelId })
         if (!authority.channel || authority.botId !== snapshot.botId)
             return yield* Effect.fail(new RoleHandlingError({ stage: "identity" }))
@@ -404,9 +408,12 @@ export function performRoleGrant(
         const result = yield* Effect.exit(operation)
         if (Exit.isFailure(result) && Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause)
         if (!ownsClaim && claimRequested) return { outcome: "uncertain" as const, acknowledged: false }
-        const notDispatched = Exit.isFailure(result) && errors.outcome(result.cause) === "notDispatched"
-        const outcome = Exit.isSuccess(result) ? "succeeded" : invoked && !notDispatched ? "uncertain" : "failed"
-        // Fluxer's role limit refused the call before it was sent, and says how long until it may go
+        // A change that was never sent or that Fluxer refused did not happen, so the member can ask for the role again. Any other failure may
+        // have changed the role
+        const native = Exit.isFailure(result) ? errors.outcome(result.cause) : undefined,
+            unchanged = native === "notDispatched" || native === "rejected"
+        const outcome = Exit.isSuccess(result) ? "succeeded" : invoked && !unchanged ? "uncertain" : "failed"
+        // Fluxer's role limit refused the call, and says how long until it may go
         const retryAfterMs =
             outcome === "failed" && Exit.isFailure(result) ? errors.retryAfterMs(result.cause) : undefined
         const acknowledged = yield* store
@@ -508,7 +515,7 @@ function applyRoleRequest(
                 break
             }
         }
-        return { result: result!, joinedAt, more, ...(outcome ? { outcome } : {}) }
+        return { result: result!, joinedAt, more, grants, ...(outcome ? { outcome } : {}) }
     })
 }
 
@@ -518,7 +525,7 @@ const ROUND_GRANTS = 5
  * Gives a join's autoroles in rounds of at most ROUND_GRANTS roles. Each round holds the member's lock, and the next one reads the member
  * again under a source of its own once the work that waited for the lock ran. Fluxer adds 20 roles per server every 10 seconds. The SDK
  * waits for that within a round, and a round whose next change the SDK refused waits for Fluxer's limit outside the lock. It stops after
- * one round per role it may give
+ * one round per role it may give, and answers how many it gave
  */
 export function giveJoinRoles(
     store: RolesStore,
@@ -529,11 +536,11 @@ export function giveJoinRoles(
     actorId: string,
     allowBotTarget: boolean,
     expectedJoinedAt: string,
-    from = { round: 0, waitMs: 0 },
 ) {
     return Effect.gen(function* () {
-        let waitMs = from.waitMs
-        for (let round = from.round; round <= ROLES_AUTOROLES + 21; round++) {
+        let waitMs = 0,
+            given = 0
+        for (let round = 0; round <= ROLES_AUTOROLES + 21; round++) {
             if (waitMs > 0) yield* Effect.sleep(`${waitMs} millis`)
             const applied = yield* withRoleMember(
                 client,
@@ -555,38 +562,62 @@ export function giveJoinRoles(
                 serverId,
             )
             const outcome = applied.outcome
+            given += applied.grants
             if (applied.more) waitMs = 0
             else if (outcome?.retryAfterMs !== undefined && outcome.acknowledged) waitMs = outcome.retryAfterMs
-            else return
+            else return given
             sourceId = roleEventSource("joinwait", sourceId)
         }
+        return given
     })
 }
 
+/** Why an autorole pass ended without an error of its own: The member left, or a hold, DEFCON or the rules keep every role from them for now */
+export const joinRolesRefusal = (cause: Cause.Cause<unknown>) => {
+    for (const reason of cause.reasons) {
+        if (reason._tag !== "Fail") continue
+        const { error } = reason
+        if (
+            (error instanceof SafetyPermissionError &&
+                error.notFound === true &&
+                (error.operation === "actor" || error.operation === "target")) ||
+            // The member rejoined, and the new membership has a pass of its own
+            (error instanceof RoleHandlingError && error.stage === "snapshot")
+        )
+            return "gone" as const
+        if (error instanceof RolesStoreError && error.code === "MEMBER_NOT_READY") return "held" as const
+    }
+    return undefined
+}
+
 /**
- * A join's autorole pass as background work. A member who left before it ran needs no roles, and one who has not accepted the rules yet gets
- * them once they do
+ * Puts a member whom a hold or DEFCON kept from their autoroles on the waiting list, which gives them once that ends. The backend keeps nobody
+ * who gets them another way, such as once they accept the rules
  */
-export const joinRolesWork = (...args: Parameters<typeof giveJoinRoles>) =>
-    giveJoinRoles(...args).pipe(
-        Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause)
-                ? Effect.failCause(cause)
-                : cause.reasons.some(
-                        (reason) =>
-                            reason._tag === "Fail" &&
-                            ((reason.error instanceof SafetyPermissionError &&
-                                reason.error.notFound === true &&
-                                (reason.error.operation === "actor" || reason.error.operation === "target")) ||
-                                (reason.error instanceof RolesStoreError && reason.error.code === "MEMBER_NOT_READY")),
-                    )
-                  ? Effect.void
-                  : warnFailure(
-                        "A new member's autoroles could not all be given. !autorole history shows the ones given, and staff can add the rest",
-                        cause,
-                    ),
-        ),
+export const waitForJoinRoles = (store: RolesStore, serverId: string, userId: string, joinedAt: string) =>
+    contained(
+        store.waits({ serverId, operation: { type: "add", userId, joinedAt } }),
+        "A member who is held back could not be put on the list for their autoroles. !autorole catchup gives them later",
     )
+
+/** A join's autorole pass as background work. A member who left before it ran needs no roles, and one who is held back gets them later */
+export const joinRolesWork = (...args: Parameters<typeof giveJoinRoles>) => {
+    const [store, serverId, , , userId, , allowBotTarget, joinedAt] = args
+    return giveJoinRoles(...args).pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) => {
+            if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+            const refusal = joinRolesRefusal(cause)
+            if (refusal === "gone") return Effect.void
+            if (refusal === "held")
+                return allowBotTarget ? Effect.void : waitForJoinRoles(store, serverId, userId, joinedAt)
+            return warnFailure(
+                "A new member's autoroles could not all be given. !autorole history shows the ones given, and !autorole catchup gives the rest",
+                cause,
+            )
+        }),
+    )
+}
 
 export function evaluateRoleRequest(
     store: RolesStore,
@@ -616,85 +647,71 @@ export function evaluateRoleRequest(
             initial,
         )
         // Verification unlocks the autoroles that a gated join could not grant, and a redelivered verification retries them. They are bound
-        // to the membership that verified, as the verification read it
-        const joinedAt = expectedJoinedAt ?? applied.joinedAt
+        // to the membership that verified, as the verification read it, and are work of their own, so an autorole NeonFlux cannot give
+        // never keeps the passed check from being recorded
         if (
             operation.type === "verify" &&
             (applied.result.status === "acknowledged" ||
                 (applied.result.duplicate && applied.result.acknowledgment.acknowledged))
-        ) {
-            const sourceId = roleEventSource("autorole", source.sourceId)
-            const autorole = yield* Effect.exit(
-                applyRoleRequest(
+        )
+            yield* backgroundRoleWork(
+                client,
+                serverId,
+                joinRolesWork(
                     store,
                     serverId,
                     client,
-                    { sourceId, createdAt: source.createdAt },
+                    roleEventSource("autorole", source.sourceId),
                     userId,
-                    { type: "join" },
                     userId,
                     false,
-                    joinedAt,
-                    undefined,
-                    undefined,
-                    ROUND_GRANTS,
+                    expectedJoinedAt ?? applied.joinedAt,
                 ),
             )
-            if (Exit.isFailure(autorole)) {
-                if (Cause.hasInterrupts(autorole.cause)) return yield* Effect.failCause(autorole.cause)
-                return { ...applied, autoroleFailed: true as const }
-            }
-            // The roles after the first round, and the ones Fluxer's limit holds back once it allows, follow in the background
-            const held = autorole.value.outcome
-            if (autorole.value.more || (held?.retryAfterMs !== undefined && held.acknowledged))
-                yield* backgroundRoleWork(
-                    client,
-                    serverId,
-                    joinRolesWork(
-                        store,
-                        serverId,
-                        client,
-                        roleEventSource("joinwait", sourceId),
-                        userId,
-                        userId,
-                        false,
-                        joinedAt,
-                        { round: 1, waitMs: autorole.value.more ? 0 : held!.retryAfterMs! },
-                    ),
-                )
-        }
-        return { ...applied, autoroleFailed: false as const }
+        return applied
     })
 }
 
 /** Whether a reaction event's emoji is the emoji a panel maps, written as Unicode text or custom emoji markup */
 export const sameEmoji = (mapped: string, emoji: ReactionEmoji) => reactions.matches(mapped, emoji)
 
+/** Adds the bot's own reaction for each emoji a posted panel maps, and answers the emojis it could not add */
+export function addPanelReactions(
+    client: Client,
+    message: MessageReference,
+    emojis: readonly string[],
+): Effect.Effect<readonly string[]> {
+    if (!emojis.length) return Effect.succeed([])
+    return syncReactionsEffect(client, message.channelId, message.id, emojis, {
+        existing: [],
+        continueOnError: true,
+        timeoutMs: 5000,
+    }).pipe(
+        Effect.map((result) => (result.failed ?? []).map((failure) => failure.key)),
+        Effect.catch(() => Effect.succeed(emojis)),
+    )
+}
 /**
  * Clears every reaction of an emoji whose meaning changed on a posted panel, then adds the bot's own reaction for each
- * emoji it maps. Answers the cleared emojis, which the next reaction check reports so that they count again. A failed
- * clear fails the sync, and a failed own reaction only leaves members without the hint
+ * emoji it maps. Answers the cleared emojis, which the next reaction check reports so that they count again, and the emojis
+ * members do not see yet because the own reaction could not be added. A failed clear fails the sync
  */
 export function syncPanelReactions(client: Client, panel: RolesPanel) {
     return Effect.gen(function* () {
         const published = panel.published
-        if (!published) return []
+        if (!published) return { cleared: [], missing: [] }
         const message = { id: published.messageId, channelId: published.channelId }
         const cleared: string[] = []
         for (const emoji of published.pendingClear ?? []) {
             yield* client.messages.clearReaction(message, emoji, { timeoutMs: 5000 })
             cleared.push(emoji)
         }
-        if (published.mappings.length > 0) {
-            yield* syncReactionsEffect(
-                client,
-                published.channelId,
-                published.messageId,
-                published.mappings.map((mapping) => mapping.emoji),
-                { existing: [], continueOnError: true, timeoutMs: 5000 },
-            ).pipe(Effect.catch(() => Effect.void))
-        }
-        return cleared
+        const missing = yield* addPanelReactions(
+            client,
+            message,
+            published.mappings.map((mapping) => mapping.emoji),
+        )
+        return { cleared, missing }
     })
 }
 
@@ -706,18 +723,21 @@ export const panelMessageGone = (error: unknown) =>
 export const handleRoleReaction = (...args: Parameters<typeof roleReaction>) =>
     withRoleMember(args[2], args[4], roleReaction(...args), args[1])
 
+/** A message and the emojis a member reacted with, or took off, in one event */
+export type RoleReactionTarget = MessageReference & { guildId?: string; emojis?: readonly ReactionEmoji[] }
 /**
- * A member's live reaction on a panel, as their own role request beside the event handlers. handled runs first and answers true when it
- * took the reaction, such as verification sending its link. The request is bound to the membership the reaction came from
+ * A member's live reaction on a panel, as their own role request beside the event handlers. rules runs first where the message may be the rules
+ * message. It answers undefined when it is not, and otherwise what to tell the member under it, or nothing. The request is bound to the
+ * membership the reaction came from
  */
 export function liveRoleReaction(
     store: RolesStore,
     serverId: string,
     client: Client,
-    target: MessageReference & { guildId?: string; emoji?: ReactionEmoji },
+    target: RoleReactionTarget,
     userId: string,
     syncPending?: (panel: RolesPanel) => Effect.Effect<unknown, unknown>,
-    handled: Effect.Effect<boolean, unknown> = Effect.succeed(false),
+    rules?: Effect.Effect<{ note?: string } | undefined, unknown>,
     added = false,
 ) {
     return Effect.gen(function* () {
@@ -728,7 +748,15 @@ export function liveRoleReaction(
             serverId,
             userId,
             Effect.gen(function* () {
-                if (yield* handled) return
+                const answered = rules && (yield* rules)
+                if (answered) {
+                    if (answered.note)
+                        yield* contained(
+                            panelNote(client, serverId, target.channelId, userId, answered.note),
+                            "A member could not be told what is left after they reacted to the rules",
+                        )
+                    return
+                }
                 yield* roleReaction(store, serverId, client, target, userId, joinedAt, undefined, syncPending, added)
             }).pipe(
                 Effect.catchCause((cause) =>
@@ -737,24 +765,52 @@ export function liveRoleReaction(
                         : warnFailure("A reaction on a role panel could not be handled", cause),
                 ),
             ),
+            undefined,
+            rules ? "rules" : "roles",
         )
     })
 }
 
-/** How long a member can read why a pick was refused, and how many of these notes one server shows at once */
-export const refusedPickNoteMs = 15000
-const REFUSED_PICK_NOTES = 5
-const refusedPickNotes = new WeakMap<Client, Map<string, Set<string>>>()
+/** How long a member can read a note under a panel, and how many of these notes one server shows at once */
+export const panelNoteMs = 15000
+const PANEL_NOTES = 5
+const panelNotes = new WeakMap<Client, Map<string, Set<string>>>()
+/** Tells a member something in the channel of the panel they reacted on for a moment, since nothing else would reach them there */
+function panelNote(client: Client, serverId: string, channelId: string, userId: string, text: string) {
+    return Effect.gen(function* () {
+        let servers = panelNotes.get(client)
+        if (!servers) panelNotes.set(client, (servers = new Map()))
+        let shown = servers.get(serverId)
+        if (!shown) servers.set(serverId, (shown = new Set()))
+        const notes = shown
+        if (notes.has(userId) || notes.size >= PANEL_NOTES) return
+        const gone = Effect.sync(() => void notes.delete(userId))
+        notes.add(userId)
+        yield* passingNote(
+            client,
+            channelId,
+            {
+                content: `${format.userMention(userId)} ${text}`,
+                allowedMentions: { users: [userId], roles: [], everyone: false },
+            },
+            panelNoteMs,
+            roleLine(client, serverId).scope,
+            undefined,
+            gone,
+        ).pipe(Effect.onError(() => gone))
+    })
+}
 /**
  * Takes back a reaction whose role the member may not have and says why in the panel's channel for a moment, since nothing else would
- * tell them. The refusal can also be about another reaction they hold on the panel, so one whose role they have now stays
+ * tell them. The refusal can also be about another reaction they hold on the panel, so one whose role they have now stays. Without an error
+ * Fluxer itself refused the change
  */
 function explainRefusedPick(
     client: Client,
     serverId: string,
     target: MessageReference,
     userId: string,
-    pick: { emoji: ReactionEmoji; roleId: string | undefined; error: RolesStoreError },
+    pick: { emoji: ReactionEmoji; roleId: string | undefined; error?: RolesStoreError },
 ) {
     return Effect.gen(function* () {
         const { emoji, roleId, error } = pick
@@ -764,42 +820,30 @@ function explainRefusedPick(
         yield* client.messages
             .removeUserReaction(target, emoji, userId, { timeoutMs: 5000 })
             .pipe(Effect.catch(() => Effect.void))
-        let servers = refusedPickNotes.get(client)
-        if (!servers) refusedPickNotes.set(client, (servers = new Map()))
-        let shown = servers.get(serverId)
-        if (!shown) servers.set(serverId, (shown = new Set()))
-        const notes = shown
-        if (notes.has(userId) || notes.size >= REFUSED_PICK_NOTES) return
-        const reason =
-            refusedReason(error) ??
-            (error.code === "MEMBER_NOT_READY"
-                ? "Roles open once you accepted the rules of this server. If you did, ask staff"
-                : "NeonFlux cannot give that role right now, so let staff know")
-        const gone = Effect.sync(() => void notes.delete(userId))
-        notes.add(userId)
-        yield* passingNote(
+        yield* panelNote(
             client,
+            serverId,
             target.channelId,
-            {
-                content: `${format.userMention(userId)} ${reason}`,
-                allowedMentions: { users: [userId], roles: [], everyone: false },
-            },
-            refusedPickNoteMs,
-            roleLine(client, serverId).scope,
-            undefined,
-            gone,
-        ).pipe(Effect.onError(() => gone))
+            userId,
+            (error && refusedReason(error)) ??
+                (error?.code === "MEMBER_NOT_READY"
+                    ? "Roles open once you accepted the rules of this server. If you did, ask staff"
+                    : "NeonFlux cannot give that role right now, so let staff know"),
+        )
     })
 }
+
+/** How often a pick waits for Fluxer's role limit before it gives up, which allows 20 role changes per server every 10 seconds */
+const LIMITED_PICKS = 5
 
 function roleReaction(
     store: RolesStore,
     serverId: string,
     client: Client,
-    target: MessageReference & { guildId?: string; emoji?: ReactionEmoji },
+    target: RoleReactionTarget,
     userId: string,
     expectedJoinedAt?: string,
-    job?: { binding: RolesReactionJobBinding; source: RolesSource },
+    job?: { binding: RolesReactionJobBinding; source: RolesSource; keepsRoles?: boolean },
     syncPending?: (panel: RolesPanel) => Effect.Effect<unknown, unknown>,
     added = false,
 ) {
@@ -846,16 +890,17 @@ function roleReaction(
         }
         // Reactions read under an earlier mapping of the posted panel are refused with PANEL_CHANGED and read again. The
         // same refused generation in the fresh read ends the check
-        let refusedGeneration: number | undefined
+        let refusedGeneration: number | undefined,
+            limited = 0
         for (;;) {
             const member = yield* store.memberQuery({ serverId, context })
             const panel = member.panels.find(
                 (p) => p.published?.messageId === target.id && p.published.channelId === target.channelId,
             )
-            // The backend binds the published message, so a reaction needs no message or permission re-read
+            // The backend binds the published message, so a reaction needs no message or permission re-read. A change that waits for a new
+            // message leaves the posted one as it is
             const snapshot = panel?.published
-            if (!panel || !snapshot || snapshot.revision !== panel.revision || !panel.enabled || panel.withdrawing)
-                return !job
+            if (!panel || !snapshot || !panel.enabled || panel.withdrawing) return !job
             // Access comes from the web check, and requestVerificationLink answered this reaction with its link
             if (!job && panel.kind === "verification") return true
             if (refusedGeneration !== undefined && (snapshot.clearGeneration ?? 0) === refusedGeneration)
@@ -864,7 +909,11 @@ function roleReaction(
             // clear, such as after a failed sync of a dashboard change, clears them at the next reaction, which takes a
             // reaction on such an emoji along
             const pending = snapshot.pendingClear ?? [],
-                emoji = target.emoji
+                emojis = target.emojis ?? [],
+                touches = (mapped: string) => emojis.some((emoji) => sameEmoji(mapped, emoji))
+            // A reaction that no emoji of the panel is about says nothing
+            if (!job && emojis.length && ![...pending, ...snapshot.mappings.map((x) => x.emoji)].some(touches))
+                return true
             if (!job && pending.length && syncPending)
                 yield* syncPending(panel).pipe(
                     Effect.catchCause((cause) =>
@@ -873,14 +922,15 @@ function roleReaction(
                             : warnFailure(`Reactions of role panel ${panel.name} are not updated yet`, cause),
                     ),
                 )
-            if (!job && emoji && pending.some((x) => sameEmoji(x, emoji))) return true
+            if (!job && pending.some(touches)) return true
+            // Where any number of roles is allowed, only the emojis of this event can change something, so the others cost no read
+            const own = !job && !snapshot.exclusive && emojis.length > 0,
+                read = snapshot.mappings.filter((x) => !pending.includes(x.emoji) && (!own || touches(x.emoji)))
             const presentEmojis: string[] = []
-            for (const mapping of snapshot.mappings)
-                if (
-                    !pending.includes(mapping.emoji) &&
-                    (yield* targetedReactionPresent(client, target, mapping.emoji, userId))
-                )
+            for (const mapping of read)
+                if (yield* targetedReactionPresent(client, target, mapping.emoji, userId))
                     presentEmojis.push(mapping.emoji)
+            const checkedEmojis = own ? read.map((x) => x.emoji) : job?.keepsRoles ? presentEmojis : undefined
             const source: RolesSource = job?.source ?? {
                 sourceId: `reaction_${randomUUID().replaceAll("-", "")}`,
                 createdAt: yield* Clock.currentTimeMillis,
@@ -890,7 +940,7 @@ function roleReaction(
                     ? {
                           type: "verify",
                           name: panel.name,
-                          revision: panel.revision,
+                          revision: snapshot.revision,
                           messageId: target.id,
                           panelVerified: true,
                           reactionPresent: presentEmojis.includes(snapshot.mappings[0]?.emoji ?? ""),
@@ -898,12 +948,26 @@ function roleReaction(
                     : {
                           type: "reaction",
                           name: panel.name,
-                          revision: panel.revision,
+                          revision: snapshot.revision,
                           messageId: target.id,
                           presentEmojis,
+                          ...(checkedEmojis ? { checkedEmojis } : {}),
                           panelVerified: true,
                           clearGeneration: snapshot.clearGeneration ?? 0,
                       }
+            const explain = (error?: RolesStoreError) => {
+                const emoji = emojis[0]
+                return added && emoji
+                    ? contained(
+                          explainRefusedPick(client, serverId, target, userId, {
+                              emoji,
+                              roleId: snapshot.mappings.find((x) => sameEmoji(x.emoji, emoji))?.roleId,
+                              ...(error ? { error } : {}),
+                          }),
+                          "A member could not be told why a role was refused",
+                      )
+                    : Effect.void
+            }
             const applied = yield* evaluateRoleRequest(
                 store,
                 serverId,
@@ -915,18 +979,11 @@ function roleReaction(
                 false,
                 context.joinedAt,
                 job?.binding,
-                fresh,
+                limited ? undefined : fresh,
             ).pipe(
                 Effect.tapError((error) =>
-                    added && emoji && error instanceof RolesStoreError && error.status === 403
-                        ? contained(
-                              explainRefusedPick(client, serverId, target, userId, {
-                                  emoji,
-                                  roleId: snapshot.mappings.find((x) => sameEmoji(x.emoji, emoji))?.roleId,
-                                  error,
-                              }),
-                              "A member could not be told why a role was refused",
-                          )
+                    error instanceof RolesStoreError && (error.status === 403 || error.code === "REFUSED")
+                        ? explain(error)
                         : Effect.void,
                 ),
                 Effect.catch((error) =>
@@ -939,13 +996,25 @@ function roleReaction(
                 refusedGeneration = snapshot.clearGeneration ?? 0
                 continue
             }
+            const outcome = applied.outcome
+            if (!job && outcome?.outcome === "failed") {
+                // Fluxer's role limit held the change back before it happened, so the pick goes again once the limit allows
+                if (outcome.retryAfterMs !== undefined && outcome.acknowledged && limited++ < LIMITED_PICKS) {
+                    yield* Effect.sleep(`${outcome.retryAfterMs} millis`)
+                    continue
+                }
+                yield* explain()
+            }
             if (applied.result.status === "ambiguous" && !applied.result.duplicate)
-                yield* client.messages.send(
-                    snapshot.channelId,
-                    {
-                        content: `${format.userMention(userId)}, your reactions on panel ${panel.name} pick more than one role, but it gives one at a time. Use ${code(`${replyPrefix(serverId, serverId)}roles choose ${panel.name} <emoji>`)} to pick one`,
-                    },
-                    { timeoutMs: 5000 },
+                yield* contained(
+                    panelNote(
+                        client,
+                        serverId,
+                        snapshot.channelId,
+                        userId,
+                        `Only one of these roles is allowed. Take your other reaction off, or use ${code(`${replyPrefix(serverId, serverId)}roles choose ${panel.name} <emoji>`)}`,
+                    ),
+                    "A member could not be told that only one role is allowed",
                 )
             return (
                 applied.result.status !== "blocked" &&
@@ -982,6 +1051,9 @@ export function handleRoleJoin(
             if (fresh.context.joinedAt !== eventJoinedAt) return
             const current = yield* store.memberQuery({ serverId, context: fresh.context })
             if (target.isBot && current.settings.humansOnly) return
+            // Until the member accepts the rules every role is refused, and the web check starts a pass of its own
+            const rules = current.panels.find((panel) => panel.kind === "verification")
+            if (rules && (rules.published || rules.mappings.length) && !current.acknowledgment.acknowledged) return
             // The pass runs as the server's background role work, so the joins after this one reach their protection at once
             if (current.settings.autoroleEnabled)
                 yield* backgroundRoleWork(

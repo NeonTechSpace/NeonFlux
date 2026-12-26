@@ -327,7 +327,10 @@ export const GreetingsDispatchResult = Schema.Struct({
     nextClaimAt: Millis,
 })
 export type GreetingsDispatchResult = typeof GreetingsDispatchResult.Type
-/** A message names its channel. A sent greeting names its message, and only a failed one that never dispatched carries noDispatch */
+/**
+ * A message names its channel. A sent greeting names its message, and only a failed one that never dispatched carries noDispatch. A failed one
+ * without it was refused by Fluxer, such as for closed direct messages
+ */
 export const GreetingsOutcomeRequest = Schema.Struct({
     ...GreetingsBinding.fields,
     claimToken: optional(claimToken),
@@ -340,8 +343,8 @@ export const GreetingsOutcomeRequest = Schema.Struct({
         (v) =>
             (v.messageId === undefined) === (v.channelId === undefined) &&
             (v.outcome !== "sent" || v.messageId !== undefined) &&
-            (v.outcome === "failed") === (v.noDispatch === true) &&
-            (v.noDispatch !== true || v.messageId === undefined),
+            (v.outcome === "failed" || v.noDispatch === undefined) &&
+            (v.outcome !== "failed" || v.messageId === undefined),
     ),
 )
 export type GreetingsOutcomeRequest = typeof GreetingsOutcomeRequest.Type
@@ -350,6 +353,8 @@ export type GreetingsOutcomeResult = typeof GreetingsOutcomeResult.Type
 export const GreetingsDeferRequest = Schema.Struct({
     ...GreetingsBinding.fields,
     reason: Schema.Literals(["verification", "eligibility"]),
+    /** Puts every greeting that waits for the same channel off by this long, since the channel is the problem and not the member */
+    channelWaitMs: optional(Int(60000, 3600000)),
 })
 export type GreetingsDeferRequest = typeof GreetingsDeferRequest.Type
 export const GreetingsDeferResult = Schema.Struct({ deferred: Schema.Boolean })
@@ -358,6 +363,18 @@ export const GreetingsMemberRequest = Schema.Struct({ serverId: Id, userId: Id }
 export type GreetingsMemberRequest = typeof GreetingsMemberRequest.Type
 export const GreetingsMemberResult = Schema.Struct({ member: Schema.NullOr(GreetingsMember) })
 export type GreetingsMemberResult = typeof GreetingsMemberResult.Type
+
+/** Which greetings are on, whether one waits until the rules are accepted, and whether members can accept them */
+export const GreetingsPolicyRequest = Schema.Struct({ serverId: Id })
+export type GreetingsPolicyRequest = typeof GreetingsPolicyRequest.Type
+export const GreetingsPolicyResult = Schema.Struct({
+    welcome: Schema.Boolean,
+    dm: Schema.Boolean,
+    goodbye: Schema.Boolean,
+    verified: Schema.Boolean,
+    rulesOpen: Schema.Boolean,
+})
+export type GreetingsPolicyResult = typeof GreetingsPolicyResult.Type
 
 export const GreetingsDiscoverRequest = GreetingsPendingRequest
 export type GreetingsDiscoverRequest = typeof GreetingsDiscoverRequest.Type

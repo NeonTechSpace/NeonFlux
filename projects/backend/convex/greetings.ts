@@ -7,12 +7,14 @@ import {
     GreetingsMemberRequest,
     GreetingsObserveRequest,
     GreetingsPendingRequest,
+    GreetingsPolicyRequest,
     GreetingsQueryRequest,
     type GreetingsDiscoverResult,
     type GreetingsManageResult,
     type GreetingsMemberResult,
     type GreetingsObserveResult,
     type GreetingsPendingResult,
+    type GreetingsPolicyResult,
     type GreetingsQueryResult,
     type GreetingsRoute,
     type GreetingsRouteSettings,
@@ -51,6 +53,20 @@ import {
     readGreetingSettings,
     wakeGreetings,
 } from "./greetingLifecycle.ts"
+/** The rules panel members can accept now, or undefined while verification is off or no rules are posted */
+async function openRules(ctx: MutationCtx | QueryCtx, serverId: string) {
+    const config = await ctx.db
+            .query("roleSettings")
+            .withIndex("by_server", (q) => q.eq("serverId", serverId))
+            .unique(),
+        panel = await ctx.db
+            .query("rolePanels")
+            .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
+            .unique()
+    return config?.config.verificationEnabled && panel?.enabled && !panel.withdrawing && panel.published
+        ? { panel, published: panel.published }
+        : undefined
+}
 async function nextGeneration(ctx: MutationCtx, serverId: string) {
     const row = await greetingState(ctx, serverId),
         next = integer(row.nextGeneration, 1, Number.MAX_SAFE_INTEGER - 1)
@@ -224,6 +240,22 @@ export const member = serviceQuery({
         return { member: row && row.expiresAt > Date.now() ? publicGreetingMember(row) : null }
     },
 })
+/** What the bot keeps in memory, so member events cost nothing while no greeting could come of them */
+export const policy = serviceQuery({
+    args: { request: v.any() },
+    handler: async (ctx, { request }): Promise<GreetingsPolicyResult> => {
+        const { serverId } = decode(GreetingsPolicyRequest, request),
+            { welcome, dm, goodbye } = ((await readGreetingSettings(ctx, serverId))?.config ?? defaultGreetings())
+                .routes
+        return {
+            welcome: welcome.enabled,
+            dm: dm.enabled,
+            goodbye: goodbye.enabled,
+            verified: [welcome, dm].some((route) => route.enabled && route.timing === "verified"),
+            rulesOpen: (await openRules(ctx, serverId)) !== undefined,
+        }
+    },
+})
 export const query = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<GreetingsQueryResult> => {
@@ -363,6 +395,10 @@ export const observe = serviceMutation({
                     generation: await nextGeneration(ctx, serverId),
                 })
             } else {
+                const woken = await wakeGreetings(ctx, serverId, current.userId, current.joinedAt)
+                // Most changes of a member have nothing to do with a greeting, so they are no news
+                if (old.present && !woken && old.userName === current.userName && old.serverName === current.serverName)
+                    return { recorded: false, member: publicGreetingMember(old), admitted: 0 }
                 if (!old.present) await cancelEpoch(ctx, old)
                 await ctx.db.patch(old._id, {
                     present: true,
@@ -371,7 +407,6 @@ export const observe = serviceMutation({
                     serverName: current.serverName,
                     ...(!old.present ? { generation: await nextGeneration(ctx, serverId) } : {}),
                 })
-                await wakeGreetings(ctx, serverId, current.userId, current.joinedAt)
             }
             return { recorded: true, member: publicGreetingMember((await ctx.db.get(old._id))!), admitted: 0 }
         }
@@ -532,23 +567,8 @@ export const discover = serviceMutation({
                               .lte("nextCheckAt", scanAt),
                       )
         const page = await scan.paginate({ numItems: 10, cursor: input.cursor ?? null })
-        const config = await ctx.db
-                .query("roleSettings")
-                .withIndex("by_server", (q) => q.eq("serverId", serverId))
-                .unique(),
-            panel = await ctx.db
-                .query("rolePanels")
-                .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
-                .unique()
         // A verified greeting cannot become ready while rules verification is off, so it is checked less often until it is on
-        const open =
-            config?.config.verificationEnabled &&
-            panel?.enabled &&
-            !panel.withdrawing &&
-            panel.published &&
-            panel.revision === panel.published.revision
-                ? { panel, published: panel.published }
-                : undefined
+        const open = await openRules(ctx, serverId)
         let queued = 0
         for (const row of page.page) {
             if (!(await currentGreeting(ctx, row)).valid) continue

@@ -30,7 +30,11 @@ export function processRoleReactionJob(store: RolesStore, serverId: string, clie
                         { id: job.messageId, channelId: job.channelId, guildId: serverId },
                         target.userId,
                         target.joinedAt,
-                        { source: { sourceId: target.sourceId, createdAt: yield* Clock.currentTimeMillis }, binding },
+                        {
+                            source: { sourceId: target.sourceId, createdAt: yield* Clock.currentTimeMillis },
+                            binding,
+                            keepsRoles: job.keepsRoles === true,
+                        },
                     ),
                 )
                 if (Exit.isFailure(applied) && Cause.hasInterrupts(applied.cause))
@@ -125,9 +129,14 @@ export function startRoleReactionWorker(store: RolesStore, serverId: string, cli
             notify,
             /**
              * Queues a reaction check of a posted panel, reporting the emojis whose reactions the bot just cleared and the panel's
-             * clear generation the clear read
+             * clear generation the clear read. One that keeps roles takes back only what the panel no longer gives
              */
-            enqueue: (messageId: string, clearedEmojis?: readonly string[], clearGeneration?: number) =>
+            enqueue: (
+                messageId: string,
+                clearedEmojis?: readonly string[],
+                clearGeneration?: number,
+                keepsRoles = false,
+            ) =>
                 store
                     .reactionJobs({
                         serverId,
@@ -136,13 +145,14 @@ export function startRoleReactionWorker(store: RolesStore, serverId: string, cli
                             messageId,
                             ...(clearedEmojis?.length ? { clearedEmojis: [...clearedEmojis] } : {}),
                             ...(clearedEmojis?.length && clearGeneration !== undefined ? { clearGeneration } : {}),
+                            ...(keepsRoles ? { keepsRoles: true as const } : {}),
                         },
                     })
                     .pipe(
                         Effect.flatMap((result: RolesReactionJobsResult) =>
                             result.type === "job"
                                 ? notify(result.job)
-                                : result.type === "jobs"
+                                : result.type === "jobs" || result.type === "unhandled"
                                   ? Effect.void
                                   : Effect.fail(new RoleHandlingError({ stage: "claim" })),
                         ),

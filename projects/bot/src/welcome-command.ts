@@ -1,7 +1,7 @@
 import { hasText, isName } from "@neonflux/contracts/common"
 import type { GreetingsRoute } from "@neonflux/contracts/greetings"
 import { commands } from "@neontechspace/fluxerly/effect"
-import { argument, typedText } from "./command-arguments.ts"
+import { argument, switchedOn, typedText } from "./command-arguments.ts"
 
 export type GreetingsCommand =
     | { type: "help"; route: GreetingsRoute }
@@ -100,8 +100,8 @@ export function parseGreetingsCommand(
         return { type: "history", route, ...(args[1] ? { next: true } : {}) }
     if (verb === "preview" && args.length === 1) return { type: "preview", route }
     if (verb === "clear" && args.length === 1) return { type: "clear", route }
-    if (verb === "module" && args.length === 2 && ["on", "off"].includes(args[1]!))
-        return { type: "module", route, enabled: args[1] === "on" }
+    const switched = args.length === 1 ? switchedOn(verb) : verb === "module" ? switchedOn(args[1]) : undefined
+    if (switched !== undefined && args.length <= 2) return { type: "module", route, enabled: switched }
     if ((verb === "rate" || verb === "retention") && name === "welcome" && route === "welcome" && args.length === 2) {
         const value = commands.parseArgument(
             args[1],

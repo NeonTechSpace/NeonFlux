@@ -14,26 +14,30 @@ import { dashboardApi } from "./dashboard-api"
 import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
-import { JobStatus } from "./job-status"
+import { RequestNotices } from "./job-status"
 import { Item, Items } from "./page-parts"
-import { Adder, Fold, plainName } from "./form-parts"
+import { Adder, Fold, plainName, titleOf } from "./form-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
 import type { FormSaveMeta, FormSaveResult, FormValues } from "./settings-form"
 import { SearchPicker } from "./search-picker"
 import { SectionSkeleton } from "./section-skeleton"
+import { MemberField } from "./configuration-fields"
+import { freeName, nameFrom } from "./configuration-values"
+import { requestError } from "./request-error"
 import { selectableRoles } from "./catalog-options"
+import { LoadProblem } from "./load-problem"
 import {
     PanelFields,
     panelPatch,
     panelPublication,
     panelValues,
+    panelWords,
     parseIds,
     parseMappings,
     postedInPlace,
     useRowKeys,
     type PanelKind,
 } from "./role-panel"
-import { nameFrom } from "./welcome-parts"
 
 const PANELS = 50
 
@@ -56,12 +60,7 @@ export function RolesSection(props: SectionProps & { section: RoleSection }) {
         { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.roles, { sessionToken, serverId })
     return (
         <>
-            {error && (
-                <p className="notice error" role="alert">
-                    Live role settings are unavailable. Refresh your sign-in or check your server permission. Your draft
-                    has been kept
-                </p>
-            )}
+            {error && <LoadProblem>The role settings could not be loaded. Unsaved changes are kept</LoadProblem>}
             {remote ? (
                 <RoleSettings
                     section={props.section}
@@ -147,7 +146,13 @@ export function RoleSettings(props: Props) {
     const scope = useDraftScope(),
         drafts = useDraftVersion()
     const requestRefs = useRef(new Map<string, { key: string; id: string }>())
-    const { settings, panels: livePanels, revision, jobs } = remote.roles
+    const { settings, panels: livePanels, revision } = remote.roles,
+        // The page shows a running removal of its own, and other changes need not wait until every member was gone through
+        jobs = remote.roles.jobs.map((job) =>
+            job.state === "configured" && /-(?:retire|delete)$/.test(job.subject?.type ?? "")
+                ? { ...job, background: true }
+                : job,
+        )
     // Cloudflare is a choice only where the host set it up. Without a secret the web check runs alone and nothing is missing
     const turnstile =
         (remote.roles.turnstile ?? "off") === "off"
@@ -254,12 +259,26 @@ export function RoleSettings(props: Props) {
             } else if ("queued" in result && result.queued && result.jobId) {
                 setPendingWithdrawalJobId(result.jobId)
             }
-        } catch {
-            if (mountedRef.current) setResumeError("Could not queue role removal. Try again")
+        } catch (cause) {
+            if (mountedRef.current) setResumeError(requestError(cause, "Could not continue. Try again"))
         } finally {
             resumingRef.current = false
             if (mountedRef.current) setResumingId("")
         }
+    }
+    /** How many roles the running removal of a panel or of autorole took care of */
+    const doneSoFar = (row: { scope: "panel" | "autorole"; panelName?: string }) => {
+        const running = jobs.find(
+            (job) =>
+                job.state === "configured" &&
+                job.done &&
+                (row.scope === "autorole" ? job.section === "autorole" : job.subject?.item === row.panelName),
+        )
+        return running ? `, ${running.done} so far` : ""
+    }
+    const withdrawnFrom = (name: string | undefined) => {
+        const panel = livePanels.find((row) => row.name === name)
+        return panel ? titleOf(panel) : (name ?? "a deleted message")
     }
     const common = { connected, fresh, jobs, resetAfterApplied: true }
     /** A form of the section's own settings. Each form saves only what was changed in it */
@@ -342,7 +361,7 @@ export function RoleSettings(props: Props) {
         <SettingsForm
             {...common}
             row={panelRow(panel)}
-            title={kind === "verification" ? "The message people react to" : panel.name}
+            title={kind === "verification" ? "The message people react to" : titleOf(panel)}
             description=""
             draftKey="panel"
             fieldLabels={{
@@ -354,6 +373,7 @@ export function RoleSettings(props: Props) {
                 channelId: "Channel",
                 content: "Message",
             }}
+            fieldWords={panelWords}
             snapshot={{
                 revision,
                 values: panelValues(kind, panel),
@@ -407,14 +427,14 @@ export function RoleSettings(props: Props) {
                 <summary>{kind === "verification" ? "Start over" : "Take the roles back or delete"}</summary>
                 <div className="role-section own-heads">
                     {dangerForm(
-                        `Take back roles: ${panel.name}`,
+                        `Take back roles: ${titleOf(panel)}`,
                         "Take back the roles",
                         "Take these roles from everyone and stop the message",
                         { type: "panel-retire", name: panel.name },
                         { row: panelRow(panel), context: panel.revision },
                     )}
                     {dangerForm(
-                        `Delete: ${panel.name}`,
+                        `Delete: ${titleOf(panel)}`,
                         "Delete",
                         "Take these roles from everyone and delete it",
                         { type: "panel-delete", name: panel.name },
@@ -428,18 +448,35 @@ export function RoleSettings(props: Props) {
             {...common}
             title={title}
             description=""
-            snapshot={{ revision, values: panelValues(kind, undefined, props.catalog, freeName(kind, livePanels)) }}
+            snapshot={{
+                revision,
+                values: panelValues(
+                    kind,
+                    undefined,
+                    props.catalog,
+                    plainName(
+                        freeName(
+                            usualName(kind),
+                            livePanels.map((panel) => panel.name),
+                        ),
+                    ),
+                ),
+            }}
             submitLabel={postNew ? "Create and post" : "Create without posting"}
             save={(draft, expectedRevision, meta) => {
-                const name = nameFrom(draft.name)
-                if (!name) throw new FormInputError("Give it a short name with letters or numbers")
-                if (livePanels.some((panel) => panel.name === name))
-                    throw new FormInputError(`There is already one named ${name}. Choose another name`)
+                const title = String(draft.name).trim(),
+                    taken = livePanels.map((panel) => panel.name)
+                if (!title) throw new FormInputError("Give it a name")
+                if (livePanels.some((panel) => titleOf(panel).toLowerCase() === title.toLowerCase()))
+                    throw new FormInputError(`There is already one named ${title}. Choose another name`)
+                // Commands need a name of their own, which a title in another script cannot give
+                const name = freeName(nameFrom(title) || usualName(kind), taken)
                 return queue(
                     "panel-create",
                     {
                         type: "panel-create",
                         name,
+                        ...(kind === "reaction" ? { title } : {}),
                         kind,
                         mappings: parseMappings(String(draft.mappings), kind),
                         exclusive: Boolean(draft.exclusive),
@@ -462,7 +499,7 @@ export function RoleSettings(props: Props) {
     )
     const removed = missing.filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification")),
         ownPanels = panels.filter((panel) => panel.kind === (section === "reaction" ? "reaction" : "verification"))
-    const waiting = jobs.filter((job) => job.section === section && job.state !== "applied").slice(0, 3)
+
     return (
         <div className={section === "reaction" ? "role-section" : "role-section own-heads"}>
             {sectionWithdrawals.length > 0 && (
@@ -473,10 +510,10 @@ export function RoleSettings(props: Props) {
                                 <span>
                                     {row.scope === "autorole"
                                         ? "Roles given on joining"
-                                        : `Roles from ${row.panelName ?? "a deleted message"}`}
+                                        : `Roles from ${withdrawnFrom(row.panelName)}`}
                                     {row.status === "blocked"
                                         ? " were not all taken back, because it stopped"
-                                        : " are being taken back"}
+                                        : ` are being taken back${doneSoFar(row)}`}
                                 </span>
                                 <button
                                     type="button"
@@ -522,7 +559,7 @@ export function RoleSettings(props: Props) {
                                     row={panelRow(panel)}
                                     name={
                                         <span className="panel-name">
-                                            {plainName(panel.name)}
+                                            {titleOf(panel)}
                                             <span>{panel.mappings.map((mapping) => mapping.emoji).join(" ")}</span>
                                         </span>
                                     }
@@ -624,15 +661,9 @@ export function RoleSettings(props: Props) {
                         createPanel("verification", "Create a verification panel")}
                 </>
             )}
-            {waiting.length > 0 && (
-                <section className="notice" aria-label="Changes on their way">
-                    {waiting.map((job) => (
-                        <p key={job.id}>
-                            <JobStatus state={job.state} error={job.error} />
-                        </p>
-                    ))}
-                </section>
-            )}
+            <RequestNotices
+                jobs={jobs.filter((job) => job.section === section && !("background" in job && job.background))}
+            />
         </div>
     )
 }
@@ -644,14 +675,8 @@ const panelState = (panel: RolesPanel, featureOn: boolean): DashboardOverviewSta
         : panel.withdrawing || panel.published?.revision !== panel.revision
           ? "setup"
           : "on"
-/** The first free name for a new panel. Names are shared by both kinds */
-function freeName(kind: PanelKind, panels: readonly RolesPanel[]) {
-    const base = kind === "verification" ? "rules" : "roles",
-        taken = new Set(panels.map((panel) => panel.name))
-    let name = base
-    for (let at = 2; taken.has(name); at++) name = `${base}-${at}`
-    return name
-}
+/** The name a new panel starts from. Names are shared by both kinds */
+const usualName = (kind: PanelKind) => (kind === "verification" ? "rules" : "roles")
 
 /** What still keeps newcomers from getting in */
 function StillToDo({
@@ -772,6 +797,12 @@ function JoinForm({
         },
         {
             fieldLabels: { humansOnly: "Skip bots", roleIds: "Roles", reservations: "Reserved people" },
+            fieldWords: {
+                reservations: (value, name) =>
+                    (JSON.parse(value) as RoleReservation[])
+                        .map((row) => `${row.userId}: ${row.roleIds.map(name).join(", ")}`)
+                        .join(". ") || "Nobody",
+            },
             fields: (draft, edit, disabled) => (
                 <>
                     <SearchPicker
@@ -832,18 +863,12 @@ function ReservationFields({
             {reservations.map((reservation, index) => (
                 <fieldset className="reservation" key={keys[index]}>
                     <legend className="visually-hidden">Person {index + 1}</legend>
-                    <label>
-                        Member ID
-                        <input
-                            required
-                            inputMode="numeric"
-                            pattern="[1-9][0-9]{0,18}"
-                            maxLength={19}
-                            value={reservation.userId}
-                            disabled={disabled}
-                            onChange={(event) => patch(index, { userId: event.target.value })}
-                        />
-                    </label>
+                    <MemberField
+                        required
+                        value={reservation.userId}
+                        disabled={disabled}
+                        onChange={(userId) => patch(index, { userId })}
+                    />
                     <SearchPicker
                         catalog
                         label={`Roles for person ${index + 1}`}

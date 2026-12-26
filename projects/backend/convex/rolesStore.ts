@@ -7,9 +7,12 @@ import type {
     RolesPanel,
     RolesWithdrawal,
 } from "@neonflux/contracts/roles"
+import type { DashboardRoleOperation } from "@neonflux/contracts/dashboard"
+import { internal } from "./_generated/api.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
+import { MAX_ACTIVE_DASHBOARD_JOBS } from "./configurationScope.ts"
 import type { Doc, Id } from "./_generated/dataModel.js"
-import { defaultRolesSettings, ROLES_DAY } from "./rolesDomain.ts"
+import { defaultRolesSettings, ROLES_DAY, ROLES_MARGIN, ROLES_RETENTION } from "./rolesDomain.ts"
 import { decode, fail, name } from "./validation.ts"
 
 export type RolesRead = MutationCtx | QueryCtx
@@ -63,6 +66,7 @@ export async function rolePanel(ctx: RolesRead, serverId: string, value: unknown
 export function publicRolePanel(row: Doc<"rolePanels">): RolesPanel {
     return {
         name: row.name,
+        ...(row.title ? { title: row.title } : {}),
         kind: row.kind,
         revision: row.revision,
         enabled: row.enabled,
@@ -99,11 +103,28 @@ export function publicRoleAttempt(row: Doc<"roleAttempts">): RolesAttempt {
         ...(row.dispatchedAt !== undefined ? { dispatchedAt: row.dispatchedAt } : {}),
     }
 }
+/** When a role change can no longer reach Fluxer: The end of its reservation, plus the native call once the bot took it */
+export const dispatchClosedAt = (attempt: Doc<"roleAttempts">) =>
+    attempt.dispatchExpiresAt + (attempt.dispatchedAt === undefined ? 0 : attempt.nativeDeadlineMs + ROLES_MARGIN)
 export async function ownerReferences(ctx: RolesRead, ownershipId: Id<"roleOwnership">) {
     return ctx.db
         .query("roleReferences")
         .withIndex("by_owner", (q) => q.eq("ownershipId", ownershipId))
         .take(101)
+}
+/** Deletes the record of a role someone held who is not in the server any more. It stays while a change of it may still reach Fluxer */
+export async function forgetRoleOwner(ctx: MutationCtx, owner: Doc<"roleOwnership">, now: number) {
+    const attempt = owner.attemptId ? await ctx.db.get(owner.attemptId) : null,
+        open =
+            attempt &&
+            (owner.status !== "idle" ||
+                attempt.outcome === "pending" ||
+                (attempt.outcome === "uncertain" && attempt.observationAt === undefined))
+    if (open && now < dispatchClosedAt(attempt)) return false
+    for (const ref of await ownerReferences(ctx, owner._id)) await ctx.db.delete(ref._id)
+    await ctx.db.delete(owner._id)
+    if (open) await ctx.db.patch(attempt._id, { observationAt: now, expiresAt: now + ROLES_RETENTION })
+    return true
 }
 export async function publicRoleClaim(ctx: RolesRead, row: Doc<"roleOwnership">): Promise<RolesClaim> {
     const references = await ownerReferences(ctx, row._id),
@@ -131,6 +152,30 @@ export async function roleWithdrawal(ctx: RolesRead, serverId: string, value: un
     const row = id ? await ctx.db.get(id) : null
     if (!row || row.serverId !== serverId) fail(404, "Role withdrawal not found")
     return row
+}
+/** How long the bot has for a role message, and for the next step of a removal */
+export const ROLE_PUBLICATION_EXPIRY_MS = 120000
+/**
+ * The website's request to take roles back stays open while its removal moves on, since one member after the other can take much longer than
+ * any other change. Every step of a removal calls this
+ */
+export async function keepRoleRemovalOpen(ctx: MutationCtx, serverId: string, consumerKey: string, now: number) {
+    const [kind, panel] = consumerKey.split(":")
+    const jobs = await ctx.db
+        .query("dashboardRoleJobs")
+        .withIndex("by_work", (q) => q.eq("serverId", serverId).eq("state", "configured"))
+        .take(MAX_ACTIVE_DASHBOARD_JOBS)
+    for (const { _id, operation, expiresAt } of jobs) {
+        const op = operation as DashboardRoleOperation,
+            own =
+                kind === "panel"
+                    ? (op.type === "panel-retire" || op.type === "panel-delete") && op.name === panel
+                    : op.type === "autorole-retire"
+        if (!own || expiresAt - now > ROLE_PUBLICATION_EXPIRY_MS / 2) continue
+        const later = now + ROLE_PUBLICATION_EXPIRY_MS
+        await ctx.db.patch(_id, { expiresAt: later })
+        await ctx.scheduler.runAt(later, internal.dashboardRoles.expire, { id: _id })
+    }
 }
 export async function publicWithdrawal(
     ctx: RolesRead,

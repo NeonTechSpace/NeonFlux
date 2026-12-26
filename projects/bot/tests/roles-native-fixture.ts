@@ -4,8 +4,8 @@ import { Effect, type Types } from "effect"
 import { platform } from "./moderation-fixture.ts"
 import type { rolesBoundary } from "./roles-fixture.ts"
 type Bot = Effect.Success<ReturnType<typeof createTestBot>>
-export function nativeRoles(bot: Bot) {
-    const p = platform(bot),
+export function nativeRoles(bot: Bot, options?: Parameters<typeof platform>[1]) {
+    const p = platform(bot, options),
         f = bot.fixtures
     const role = f.role({ position: 2, permissions: "0" }),
         second = f.role({ position: 3, permissions: "0" })

@@ -67,23 +67,26 @@ export async function eventEligible(
     )
         fail(403, "Current visible membership required")
     await participationProtection(ctx, serverId, member.userId, member.timeoutUntil)
+    const refusal = await rulesRefusal(ctx, serverId, member)
+    if (refusal) fail(403, refusal, "REFUSED")
+    return member
+}
+/** Why the server's rules keep a member from taking part, in the words they read, or undefined when they accepted them or there are none */
+export async function rulesRefusal(
+    ctx: MutationCtx | QueryCtx,
+    serverId: string,
+    member: Pick<ChannelMemberContext, "userId" | "joinedAt"> & { roleIds: readonly string[] },
+) {
     const panel = await ctx.db
         .query("rolePanels")
         .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
         .unique()
-    if (panel && (panel.published || panel.mappings.length)) {
-        const settings = await readRolesSettings(ctx, serverId),
-            ack = await rolesAcknowledgment(ctx, serverId, member.userId, member.joinedAt, member.roleIds)
-        if (
-            !settings?.config.verificationEnabled ||
-            !panel.enabled ||
-            panel.withdrawing ||
-            !panel.published ||
-            panel.published.revision !== panel.revision
-        )
-            fail(403, "An administrator must enable verification and publish the current rules panel", "REFUSED")
-        if (!ack.accessConfirmed || !ack.accessRolePresent)
-            fail(403, "Accept the server rules and wait for your access role before trying again", "REFUSED")
-    }
-    return member
+    if (!panel || (!panel.published && !panel.mappings.length)) return undefined
+    const settings = await readRolesSettings(ctx, serverId),
+        ack = await rolesAcknowledgment(ctx, serverId, member.userId, member.joinedAt, [...member.roleIds])
+    if (!settings?.config.verificationEnabled || !panel.enabled || panel.withdrawing || !panel.published)
+        return "An administrator must enable verification and publish the current rules panel"
+    return ack.accessConfirmed && ack.accessRolePresent
+        ? undefined
+        : "Accept the server rules and wait for your access role before trying again"
 }

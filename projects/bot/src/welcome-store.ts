@@ -7,6 +7,7 @@ import {
     GreetingsObserveResult,
     GreetingsOutcomeResult,
     GreetingsPendingResult,
+    GreetingsPolicyResult,
     GreetingsQueryResult,
     GreetingsReserveResult,
     type GreetingsBinding,
@@ -18,6 +19,7 @@ import {
     type GreetingsObserveRequest,
     type GreetingsOutcomeRequest,
     type GreetingsPendingRequest,
+    type GreetingsPolicyRequest,
     type GreetingsQueryRequest,
     type GreetingsReserveRequest,
 } from "@neonflux/contracts/greetings"
@@ -53,6 +55,7 @@ export interface GreetingsStore {
     dispatch(input: GreetingsDispatchRequest): Effect.Effect<GreetingsDispatchResult, GreetingsStoreError>
     outcome(input: GreetingsOutcomeRequest): Effect.Effect<GreetingsOutcomeResult, GreetingsStoreError>
     defer(input: GreetingsDeferRequest): Effect.Effect<GreetingsDeferResult, GreetingsStoreError>
+    policy(input: GreetingsPolicyRequest): Effect.Effect<GreetingsPolicyResult, GreetingsStoreError>
 }
 export function createGreetingsStore(config: BackendConfig): GreetingsStore {
     const request = createBackendRequest(config)
@@ -184,5 +187,6 @@ export function createGreetingsStore(config: BackendConfig): GreetingsStore {
         dispatch: (input) => call("dispatch", input, GreetingsDispatchResult),
         outcome: (input) => call("outcome", input, GreetingsOutcomeResult),
         defer: (input) => call("defer", input, GreetingsDeferResult),
+        policy: (input) => call("policy", input, GreetingsPolicyResult),
     }
 }

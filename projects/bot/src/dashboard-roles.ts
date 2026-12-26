@@ -15,7 +15,13 @@ import { causeFix } from "./permission-fix.ts"
 import { channelFix } from "./dashboard-fix.ts"
 import { backgroundRoleWork, roleSnapshots, syncPanelReactions } from "./roles.ts"
 import { createRolesStore, rolesErrorMessage, RolesStoreError } from "./roles-store.ts"
-import { withdrawAutoroleRevisions, withdrawPanelRevisions } from "./role-management.ts"
+import {
+    deletePanelMessage,
+    furtherSource,
+    withdrawalGoesOn,
+    withdrawAutoroleRevisions,
+    withdrawPanelRevisions,
+} from "./role-management.ts"
 import { moderationActor } from "./moderation.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import type { RolesPanel } from "@neonflux/contracts/roles"
@@ -42,12 +48,26 @@ const isWithdrawalJob = (job: DashboardRoleJob) =>
     job.operation.type === "autorole-retire"
 const activeWithdrawals = new Set<string>()
 
-function runDashboardWithdrawal(config: BotConfig, client: Client, job: DashboardRoleJob) {
+/**
+ * Takes back the roles of a panel or of autorole for the website. A long removal goes on in further runs behind the server's other role work,
+ * and each tells the backend that it still works, with how many roles are done
+ */
+function runDashboardWithdrawal(
+    config: BotConfig,
+    client: Client,
+    job: DashboardRoleJob,
+    settled = 0,
+): Effect.Effect<void> {
     return Effect.gen(function* () {
-        if (!config.backend || activeWithdrawals.has(job.id)) return
+        if (!config.backend || (!settled && activeWithdrawals.has(job.id))) return
         const backend = config.backend,
             request = createBackendRequest(backend),
             serverId = config.serverId
+        let goesOn = false
+        const progress = (done: number) =>
+            request("/dashboard-roles/progress", { serverId, jobId: job.id, done }).pipe(
+                Effect.catch((error) => warnFailure("The website could not be told how far a role removal is", error)),
+            )
         activeWithdrawals.add(job.id)
         const work = Effect.gen(function* () {
             const authority = yield* readSafetyAuthority(client, serverId, job.actorId)
@@ -61,10 +81,8 @@ function runDashboardWithdrawal(config: BotConfig, client: Client, job: Dashboar
             }
             const actor = moderationActor(authority),
                 rolesStore = createRolesStore(backend),
-                now = yield* Clock.currentTimeMillis,
-                sourceId = String(BigInt(now) * 1000n + BigInt(Math.floor(Math.random() * 1000))),
-                source = { sourceId, createdAt: now }
-            let withdrawn
+                source = yield* furtherSource
+            let withdrawn, panel: RolesPanel | undefined
             if (job.operation.type === "panel-retire" || job.operation.type === "panel-delete") {
                 const found = yield* rolesStore.query({
                     serverId,
@@ -72,20 +90,28 @@ function runDashboardWithdrawal(config: BotConfig, client: Client, job: Dashboar
                     operation: { type: "panel-show", name: job.operation.name },
                 })
                 if (found.type !== "panel") return yield* Effect.fail(new DashboardRoleError({ stage: "result" }))
+                panel = found.panel
                 withdrawn = yield* withdrawPanelRevisions(
                     rolesStore,
                     serverId,
                     client,
                     actor,
                     source,
-                    found.panel,
+                    panel,
                     job.operation.type === "panel-delete" ? true : undefined,
                     "dashboard",
                 )
             } else {
                 withdrawn = yield* withdrawAutoroleRevisions(rolesStore, serverId, client, actor, source, "dashboard")
             }
+            if (withdrawn && withdrawalGoesOn(withdrawn)) {
+                const done = settled + withdrawn.settledTargets
+                yield* progress(done)
+                goesOn = true
+                return yield* runDashboardWithdrawal(config, client, job, done)
+            }
             if (withdrawn?.withdrawal.status === "complete") {
+                if (panel && withdrawn.withdrawal.deletePanel) yield* deletePanelMessage(client, panel)
                 yield* request("/dashboard-roles/complete", { serverId, jobId: job.id }).pipe(
                     Effect.flatMap(Schema.decodeUnknownEffect(DashboardRoleCompleteResult)),
                 )
@@ -94,8 +120,8 @@ function runDashboardWithdrawal(config: BotConfig, client: Client, job: Dashboar
             const reason = !withdrawn
                 ? "Role removal could not start. Try again"
                 : withdrawn.withdrawal.status === "blocked"
-                  ? "Some role removals were blocked by permissions or unconfirmed changes. Click Continue removal to resume"
-                  : `Role removal did not finish (${withdrawn.withdrawal.remainingAtLeast}${withdrawn.withdrawal.hasMore ? "+" : ""} remaining). Click Continue removal to resume`
+                  ? "Some roles could not be taken back, because NeonFlux lacks a permission or an earlier change is not confirmed. !recovery names what to check. Then select Continue"
+                  : `At least ${withdrawn.withdrawal.remainingAtLeast} roles are left. Select Continue to go on`
             yield* request("/dashboard-roles/fail", { serverId, jobId: job.id, reason }).pipe(
                 Effect.catch(() => Effect.void),
             )
@@ -117,10 +143,12 @@ function runDashboardWithdrawal(config: BotConfig, client: Client, job: Dashboar
             ),
             Effect.ensuring(
                 Effect.sync(() => {
-                    activeWithdrawals.delete(job.id)
+                    if (!goesOn) activeWithdrawals.delete(job.id)
                 }),
             ),
         )
+        // Other role work may go first, so the page hears at once that the removal is on its way
+        if (!settled) yield* progress(0)
         yield* backgroundRoleWork(client, serverId, work)
     })
 }
@@ -180,6 +208,8 @@ function processDashboardRolesPass(
                 const authority = yield* readRoleAuthority(client, serverId, job.actorId, {
                     configuration: true,
                     roleIds,
+                    // The page sends whole lists. A role deleted since is let through, and the backend refuses it where it is new
+                    listed: roleIds,
                     readOnly: !roleIds.length,
                 })
                 yield* readDashboardHumanIdentity(client, job.actorId)

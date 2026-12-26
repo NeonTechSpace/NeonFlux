@@ -9,6 +9,7 @@ import {
     RolesQueryResult,
     RolesReactionJobsResult,
     RolesReconcileResult,
+    RolesWaitsResult,
     type RolesDispatchRequest,
     type RolesEvaluateRequest,
     type RolesManageRequest,
@@ -20,6 +21,7 @@ import {
     type RolesReactionJobsRequest,
     type RolesReconcileRequest,
     type RolesSettings,
+    type RolesWaitsRequest,
 } from "@neonflux/contracts/roles"
 import { Data, Effect, Schema } from "effect"
 import { createBackendRequest, failureFields, refusedReason } from "./backend-http.ts"
@@ -43,6 +45,7 @@ export interface RolesStore {
     outcome(input: RolesOutcomeRequest): Effect.Effect<RolesOutcomeResult, RolesStoreError>
     reconcile(input: RolesReconcileRequest): Effect.Effect<RolesReconcileResult, RolesStoreError>
     observe(input: RolesObserveRequest): Effect.Effect<RolesObserveResult, RolesStoreError>
+    waits(input: RolesWaitsRequest): Effect.Effect<RolesWaitsResult, RolesStoreError>
 }
 export function createRolesStore(config: BackendConfig): RolesStore {
     const request = createBackendRequest(config)
@@ -78,7 +81,12 @@ export function createRolesStore(config: BackendConfig): RolesStore {
                     return value.type === "jobs"
                         ? op.clearedEmojis !== undefined && value.jobs.length === 0
                         : value.type === "job" && value.job.messageId === op.messageId
-                if (value.type === "jobs") return false
+                if (op.type === "unhandled")
+                    return (
+                        value.type === "unhandled" &&
+                        value.userIds.every((id) => op.members.some((member) => member.userId === id))
+                    )
+                if (value.type === "jobs" || value.type === "unhandled") return false
                 const binding = op.type === "skip" || op.type === "block" ? op.binding : op
                 if (value.job.jobId !== binding.jobId) return false
                 if (op.type === "skip" || op.type === "block")
@@ -165,8 +173,6 @@ export function createRolesStore(config: BackendConfig): RolesStore {
                     return (
                         result.type === "panels" && result.page === (op.page ?? 1) && result.page <= result.totalPages
                     )
-                if (op.type === "attempt-show")
-                    return result.type === "attempt" && result.attempt.attemptId === op.attemptId
                 if (op.type === "withdrawal-show")
                     return result.type === "withdrawal" && result.withdrawal.withdrawalId === op.withdrawalId
                 if (op.type === "withdrawal-open")
@@ -182,6 +188,7 @@ export function createRolesStore(config: BackendConfig): RolesStore {
                             r.consumerKey.startsWith(op.name ? `panel:${op.name}:` : "autorole:"),
                         )
                     )
+                if (op.type === "history") return result.type === "history"
                 return (
                     result.type === "claims" &&
                     result.claims.every(
@@ -253,6 +260,20 @@ export function createRolesStore(config: BackendConfig): RolesStore {
                     result.claim.attempt?.attemptId === input.attemptId,
             ),
         observe: (input) => call("observe", input, RolesObserveResult),
+        waits: (input) =>
+            call("waits", input, RolesWaitsResult, (result) => {
+                const op = input.operation
+                return (
+                    result.type ===
+                    (op.type === "add" || op.type === "catchup"
+                        ? "added"
+                        : op.type === "settle"
+                          ? "settled"
+                          : op.type === "stop"
+                            ? "stopped"
+                            : op.type)
+                )
+            }),
     }
 }
 

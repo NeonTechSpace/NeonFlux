@@ -21,6 +21,8 @@ import { GreetingsStoreError, type GreetingsStore } from "./welcome-store.ts"
 import { PublishingStoreError, publishingErrorMessage, type PublishingStore } from "./publishing-store.ts"
 import type { startGreetingsWorker } from "./welcome-worker.ts"
 import { replyPrefix, withPrefix } from "./general-settings.ts"
+import { verifySetExample } from "./role-command.ts"
+import { greetingRechecks } from "./welcome-events.ts"
 
 const routeNames: Record<GreetingsRoute, string> = {
     welcome: "Welcome greeting",
@@ -79,6 +81,9 @@ function routeCard(
     }
 }
 
+/** A card with a warning above its other notes */
+const withNote = (card: Card, warning: string): Card =>
+    warning ? { ...card, note: [warning, card.note].filter(Boolean).join("\n") } : card
 /** What one command set up: The greeting is on, where it goes, its text and how to change it */
 function setCard(route: GreetingsRoute, settings: GreetingsSettings, prefix: string): Card {
     const value = settings.routes[route],
@@ -272,17 +277,30 @@ export function handleGreetingsCommand(
             createdAt: yield* sourceTimestamp(context.message),
             operation,
         })
+        greetingRechecks.get(config.serverId)?.()
         const name = routeNames[command.route],
-            settings = saved.settings
+            settings = saved.settings,
+            route = settings.routes[command.route]
+        // A greeting that waits for the rules never goes out while nobody can accept them
+        const open =
+            !route.enabled ||
+            route.timing !== "verified" ||
+            (yield* store.policy({ serverId: config.serverId }).pipe(
+                Effect.map((policy) => policy.rulesOpen),
+                Effect.catch(() => Effect.succeed(true)),
+            ))
+        const waits = open
+            ? ""
+            : `Members cannot accept rules here yet, so this greeting never goes out. Post the rules with ${code(withPrefix(verifySetExample, prefix))}, or send it on joining`
         // A new template is several settings at once and shows them all. Every other change names its one new value
         if (!saved.duplicate)
             yield* command.type === "configure"
-                ? card(routeCard(command.route, settings, prefix, `${name} saved`))
+                ? card(withNote(routeCard(command.route, settings, prefix, `${name} saved`), waits))
                 : command.type === "set"
-                  ? card(setCard(command.route, settings, prefix))
+                  ? card(withNote(setCard(command.route, settings, prefix), waits))
                   : reply(
                         command.type === "module"
-                            ? `${name} is ${onOff(settings.routes[command.route].enabled).toLowerCase()}`
+                            ? `${name} is ${onOff(route.enabled).toLowerCase()}${waits && `. ${waits}`}`
                             : command.type === "clear"
                               ? `${name} is cleared and off`
                               : command.claimsPerMinute !== undefined

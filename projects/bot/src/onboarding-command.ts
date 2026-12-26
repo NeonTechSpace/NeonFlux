@@ -12,16 +12,17 @@ export type OnboardingCommand =
     | { type: "add"; step: OnboardingStep }
     | { type: "remove"; position: number }
     | { type: "role"; roleId: string | null }
+    | { type: "reconcile"; userId: string }
 
 export const onboardingHelp = [
     "!onboarding: Your newcomer checklist and what is left",
-    "!onboarding status: The checklist as staff set it up",
-    "!onboarding on|off: Turn the checklist on or off",
+    "!onboarding status | on|off: The checklist as staff set it up, or turn it on or off",
     `!onboarding add rules | add panel <name> | add menu <name>: Add a step, up to ${ONBOARDING_STEPS}`,
     '!onboarding add link #channel "line": Add a channel to visit as a step',
     "!onboarding remove <position>: Remove a step",
     "!onboarding delivery welcome|dm: Send it with the welcome message or the DM greeting",
     "!onboarding role @role|none: A role members get once they finish",
+    "!onboarding reconcile @user: Check a completion role that was not confirmed",
 ].join("\n")
 const usage = "Check the onboarding command syntax. Use !onboarding help"
 
@@ -38,6 +39,10 @@ export function parseOnboardingCommand(args: readonly string[]): OnboardingComma
             ? commands.parseArgument(rest[0], { type: "integer", min: 1, max: ONBOARDING_STEPS })
             : undefined
     if (rest.length === 1 && position) return { type: "remove", position }
+    if (verb === "reconcile" && rest.length === 1) {
+        const userId = commands.parseArgument(rest[0], argument.user)
+        return userId ? { type: "reconcile", userId } : { error: "Name the member with a mention or ID" }
+    }
     if (verb === "role" && rest.length === 1) {
         const roleId = rest[0]!.toLowerCase() === "none" ? null : commands.parseArgument(rest[0], argument.role)
         return roleId === undefined

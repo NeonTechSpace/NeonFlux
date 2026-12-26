@@ -5,6 +5,7 @@ import {
     LfgManageRequest,
     LfgQueryRequest,
     LfgWorkRequest,
+    lfgRoomAt,
     type LfgGroup,
     type LfgManageResult,
     type LfgQueryResult,
@@ -22,6 +23,7 @@ import { readRolesSettings, rolesAcknowledgment } from "./rolesStore.ts"
 import { decode, fail, failedWith, source } from "./validation.ts"
 import { readVoiceGenerators, recordVoiceRoom, voiceGenerator } from "./voice.ts"
 import { LFG_DEFAULTS, LFG_LIMITS, LFG_WORK_PAGE, lfgOperation } from "./lfgDomain.ts"
+import { ringWork } from "./workSignal.ts"
 
 type Read = QueryCtx | MutationCtx
 const settingsRow = (ctx: Read, serverId: string) =>
@@ -77,8 +79,8 @@ async function closeGroup(ctx: MutationCtx, row: Doc<"lfgGroups">) {
     return group
 }
 
-/** Checks DEFCON, quarantine, jail, and (when supplied by a card reaction) channel access, timeout and verification */
-async function lfgJoinEligible(
+/** Checks DEFCON, quarantine, jail, and, with the member as Fluxer showed them, channel access, timeout and accepted rules */
+async function lfgEligible(
     ctx: MutationCtx,
     serverId: string,
     userId: string,
@@ -113,7 +115,6 @@ async function lfgJoinEligible(
                 !panel.enabled ||
                 panel.withdrawing ||
                 !panel.published ||
-                panel.published.revision !== panel.revision ||
                 !ack.accessConfirmed ||
                 !ack.accessRolePresent
             )
@@ -135,6 +136,8 @@ export async function applyLfgSettings(
         next = { ...(await readLfgSettings(ctx, serverId)), ...patch }
     if (row) await ctx.db.patch(row._id, next)
     else await ctx.db.insert("lfgSettings", { serverId, ...next, nextGroupNo: 1 })
+    // Rooms that came due while the feature was off open now
+    if (row && !row.enabled && next.enabled) await ringWork(ctx)
     return next
 }
 
@@ -193,6 +196,8 @@ export const manage = serviceMutation({
         const settings = await readLfgSettings(ctx, serverId)
         if (op.type === "create") {
             if (!settings.enabled || !settings.channelId) return { type: "refused", reason: "off" }
+            if (!(await lfgEligible(ctx, serverId, who.userId, input.member, now)))
+                return { type: "refused", reason: "ineligible" }
             if (op.size > settings.maxSize) return { type: "refused", reason: "size", limit: settings.maxSize }
             const hosted = await ctx.db
                 .query("lfgGroups")
@@ -241,20 +246,25 @@ export const manage = serviceMutation({
             if (row.hostId === who.userId) return { type: "refused", reason: "host" }
             if (!joined) return { type: "refused", reason: "not-joined" }
             await ctx.db.delete(joined._id)
+            await ctx.db.patch(row._id, { roomDueAt: undefined })
             return current()
         }
         // Joining and starting pause while the feature is off. Leaving, cancelling and expiry continue
         if (!settings.enabled) return { type: "refused", reason: "off" }
         if (op.type === "join") {
-            if (!(await lfgJoinEligible(ctx, serverId, who.userId, input.member, now)))
+            if (!(await lfgEligible(ctx, serverId, who.userId, input.member, now)))
                 return { type: "refused", reason: "ineligible" }
             if (row.hostId === who.userId || joined) return { type: "refused", reason: "joined" }
             if (members.length + 1 >= row.size) return { type: "refused", reason: "full" }
             await ctx.db.insert("lfgMembers", { serverId, groupNo: row.groupNo, userId: who.userId, joinedAt: now })
+            // A full group with a start time waits for it, and the bot opens its room shortly before
+            const roomAt = lfgRoomAt(row)
+            if (members.length + 2 >= row.size && roomAt !== undefined && roomAt > now)
+                await ctx.db.patch(row._id, { roomDueAt: roomAt })
             return current()
         }
-        // A full group starts for any member. Otherwise the host or a manager starts it early
-        if (row.hostId !== who.userId && !manager && members.length + 1 < row.size)
+        // A full group starts for any member once its room is due. Otherwise the host or a manager starts it early
+        if (row.hostId !== who.userId && !manager && (members.length + 1 < row.size || (lfgRoomAt(row) ?? now) > now))
             return { type: "refused", reason: "permission" }
         if (!settings.generatorChannelId) return { type: "refused", reason: "generator" }
         const room = await recordVoiceRoom(ctx, serverId, op.channelId, row.hostId, settings.generatorChannelId)
@@ -268,18 +278,60 @@ export const manage = serviceMutation({
     },
 })
 
-// Closes groups whose time ran out, ten at a time, so the bot can mark their cards
+/** A room that could not open is tried again after this long, until the group closes */
+const ROOM_RETRY_MS = 300000
+// Full groups whose room is due. Each is due again a while later, so a bot that stops before it opened the room tries once more
+async function dueRooms(ctx: MutationCtx, serverId: string, now: number) {
+    if (!(await readLfgSettings(ctx, serverId)).enabled) return []
+    const rows = await ctx.db
+        .query("lfgGroups")
+        .withIndex("by_room_due", (q) => q.eq("serverId", serverId).gte("roomDueAt", 0).lte("roomDueAt", now))
+        .take(LFG_WORK_PAGE)
+    const rooms: LfgGroup[] = []
+    for (const row of rows) {
+        const group = await readGroup(ctx, row)
+        // A member whose data was erased left a place free, so the group is open again
+        const full = group.memberIds.length >= group.size
+        await ctx.db.patch(row._id, { roomDueAt: full ? now + ROOM_RETRY_MS : undefined })
+        if (full && row.expiresAt > now) rooms.push(group)
+    }
+    return rooms
+}
+// A member who left the server gives their place back, and a group whose host left closes
+async function leaveGroups(ctx: MutationCtx, serverId: string, userId: string): Promise<LfgWorkResult> {
+    const groups: LfgGroup[] = [],
+        left: LfgGroup[] = []
+    const hosted = await ctx.db
+        .query("lfgGroups")
+        .withIndex("by_member_data", (q) => q.eq("hostId", userId).eq("serverId", serverId))
+        .take(LFG_LIMITS.memberGroups[1])
+    for (const row of hosted) groups.push(await closeGroup(ctx, row))
+    const joined = await ctx.db
+        .query("lfgMembers")
+        .withIndex("by_member_data", (q) => q.eq("userId", userId).eq("serverId", serverId))
+        .take(LFG_LIMITS.serverGroups[1])
+    for (const member of joined) {
+        await ctx.db.delete(member._id)
+        const row = await groupRow(ctx, serverId, member.groupNo)
+        if (!row) continue
+        await ctx.db.patch(row._id, { roomDueAt: undefined })
+        left.push(await readGroup(ctx, row))
+    }
+    return { groups, left }
+}
+// Closes groups whose time ran out, ten at a time, so the bot can mark their cards, and names full groups whose room is due
 export const work = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<LfgWorkResult> => {
-        const { serverId } = decode(LfgWorkRequest, request)
+        const { serverId, rooms, left } = decode(LfgWorkRequest, request)
+        if (left !== undefined) return leaveGroups(ctx, serverId, left)
         const rows = await ctx.db
             .query("lfgGroups")
             .withIndex("by_server_expiry", (q) => q.eq("serverId", serverId).lte("expiresAt", Date.now()))
             .take(LFG_WORK_PAGE)
         const groups: LfgGroup[] = []
         for (const row of rows) groups.push(await closeGroup(ctx, row))
-        return { groups }
+        return { groups, ...(rooms ? { rooms: await dueRooms(ctx, serverId, Date.now()) } : {}) }
     },
 })
 

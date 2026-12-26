@@ -8,6 +8,7 @@ import { botCall } from "./bot-service.ts"
 import { defaultAlertSettings } from "../convex/alertsDomain.ts"
 import { scopedTest, setTestEnv } from "./test-env.ts"
 import { insertDocument } from "./schema-documents.ts"
+import { defaultGreetings } from "../convex/greetingsDomain.ts"
 import { defaultRolesSettings } from "../convex/rolesDomain.ts"
 
 const modules = {
@@ -96,6 +97,22 @@ test("the website asks the bot for a permission check, the bot answers once and 
     assert.deepEqual(await t.mutation(api.setupCheck.request, args), { status: "queued" })
     assert.equal((await t.query(api.setupCheck.view, args))?.state, "queued")
     await assert.rejects(t.query(api.setupCheck.view, { ...args, serverId: "11" }))
+})
+
+test("a check the bot made on its own becomes the latest one, so the inbox drops a problem that was fixed", async () => {
+    const t = backend(),
+        args = await session(t),
+        record = async (problems: unknown[], extra = {}) =>
+            (await botCall(t, "/setup/record", { serverId: "10", problems, ...extra })).json(),
+        shown = async () => (await t.query(api.setupCheck.view, args))?.problems
+    // Nobody ever opened the website, so there is no check to answer
+    assert.deepEqual(await record([problem]), { recorded: false })
+    assert.deepEqual(await record([problem], { unasked: true }), { recorded: true })
+    assert.deepEqual(await shown(), [problem])
+    now += 1000
+    assert.deepEqual(await record([], { unasked: true }), { recorded: true })
+    assert.deepEqual(await shown(), [])
+    assert.equal((await t.query(api.setupCheck.view, args))?.checkedAt, now)
 })
 
 test("the bot can report a missing permission for every overview section, including the dashboard link and security alerts", async () => {
@@ -500,7 +517,65 @@ test("Setup follows usable definitions, live schedules, ticket categories and no
     await check("setup")
 })
 
-test("Reaction readiness requires an enabled panel with a current publication and usable mappings", async () => {
+test("A greeting after the verification needs a step until newcomers can verify", async () => {
+    const t = backend()
+    const config = (timing: "join" | "verified") => {
+        const settings = defaultGreetings()
+        return {
+            ...settings,
+            routes: {
+                ...settings.routes,
+                welcome: { revision: 2, enabled: true, timing, channelId: "50", content: { content: "Hi" } },
+            },
+        }
+    }
+    const row = await t.run((ctx) =>
+        insertDocument(ctx, "greetingSettings", "10", {
+            config: config("verified"),
+            activatedAt: { welcome: now, dm: 0, goodbye: 0 },
+            nextGeneration: 1,
+            nextDeliveryNo: 1,
+            nextClaimAt: 0,
+        }),
+    )
+    const state = async () =>
+        (await t.run((ctx) => readSetupSections(ctx, "10"))).find((section) => section.id === "greetings")?.state
+    assert.equal(await state(), "setup")
+    await t.run((ctx) => ctx.db.patch(row, { config: config("join") }))
+    assert.equal(await state(), "on")
+})
+
+test("A newcomer checklist needs a step while the greeting it goes with is off", async () => {
+    const t = backend()
+    const settings = defaultGreetings(),
+        config = (enabled: boolean) => ({
+            ...settings,
+            routes: { ...settings.routes, dm: { ...settings.routes.dm, enabled } },
+        })
+    const greetings = await t.run(async (ctx) => {
+        await ctx.db.insert("onboardingSettings", {
+            serverId: "10",
+            enabled: true,
+            delivery: "dm",
+            steps: [{ type: "rules" }],
+            completionRoleId: null,
+        })
+        return insertDocument(ctx, "greetingSettings", "10", {
+            config: config(false),
+            activatedAt: { welcome: 0, dm: 0, goodbye: 0 },
+            nextGeneration: 1,
+            nextDeliveryNo: 1,
+            nextClaimAt: 0,
+        })
+    })
+    const state = async () =>
+        (await t.run((ctx) => readSetupSections(ctx, "10"))).find((section) => section.id === "onboarding")?.state
+    assert.equal(await state(), "setup")
+    await t.run((ctx) => ctx.db.patch(greetings, { config: config(true) }))
+    assert.equal(await state(), "on")
+})
+
+test("Reaction readiness requires an enabled, posted panel with usable mappings", async () => {
     const t = backend()
     const mappings = [{ emoji: "🟢", roleId: "40", prerequisiteRoleIds: [], exclusionRoleIds: [] }]
     const published = {
@@ -535,8 +610,9 @@ test("Reaction readiness requires an enabled panel with a current publication an
     const read = async () =>
         (await t.run((ctx) => readSetupSections(ctx, "10"))).find((row) => row.id === "reaction")?.state
     assert.equal(await read(), "setup")
+    // The posted message works on while a newer version waits to be posted
     await t.run((ctx) => ctx.db.patch(panel, { published: { ...published, revision: 1 } }))
-    assert.equal(await read(), "setup")
+    assert.equal(await read(), "on")
     await t.run((ctx) => ctx.db.patch(panel, { published: { ...published, mappings: [] } }))
     assert.equal(await read(), "setup")
     await t.run((ctx) => ctx.db.patch(panel, { published }))

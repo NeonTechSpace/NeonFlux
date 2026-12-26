@@ -27,7 +27,7 @@ import {
     verifyRolePanel,
     withRoleMember,
 } from "../src/roles.ts"
-import { handleRoleReaction, refusedPickNoteMs } from "../src/roles.ts"
+import { handleRoleReaction, panelNoteMs } from "../src/roles.ts"
 import { RolesStoreError } from "../src/roles-store.ts"
 import { boundary, token } from "./moderation-fixture.ts"
 import { publishingBoundary } from "./publishing-fixture.ts"
@@ -109,6 +109,11 @@ test("native reaction additions and removals read current targeted presence and 
                 const p = nativeRoles(bot),
                     panel = savedPanel(bot, p, remote)
                 remote.current.panelsEnabled = true
+                // More emojis cost no more reads, since only the one that changed is asked about
+                for (const emoji of ["⭐", "🎲"]) {
+                    const mapping = { emoji, roleId: p.second.id, prerequisiteRoleIds: [], exclusionRoleIds: [] }
+                    panel.published!.mappings.push(mapping)
+                }
                 let present = true
                 const reactions = bot.rest.respond(
                     (request) => new URL(request.url).pathname.endsWith("/users"),
@@ -529,7 +534,8 @@ test("native role commands compose current panels, explicit choices and the rule
                         { moderation: moderation.store, publishing: publishing.store, roles: remote.store },
                     ),
                 )
-                const p = nativeRoles(bot)
+                const p = nativeRoles(bot),
+                    own = bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
                 yield* bot.ready()
                 for (const command of [
                     "!publish create colors",
@@ -552,6 +558,11 @@ test("native role commands compose current panels, explicit choices and the rule
                     yield* emit(bot, command)
                 assert.equal(remote.panels.get("colors")?.exclusive, true)
                 assert.ok(remote.panels.get("rules")?.published)
+                // Members click the bot's own reaction, on the rules message as on a role panel
+                assert.deepEqual(
+                    own.requests().map((request) => decodeURIComponent(request.path.split("/").at(-2)!)),
+                    ["🔵", "✅"],
+                )
                 // Each panel change answers with one line that names it
                 const sent = p.send.requests().map((request) => (request.body as { content?: string }).content)
                 for (const line of [
@@ -962,7 +973,7 @@ test("duplicate role claim cannot dispatch or acknowledge another performer", as
     )
 })
 
-test("invoked role failures remain uncertain and never prove managed removal ownership", async () => {
+test("a role change Fluxer refused failed, and any other answer but its yes leaves it uncertain", async () => {
     for (const status of [403, 500, 200]) {
         const f = createFixtures(),
             remote = rolesBoundary()
@@ -1000,7 +1011,7 @@ test("invoked role failures remain uncertain and never prove managed removal own
                         outcome: "pending",
                     })
                     const result = yield* performRoleGrant(remote.store, f.ids.guild, bot.client, grant)
-                    assert.equal(result.outcome, "uncertain")
+                    assert.equal(result.outcome, status === 403 ? "failed" : "uncertain")
                     assert.equal(add.requests().length, 1)
                     assert.equal(p.remove.requests().length, 0)
                     assert.equal(JSON.stringify(result).includes("private"), false)
@@ -1462,7 +1473,12 @@ test(
                     yield* bot.idle()
                     assert.equal(p.roleIds.has(p.role.id), false)
                     assert.equal(p.roleIds.has(p.second.id), false)
-                    assert.deepEqual(asked, ["join"])
+                    // The check they pass later starts a pass of its own, so nothing asks for roles before
+                    assert.deepEqual(asked, [])
+                    assert.equal(
+                        remote.calls.some((call) => call.method === "waits"),
+                        false,
+                    )
                     assert.deepEqual(
                         logged.filter((line) => line.includes("autoroles could not")),
                         [],
@@ -1635,7 +1651,10 @@ test(
                         deletePanel: false,
                         targets: [{ userId: p.targetId, joinedAt, roleId: p.role.id }],
                     }
-                    savedPanel(bot, p, remote, "reaction")
+                    const { messageId } = savedPanel(bot, p, remote, "reaction").published!,
+                        deleted = bot.rest.respond(`DELETE /channels/${f.ids.channel}/messages/${messageId}`, {
+                            status: 204,
+                        })
                     p.target.remove()
                     bot.rest.respond(`GET /guilds/${f.ids.guild}/members/${p.targetId}`, () => ({
                         body: f.member({
@@ -1686,10 +1705,11 @@ test(
                     // Both finish after the round, in the order they came
                     assert.equal(p.roleIds.has(p.role.id), false)
                     assert.equal(p.roleIds.has(p.second.id), true)
-                    assert.deepEqual(replies.slice(3), [
-                        "Retired. The roles it gave are removed",
-                        "Deleted. The roles it gave are removed",
-                    ])
+                    // A retired panel's message stays and is named, and a deleted one goes along
+                    assert.equal(replies.length, 5)
+                    assert.match(replies[3]!, new RegExp(`^Retired\\..*/${messageId}$`))
+                    assert.equal(replies[4], "Deleted. The roles it gave are removed")
+                    assert.equal(deleted.requests().length, 1)
                     assert.equal(bot.failures().length, 0, JSON.stringify(bot.failures()))
                 }),
             ),
@@ -2128,7 +2148,7 @@ test(
     },
 )
 
-test("a verification gives at most five autoroles while it holds the member's lock, and the rest follow in the background", async () => {
+test("a verification gives its role first, and the autoroles follow in the background", async () => {
     const f = createFixtures(),
         remote = rolesBoundary()
     await Effect.runPromise(
@@ -2158,7 +2178,7 @@ test("a verification gives at most five autoroles while it holds the member's lo
                     )
                 const given = () => roles.filter((role) => p.roleIds.has(role.id)).length
                 yield* bot.ready()
-                const applied = yield* evaluateRoleRequest(
+                yield* evaluateRoleRequest(
                     remote.store,
                     f.ids.guild,
                     bot.client,
@@ -2166,9 +2186,8 @@ test("a verification gives at most five autoroles while it holds the member's lo
                     p.targetId,
                     { type: "verify", name: "rules", revision: 1 },
                 )
-                assert.equal(applied.autoroleFailed, false)
                 assert.equal(p.roleIds.has(p.role.id), true)
-                assert.equal(given(), 5)
+                assert.equal(given(), 0)
                 yield* bot.idle()
                 assert.equal(given(), 10)
                 assert.equal(bot.failures().length, 0, JSON.stringify(bot.failures()))
@@ -2741,6 +2760,41 @@ test("posting a posted reaction panel again binds the fresh message and adds the
         ),
     )
 })
+test("a panel is not posted where NeonFlux may not add the reactions members click", async () => {
+    const f = createFixtures(),
+        publishing = publishingBoundary(),
+        remote = rolesBoundary(publishing.store)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild },
+                        { moderation: boundary().store, publishing: publishing.store, roles: remote.store },
+                    ),
+                )
+                const p = nativeRoles(bot, {
+                    botPermissions: Permissions.ViewChannel | Permissions.SendMessages | Permissions.ManageRoles,
+                })
+                yield* bot.ready()
+                for (const command of [
+                    "!publish create colors",
+                    '!publish set colors content "Choose a role"',
+                    "!roles create colors toggle",
+                    `!roles map colors 🔵 <@&${p.role.id}>`,
+                    `!roles publish colors <#${f.ids.channel}> colors`,
+                ])
+                    yield* emit(bot, command)
+                assert.equal(remote.panels.get("colors")!.published, undefined)
+                assert.match(
+                    (p.send.requests().at(-1)!.body as { content: string }).content,
+                    /Add reactions.*Read message history/,
+                )
+                assert.equal(p.send.requests().length, 5)
+            }),
+        ),
+    )
+})
 test("mapping an emoji on a posted panel keeps its message, clears that emoji and reports it cleared", async () => {
     const f = createFixtures(),
         remote = rolesBoundary(),
@@ -2793,6 +2847,7 @@ test("mapping an emoji on a posted panel keeps its message, clears that emoji an
                     messageId: panel.published!.messageId,
                     clearedEmojis: ["✅"],
                     clearGeneration: 1,
+                    keepsRoles: true,
                 })
                 assert.equal(remote.panels.get("colors")!.published!.pendingClear, undefined)
                 assert.equal(bot.failures().length, 0)
@@ -3042,6 +3097,7 @@ test("a reaction on a panel with emojis waiting to be cleared clears them, and a
                             messageId: panel.published!.messageId,
                             clearedEmojis: ["✅"],
                             clearGeneration: 3,
+                            keepsRoles: true,
                         },
                     ],
                 )
@@ -3114,6 +3170,23 @@ test("retiring autorole withdraws the earlier revisions that granted roles befor
             }),
         ),
     )
+})
+
+test("every role feature turns on and off with one word in any case, and autorole takes several roles at once", () => {
+    for (const name of ["roles", "verify", "autorole"] as const)
+        for (const [words, enabled] of [
+            [["on"], true],
+            [["Off"], false],
+            [["module", "ON"], true],
+        ] as const) {
+            const parsed = parseRoleCommand(name, [...words])
+            assert.deepEqual(parsed, parseRoleCommand(name, ["module", enabled ? "on" : "off"]), words.join(" "))
+            assert.ok(!("error" in parsed))
+        }
+    assert.deepEqual((parseRoleCommand("autorole", ["add", "<@&40>", "<@&41>"]) as { roleIds?: string[] }).roleIds, [
+        "40",
+        "41",
+    ])
 })
 
 test("role commands take a final next instead of cursors or page numbers, and retire takes no revision", () => {
@@ -3207,11 +3280,18 @@ test("panel lists and role history continue with next, and retiring reads the cu
             remote.calls.push({ method: "query", input })
             return Effect.succeed({ type: "panels", panels: [], page: op.page ?? 1, totalPages: 2 })
         }
-        if (op.type === "configuration-list") {
+        if (op.type === "history") {
             remote.calls.push({ method: "query", input })
             return Effect.succeed({
-                type: "configurations",
-                references: [],
+                type: "history",
+                changes: op.cursor
+                    ? []
+                    : [
+                          { userId: "70", roleId: "40", action: "add", outcome: "succeeded", at: 1000 },
+                          { userId: "71", roleId: "40", action: "remove", outcome: "succeeded", at: 1000 },
+                          { userId: "72", roleId: "40", action: "add", outcome: "failed", at: 1000 },
+                          { userId: "73", roleId: "40", action: "remove", outcome: "uncertain", at: 1000 },
+                      ],
                 ...(op.cursor ? {} : { nextCursor: "opaque_cursor" }),
             })
         }
@@ -3250,27 +3330,29 @@ test("panel lists and role history continue with next, and retiring reads the cu
                     "There is no next page to show. Send !roles list to start the list again",
                 )
                 yield* emit(bot, "!autorole history")
-                assert.deepEqual(replies().at(-1)!.embeds![0], {
-                    color: 0x5560e6,
-                    title: "Role history",
-                    description: "No role history yet",
-                    fields: [{ name: "Next", value: "`!autorole history next`" }],
-                })
+                const history = replies().at(-1)!.embeds![0]!
+                // One line for each change, with the member, the role and what became of it
+                assert.deepEqual(
+                    history.description!.split("\n").map((line) => line.replace(/, <t:.*$/, "")),
+                    [
+                        "<@70> got <@&40>",
+                        "<@71> lost <@&40>",
+                        "<@&40> could not be given to <@72>",
+                        "<@&40> of <@73> is not confirmed",
+                    ],
+                )
+                assert.deepEqual(history.fields, [{ name: "Next", value: "`!autorole history next`" }])
                 yield* emit(bot, "!autorole history next")
-                assert.deepEqual(replies().at(-1)!.embeds![0], {
-                    color: 0x5560e6,
-                    title: "Role history",
-                    description: "No role history yet",
-                })
+                assert.equal(replies().at(-1)!.embeds![0]!.fields, undefined)
                 const listed = remote.calls
                     .filter((c) => c.method === "query")
                     .map((c) => (c.input as RolesQueryRequest).operation)
-                    .filter((op) => op.type === "panel-list" || op.type === "configuration-list")
+                    .filter((op) => op.type === "panel-list" || op.type === "history")
                 assert.deepEqual(listed, [
                     { type: "panel-list", page: 1 },
                     { type: "panel-list", page: 2 },
-                    { type: "configuration-list" },
-                    { type: "configuration-list", cursor: "opaque_cursor" },
+                    { type: "history" },
+                    { type: "history", cursor: "opaque_cursor" },
                 ])
                 // The synthetic backend refuses both withdrawals, after the bot sent the published panel revision and the current settings revision
                 yield* emit(bot, "!roles retire colors")
@@ -3609,7 +3691,7 @@ test("a reaction for a role the member may not have is taken back with a note th
                 yield* react("🔵", "REMOVE")
                 assert.equal(notes().length, 1)
                 assert.equal(cleared.requests().length, 0)
-                yield* TestClock.adjust(`${refusedPickNoteMs} millis`)
+                yield* TestClock.adjust(`${panelNoteMs} millis`)
                 assert.equal(cleared.requests().length, 1)
                 // The refusal can be about another reaction the member holds
                 yield* react(panel.mappings[0]!.emoji)
@@ -3686,6 +3768,11 @@ test("clear choice scopes every mapped role while ambiguous reactions preserve t
                     .filter((c) => !c.continuationAttemptId)
                 assert.equal(requests.length, 2)
                 assert.equal(new Set(requests.map((r) => r.sourceId)).size, 2)
+                // One answer for the whole message, not one for each of its emojis
+                assert.deepEqual(
+                    p.send.requests().map((r) => (r.body as { content: string }).content),
+                    ["Your roles are updated"],
+                )
                 assert.equal(p.remove.requests().length, 2)
                 assert.deepEqual([...p.roleIds], [p.targetRole.id])
                 p.roleIds.add(p.role.id)
@@ -3723,7 +3810,7 @@ test("clear choice scopes every mapped role while ambiguous reactions preserve t
                         .requests()
                         .some((r) =>
                             (r.body as { content: string }).content?.includes(
-                                `<@${p.targetId}>, your reactions on panel colors pick more than one role, but it gives one at a time. Use \`!roles choose colors <emoji>\` to pick one`,
+                                `<@${p.targetId}> Only one of these roles is allowed. Take your other reaction off, or use \`!roles choose colors <emoji>\``,
                             ),
                         ),
                 )
@@ -4006,7 +4093,7 @@ test("join replay preserves raw epoch across every fresh read and uses the provi
     )
 })
 
-test("choosing on a panel edited after it was published says to publish it again", async () => {
+test("a change that waits for a new message leaves the posted panel working under its old settings", async () => {
     const f = createFixtures(),
         remote = rolesBoundary(),
         moderation = boundary()
@@ -4021,13 +4108,16 @@ test("choosing on a panel edited after it was published says to publish it again
                 )
                 const p = nativeRoles(bot)
                 yield* bot.ready()
-                savedPanel(bot, p, remote, "reaction").revision = 2
+                const panel = savedPanel(bot, p, remote, "reaction")
+                remote.current.panelsEnabled = true
+                yield* emit(bot, "!roles mode colors exclusive")
+                const answer = (p.send.requests().at(-1)!.body as { content: string }).content
+                assert.match(answer, /!roles publish colors #channel.*works as before until then/)
+                assert.deepEqual([panel.revision, panel.published!.revision, panel.published!.exclusive], [2, 1, false])
                 yield* emit(bot, "!roles choose colors ✅", p.targetId)
-                assert.equal(
-                    (p.send.requests().at(-1)!.body as { content: string }).content,
-                    "Panel colors was edited after it was published. An administrator must publish it again",
-                )
-                assert.equal(remote.calls.filter((c) => c.method === "evaluate").length, 0)
+                assert.equal(p.roleIds.has(p.role.id), true)
+                const chosen = remote.calls.find((c) => c.method === "evaluate")!.input as RolesEvaluateRequest
+                assert.equal("revision" in chosen.operation && chosen.operation.revision, 1)
             }),
         ),
     )
@@ -4171,7 +4261,7 @@ test("a stalled earlier revision stops the deletion, and next withdraws the rest
                 yield* emit(bot, "!roles next colors")
                 // Continuing runs the earlier revision again and then the current one
                 assert.deepEqual(revisions(), [1, 1, 3])
-                assert.equal(last(), "Retired. The roles it gave are removed")
+                assert.match(last(), /^Retired\. The roles it gave are removed/)
                 assert.equal(bot.failures().length, 0)
             }),
         ),
@@ -4408,7 +4498,7 @@ test("Rules verification cannot be posted or turned on without a website, and !v
                 }
                 assert.equal(remote.calls.filter((c) => c.method === "manage").length, 0)
                 yield* emit(bot, "!verify module off")
-                assert.equal(replies().at(-1)!.content, "Rules verification off")
+                assert.equal(replies().at(-1)!.content, "Rules verification is off")
                 assert.equal(bot.failures().length, 0)
             }),
         ),

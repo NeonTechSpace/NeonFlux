@@ -3,8 +3,10 @@ import assert from "node:assert/strict"
 import type { TestContext } from "node:test"
 import { ConvexError } from "convex/values"
 import { api, internal } from "../convex/_generated/api.js"
+import type { Id } from "../convex/_generated/dataModel.js"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
+import { insertDocument } from "./schema-documents.ts"
 import { fluxerDiscovery, fluxerGuild, fluxerOAuthMe, scopedTest, setTestEnv } from "./test-env.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
 import { metadataState } from "../convex/metadataLogsStore.ts"
@@ -400,6 +402,24 @@ function sessionClock() {
     currentTest!.mock.method(Date, "now", () => clock.now)
     return Object.assign(clock, { start: clock.now })
 }
+test("Signing out everywhere ends every sign-in of the person and of nobody else", async () => {
+    const t = backend(),
+        signIn = () => t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    const [here] = [await signIn(), await signIn()]
+    userId = "21"
+    await signIn()
+    await t.mutation(api.dashboard.logout, { sessionToken: here.sessionToken, everywhere: true })
+    assert.deepEqual(
+        (await sessionRows(t)).map((row) => row.userId),
+        ["21"],
+    )
+    assert.equal((await t.run((ctx) => ctx.db.query("dashboardSessionSecrets").collect())).length, 1)
+    // A sign-in that already ended cannot end others
+    userId = "20"
+    await signIn()
+    await t.mutation(api.dashboard.logout, { sessionToken: here.sessionToken, everywhere: true })
+    assert.equal((await sessionRows(t)).length, 2)
+})
 test("A tab that returns after its read access ran out regains it with a Fluxer check", async () => {
     const clock = sessionClock(),
         t = backend(),
@@ -714,6 +734,34 @@ test("A dashboard manager configures and publishes through one exact native publ
     assert.equal(snapshot.roles.panels[0]!.published!.messageId, "70")
     assert.equal(snapshot.roles.revision, 2)
     assert.equal((await t.run((ctx) => ctx.db.query("roleReferences").collect()))[0]!.postNo, grant.postNo)
+})
+test("A role message whose sending may have worked asks to check the channel when its time runs out", async () => {
+    const clock = sessionClock(),
+        t = backend(),
+        { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
+    const expired = async (sent: boolean) => {
+        const id = await t.run(async (ctx) =>
+            ctx.db.insert("dashboardRoleJobs", {
+                serverId: "10",
+                actorId: "20",
+                section: "reaction",
+                expectedRevision: 0,
+                operation: { type: "panel-create", name: "colors", kind: "reaction", mappings: [], exclusive: false },
+                state: "configured",
+                createdAt: clock.now,
+                expiresAt: clock.now + 1000,
+                cleanupAt: clock.now + DAY,
+                publication: { channelId: "50", content: { content: "Pick" } },
+                ...(sent ? { attemptId: await insertDocument(ctx, "publishingAttempts", "10") } : {}),
+            }),
+        )
+        clock.now += 1000
+        await t.mutation(internal.dashboardRoles.expire, { id })
+        const { roles } = await t.query(api.dashboardViews.roles, { sessionToken, serverId: "10" })
+        return roles.jobs[0]!.error
+    }
+    assert.match((await expired(true))!, /Check the channel before trying again/)
+    assert.match((await expired(false))!, /did not finish/)
 })
 test("A dashboard edit of a posted reaction panel changes its posted message, and a fresh message takes a new revision", async () => {
     const t = backend(),
@@ -1151,22 +1199,19 @@ test("Hosted discovery redirects are bounded and never forward bearer credential
     )
 })
 
-test("Catalog uses fresh scoped OAuth guild membership and returns only bounded names and IDs", async () => {
+/** Any save, whose first step asks Fluxer whether the person still manages the server */
+const saveGeneral = (t: ReturnType<typeof backend>, args: { sessionToken: string; serverId: string }) =>
+    t.action(api.dashboard.save, { ...args, section: "general", expectedRevision: 0, prefix: "!" })
+test("A save asks Fluxer for the server and the permission first", async () => {
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         args = { sessionToken: admitted.sessionToken, serverId: "10" }
-    assert.deepEqual(await t.action(api.dashboard.catalog, args), {
-        serverId: "10",
-        ownerId: "99",
-        channels: [{ id: "50", name: "general", type: 0 }],
-        roles: [{ id: "40", name: "Member", position: 1, hoist: true, hoistPosition: 7 }],
-    })
     // Out-of-scope server rejects before calling Fluxer and leaves the session active for server 10
-    await assert.rejects(t.action(api.dashboard.catalog, { ...args, serverId: "11" }), status(403))
+    await assert.rejects(saveGeneral(t, { ...args, serverId: "11" }), status(403))
     assert.equal((await t.query(api.dashboardViews.general, args)).serverId, "10")
     const second = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     permission = "0"
-    await assert.rejects(t.action(api.dashboard.catalog, { ...args, sessionToken: second.sessionToken }), status(403))
+    await assert.rejects(saveGeneral(t, { ...args, sessionToken: second.sessionToken }), status(403))
     await assert.rejects(
         t.query(api.dashboardViews.general, { ...args, sessionToken: second.sessionToken }),
         status(403),
@@ -1429,7 +1474,7 @@ test("Multi-server dashboards list installed servers the user manages and drop r
             (error.data as { error?: string }).error === "NeonFlux is no longer installed on this server",
     )
     await assert.rejects(
-        t.action(api.dashboard.catalog, args),
+        saveGeneral(t, args),
         (error: unknown) =>
             error instanceof ConvexError &&
             (error.data as { status?: number; error?: string }).status === 403 &&
@@ -2108,8 +2153,7 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
     // Scoped browser clientToken works for dashboard reads and writes, but cannot refresh, rotate or log out
     const general = await t.query(api.dashboardViews.general, { sessionToken: first.clientToken!, serverId: "10" })
     assert.equal(general.serverId, "10")
-    const catalog = await t.action(api.dashboard.catalog, { sessionToken: first.clientToken!, serverId: "10" })
-    assert.equal(catalog.serverId, "10")
+    assert.equal((await saveGeneral(t, { sessionToken: first.clientToken!, serverId: "10" })).saved, true)
     await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: first.clientToken! }), status(401))
     await assert.rejects(
         t.action(api.dashboard.rotate, { sessionToken: first.clientToken!, accessToken: "synthetic-provider-token" }),
@@ -2175,7 +2219,8 @@ test("Session access tokens encrypt at rest with AES-256-GCM, isolate secrets, s
 })
 
 test("Dashboard role panel-retire, panel-delete and autorole-retire require adminAuthorized, allow configured withdrawals and expose open withdrawals in roles view", async () => {
-    const t = backend()
+    const clock = sessionClock(),
+        t = backend()
     const { sessionToken } = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     const now = Date.now()
     // Seed a reaction panel + an open withdrawal to verify dashboardViews.roles exposes withdrawals
@@ -2248,25 +2293,59 @@ test("Dashboard role panel-retire, panel-delete and autorole-retire require admi
     })
     assert.equal(configured.job.state, "configured")
 
+    const administrator = {
+        originServerId: "10",
+        userId: "20",
+        roleIds: [],
+        isOwner: false,
+        isAdministrator: true,
+        nativePermissionAuthorized: true,
+    }
     // While configured, roles.manage withdraw is NOT blocked by overlapping active dashboard job check
     const withdrawn = await t.mutation(internal.roles.manage, {
         request: {
             serverId: "10",
             messageId: "5001",
             createdAt: now,
-            actor: {
-                originServerId: "10",
-                userId: "20",
-                roleIds: [],
-                isOwner: false,
-                isAdministrator: true,
-                nativePermissionAuthorized: true,
-            },
+            actor: administrator,
             operation: { type: "withdraw", name: "colors", revision: 1 },
         },
     })
     assert.equal(withdrawn.duplicate, false)
     assert.equal(withdrawn.type, "withdrawal")
+    assert(!withdrawn.duplicate && withdrawn.type === "withdrawal")
+
+    // A removal of many members outlasts any other change. Its request stays open as long as another step comes
+    const jobId = queued.jobId as Id<"dashboardRoleJobs">,
+        state = async () => (await t.run((ctx) => ctx.db.get(jobId)))!.state
+    for (let step = 1; step <= 4; step++) {
+        clock.now += 90000
+        await t.mutation(internal.roles.manage, {
+            request: {
+                serverId: "10",
+                messageId: "5001",
+                createdAt: now,
+                actor: administrator,
+                operation: {
+                    type: "withdraw-next",
+                    withdrawalId: withdrawn.withdrawal.withdrawalId,
+                    expectedStep: withdrawn.withdrawal.step + step - 1,
+                },
+            },
+        })
+        await t.mutation(internal.dashboardRoles.expire, { id: jobId })
+        assert.equal(await state(), "configured")
+    }
+    // Between two parts of a long removal other role work goes first, and the bot says how far it is
+    await t.mutation(internal.dashboardRoles.progress, { request: { serverId: "10", jobId, done: 500 } })
+    clock.now += 500000
+    await t.mutation(internal.dashboardRoles.expire, { id: jobId })
+    assert.equal(await state(), "configured")
+    assert.equal((await t.run((ctx) => ctx.db.get(jobId)))!.done, 500)
+    // Without another word the bot stopped, and a removal it finishes later still counts
+    clock.now += 121000
+    await t.mutation(internal.dashboardRoles.expire, { id: jobId })
+    assert.equal(await state(), "failed")
 
     // Completing the withdrawal job marks it applied
     const completed = await t.mutation(internal.dashboardRoles.complete, {
@@ -2295,16 +2374,13 @@ test("verifiedManager preserves multi-server sessions on single-server permissio
 
     // Malformed serverId fails before calling Fluxer and leaves session intact
     providerCalls = 0
-    await assert.rejects(
-        t.action(api.dashboard.catalog, { sessionToken: admitted.sessionToken, serverId: "not-a-server" }),
-        status(403),
-    )
+    await assert.rejects(saveGeneral(t, { sessionToken: admitted.sessionToken, serverId: "not-a-server" }), status(403))
     assert.equal(providerCalls, 0)
 
     // Losing Manage community on server 12 drops 12 from the session without revoking access to server 10
     manageSecond = "0"
     await assert.rejects(
-        t.action(api.dashboard.catalog, { sessionToken: admitted.sessionToken, serverId: "12" }),
+        saveGeneral(t, { sessionToken: admitted.sessionToken, serverId: "12" }),
         (error: unknown) =>
             error instanceof ConvexError &&
             (error.data as { status?: number; error?: string }).status === 403 &&
@@ -2326,10 +2402,7 @@ test("verifiedManager preserves multi-server sessions on single-server permissio
 
     // Identity mismatch still revokes the session
     userId = "999"
-    await assert.rejects(
-        t.action(api.dashboard.catalog, { sessionToken: admitted.sessionToken, serverId: "10" }),
-        status(403),
-    )
+    await assert.rejects(saveGeneral(t, { sessionToken: admitted.sessionToken, serverId: "10" }), status(403))
     assert.equal((await sessionRows(t)).length, 0)
 
     // Single-mode out-of-scope serverId also fails before calling Fluxer
@@ -2337,10 +2410,7 @@ test("verifiedManager preserves multi-server sessions on single-server permissio
     setTestEnv({ NEONFLUX_SERVER_MODE: undefined, NEONFLUX_SERVER_ID: "10" })
     const single = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" })
     providerCalls = 0
-    await assert.rejects(
-        t.action(api.dashboard.catalog, { sessionToken: single.sessionToken, serverId: "12" }),
-        status(403),
-    )
+    await assert.rejects(saveGeneral(t, { sessionToken: single.sessionToken, serverId: "12" }), status(403))
     assert.equal(providerCalls, 0)
     assert.equal((await sessionRows(t)).length, 1)
 })
@@ -2350,6 +2420,7 @@ test("Discovery caches for 15 minutes, discovery errors return 503 without revok
     let discoveryCalls = 0
     let discoveryStatus = 200
     let oauthStatus = 200
+    let oauthCode: string | undefined
     activeFetch = async (input, init) => {
         const url = String(input)
         if (url === "https://fluxer.com/.well-known/fluxer") {
@@ -2357,7 +2428,10 @@ test("Discovery caches for 15 minutes, discovery errors return 503 without revok
             if (discoveryStatus !== 200) return new Response("error", { status: discoveryStatus })
             return Response.json(fluxerDiscovery())
         }
-        if (url.endsWith("/v1/oauth2/@me") && oauthStatus !== 200) return new Response("error", { status: oauthStatus })
+        if (url.endsWith("/v1/oauth2/@me") && oauthStatus !== 200)
+            return oauthCode
+                ? Response.json({ code: oauthCode, message: "Refused" }, { status: oauthStatus })
+                : new Response("<html>Blocked</html>", { status: oauthStatus })
         return defaultFetch(input, init)
     }
     const t = backend()
@@ -2381,7 +2455,7 @@ test("Discovery caches for 15 minutes, discovery errors return 503 without revok
     await t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken })
     assert.equal(discoveryCalls, 3)
 
-    // Authenticated provider HTTP 401 returns 401 ("Sign in again"), while HTTP 403 returns 403
+    // Authenticated provider HTTP 401 returns 401 ("Sign in again")
     oauthStatus = 401
     await assert.rejects(
         t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
@@ -2390,14 +2464,13 @@ test("Discovery caches for 15 minutes, discovery errors return 503 without revok
             (error.data as { status?: number; error?: string }).status === 401 &&
             (error.data as { error?: string }).error === "Sign in again",
     )
+    // A network in front of Fluxer blocks with a 403 of its own, which must not sign anyone out
     oauthStatus = 403
-    await assert.rejects(
-        t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
-        (error: unknown) =>
-            error instanceof ConvexError &&
-            (error.data as { status?: number; error?: string }).status === 403 &&
-            (error.data as { error?: string }).error === "Fluxer permission could not be verified",
-    )
+    await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken }), status(503))
+    assert.equal((await sessionRows(t)).length, 1)
+    oauthCode = "MISSING_ACCESS"
+    await assert.rejects(t.action(api.dashboard.refresh, { sessionToken: admitted.sessionToken }), status(403))
+    assert.equal((await sessionRows(t)).length, 0)
 })
 
 test("admit and refresh expose custom Fluxer user avatars, static default avatars and reject malformed hashes", async () => {
