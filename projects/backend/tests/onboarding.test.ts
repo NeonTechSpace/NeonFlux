@@ -215,20 +215,27 @@ test("Checklist changes need the owner or an Administrator, name existing panels
     await f.manage({ type: "module", enabled: false })
 })
 
-test("Steps name a menu and a message with roles the way their titles were typed", async (context) => {
+test("Steps name a menu and a message with roles the way their titles were typed, also when a title is a question", async (context) => {
     const f = fixture(context)
     await f.features()
     await f.manage({ type: "steps", steps })
-    await f.t.run(async (ctx) => {
-        const panel = (await ctx.db.query("rolePanels").collect()).find((row) => row.name === "colors")!,
-            picker = (await ctx.db.query("rolePickerSettings").first())!
-        await ctx.db.patch(panel._id, { title: "Färben" })
-        await ctx.db.patch(picker._id, { menus: picker.menus.map((menu) => ({ ...menu, title: "Sprachen & Länder" })) })
-    })
-    const { steps: shown } = await f.call("/onboarding/member", { serverId: "1", context: f.member("20", []) })
-    assert.deepEqual(shown.map((step: { text: string }) => step.text).slice(1, 3), [
+    const shown = async (panelTitle: string, menuTitle: string) => {
+        await f.t.run(async (ctx) => {
+            const panel = (await ctx.db.query("rolePanels").collect()).find((row) => row.name === "colors")!,
+                picker = (await ctx.db.query("rolePickerSettings").first())!
+            await ctx.db.patch(panel._id, { title: panelTitle })
+            await ctx.db.patch(picker._id, { menus: picker.menus.map((menu) => ({ ...menu, title: menuTitle })) })
+        })
+        const answer = await f.call("/onboarding/member", { serverId: "1", context: f.member("20", []) })
+        return answer.steps.map((step: { text: string }) => step.text).slice(1, 3)
+    }
+    assert.deepEqual(await shown("Färben", "Sprachen & Länder"), [
         "Pick your Färben roles in <#31>",
         "Choose your Sprachen & Länder roles in the role picker on the NeonFlux website",
+    ])
+    assert.deepEqual(await shown("Which color?", "What brings you here?"), [
+        "Which color? Pick your roles in <#31>",
+        "What brings you here? Choose your roles in the role picker on the NeonFlux website",
     ])
 })
 

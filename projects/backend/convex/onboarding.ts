@@ -38,6 +38,10 @@ type Member = { userId: string; joinedAt: string; roleIds: string[] }
 /** A step as a member sees it. unavailable steps, such as a panel that is not published, are left out of what members see */
 type StepView = { step: OnboardingStep; text: string; state: OnboardingStepState | "unavailable"; roleIds: string[] }
 
+/** What to do with a group of roles by its title, such as "Pick your colors roles", where a title may also be the question that the roles answer */
+const rolesOf = (verb: string, title: string) =>
+    title.trimEnd().endsWith("?") ? `${title.trimEnd()} ${verb} your roles` : `${verb} your ${title} roles`
+
 // Each step reads the feature that finishes it. Without a member every step that needs finishing is open
 async function stepViews(
     ctx: Read,
@@ -78,7 +82,7 @@ async function stepViews(
                     ? {
                           step,
                           // The angle brackets keep Fluxer from adding a preview of the page to the greeting
-                          text: `Choose your ${menu.title ?? step.name} roles in the ${page?.startsWith("https://") ? `[role picker](<${page}>)` : "role picker on the NeonFlux website"}`,
+                          text: `${rolesOf("Choose", menu.title ?? step.name)} in the ${page?.startsWith("https://") ? `[role picker](<${page}>)` : "role picker on the NeonFlux website"}`,
                           state: held(menu.roleIds),
                           roleIds: menu.roleIds,
                       }
@@ -107,7 +111,7 @@ async function stepViews(
         if (step.type === "panel") {
             views.push({
                 step,
-                text: `Pick your ${panel?.title ?? step.name} roles in <#${published.channelId}>`,
+                text: `${rolesOf("Pick", panel?.title ?? step.name)} in <#${published.channelId}>`,
                 state: held(roleIds),
                 roleIds,
             })
