@@ -139,6 +139,10 @@ test("The built docs have a search index, and alias version prefixes redirect vi
     const redirects = readFileSync(join(dist, "_redirects"), "utf8").split("\n")
     assert.ok(redirects.includes(`${own.slice(0, -1)} /docs/ 302`))
     assert.ok(redirects.includes(`${own}* /docs/:splat 302`))
+    assert.ok(
+        redirects.includes("/features/tickets /features/tickets/ 301"),
+        "A page without its slash leads to the page for good",
+    )
     assert.doesNotMatch(readFileSync(join(dist, "docs/features/tickets/index.html"), "utf8"), /name="robots"/)
 })
 

@@ -6,6 +6,10 @@
     height: var(--screen);
     min-height: 420px;
 }
+/* What follows shows once its own styles are there. Until then its parts would change places, unseen, and a browser counts that against the page */
+.rest {
+    visibility: hidden;
+}
 .stage {
     position: relative;
     height: 100%;

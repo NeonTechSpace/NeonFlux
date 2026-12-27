@@ -49,7 +49,8 @@ export function buildRobotsTxt(site, disallows = [...defaultRobotsDisallows]) {
     return `${lines.join("\n")}\n\nSitemap: ${new URL("sitemap.xml", site).href}\n`
 }
 
-export function buildRedirects(targets = docsTargets()) {
+/** Old addresses of the docs, and every page of `pathnames` without the slash at its end, which leads to the page for good */
+export function buildRedirects(targets = docsTargets(), pathnames = []) {
     const lines = ["/docs/latest /docs/ 302", "/docs/latest/* /docs/:splat 302"]
     const seen = new Set(["/docs/latest"])
     for (const target of targets) {
@@ -59,6 +60,10 @@ export function buildRedirects(targets = docsTargets()) {
         seen.add(source)
         const destination = target.base.endsWith("/") ? target.base : `${target.base}/`
         lines.push(`${source} ${destination} 302`, `${source}/* ${destination}:splat 302`)
+    }
+    for (const pathname of pathnames) {
+        const path = pathname.replace(/^\/|\/$/g, "")
+        if (path) lines.push(`/${path} /${path}/ 301`)
     }
     return `${lines.join("\n")}\n`
 }
@@ -355,7 +360,7 @@ export default function searchFiles() {
 
                 await writeFile(new URL("sitemap.xml", dir), buildSitemap(site, listedPathnames, resolveLastmod))
                 await writeFile(new URL("robots.txt", dir), buildRobotsTxt(site, [...defaultRobotsDisallows]))
-                await writeFile(new URL("_redirects", dir), buildRedirects(targets))
+                await writeFile(new URL("_redirects", dir), buildRedirects(targets, listedPathnames))
 
                 const distPath = fileURLToPath(dir)
                 const htmlFiles = await collectHtmlFiles(distPath)

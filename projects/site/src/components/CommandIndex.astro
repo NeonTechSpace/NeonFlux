@@ -19,7 +19,7 @@ const people = Object.entries(WHO)
     {
         commandAreas(commands).map((area) => (
             <section id={area.anchor} style={area.color ? areaStyle(area) : undefined}>
-                {area.color && <h2>{area.name}</h2>}
+                <h2 class={area.color ? undefined : "sr-only"}>{area.name}</h2>
                 {area.guides.map((guide) => (
                     <details>
                         <summary><h3 id={guide.slug.split("/").at(-1)}>{guide.title}</h3><span>{guide.commands.length}</span></summary>
