@@ -63,7 +63,12 @@ const things = BOX.map(({ k, size }, i) => {
                 </div>
             </div>
             <div class="field" id="field">
-                <div class="shut"><Picture src="/art/box-shut.avif" eager decoding="sync" /></div>
+                <div class="shut">
+                    <picture>
+                        <source media="(max-aspect-ratio: 3/4)" srcset="/art/box-shut-tall.avif" type="image/avif" />
+                        <Picture src="/art/box-shut.avif" eager decoding="sync" />
+                    </picture>
+                </div>
                 <button class="open-it" id="box" type="button" aria-label="Open the box"></button>
                 <Picture class="wide-open" src="/art/box-open.avif" alt="The same box made of glass, open and full of light" />
                 <ul class="things" id="things" aria-label="What is inside">

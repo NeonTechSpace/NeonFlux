@@ -43,7 +43,15 @@ const speculation = {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <Fonts />
-        {hero && <link rel="preload" href="/art/box-shut.avif" as="image" type="image/avif" fetchpriority="high" />}
+        {
+            hero &&
+                [
+                    ["box-shut", "(min-aspect-ratio: 3001/4000)"],
+                    ["box-shut-tall", "(max-aspect-ratio: 3/4)"],
+                ].map(([name, media]) => (
+                    <link rel="preload" href={`/art/${name}.avif`} media={media} as="image" type="image/avif" fetchpriority="high" />
+                ))
+        }
         {hero && <script src="../scripts/home.js"></script>}
         {index && <script src="../scripts/features.js"></script>}
         {!hero && !index && <script src="../scripts/feature.js"></script>}

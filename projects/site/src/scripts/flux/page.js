@@ -98,6 +98,7 @@ async function flow(canvas, { sources, setup, paint }) {
         last = 0,
         time = 0,
         late = 0,
+        crawl = 0,
         shown = false,
         resting = false
     const draw = (now) => {
@@ -109,9 +110,14 @@ async function flow(canvas, { sources, setup, paint }) {
         time += dt
         // Half a second of late frames in a row is a slow machine and not a hiccup
         late = passed > 24 && passed < 200 ? late + 1 : Math.max(0, late - 0.5)
+        // Nor is a second frame in a row that took a fifth of a second. A machine without a graphics chip would stay that slow for good
+        crawl = passed >= 200 ? crawl + 1 : 0
         if (late > 24 && detail > 0.55) {
             detail *= 0.8
             late = 0
+        } else if (crawl > 1 && detail > 0.36) {
+            detail = Math.max(0.36, detail * 0.5)
+            crawl = 0
         }
         resize()
         const ease = 1 - Math.exp(-dt * 7)

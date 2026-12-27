@@ -54,8 +54,8 @@
     container-type: size;
 }
 /* The first picture is the box the canvas draws a moment later, in the same place and size. The picture is 6.4 halves of a box
-   wide and 4.9 high, with the middle of the box 2.25 below its top, and half a box is as large as fieldFor in things.js says. On a
-   phone its ring runs past both sides of the screen */
+   wide and 4.9 high, with the middle of the box 2.25 below its top, and half a box is as large as fieldFor in things.js says. A tall
+   screen has its own picture, where the portal is as narrow and high as the canvas draws it there */
 :is(.shut, .open-it) {
     --half: min(23.5cqh, 25cqw);
 }
@@ -66,6 +66,13 @@
     width: calc(var(--half) * 6.4);
     aspect-ratio: 6.4 / 4.9;
     translate: -50% -45.92%;
+}
+@media (max-aspect-ratio: 3/4) {
+    .shut {
+        width: calc(var(--half) * 5);
+        aspect-ratio: 5 / 6.4;
+        translate: -50% -48.44%;
+    }
 }
 .shut img {
     width: 100%;
@@ -86,6 +93,10 @@
     aspect-ratio: 1;
     translate: -50% -50%;
     border-radius: 14%;
+}
+/* The box and the things answer a tap themselves, so the browser's own flash stays away */
+.nf :is(.open-it, .things a) {
+    -webkit-tap-highlight-color: transparent;
 }
 /* The things around the open box can be behind it, and must stay in reach */
 .nf .open-it[data-open] {

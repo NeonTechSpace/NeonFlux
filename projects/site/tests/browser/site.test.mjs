@@ -200,6 +200,53 @@ test("The homepage opens its box, shows pictures while the browser has taken its
     assert.deepEqual([await isStill(page), await switchSays(page)], [false, "true"])
 })
 
+test("A swipe opens the box and the next one leads on to the evening, however short, and swipes back close it again", async (t) => {
+    const context = await browser.newContext({
+        viewport: PHONE,
+        hasTouch: true,
+        isMobile: true,
+        reducedMotion: "no-preference",
+    })
+    t.after(() => context.close())
+    const page = await context.newPage(),
+        finger = await context.newCDPSession(page)
+    await page.goto(`${origin}/`)
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    const swipe = async (up) => {
+        const touch = (type, y) =>
+            finger.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 200, y }] })
+        await touch("touchStart", 420)
+        for (let step = 1; step <= 4; step++) await touch("touchMove", 420 - (up * step) / 4)
+        await touch("touchEnd")
+        // Where the page stands once it has not moved for a while
+        return page.evaluate(
+            () =>
+                new Promise((done) => {
+                    let last = scrollY,
+                        since = performance.now()
+                    const look = () => {
+                        if (scrollY !== last) [last, since] = [scrollY, performance.now()]
+                        if (performance.now() - since > 500) done(Math.round(scrollY))
+                        else requestAnimationFrame(look)
+                    }
+                    look()
+                }),
+        )
+    }
+    const [open, evening] = await page.evaluate(() => {
+        const pin = document.getElementById("pin").offsetHeight - document.getElementById("stage").offsetHeight
+        return [pin, document.querySelector("#evening .window").getBoundingClientRect().top]
+    })
+    assert.ok(Math.abs((await swipe(24)) - open) <= 2, "One short swipe opens the box")
+    const down = await swipe(24)
+    assert.ok(down > open + 100 && down < evening, "The next one leads to the evening")
+    const on = await swipe(200)
+    assert.ok(on > down + 60, "From there the page scrolls with the finger")
+    await page.evaluate((y) => scrollTo({ top: y, behavior: "instant" }), down)
+    assert.ok(Math.abs((await swipe(-24)) - open) <= 2, "A swipe back leads to the open box")
+    assert.equal(await swipe(-24), 0, "And one more closes it")
+})
+
 test("Whoever writes in the evening's chat gets the level the bot would give", async (t) => {
     const page = await open(t, "/", DESKTOP)
     const text = page.locator("#evening [data-text]")

@@ -138,6 +138,7 @@ test("Per-route lastmod resolution, redirects, noindex headers and version disal
                 <link rel="preload" href="/_astro/bricolage.woff2" as="font" type="font/woff2" crossorigin>
                 <link rel="stylesheet" href="/_astro/conditional.css" media="print, (max-aspect-ratio: 20/51)">
                 <link rel="preload" href="/art/hero-cube.webp" as="image" type="image/webp" fetchpriority="high">
+                <link rel="preload" href="/art/hero-tall.webp" media="(max-aspect-ratio: 3/4)" as="image" type="image/webp">
                 <script type="module" src="/_astro/home.abc123.js"></script>
                 <link id="rest-css" rel="stylesheet" href="/_astro/rest.def456.css" media="print">
                 <noscript><link rel="stylesheet" href="/_astro/rest.def456.css"></noscript>

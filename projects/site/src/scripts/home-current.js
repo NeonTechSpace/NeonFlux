@@ -1,4 +1,4 @@
-// The way of the current down the homepage: Out of the ring around the box, behind the evening, past the code as one thin
+// The way of the current down the homepage: Out of the portal behind the box, behind the evening, past the code as one thin
 // thread and into the ground of the footer. While the evening plays, the area at work gives it its color
 const BLUE = [0.43, 0.63, 1],
     VIOLET = [0.72, 0.5, 1],

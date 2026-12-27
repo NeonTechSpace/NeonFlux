@@ -16,6 +16,19 @@ const BOX_VS = `#version 300 es
 uniform vec4 RECT;uniform vec2 VIEWPORT;out vec2 px;
 void main(){vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1);px=mix(RECT.xy,RECT.zw,c);gl_Position=vec4(px.x/VIEWPORT.x*2.-1.,1.-px.y/VIEWPORT.y*2.,0,1);}`
 
+// Under the box: its shadow, and a little of the light it lets out
+const SHADE = `
+vec3 neon(float k){return mix(vec3(.46,.70,1.),vec3(.80,.52,1.),clamp(k,0.,1.));}
+vec4 shade(vec2 sp){
+  vec2 so=sp-vec2(BC.x,BC.y-1.02)*D/(D-BC.z);float r=so.x*so.x*.62+so.y*so.y*8.5,ripple=folds(so*vec2(1.5,3.),T*.9);
+  return vec4(neon(.5+.5*sin(so.x*2.2+T*.4))*exp(-r*1.1)*(.05+.30*LIGHT)*(.75+.25*sin(ripple*2.4)),clamp(.66*exp(-r)+.2*exp(-r*2.2),0.,.9)*FADE);
+}`
+// All there is to the back of a closed box, which hides its far sides
+const UNDER = `#version 300 es
+precision highp float;in vec2 px;uniform vec4 VIEW;uniform vec3 BC;uniform float T,LIGHT,FADE;out vec4 o;const float D=${EYE}.;
+${FOLDS}${SHADE}
+void main(){vec4 c=shade(vec2(px.x-VIEW.x,VIEW.y-px.y)/VIEW.z)*FADE;o=vec4(min(c.rgb,vec3(1.)),clamp(c.a,0.,1.));}`
+
 // The back and the front are programs of their own. Each leaves out what only the other one draws, and a graphics driver gets two
 // small programs ready far sooner than one large one
 const boxShader = (front, lite) => `#version 300 es
@@ -34,7 +47,7 @@ float cover(vec3 ro,vec3 rd,float a,float b,vec3 na,vec3 nb){float u=max(dot(rd,
 float edge(vec3 l,vec3 h){vec3 d=h-abs(l);float a=min(d.x,min(d.y,d.z)),b=max(d.x,max(d.y,d.z));return d.x+d.y+d.z-a-b;}
 vec3 sky(vec3 d){return mix(vec3(.025,.032,.12),vec3(.16,.11,.38),.5+.5*d.y)+vec3(.24,.30,.64)*pow(max(d.y,0.),5.);}
 vec4 over(vec4 under,vec4 s){return vec4(under.rgb*(1.-s.a)+s.rgb,under.a*(1.-s.a)+s.a);}
-vec3 neon(float k){return mix(vec3(.46,.70,1.),vec3(.80,.52,1.),clamp(k,0.,1.));}
+${SHADE}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 // Stars in a grid of cells, a few of them lit, each at its own spot and pace. Never smaller than a pixel, so they do not flicker away
 float stars(vec2 p,float cells,float lit){
@@ -62,8 +75,11 @@ float shell(vec3 p,vec3 d,float r,float cells,float lit){
   vec2 f=w.z>max(w.x,w.y)?q.xy/w.z:w.x>w.y?q.yz/w.x+9.:q.xz/w.y+21.;
   return stars(f,cells,lit);
 }
-// The world in the box: The black hole of the Fluxerly conductor over its water. HOLE is where it hangs, H its shadow and N the axis of its disk
-const vec3 HOLE=vec3(.02,.30,-.04),N=vec3(.1386,.9704,.1980);const float H=.185,UNIT=H/2.6,LEVEL=-.42;
+// The world in the box: The black hole of the Fluxerly conductor over its water. HOLE is where it hangs, H its shadow and N the axis of its
+// disk, which the closed box is seen almost along
+const vec3 HOLE=vec3(.0,.33,-.02),N=vec3(.0696,.9590,-.2736);const float H=.215,UNIT=H/2.6,LEVEL=-.42;
+// A star circles it out here, in units of the hole, and loses its matter to the disk
+const float ORBIT=9.6;float around(){return T*.24+2.2;}
 const vec3 CYAN=vec3(.36,.92,1.),VIOLET=vec3(.62,.42,1.);
 // Every ten seconds it swallows something: how far the disk flares, how far its ring of light has gone out, how bright that is
 vec3 gulp(){float s=mod(T+7.,10.)-1.3;return vec3(smoothstep(-.12,.05,s)*exp(-max(s,0.)/.6),3.+10.*(1.-pow(1.-clamp(s/1.1,0.,1.),1.7)),smoothstep(0.,.08,s)*smoothstep(1.1,.3,s));}
@@ -75,61 +91,81 @@ vec3 sea(vec2 p){
   float slope=-40.*r*rise+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.050*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
   h.yz+=to*slope;return h;
 }
+// The matter of the disk, drawn out into threads along its way round. The inner ones overtake the outer ones
+vec3 threads(float orbit,float angle){
+  float l=log(orbit),w=angle-2.7*l,a=w-T*.55,c=w-T*1.05;
+  float broad=vn(vec3(cos(a)*1.5,sin(a)*1.5,l*8.)),fine=vn(vec3(cos(c)*2.6+7.,sin(c)*2.6,l*27.));
+#if LITE
+  return vec3(broad,fine,.5+.5*sin(l*150.+broad*9.));
+#else
+  return vec3(broad,fine,vn(vec3(cos(c)*3.4+3.,sin(c)*3.4,l*74.)));
+#endif
+}
 // The hole and its disk along a look that passes it at B. The far side's light is bent up and over the hole, after Beloborodov, as on the conductor's face
 vec4 hole(vec3 O,vec3 d,float most){
   float m=-dot(O,d);if(m<0.)return vec4(0);vec3 B=O+d*m;float b=length(B)+1e-4,g=dot(N,d);
-  if(b>UNIT*13.)return vec4(0);
-  float flat_=max(abs(g),.16),tall=sqrt(1.-flat_*flat_);vec3 y=normalize(N-d*g),x=cross(y,d),G=gulp();
-  float up=dot(B,y)/b*sign(-g),from=b/(1.+.07*G.x),side=dot(B,x)/b,under=max(-up,0.);
-  float light=(from+max(from-H,0.)*.20*smoothstep(0.,.6,up))/UNIT,lean=tall/flat_*up,across=1./sqrt(1.+lean*lean),behind=lean*across;
+  if(b>UNIT*14.)return vec4(0);
+  float flat_=max(abs(g),.13),tall=sqrt(1.-flat_*flat_);vec3 y=normalize(N-d*g),x=cross(y,d),G=gulp();
+  float up=dot(B,y)/b*sign(-g),side=dot(B,x)/b,under=max(-up,0.);
+  float light=(b+max(b-H,0.)*.20*smoothstep(0.,.6,up))/UNIT,lean=tall/flat_*up,across=1./sqrt(1.+lean*lean),behind=lean*across;
   float bent=.5*(1.+behind)/max(1.-behind,.001),orbit=sqrt(bent*bent+light*light/(across*across))-bent;
-  vec2 facing=across*vec2(side,up/flat_);float angle=atan(facing.y,facing.x),toward=.5-.5*facing.x,beam=.42+.95*toward*toward;
-  float wound=angle-2.6*log(max(orbit,1.))-T*1.5,arms=.5+.5*sin(2.*wound),lanes=.5+.5*sin(orbit*5.2+.8*sin(3.*wound)),lap=fract((angle-T*1.9)/6.2831853);
-  float clump=pow(lap,6.)*smoothstep(1.,.86,lap)*smoothstep(1.3,.2,abs(orbit-3.9)),body=smoothstep(2.75,3.25,orbit)*smoothstep(10.8,3.4,orbit);
-  float disk=(body*(.30+.62*arms*arms+.24*lanes)*beam+clump*(.35+.75*toward))*(1.+.7*G.x);
-  vec3 tone=mix(VIOLET,CYAN,smoothstep(.2,.75,toward));tone=mix(tone,mix(vec3(.86,.95,1.),vec3(1.,.84,.52),.45+.55*G.x),smoothstep(5.,3.,orbit)*(.6+.4*G.x));
-  vec3 shine=tone*disk*(1.35+.8*under);float ripple=(orbit-G.y)/.75;shine+=vec3(.70,.92,1.)*exp(-ripple*ripple)*G.z*.8;
-  float ring=smoothstep(H*.11,0.,abs(from-H*1.05));shine+=mix(vec3(.66,.56,1.),vec3(.86,1.,1.),toward)*ring*(.25+.6*toward+.35*G.x);
-  shine+=mix(VIOLET,CYAN,toward)*exp(-max(from-H,0.)/(H*.42))*step(H,from)*(.16+.2*G.x);
-  float shadow=1.-smoothstep(H*.97,H*1.02,from);shadow*=1.-min(1.,1.3*disk)*step(orbit,10.8)*(1.-step(0.,up)*0.);
-  float seen=smoothstep(most+.02,most-.10,m-.30);
-  return vec4(shine,max(shadow,.88*min(1.,1.3*disk)))*seen;
+  vec2 facing=across*vec2(side,up/flat_);float angle=atan(facing.y,facing.x);
+  // What comes towards the eye is brighter and bluer, what leaves is dimmer and redder
+  float toward=.5-.5*facing.x,beam=.30+1.60*toward*toward*toward+.35*toward;
+  vec3 s=orbit<13.?threads(max(orbit,1.),angle):vec3(0);
+  float body=smoothstep(2.7,3.05,orbit)*smoothstep(11.6,5.,orbit),glow=pow(3./max(orbit,3.),1.55);
+  float silk=pow(s.x,2.)*.9+pow(s.y,3.)*2.6+pow(s.z,3.)*1.5*smoothstep(9.,3.5,orbit);
+  // The star's matter winds in behind it and lights the disk where it falls onto it
+  float late=mod(around()-angle,6.2831853),lane=ORBIT*exp(-late*.20),off=(orbit-lane)/(.20+.16*late),stream=exp(-off*off)*smoothstep(5.2,.2,late)*smoothstep(0.,.10,late);
+  float disk=(body*silk*glow*beam*1.55+stream*(1.1-.10*late)*(.45+.8*s.y)*(.5+.6*beam))*(1.+.8*G.x);
+  float heat=clamp(glow*(.42+.75*toward)+.25*G.x+.28*stream,0.,1.3);
+  vec3 tone=mix(vec3(.62,.12,.95),vec3(.30,.38,1.),smoothstep(.10,.34,heat));tone=mix(tone,CYAN,smoothstep(.30,.62,heat));tone=mix(tone,vec3(1.,.97,.93),smoothstep(.58,1.05,heat));
+  vec3 shine=tone*disk*(1.6+.5*under);float ripple=(orbit-G.y)/.6;shine+=vec3(.75,.94,1.)*exp(-ripple*ripple)*G.z*.9;
+  // Light that went round the hole before it got here: a thin bright line at its edge, and the far side once more below it
+  float fine_=1.4/(VIEW.z*VIEW.w),ring=exp(-pow((b-H*1.035)/max(H*.016,fine_),2.)),second=exp(-pow((b-H*1.13)/(H*.045),2.))*smoothstep(-.1,.7,-up);
+  shine+=mix(vec3(.72,.60,1.),vec3(.92,1.,1.),toward)*(ring*(.55+1.5*toward+.6*G.x)+second*(.25+.9*toward)*(.4+s.y));
+  shine+=mix(VIOLET,CYAN,toward)*exp(-max(b-H,0.)/(H*.30))*step(H,b)*(.10+.25*G.x);
+  float shadow=1.-smoothstep(H*.985,H*1.01,b),front=min(1.,1.5*disk)*step(orbit,12.);
+  float most_=max(max(shine.r,shine.g),shine.b)+1e-4;shine*=(1.-exp(-most_*1.35))/most_;
+  return vec4(shine,max(shadow*(1.-front),.92*front))*smoothstep(most+.02,most-.10,m-.30);
 }
-// A small world on its way round the hole, lit by the disk
-vec4 world(vec3 p,vec3 d,float most,vec3 at,float r,vec3 a,vec3 b,out float t){
-  vec3 O=p-at;t=-dot(O,d);vec3 B=O+d*t;float k=dot(B,B),e=1.3*2./(VIEW.z*VIEW.w);if(t<0.||t>most||k>(r+e)*(r+e))return vec4(0);
-  vec3 n=normalize(B-d*sqrt(max(r*r-k,0.)));vec3 L=normalize(HOLE-at);float lit=max(dot(n,L)*.85+.15,0.),band=.5+.5*sin(n.y*15.+2.*sin(n.x*4.+T*.3));
-  vec3 c=mix(a,b,band)*(.42+1.05*lit)*(.50+.50*max(-dot(n,d),0.))+mix(CYAN,VIOLET,.4)*pow(1.-max(-dot(n,d),0.),3.)*(.35+.5*lit);
-  return vec4(c,1.)*smoothstep(r+e,r-e,sqrt(k));
+// The star itself, a point too bright to look at, with the rays an eye gives it. Light from behind the hole comes over it, so it is seen there
+vec4 sun(vec3 O,vec3 d,float most,out float t){
+  float a=around();vec3 y=normalize(N-d*dot(N,d)),x=cross(y,d),at=(x*cos(a)+cross(x,N)*sin(a))*ORBIT*UNIT;
+  float back=dot(at,d),far=ORBIT*UNIT,high=1.-(1.+back/far)*(1.-1./ORBIT);vec3 aside=at-d*back;aside*=far*sqrt(max(1.-high*high,0.))/sqrt(1.-1./ORBIT)/max(length(aside),1e-3);
+  t=back-dot(O,d);if(t<0.||t>most)return vec4(0);vec3 B=O+d*(-dot(O,d))-aside;
+  vec2 p=vec2(dot(B,x),dot(B,y));float r=length(p),beat=.92+.08*sin(T*5.);
+  float core=smoothstep(.030,.018,r),halo=.0016/(r*r+.0016)*.75+exp(-r*17.)*.42,ray=exp(-abs(p.x)*70.-abs(p.y)*7.)+exp(-abs(p.y)*70.-abs(p.x)*7.);
+  vec3 c=vec3(1.,.98,.95)*core*1.3+mix(CYAN,vec3(1.),.45)*(halo+ray*.55)*beat;
+  return vec4(c,clamp(core+halo*.5,0.,1.));
 }
-vec3 path(float turn,float r,float lean){return HOLE+vec3(cos(turn)*r,sin(turn)*lean+.02,sin(turn)*r);}
 vec4 put(vec4 top,vec4 under){return top+under*(1.-top.a);}
-// All that hangs in the air, up to where the look ends: the hole, the worlds around it and the water it draws up
+// All that hangs in the air, up to where the look ends: the hole, its star and the water it draws up
 vec4 air(vec3 p,vec3 d,float most){
-  vec3 O=p-HOLE;float m=-dot(O,d),t1,t2;vec4 c=hole(O,d,most);
-  vec4 w1=world(p,d,most,path(T*.21+.6,.74,.13),.098,vec3(1.,.44,.46),vec3(1.,.78,.62),t1),w2=world(p,d,most,path(-T*.33+3.4,.56,-.20),.052,vec3(.20,.70,.92),vec3(.70,.95,1.),t2);
-#if !LITE
-  // The larger one wears a ring
-  vec3 R=normalize(vec3(.35,1.,-.30)),P1=p-path(T*.21+.6,.74,.13);float tr=-dot(P1,R)/dot(d,R),rr=length(P1+d*tr),band=smoothstep(.128,.134,rr)*smoothstep(.196,.188,rr)*(.55+.45*sin(rr*260.));
-  if(tr>0.&&tr<most&&rr<.2){vec4 ring=vec4(vec3(1.,.80,.72)*band*.85,band*.7);w1=tr<t1||w1.a<=0.?put(ring,w1):put(w1,ring);t1=t1>0.?t1:tr;}
-#endif
-  c=t1<m?put(w1,c):put(c,w1);c=t2<m?put(w2,c):put(c,w2);
+  vec3 O=p-HOLE;float m=-dot(O,d),t1;vec4 c=hole(O,d,most),star=sun(O,d,most,t1);
+  c=t1<m?put(star,c):put(c,star);
   float q=dot(d.xz,d.xz),t=-dot(O.xz,d.xz)/max(q,.02);vec3 at=O+d*t;float y=(at.y+HOLE.y-LEVEL-.10)/(HOLE.y-LEVEL-.10-H*.8);
   if(t>0.&&t<most&&y>-.15&&y<1.){float wide=.018+.060*pow(1.-clamp(y,0.,1.),2.2),r=length(at.xz)*sign(at.x*d.z-at.z*d.x),k=exp(-r*r/(wide*wide));
     float twist=.55+.45*sin(y*34.-T*7.+r/wide*2.4);c=put(c,vec4(mix(CYAN,vec3(.80,.96,1.),twist)*k*twist*1.05,k*.55)*smoothstep(1.,.75,y)*smoothstep(-.15,.05,y));}
   return c;
 }
+// Far space. Every look is turned towards the hole, the more the closer it passes, so the stars and the bright band stretch into arcs around it
 vec3 heaven(vec3 p,vec3 d){
-  vec3 O=p-HOLE;float m=-dot(O,d);if(m>0.){vec3 B=O+d*m;float b2=dot(B,B)+.004;d=normalize(d-B/b2*.050);}
-  float up=.5+.5*d.y;vec3 c=p*.5+d*2.1;
-  float n=.5+.5*sin(c.x*1.7+1.3*sin(c.y*1.9+c.z*.8+T*.03)+.7*sin(c.z*3.1-c.x*1.3)),k=.5+.5*sin(c.z*2.2+1.1*sin(c.x*1.4-c.y*2.1)+2.);
-  vec3 v=mix(vec3(.007,.011,.046),vec3(.034,.016,.095),up)+mix(vec3(.05,.26,.66),vec3(.44,.12,.78),k)*n*n*n*(.45+.55*k)*.42;
-#if LITE
-  float glint=shell(p,d,2.6,13.,.24);
-#else
-  float glint=shell(p,d,1.9,9.,.18)*1.15+shell(p,d,4.,22.,.32)*.65;
+  vec3 O=p-HOLE;float m=-dot(O,d),b=0.;
+  if(m>0.){vec3 B=O+d*m;b=length(B)+1e-4;float turn=2.6*UNIT/max(b,H*1.02)*pow(1.-.90*H*H/max(b*b,H*H*1.04),-.60)*smoothstep(0.,.45,m);turn=min(turn,2.8);d=normalize(d*cos(turn)-B/b*sin(turn));p=mix(p,HOLE+B,smoothstep(0.,.6,m));}
+  // The band leans across the sky, with threads of gas and dark dust along it
+  float lat=dot(d,normalize(vec3(.42,.86,-.30))),n=vn(d*3.1+2.),k=vn(d*7.3+n*2.),band=exp(-lat*lat*9.),dust=0.;
+#if !LITE
+  dust=smoothstep(.42,.70,vn(d*vec3(5.,9.,5.)+n*2.6+11.));
 #endif
-  return v+mix(vec3(.72,.86,1.),vec3(1.,.88,.97),up)*glint;
+  vec3 gas=mix(mix(vec3(.05,.22,.70),vec3(.44,.12,.86),smoothstep(.3,.7,n)),vec3(1.,.42,.74),smoothstep(.52,.86,k)*n);
+  vec3 v=mix(vec3(.007,.011,.046),vec3(.030,.016,.090),.5+.5*d.y)+gas*(band*(.18+1.05*k*k)*(1.-.75*dust)+.10*n*n*k);
+#if LITE
+  float glint=shell(p,d,2.6,15.,.34)*1.1;
+#else
+  float glint=shell(p,d,1.9,9.,.20)*1.25+shell(p,d,4.,24.,.24+.36*band)*.85;
+#endif
+  return v+mix(vec3(.70,.86,1.),vec3(1.,.88,.94),n)*glint;
 }
 // Down in the water: darker the deeper, with the disk's light falling through the waves
 vec3 below(vec3 p,vec3 d){
@@ -212,10 +248,7 @@ void main(){
   bool lidNear=h2&&(OPEN<.22||(h&&a2<a-.03)),lidHere=h2&&(FRONT==1?lidNear:!lidNear);
   vec4 acc=vec4(0);
 #if FRONT==0
-    vec2 foot=vec2(BC.x,BC.y-1.02)*D/(D-BC.z);vec2 so=sp-foot;float r=so.x*so.x*.62+so.y*so.y*8.5;
-    acc=vec4(0,0,0,clamp(.66*exp(-r)+.2*exp(-r*2.2),0.,.9)*FADE);
-    float ripple=folds(so*vec2(1.5,3.),T*.9);
-    acc.rgb+=neon(.5+.5*sin(so.x*2.2+T*.4))*exp(-r*1.1)*(.05+.30*LIGHT)*(.75+.25*sin(ripple*2.4));
+  acc=shade(sp);
   if(lidHere)acc=over(acc,lidLayer(ro,rd,a2,b2,na2,nb2,cov2));
 #endif
   if(h){
@@ -282,7 +315,11 @@ void main(){
 }`
 
 /** Phones get the same world with less in the mirror of the water */
-export const boxSources = (lite) => ({ back: [BOX_VS, boxShader(0, lite)], front: [BOX_VS, boxShader(1, lite)] })
+export const boxSources = (lite) => ({
+    under: [BOX_VS, UNDER],
+    back: [BOX_VS, boxShader(0, lite)],
+    front: [BOX_VS, boxShader(1, lite)],
+})
 
 const rotX = (t) => [1, 0, 0, 0, Math.cos(t), Math.sin(t), 0, -Math.sin(t), Math.cos(t)]
 const rotY = (t) => [Math.cos(t), 0, -Math.sin(t), 0, 1, 0, Math.sin(t), 0, Math.cos(t)]
@@ -319,10 +356,10 @@ export function boxPose({ open, yaw, pitch }) {
     }
 }
 
-/** The plane of the ring around the closed box: seen from as high as the box, and leaning a little to one side */
-export function ringFrame({ pitch, roll, y }) {
+/** Which way the portal behind the closed box looks: its right, its up and the way out of it */
+export const portalFrame = ({ yaw, pitch, roll }) => {
     const lean = new Float32Array([Math.cos(roll), Math.sin(roll), 0, -Math.sin(roll), Math.cos(roll), 0, 0, 0, 1])
-    return { frame: times(lean, rotX(pitch)), middle: turn(rotX(pitch), [0, y, 0]) }
+    return times(lean, times(rotX(pitch), rotY(yaw)))
 }
 
 /** The words on the box, drawn once. The mouth of the shader reads only how much ink there is */
@@ -338,11 +375,34 @@ export function wordsPicture() {
     return canvas
 }
 
-/** Draws one layer of the box with its own program, the back or the front */
-export function drawBox(gl, { u, use }, { view, size, pose, time, seal, open, light, lamp, fade = 1, words }) {
+/** Where a closed box lies on the screen, from the corners of its cube, with a little room for soft edges */
+const outline = (view, q) => {
+    const at = [-1, 1].flatMap((x) =>
+        [-1, 1].flatMap((y) =>
+            [-1, 1].map((z) => {
+                const [cx, cy, cz] = turn(q, [x, y, z]),
+                    near = (view.scale * EYE) / (EYE - cz)
+                return [view.x + cx * near, view.y - cy * near]
+            }),
+        ),
+    )
+    const xs = at.map(([x]) => x),
+        ys = at.map(([, y]) => y)
+    return [Math.min(...xs) - 3, Math.min(...ys) - 3, Math.max(...xs) + 3, Math.max(...ys) + 3]
+}
+
+/** Draws one layer of the box with its own program: what lies under a closed one, the back or the front. `tight` draws no more than the closed
+ *  box covers */
+export function drawBox(
+    gl,
+    { u, use },
+    { view, size, pose, time, seal, open, light, lamp, fade = 1, words, tight = false },
+) {
     use()
     const reach = view.scale * mix(2.3, 3.1, smooth(0, 0.6, open))
-    const rect = [view.x - reach, view.y - reach * 1.12, view.x + reach, view.y + view.scale * 2.3]
+    const rect = tight
+        ? outline(view, pose.q)
+        : [view.x - reach, view.y - reach * 1.12, view.x + reach, view.y + view.scale * 2.3]
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, words)
     gl.uniform1i(u.WORDS, 0)

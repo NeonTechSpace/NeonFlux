@@ -260,6 +260,8 @@ export function extractEarlyHintLinks(html) {
         } else if (
             rel === "preload" &&
             readHtmlAttr(attrs, "as").toLowerCase() === "image" &&
+            // A picture for certain screens only is left to the page, since a header would load it on every one
+            !readHtmlAttr(attrs, "media") &&
             /^\/art\/[\w./-]+\.(?:webp|png|avif|jpe?g)$/.test(href)
         ) {
             add(images, `<${href}>; rel=preload; as=image`)

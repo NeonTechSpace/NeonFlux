@@ -77,14 +77,55 @@ export function startSteps({ stops, active }) {
         event.preventDefault()
         if (to !== null && to !== target && !event.repeat) go(to)
     })
-    const touch = (event) => {
-        touching = event.touches.length > 0
-        if (touching) arrive()
-        else rest()
+    // A swipe counts as one scroll too, however short it is. Its first move decides, since the browser cannot be stopped once it scrolls
+    const swipe = { x: 0, y: 0, way: 0, taken: false, free: false }
+    const lead = (way) => {
+        const to = nextStop(target ?? scrollY, way * innerHeight * 0.2, stops())
+        if (to !== null && to !== target) go(to)
+        return to !== null || target !== null
     }
-    addEventListener("touchstart", touch, { passive: true })
-    addEventListener("touchend", touch, { passive: true })
-    addEventListener("touchcancel", touch, { passive: true })
+    addEventListener(
+        "touchstart",
+        (event) => {
+            const [{ clientX, clientY }] = event.touches
+            touching = true
+            Object.assign(swipe, { x: clientX, y: clientY, way: 0, taken: false })
+            swipe.free = event.touches.length > 1 || (window.visualViewport?.scale ?? 1) > 1.01
+        },
+        { passive: true },
+    )
+    const onTouchMove = (event) => {
+        if (event.touches.length > 1) swipe.free = true
+        if (swipe.free) return
+        const [{ clientX, clientY }] = event.touches,
+            moved = swipe.y - clientY
+        if (!swipe.way) {
+            const aside = Math.abs(swipe.x - clientX)
+            if (Math.max(aside, Math.abs(moved)) < 3) return
+            swipe.way = Math.sign(moved)
+            swipe.taken =
+                event.cancelable &&
+                Math.abs(moved) > aside &&
+                active() &&
+                !event.target.closest?.(".fmp") &&
+                lead(swipe.way)
+            swipe.free = !swipe.taken
+            swipe.y = clientY
+        } else if (moved * swipe.way > 0) swipe.y = clientY
+        else if (Math.abs(moved) > 36) {
+            // The same finger turned back
+            swipe.way = -swipe.way
+            swipe.y = clientY
+            lead(swipe.way)
+        }
+        if (swipe.taken && event.cancelable) event.preventDefault()
+    }
+    const lift = (event) => {
+        touching = event.touches.length > 0
+        if (!touching) rest()
+    }
+    addEventListener("touchend", lift, { passive: true })
+    addEventListener("touchcancel", lift, { passive: true })
 
     // Whatever else moved the page, a finger or the scrollbar, it does not stay halfway either
     const rest = () => {
@@ -97,14 +138,18 @@ export function startSteps({ stops, active }) {
             if (to !== null) go(to)
         }, 130)
     }
-    // A listener that may stop the wheel makes the browser ask before every scroll, so it is only there where it is needed
+    // A listener that may stop a scroll makes the browser ask before every one, so it is only there where it is needed
     let bound = false
     const bind = () => {
         const near = active() && scrollY < stops()[2] + innerHeight
         if (near === bound) return
         bound = near
-        if (near) addEventListener("wheel", onWheel, { passive: false })
-        else removeEventListener("wheel", onWheel)
+        for (const [type, listener] of [
+            ["wheel", onWheel],
+            ["touchmove", onTouchMove],
+        ])
+            if (near) addEventListener(type, listener, { passive: false })
+            else removeEventListener(type, listener)
     }
     addEventListener(
         "scroll",

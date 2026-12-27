@@ -1,10 +1,10 @@
 // The homepage's stage: One scroll opens the sealed box, and what is in it comes out and drifts around it on the current.
 // From there down to the evening the page moves in steps, see steps.js
 import { areaLight, followPage, measure } from "./home-current.js"
-import { boxPose, boxSources, drawBox, EYE, ringFrame, wordsPicture } from "./flux/box.js"
+import { boxPose, boxSources, drawBox, EYE, portalFrame, wordsPicture } from "./flux/box.js"
 import { mix, pictureTexture, smooth } from "./flux/gl.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
-import { drawRing, ringSources } from "./flux/ring.js"
+import { drawPortal, portalSources } from "./flux/portal.js"
 import { drawDust, drawThing, fieldFor, float, lanes, thingSources } from "./flux/things.js"
 import { isStill, remembered } from "./motion.js"
 import { movedTo } from "./moved.js"
@@ -53,7 +53,7 @@ const hold = (next) => {
     areaLight(things[next]?.tint)
 }
 /* ---------- where things are, read again only when a size changes ---------- */
-const layout = { start: 0, evening: 0, travel: 1, high: 0, left: 0, top: 0, width: 0, height: 0 }
+const layout = { start: 0, evening: 0, travel: 1, high: 0, left: 0, top: 0, width: 0, height: 0, words: 0 }
 const read = () => {
     const box = room.getBoundingClientRect(),
         stand = stage.getBoundingClientRect(),
@@ -71,6 +71,7 @@ const read = () => {
         top: box.top - stand.top,
         width: box.width,
         height: box.height,
+        words: claim.getBoundingClientRect().bottom - stand.top,
     })
     measure()
 }
@@ -207,18 +208,26 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
     })
     const at = place(box, pose.mouth),
         mouth = { ...at, wide: box.scale * 1.7 }
-    // Pointing at the box stirs the ring around it
+    // Pointing at the box stirs the portal behind it
     const gaze =
         pointer.on * Math.exp(-(((pointer.x - box.x) ** 2 + (pointer.y - box.y) ** 2) / (box.scale * 1.5) ** 2))
     looked = mix(looked, gaze > 0.35 ? 1 : 0, 1 - Math.exp(-dt * (gaze > 0.35 ? 9 : 1.6)))
     spin += dt * awake * (1 + looked * 1.6)
-    const ringed = (locked ? 0.45 : 1 + looked * 0.35) * (1 - smooth(0.12, 0.46, come)),
-        spread = smooth(0.02, 0.5, come),
-        around = ringFrame({
-            pitch: 0.3 - shiftY * 0.16,
-            roll: 0.1 + Math.sin(sway * 0.19) * 0.05 - shiftX * 0.12,
-            y: -0.5,
-        })
+    // It shrinks to what the screen and the words above it leave, and tears open wider as it closes
+    const portal = {
+        frame: portalFrame({
+            yaw: Math.sin(sway * 0.21) * 0.07 + shiftX * 0.22,
+            pitch: 0.1 + Math.sin(sway * 0.17) * 0.04 - shiftY * 0.16,
+            roll: -0.16 + Math.sin(sway * 0.13) * 0.05,
+        }),
+        middle: [0, 0.02, -0.35],
+        rim: [
+            Math.min(2.5, Math.max(1.72, (rect.width / 2 / box.scale) * 0.94)),
+            Math.min(2.35, Math.max(1.78, ((box.y - top - layout.words) / box.scale) * 0.98)),
+        ],
+        strong: (locked ? 0.45 : 1 + looked * 0.25) * (1 - smooth(0.12, 0.46, come)),
+        wide: smooth(0.02, 0.5, come),
+    }
     hush = mix(hush, held < 0 || !opened ? 0 : 1, 1 - Math.exp(-dt * 6))
     // The world slows down for a closer look, so nothing drifts away from under the pointer
     clock += dt * mix(1, 0.04, hush)
@@ -286,18 +295,18 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
     }
     if (!ready) return
     root.classList.add("boxed")
-    const layer = (program) =>
-        drawBox(gl, program, { view: box, size, pose, time: alive, seal, open, light, lamp: LAMP, words })
-    const halfRing = (near) =>
-        ringed > 0.004 &&
-        drawRing(gl, made.ring, { ...around, view: box, size, time: alive, spin, near, strong: ringed, wide: spread })
-    halfRing(false)
+    const closed = seal === 1 && open === 0
+    const layer = (program, tight = false) =>
+        drawBox(gl, program, { view: box, size, pose, time: alive, seal, open, light, lamp: LAMP, words, tight })
+    const tear = (program) =>
+        portal.strong > 0.004 && drawPortal(gl, program, { ...portal, view: box, size, time: alive, flow: spin })
+    tear(made.portal)
     states.sort((a, b) => a.depth - b.depth)
     for (const state of states) if (!state.boxed && state.depth < 0 && state.i !== held) show(state)
-    layer(made.back)
+    layer(closed ? made.under : made.back)
     if (seal < 1) for (const state of states) if (state.boxed) show(state)
-    layer(made.front)
-    halfRing(true)
+    layer(made.front, closed)
+    tear(made.splinters)
     drawDust(gl, made.dust, { mouth, high: rect.height * 0.5, size, time, light: light * 0.9, density: size.density })
     for (const state of states) if (!state.boxed && state.depth >= 0 && state.i !== held) show(state)
     for (const state of states) {
@@ -335,8 +344,9 @@ function stand(still) {
     showMotion()
 }
 async function start() {
+    const lite = matchMedia("(pointer: coarse)").matches
     flux = await startFlux($("flux"), {
-        sources: { ...boxSources(matchMedia("(pointer: coarse)").matches), ...ringSources, ...thingSources },
+        sources: { ...boxSources(lite), ...portalSources(lite), ...thingSources },
         paint,
         // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
         onLost() {
