@@ -47,6 +47,7 @@ Members sign in on the dashboard, choose the server and open **Your profile** or
 | Up to 3 links. The first picture among them shows | A color                        |
 
 - The picture has to be a link that starts with `https://` and leads to a PNG, JPEG, GIF or WebP file. NeonFlux stores no files
+- In a media channel, the picture also stands on the card in the gallery, if NeonFlux has Attach files there and the picture is no bigger than 8 MB
 - Members change and delete their showcases on the website, and the post in the channel follows. A text that is not saved yet waits in the browser tab
 - A profile also shows the member's [level](./leveling.md) and rank while levels are on. A member who signed up for a [birthday post](./birthdays.md) can choose to show the day and month, never a year or age
 

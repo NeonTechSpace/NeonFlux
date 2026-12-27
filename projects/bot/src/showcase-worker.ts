@@ -7,6 +7,7 @@ import { fixSentence } from "./permission-fix.ts"
 import { performPublishingGrant, permissionRefused } from "./publishing.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
+import { attachShowcasePicture, type LoadPicture } from "./showcase-picture.ts"
 import type { ShowcaseStore } from "./showcase-store.ts"
 
 /** A fresh read of the member who sent a website request, with the name the bot's posts show */
@@ -91,6 +92,7 @@ export function processShowcasePass(
     serverId: string,
     client: Client,
     performGrant: typeof performPublishingGrant = performPublishingGrant,
+    loadPicture?: LoadPicture,
 ) {
     return Effect.gen(function* () {
         const ready = yield* store.ready({ serverId })
@@ -112,6 +114,8 @@ export function processShowcasePass(
                           ? postingFix
                           : undefined
                     yield* store.complete({ serverId, jobId: job.id, ...(fix ? { fix } : {}) })
+                    if (result.outcome === "sent")
+                        yield* attachShowcasePicture(client, started.grant, result, loadPicture)
                 } else if (started.remove) {
                     const outcome = yield* removeShowcasePost(client, started.remove)
                     yield* store.complete({ serverId, jobId: job.id, ...outcome })

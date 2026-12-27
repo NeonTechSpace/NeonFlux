@@ -27,6 +27,7 @@ import type { ProfileStore } from "../src/profile-store.ts"
 import type { ShowcaseStore } from "../src/showcase-store.ts"
 import { parseShowcaseCommand } from "../src/showcase-command.ts"
 import { parseProfileCommand } from "../src/profile-command.ts"
+import { performPublishingGrant } from "../src/publishing.ts"
 import { processShowcasePass } from "../src/showcase-worker.ts"
 import { fakeClient, quietSignal } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -347,6 +348,78 @@ test("A showcase grant posts as the bot without mentions, names the fix when the
                                 },
                             ])
                         }
+                    }),
+                ),
+            )
+        })
+})
+
+test("A showcase whose picture became a file can still be edited, and one whose text someone changed cannot", async (t) => {
+    const scenarios = {
+        "the picture is a file": { attached: true, description: "Text", edited: true },
+        "the picture is gone without a file": { attached: false, description: "Text", edited: false },
+        "the text is another": { attached: true, description: "Other", edited: false },
+    }
+    for (const [name, { attached, description, edited }] of Object.entries(scenarios))
+        await t.test(name, async () => {
+            await Effect.runPromise(
+                Effect.scoped(
+                    Effect.gen(function* () {
+                        const bot = yield* createTestBot({ token: "synthetic-showcase-token" }),
+                            f = bot.fixtures
+                        platform(bot, { actorOwner: false, actorPermissions: 0n })
+                        const now = yield* Clock.currentTimeMillis,
+                            messageId = f.nextId(),
+                            image = { url: "https://example.org/shot.png" }
+                        const embed = { title: "My game", description: "Text", author: { name: "Member" }, image },
+                            content: PublishingContent = { content: "", embed: { ...embed, description: "New" } }
+                        const shown = (value: object, attachments: ReturnType<typeof f.attachment>[] = []) => ({
+                            body: f.message({
+                                id: messageId,
+                                channel_id: f.ids.channel,
+                                author: f.botUser(),
+                                content: "",
+                                attachments,
+                                embeds: [{ type: "rich", ...value }],
+                            }),
+                        })
+                        const { image: _, ...pictureless } = embed
+                        bot.rest.respond(
+                            `GET /channels/${f.ids.channel}/messages/${messageId}`,
+                            shown({ ...pictureless, description }, attached ? [f.attachment()] : []),
+                        )
+                        const edits = bot.rest.respond(
+                            `PATCH /channels/${f.ids.channel}/messages/${messageId}`,
+                            shown(content.embed!),
+                        )
+                        const remote = publishingBoundary({
+                            dispatch: () =>
+                                Effect.succeed({
+                                    claimed: true,
+                                    dispatchExpiresAt: now + 120000,
+                                    nativeDeadlineMs: 5000 as const,
+                                }),
+                        })
+                        const result = yield* performPublishingGrant(remote.store, f.ids.guild, f.ids.bot, bot.client, {
+                            attemptId: "synthetic_showcase_edit",
+                            postNo: 1,
+                            generation: 2,
+                            sourceId: "showcase_synthetic_showcase_job",
+                            actorId: f.ids.bot,
+                            botId: f.ids.bot,
+                            action: "edit",
+                            channelId: f.ids.channel,
+                            messageId,
+                            expectedContent: canonicalPublishingContent({ content: "", embed }),
+                            source: { type: "showcase", jobId: "synthetic_showcase_job", createdAt: now },
+                            provenance: { type: "showcase", showcaseNo: 1 },
+                            content,
+                            canonicalContent: canonicalPublishingContent(content),
+                            dispatchExpiresAt: now + 120000,
+                            nativeDeadlineMs: 5000,
+                        })
+                        assert.equal(result.outcome, edited ? "sent" : "failed")
+                        assert.equal(edits.requests().length, edited ? 1 : 0)
                     }),
                 ),
             )
@@ -770,6 +843,138 @@ test("A forum showcase edit renames the post thread best-effort after updating t
                                     : {}),
                             },
                         ])
+                    }),
+                ),
+            )
+        })
+})
+
+test("The picture of a showcase in a forum post becomes a file from Fluxer's own copy, and stays in the embed whenever that fails", async (t) => {
+    const png = new Uint8Array([137, 80, 78, 71])
+    const ok = () => new Response(png, { headers: { "content-type": "image/png" } })
+    const scenarios = {
+        "a new post": { expected: "file", load: ok },
+        "an edited post": { expected: "file", load: ok, edit: true },
+        "an edit that takes the picture away": { expected: "cleared", load: ok, edit: true, picture: false },
+        "a text channel": { expected: "untouched", load: ok, edit: true, text: true },
+        "a copy at another address": { expected: "untouched", load: ok, copy: "https://example.org/external/shot.png" },
+        "no picture behind the copy": {
+            expected: "untouched",
+            load: () => new Response("<p>", { headers: { "content-type": "text/html" } }),
+        },
+        "a picture that is too big": {
+            expected: "untouched",
+            load: () => new Response(new Uint8Array(8000001), { headers: { "content-type": "image/png" } }),
+        },
+    } satisfies Record<
+        string,
+        { expected: string; load: () => Response; edit?: true; picture?: false; text?: true; copy?: string }
+    >
+    for (const [name, scenario] of Object.entries(scenarios))
+        await t.test(name, async () => {
+            const { expected, load, edit, picture, text, copy } = { copy: undefined, ...scenario } as {
+                expected: string
+                load: () => Response
+                edit?: true
+                picture?: false
+                text?: true
+                copy?: string
+            }
+            await Effect.runPromise(
+                Effect.scoped(
+                    Effect.gen(function* () {
+                        const bot = yield* createTestBot({ token: "synthetic-showcase-token" }),
+                            f = bot.fixtures
+                        platform(bot, { actorOwner: false, actorPermissions: 0n })
+                        const threadId = f.nextId(),
+                            messageId = f.nextId(),
+                            now = yield* Clock.currentTimeMillis
+                        const image = picture === false ? {} : { image: { url: "https://example.org/shot.png" } }
+                        const content: PublishingContent = {
+                            content: "",
+                            embed: { title: "Game", description: "Mine", author: { name: "Member" }, ...image },
+                        }
+                        const grant: PublishingGrant = {
+                            attemptId: "synthetic_showcase_picture",
+                            postNo: 1,
+                            generation: 1,
+                            sourceId: "showcase_synthetic_showcase_job",
+                            actorId: f.ids.bot,
+                            botId: f.ids.bot,
+                            action: edit ? "edit" : "send",
+                            channelId: edit ? threadId : f.ids.channel,
+                            ...(edit ? { messageId, expectedContent: canonicalPublishingContent(content) } : {}),
+                            source: { type: "showcase", jobId: "synthetic_showcase_job", createdAt: now },
+                            provenance: { type: "showcase", showcaseNo: 1 },
+                            content,
+                            canonicalContent: canonicalPublishingContent(content),
+                            dispatchExpiresAt: now + 120000,
+                            nativeDeadlineMs: 5000,
+                        }
+                        bot.rest.respond(`GET /channels/${threadId}`, {
+                            body: text ? f.channel({ id: threadId }) : f.thread({ id: threadId }),
+                        })
+                        const { endpoints } = yield* bot.client.instance.resolve()
+                        const proxied = copy ?? `${endpoints.media}/external/synthetic/https/example.org/shot.png`
+                        bot.rest.respond(`GET /channels/${threadId}/messages/${messageId}`, {
+                            body: f.message({
+                                id: messageId,
+                                channel_id: threadId,
+                                author: f.botUser(),
+                                content: "",
+                                attachments: edit ? [f.attachment()] : [],
+                                embeds: [
+                                    {
+                                        type: "rich",
+                                        title: "Game",
+                                        ...(picture === false
+                                            ? {}
+                                            : { image: { url: "https://example.org/shot.png", proxy_url: proxied } }),
+                                    },
+                                ],
+                            }),
+                        })
+                        const edits = bot.rest.respond(`PATCH /channels/${threadId}/messages/${messageId}`, {
+                            body: f.message({ id: messageId, channel_id: threadId, author: f.botUser() }),
+                        })
+                        const opened: string[] = []
+                        const b = showcaseBoundary(
+                            [queued(f.ids.user, { type: "create", title: "Game", text: "Mine", links: [] })],
+                            () => ({ grant }),
+                        )
+                        yield* processShowcasePass(
+                            b.store,
+                            publishingBoundary().store,
+                            f.ids.guild,
+                            bot.client,
+                            () =>
+                                Effect.succeed({
+                                    outcome: "sent" as const,
+                                    acknowledged: true,
+                                    messageId,
+                                    ...(edit ? {} : { threadId }),
+                                }),
+                            (url) => {
+                                opened.push(url)
+                                return Promise.resolve(load())
+                            },
+                        )
+                        // The member's request is done either way, and the member's own link is never opened
+                        assert.equal(b.completed.length, 1)
+                        assert.ok(opened.every((url) => url === proxied && !copy))
+                        const [request] = edits.requests()
+                        assert.equal(edits.requests().length, expected === "untouched" ? 0 : 1)
+                        if (expected === "file") {
+                            assert.deepEqual(
+                                request!.files.map((file) => [file.filename, file.contentType, file.size]),
+                                [["showcase.png", "image/png", 4]],
+                            )
+                            const { embeds } = request!.body as { embeds: Record<string, unknown>[] }
+                            assert.equal(embeds[0]!.title, "Game")
+                            assert.equal("image" in embeds[0]!, false)
+                        }
+                        if (expected === "cleared")
+                            assert.deepEqual((request!.body as { attachments: unknown }).attachments, [])
                     }),
                 ),
             )

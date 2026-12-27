@@ -54,6 +54,7 @@ export const errorTags: ReadonlySet<string> = new Set([
         "ModerationHandlingError",
         "ModerationStoreError",
         "OnboardingStoreError",
+        "PictureError",
         "PresetStoreError",
         "ProfileStoreError",
         "ProtectionHandlingError",

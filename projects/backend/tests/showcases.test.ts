@@ -253,7 +253,7 @@ test("A website showcase posts through publishing as the bot, edits its message 
         content: "",
         embed: {
             title: "My @\u200beveryone game",
-            description: "Built over a weekend <\u200b@21>\n\nhttps://example.org/shot.png\n\nhttps://example.org/repo",
+            description: "Built over a weekend <\u200b@21>\n\nhttps://example.org/repo",
             author: { name: "Synthetic <\u200b@1> member" },
             image: { url: "https://example.org/shot.png" },
         },

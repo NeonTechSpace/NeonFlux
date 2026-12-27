@@ -66,6 +66,11 @@ export const inputContent = (value: PublishingContent) => ({
     embeds: value.embed && !emptyPublishingEmbed(value.embed) ? [value.embed] : [],
 })
 
+const withoutImage = (value: PublishingContent): PublishingContent => {
+    const { image: _, ...embed } = value.embed ?? {}
+    return value.embed ? { ...value, embed } : value
+}
+
 /** The one role the text of an alert or feed post names, which that message may notify. The backend writes that text, never a member */
 const alertRole = (grant: PublishingGrant) =>
     grant.consumer?.type === "youtube" || grant.consumer?.type === "twitch" || grant.consumer?.type === "feed"
@@ -271,7 +276,13 @@ export function performPublishingGrant(
                     verifiedChannel: authority.channel!,
                 })
                 const comparable = publishingMessageContent(current)
-                if (!comparable || !equalPublishingContent(comparable, grant.expectedContent))
+                // The picture of a showcase in a forum moves from the embed into a file once it is posted
+                const matches = (shown: PublishingContent, expected: PublishingContent) =>
+                    equalPublishingContent(shown, expected) ||
+                    (grant.source?.type === "showcase" &&
+                        current.attachments.length > 0 &&
+                        equalPublishingContent(shown, withoutImage(expected)))
+                if (!comparable || !matches(comparable, grant.expectedContent))
                     return yield* Effect.fail(new PublishingHandlingError({ stage: "snapshot" }))
                 // An archived post accepts no edits, so its creator reopens it first. Reopening twice changes nothing
                 const channel = authority.channel

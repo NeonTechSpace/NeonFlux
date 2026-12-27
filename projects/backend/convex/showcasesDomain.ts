@@ -4,6 +4,7 @@ import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
     SHOWCASE_TEXT,
     SHOWCASE_TITLE,
+    showcasePicture,
     type ShowcaseOperation,
     type ShowcaseContent,
     type ShowcaseMemberOperation,
@@ -54,20 +55,16 @@ export function showcaseMemberOperation(value: unknown): ShowcaseMemberOperation
 }
 /** What automod reads: the title, the text and the links */
 export const showcaseText = (content: ShowcaseContent) => [content.title, content.text, ...content.links].join("\n")
-// The first HTTPS link to a PNG, JPEG, GIF or WebP file becomes the embed image. NeonFlux never fetches it
-const imageLink = (links: readonly string[]) =>
-    links.find((link) => {
-        const url = new URL(link)
-        return url.protocol === "https:" && /\.(?:png|jpe?g|gif|webp)$/i.test(url.pathname)
-    })
-/** The bot's post: An embed with the member's name, the title, the text and the links, without mentions */
+/** The bot's post: An embed with the member's name, the title, the text, the picture and the other links, without mentions. NeonFlux never opens a link */
 export function renderShowcase(content: ShowcaseContent, userName: string): PublishingContent {
-    const image = imageLink(content.links)
+    const image = showcasePicture(content.links)
     return {
         content: "",
         embed: {
             title: neutralMentions(content.title),
-            description: [neutralMentions(content.text), ...content.links].join("\n\n"),
+            description: [neutralMentions(content.text), ...content.links.filter((link) => link !== image)].join(
+                "\n\n",
+            ),
             author: { name: neutralMentions(userName) },
             ...(image ? { image: { url: image } } : {}),
         },

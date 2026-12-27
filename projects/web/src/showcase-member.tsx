@@ -1,7 +1,12 @@
 import type { ConvexReactClient } from "convex/react"
 import { useState } from "react"
 import type { JSX } from "react"
-import type { Showcase, ShowcaseContent, ShowcaseMemberOperation } from "@neonflux/contracts/showcases"
+import {
+    showcasePicture,
+    type Showcase,
+    type ShowcaseContent,
+    type ShowcaseMemberOperation,
+} from "@neonflux/contracts/showcases"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
 import { LoadProblem } from "./load-problem"
@@ -47,7 +52,8 @@ function ShowcaseForm({
 }) {
     const [start] = useState({ title: initial.title, text: initial.text, links: initial.links.join("\n") })
     const draft = useStoredDraft(draftOf(showcaseNo), start, "Showcase"),
-        { title, text, links } = draft.value
+        { title, text, links } = draft.value,
+        picture = showcasePicture(linkLines(links))
     const change = (patch: Partial<typeof start>) => {
         const next = { ...draft.value, ...patch }
         if (JSON.stringify(next) === JSON.stringify(start)) draft.clear()
@@ -74,8 +80,9 @@ function ShowcaseForm({
                                 title: title.trim() || "Your project",
                                 description: [
                                     text.trim() || "What it is and how you made it",
-                                    ...linkLines(links),
+                                    ...linkLines(links).filter((link) => link !== picture),
                                 ].join("\n\n"),
+                                ...(picture ? { image: { url: picture } } : {}),
                             },
                         }}
                     />

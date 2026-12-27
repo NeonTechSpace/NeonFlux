@@ -41,6 +41,13 @@ export const ShowcaseContent = Schema.Struct({
     links: memberLinks,
 })
 export type ShowcaseContent = typeof ShowcaseContent.Type
+/** The link that is the showcase's picture: The first HTTPS link to a PNG, JPEG, GIF or WebP file */
+export const showcasePicture = (links: readonly string[]) =>
+    links.find((link) => {
+        if (!URL.canParse(link)) return false
+        const url = new URL(link)
+        return url.protocol === "https:" && /\.(?:png|jpe?g|gif|webp)$/i.test(url.pathname)
+    })
 /** posting while the bot sends or edits its message, unconfirmed when Fluxer did not confirm the last send or edit, failed when staff recorded that no message was sent, and posted otherwise */
 export const ShowcaseStatus = Schema.Literals(["posting", "posted", "unconfirmed", "failed"])
 export type ShowcaseStatus = typeof ShowcaseStatus.Type
