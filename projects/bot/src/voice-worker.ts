@@ -28,13 +28,14 @@ import { postVoicePanel, voiceRoomPage } from "./voice-panel.ts"
 export const voiceGraceMs = 45000
 /** A group room waits this long for its first member, since the group is called in by a mention rather than moved in */
 export const groupRoomGraceMs = 600000
+/** How long a member stays in a generator before NeonFlux moves them. Fluxer's app ignores a move while it still connects to the first channel */
+export const settleMs = 3000
 /**
- * How long a member stays in a generator before NeonFlux moves them. Fluxer's app ignores a move while it still connects to the first channel,
- * and drops out of voice five seconds later. Whoever dropped out within lostMoveMs of a move connects slowly, and waits longer the next time
+ * Some apps lose a move even after a longer wait and drop out of voice about five seconds later, while joining the room by hand works. Whoever
+ * dropped out within lostMoveMs of a move gets the way to their room at once, and is not moved again for handJoinMs
  */
-export const settleMs = 3000,
-    slowSettleMs = 8000
-const lostMoveMs = 10000
+const lostMoveMs = 10000,
+    handJoinMs = 86400000
 export const voiceRoomLimit = VOICE_ROOM_LIMIT,
     voiceGeneratorLimit = VOICE_GENERATOR_LIMIT
 const loadRetryMs = 60000
@@ -43,6 +44,7 @@ const shardRetryMs = 5000
 const deleteRetryMaxMs = 3600000
 /** How long a note in a generator's chat stays, unless it is no longer of use before. A room nobody joins is closed by then */
 export const noticeStayMs = 60000
+const joinWithin = `join it yourself within ${duration(voiceGraceMs / 1000)}`
 export function renderRoomName(template: string, ownerName: string) {
     return (
         visibleText(clip(visibleText(template.replaceAll("{owner}", visibleText(ownerName))), 100, "")) || "Voice room"
@@ -128,9 +130,9 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
     const firstGrace = new Map<string, number>()
     // How often reading or deleting an empty room failed in a row, so each new try waits longer
     const failedDeletes = new Map<string, number>()
-    // When each member was last moved, and who dropped out right after it
+    // When each member was last moved, and when they last dropped out right after it
     const moved = new Map<string, number>(),
-        slow = new Set<string>()
+        dropped = new Map<string, number>()
     // The note each member was last sent in a generator's chat, for as long as it stands there, and the room it leads to
     type Note = { text: string; roomId?: string | undefined; sent?: Pick<Message, "id" | "channelId"> }
     const notes = new Map<string, Note>()
@@ -383,8 +385,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     ([, connection]) => connection.userId === userId && connection.channelId === channelId,
                 )
                 if (!own) return undefined
-                const wait =
-                    own[1].since + (slow.has(userId) ? slowSettleMs : settleMs) - (yield* Clock.currentTimeMillis)
+                const wait = own[1].since + settleMs - (yield* Clock.currentTimeMillis)
                 if (wait <= 0) return own[0]
                 yield* Effect.sleep(wait)
             }
@@ -394,8 +395,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
     // told where their room is
     const move = (userId: string, channelId: string, generator: VoiceGenerator) =>
         Effect.gen(function* () {
-            const room = `Your room is ${format.channelMention(channelId)}`,
-                within = `join it yourself within ${duration(voiceGraceMs / 1000)}`
+            const room = `Your room is ${format.channelMention(channelId)}`
             const ownerId = yield* client!.guilds.getOrFetch(serverId).pipe(
                 Effect.map((guild) => guild.ownerId),
                 Effect.catch(() => Effect.succeed(undefined)),
@@ -404,7 +404,15 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 return yield* notice(
                     generator,
                     userId,
-                    `${room}. Fluxer lets nobody move the owner of a server, so ${within}`,
+                    `${room}. Fluxer lets nobody move the owner of a server, so ${joinWithin}`,
+                    channelId,
+                )
+            const droppedAt = dropped.get(userId)
+            if (droppedAt !== undefined && (yield* Clock.currentTimeMillis) - droppedAt < handJoinMs)
+                return yield* notice(
+                    generator,
+                    userId,
+                    `${room}. Your app dropped out of voice the last time NeonFlux moved you, so ${joinWithin}`,
                     channelId,
                 )
             const connectionId = yield* settled(userId, generator.channelId)
@@ -428,7 +436,7 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                             : notice(
                                   generator,
                                   userId,
-                                  `${room}. Fluxer did not let NeonFlux move you there, so ${within}`,
+                                  `${room}. Fluxer did not let NeonFlux move you there, so ${joinWithin}`,
                                   channelId,
                               ),
                     ),
@@ -562,8 +570,22 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                     const movedAt = moved.get(state.userId)
                     if (movedAt !== undefined) {
                         moved.delete(state.userId)
-                        if (now - movedAt < lostMoveMs) slow.add(state.userId)
-                        else slow.delete(state.userId)
+                        const room = runtime.ownedRoom(state.userId),
+                            generator = generators.get(room?.generatorChannelId ?? "")
+                        if (now - movedAt >= lostMoveMs) dropped.delete(state.userId)
+                        else {
+                            dropped.set(state.userId, now)
+                            if (room && generator)
+                                yield* fork(
+                                    notice(
+                                        generator,
+                                        state.userId,
+                                        `You dropped out of voice on the way to your room. It is ${format.channelMention(room.channelId)}, ${joinWithin}`,
+                                        room.channelId,
+                                    ),
+                                    "A member who dropped out of voice could not be told where their room is",
+                                )
+                        }
                     }
                     connections.delete(state.connectionId)
                     left.set(state.connectionId, receipt)

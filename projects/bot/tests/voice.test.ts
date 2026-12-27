@@ -41,14 +41,7 @@ import {
     VoiceDashboardError,
 } from "../src/voice-management.ts"
 import { voiceRoomPage } from "../src/voice-panel.ts"
-import {
-    createRoomChannel,
-    createVoiceRuntime,
-    noticeStayMs,
-    renderRoomName,
-    settleMs,
-    slowSettleMs,
-} from "../src/voice-worker.ts"
+import { createRoomChannel, createVoiceRuntime, noticeStayMs, renderRoomName, settleMs } from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 import { shown } from "./shown.ts"
 
@@ -425,10 +418,11 @@ test("a member owns one room at a time and a restart recovers ownership from the
             // The answer to the move comes back before anything else happens
             yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, "7001", "c2"))
+            yield* TestClock.adjust("10 seconds")
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, null, "c2"))
             yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c3"))
             yield* bot.idle()
-            assert.deepEqual((yield* settledMove(native, slowSettleMs)).body, {
+            assert.deepEqual((yield* settledMove(native)).body, {
                 channel_id: "7001",
                 connection_id: "c3",
             })
@@ -447,7 +441,7 @@ test("a member owns one room at a time and a restart recovers ownership from the
     )
 })
 
-test("a member is moved once their app had time to connect, waits longer after a move that threw them out, and is left alone when they went elsewhere", async () => {
+test("a member is moved once their app had time to connect, and is left alone when they went elsewhere", async () => {
     await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native) =>
         Effect.gen(function* () {
             yield* snapshot(bot)
@@ -462,25 +456,13 @@ test("a member is moved once their app had time to connect, waits longer after a
             yield* bot.idle()
             assert.equal(moves(), 0)
             assert.deepEqual((yield* settledMove(native, 1)).body, { channel_id: "7001", connection_id: "c1" })
-            yield* join("c1", "7001")
-            // They dropped out five seconds later, so the next move leaves more time
-            yield* TestClock.adjust("5 seconds")
-            yield* join("c1", null)
-            yield* join("c2")
-            yield* TestClock.adjust(settleMs)
-            yield* bot.idle()
-            assert.equal(moves(), 1)
-            assert.deepEqual((yield* settledMove(native, slowSettleMs - settleMs)).body, {
-                channel_id: "7001",
-                connection_id: "c2",
-            })
             // Whoever picked another channel meanwhile stays there
-            yield* join("c2", "7001")
-            yield* join("c2")
-            yield* join("c2", categoryId)
+            yield* join("c1", "7001")
+            yield* join("c1")
+            yield* join("c1", categoryId)
             yield* TestClock.adjust("1 minute")
             yield* bot.idle()
-            assert.equal(moves(), 2)
+            assert.equal(moves(), 1)
         }),
     )
 })
@@ -2553,6 +2535,40 @@ test("the server owner, whom Fluxer lets nobody move, gets the way to their room
             yield* TestClock.adjust(noticeStayMs)
             yield* bot.idle()
             assert.equal(dropped(native), 2)
+        }),
+    )
+})
+
+test("a member whose app drops out right after a move gets the way to their room at once, and is not moved again until a day later", async () => {
+    await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native) =>
+        Effect.gen(function* () {
+            yield* snapshot(bot)
+            const join = (connectionId: string, channelId: string | null = generatorId) =>
+                bot
+                    .emit("VOICE_STATE_UPDATE", voice(bot, ownerId, channelId, connectionId))
+                    .pipe(Effect.andThen(bot.idle()))
+            const moves = () => native.move.requests().length
+            yield* join("c1")
+            yield* settledMove(native)
+            yield* join("c1", "7001")
+            yield* TestClock.adjust("5 seconds")
+            yield* join("c1", null)
+            assert.match((yield* notesOf(native, 1))[0]!, new RegExp(`^<@${ownerId}> .*<#7001>.*45 seconds$`))
+            // The app would lose the next move as well, so the way comes without one, and it goes once they are in the room
+            yield* join("c2")
+            assert.match((yield* notesOf(native, 2))[1]!, new RegExp(`^<@${ownerId}> .*<#7001>.*45 seconds$`))
+            yield* TestClock.adjust("20 seconds")
+            yield* join("c2", "7001")
+            assert.equal(moves(), 1)
+            assert.equal(dropped(native), 2)
+            // Leaving a room later is no drop
+            yield* join("c2", null)
+            assert.equal((yield* notesOf(native, 2)).length, 2)
+            yield* join("c3", "7001")
+            yield* TestClock.adjust("1 day")
+            yield* join("c3")
+            yield* settledMove(native)
+            assert.equal(moves(), 2)
         }),
     )
 })

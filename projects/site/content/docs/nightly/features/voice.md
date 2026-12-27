@@ -77,6 +77,7 @@ On the dashboard, open the channel in the list for the same settings. They reach
 - A member owns one room at a time. Joining the channel again moves them back to it
 - When the owner leaves, the room stays while somebody is inside. `!voice claim` takes it over, and `!voice transfer @member` hands it to someone in it
 - Fluxer lets no bot move the server owner or members ranked at or above it. Their room is made all the same, and a link to it appears in the chat of the channel they joined
+- Fluxer's app sometimes drops out of voice when a bot moves someone. Whoever that happens to gets the link right away, and for a day NeonFlux sends them the link instead of moving them
 - If no room opens, `!setup voice` names the permission NeonFlux is missing
 - Right after a restart, NeonFlux waits for the list of who is in a call. Claims then ask to try again in a minute, reactions on a card may do nothing, and an empty room lasts a little longer
 
