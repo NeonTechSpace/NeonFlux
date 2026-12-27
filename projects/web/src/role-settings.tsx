@@ -26,6 +26,7 @@ import { freeName, nameFrom } from "./configuration-values"
 import { requestError } from "./request-error"
 import { selectableRoles } from "./catalog-options"
 import { LoadProblem } from "./load-problem"
+import { VerificationMembers } from "./verification-members"
 import {
     PanelFields,
     panelPatch,
@@ -627,6 +628,17 @@ export function RoleSettings(props: Props) {
                             turnstile={turnstile}
                         />
                     ))}
+                    {settings.verificationEnabled &&
+                        verification?.enabled &&
+                        verification.published &&
+                        !verification.withdrawing && (
+                            <VerificationMembers
+                                client={client}
+                                sessionToken={sessionToken}
+                                serverId={remote.serverId}
+                                connected={connected}
+                            />
+                        )}
                     {turnstile === "off" ? (
                         <CloudflareChoice missing />
                     ) : (

@@ -29,6 +29,34 @@ export interface DashboardWebConfig {
 /** Member features a server offers on the website: the role picker, showcases and profiles while they are on, the voice room page while it has a generator, and private cases once the server names a private data role */
 export type DashboardMemberFeature = "rolepicker" | "showcase" | "profile" | "voice" | "private"
 /**
+ * The verification page's member list and the changes the viewer asked for. standing is verified for everyone whose access to the server stands,
+ * staff for those who never have to verify, and earlier for someone who accepted other rules than the current ones
+ */
+export interface DashboardVerificationDesk {
+    list: {
+        requestedAt: number
+        state: "queued" | "done" | "failed"
+        filter: "waiting" | "verified" | "all"
+        text: string
+        offset: number
+        members: Array<{
+            id: string
+            name: string
+            username: string
+            standing: "verified" | "staff" | "earlier" | "none"
+        }>
+        next?: number
+        failure?: "access" | "indexing" | "error"
+    } | null
+    changes: Array<{
+        memberId: string
+        kind: "grant" | "revoke"
+        state: "queued" | "done" | "failed"
+        createdAt: number
+        error?: string
+    }>
+}
+/**
  * The viewer's latest access check for private cases. The bot answers it with its own Fluxer read: the viewer passes as the server owner
  * or while holding the private data role. A passed check serves views until validUntil. queued waits for the bot, and failed means the bot
  * did not answer in time or could not read Fluxer. roleConfigured is false while the server names no private data role, so only the owner passes
@@ -673,6 +701,8 @@ export interface DashboardRolePickerMember {
     } | null
     /** The member's own recent requests, newest first */
     requests: RolePickerJob[]
+    /** The posted rules, while the member still has to accept them before any role */
+    rules?: { channelId: string; messageId: string }
 }
 export interface DashboardRolePickerQueueResult {
     jobId: string

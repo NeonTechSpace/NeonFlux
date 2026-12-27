@@ -863,3 +863,44 @@ button.secondary.copy-button.is-failed {
     background: rgb(245 194 94 / 16%);
     color: var(--amber);
 }
+
+/* The members on the verification page */
+.members-find {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 28px;
+    margin-top: 18px;
+}
+.members-find input {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+.member-rows {
+    display: grid;
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+}
+.member-rows[aria-busy] {
+    opacity: 0.6;
+}
+.member-rows > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    min-height: 68px;
+    padding: 10px 0;
+}
+.member-rows > li + li {
+    border-top: 1px solid var(--line);
+}
+.member-name {
+    display: grid;
+    flex: 1 1 130px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.member-rows :is(.notice, .ask-first) {
+    flex-basis: 100%;
+}

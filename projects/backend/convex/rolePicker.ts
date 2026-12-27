@@ -62,6 +62,7 @@ import {
     ROLE_PICKER_REQUEST_MS,
     ROLE_PICKER_RETENTION_MS,
 } from "./rolePickerDomain.ts"
+import { rulesMet, rulesStanding } from "./rulesStanding.ts"
 import { decode, fail, source } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 
@@ -373,7 +374,21 @@ export const member = query({
         // A role the bot's last look did not find was deleted, so nobody can choose it
         const gone = new Set(snapshot ? row?.missingRoleIds : undefined),
             menus = settings.menus.map((menu) => ({ ...menu, roleIds: menu.roleIds.filter((id) => !gone.has(id)) }))
-        return { serverId, menus, snapshot, requests: requests.map(publicPickerJob) }
+        // Without the rules no pick goes through, so the page says it before anyone tries
+        const { standing, panel } = await rulesStanding(ctx, serverId, {
+                userId: session.userId,
+                roleIds: row?.roleIds ?? [],
+            }),
+            published = panel?.published
+        return {
+            serverId,
+            menus,
+            snapshot,
+            requests: requests.map(publicPickerJob),
+            ...(snapshot && published && !rulesMet(standing)
+                ? { rules: { channelId: published.channelId, messageId: published.messageId } }
+                : {}),
+        }
     },
 })
 export const expireRequest = internalMutation({

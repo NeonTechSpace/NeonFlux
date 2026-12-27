@@ -57,7 +57,7 @@ Coordinates use a 256-unit square, so one grid unit is 1.3 CSS pixels on a small
 | Check | Bound |
 | --- | --- |
 | Inside | The spark's middle at most 34 grid units from the whirl's, which is anywhere up to its edge |
-| Light | Starts at a quarter, fills from nothing in 16 seconds inside and empties from full in 2.8 seconds outside |
+| Light | Starts at a quarter, which the ring shows once the spark is taken, fills from nothing in 16 seconds inside and empties from full in 2.8 seconds outside |
 | Clock | No sample from a moment that has not come yet by the server's clock |
 | Pauses | At most 20 seconds behind the server's clock over the whole ride, for a slow connection or a look at the staff's help |
 | Length | A ride ends after 25 seconds without a full light |

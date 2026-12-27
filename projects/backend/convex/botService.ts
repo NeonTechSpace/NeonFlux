@@ -54,6 +54,8 @@ import * as roles from "./roles.ts"
 import * as roleReactions from "./roleReactions.ts"
 import * as roleParticipation from "./roleParticipation.ts"
 import * as roleLifecycle from "./roleLifecycle.ts"
+import * as rulesStanding from "./rulesStanding.ts"
+import * as verificationDesk from "./verificationDesk.ts"
 import * as greetings from "./greetings.ts"
 import * as greetingLifecycle from "./greetingLifecycle.ts"
 import * as tickets from "./tickets.ts"
@@ -479,6 +481,7 @@ export const rolesDispatch = botMutation(262144, roleLifecycle.dispatch)
 export const rolesOutcome = botMutation(262144, roleLifecycle.outcome)
 export const rolesReconcile = botMutation(262144, roleLifecycle.reconcile)
 export const rolesObserve = botMutation(262144, roleLifecycle.observe)
+export const rolesStaff = botMutation(65536, rulesStanding.staff)
 export const rolesWaits = botMutation(65536, autoroleWaits.manage)
 
 export const greetingsQuery = botQuery(65536, greetings.query)
@@ -707,3 +710,7 @@ export const verificationReady = botMutation(65536, verification.ready)
 export const verificationClaim = botMutation(65536, verification.claim)
 export const verificationDelivery = botMutation(65536, verification.delivery)
 export const verificationReview = botMutation(65536, verification.review)
+export const verificationDeskReady = botQuery(4096, verificationDesk.ready)
+export const verificationDeskAnswer = botMutation(65536, verificationDesk.answer)
+export const verificationDeskBegin = botMutation(262144, verificationDesk.begin)
+export const verificationDeskFinish = botMutation(4096, verificationDesk.finish)

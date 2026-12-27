@@ -245,7 +245,8 @@ test("Progress comes from the features' records, and a completion is recorded an
             enabled: false,
             complete: false,
             steps: [
-                { text: "Accept the server rules in <#30>", state: "open" },
+                // Staff gave the role of the rules, which counts as well
+                { text: "Accept the server rules in <#30>", state: "done" },
                 { text: "Pick your colors roles in <#31>", state: "done" },
                 { text: "Choose your langs roles in the role picker on the NeonFlux website", state: "done" },
                 { text: "<#32> Say hello", state: "info" },
@@ -265,9 +266,9 @@ test("Progress comes from the features' records, and a completion is recorded an
         ["open", "open", "open", "info"],
     )
     assert.equal(open.complete, false)
-    // Holding the verification role alone is not accepting the rules
+    // The rules stay open for someone who neither accepted them nor holds their role
     assert.equal(
-        (await f.call("/onboarding/member", { serverId: "1", context: { ...newcomer, roleIds: ["50", "51", "52"] } }))
+        (await f.call("/onboarding/member", { serverId: "1", context: { ...newcomer, roleIds: ["51", "52"] } }))
             .complete,
         false,
     )
@@ -294,7 +295,11 @@ test("Progress comes from the features' records, and a completion is recorded an
     assert.equal((await f.call("/analytics/summary", { serverId: "1" })).onboarded, 1)
     // A rejoined member is a new membership, so the earlier completion and rules acceptance do not carry over
     const rejoined = { ...newcomer, joinedAt: new Date(f.now()).toISOString(), roleIds: ["50", "51", "52"] }
-    assert.equal((await f.call("/onboarding/member", { serverId: "1", context: rejoined })).complete, false)
+    assert.equal(
+        (await f.call("/onboarding/member", { serverId: "1", context: { ...rejoined, roleIds: ["51", "52"] } }))
+            .complete,
+        false,
+    )
     // The earlier membership's completion is superseded and pruned, and only the current one would be kept
     assert.deepEqual(
         (await f.t.run((ctx) => ctx.db.query("onboardingCompletions").collect())).map((row) => row.joinedAt),

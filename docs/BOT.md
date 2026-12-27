@@ -848,7 +848,7 @@ again and when the member is already verified. A reaction on the rules message t
 Reactions on the rules message have a line of their own in each server, so members who pick roles never hold them up. When NeonFlux cannot give the access role any more, or the server's 500 links of an hour are used up, it posts one note where it posts its note on joining, and another only after a member got in again or after a restart.
 `!verify status` shows whether the acknowledgement was saved and the role granted, and `!roles status` also shows whether Cloudflare is asked, where the host has the keys. Administrators use
 `!verify review <reference>` with the reference from the member's link message to help a member who cannot complete the
-web challenge, and `!verify reconcile [@user] [next]`, `withdraw [@user]`, `retire` and `next` for recovery. A review that fails
+web challenge, or mark them as verified in the [member list on the dashboard](WEB.md#verification). The owner, Administrators and members whom staff gave the access role count as verified without either. There are also `!verify reconcile [@user] [next]`, `withdraw [@user]`, `retire` and `next` for recovery. A review that fails
 says why, such as an unknown reference or a request that is already complete
 
 A rules panel that has a role or a published message holds back member features such as role grants, temporary roles, events and birthday and anniversary consent until a member accepts the rules, even while verification is off. Until members can accept it, with verification on and the current rules panel published and turned on, the dashboard overview, `!setup` and `!recovery` show rules verification as on but needing a step, and `!health` checks its permissions

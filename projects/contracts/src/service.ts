@@ -257,6 +257,7 @@ export const BOT_FUNCTIONS = {
     rolesOutcome: "mutation",
     rolesReconcile: "mutation",
     rolesObserve: "mutation",
+    rolesStaff: "mutation",
     rolesWaits: "mutation",
     greetingsQuery: "query",
     greetingsMember: "query",
@@ -465,5 +466,9 @@ export const BOT_FUNCTIONS = {
     verificationClaim: "mutation",
     verificationDelivery: "mutation",
     verificationReview: "mutation",
+    verificationDeskReady: "query",
+    verificationDeskAnswer: "mutation",
+    verificationDeskBegin: "mutation",
+    verificationDeskFinish: "mutation",
 } as const satisfies Record<string, "query" | "mutation">
 export type BotFunction = keyof typeof BOT_FUNCTIONS

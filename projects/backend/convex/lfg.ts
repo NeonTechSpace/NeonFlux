@@ -115,8 +115,7 @@ async function lfgEligible(
                 !panel.enabled ||
                 panel.withdrawing ||
                 !panel.published ||
-                !ack.accessConfirmed ||
-                !ack.accessRolePresent
+                !ack.accessConfirmed
             )
                 return false
         }

@@ -629,9 +629,18 @@ export const joinRolesRefusal = (cause: Cause.Cause<unknown>) => {
  * Puts a member whom a hold or DEFCON kept from their autoroles on the waiting list, which gives them once that ends. The backend keeps nobody
  * who gets them another way, such as once they accept the rules
  */
-export const waitForJoinRoles = (store: RolesStore, serverId: string, userId: string, joinedAt: string) =>
+export const waitForJoinRoles = (
+    store: RolesStore,
+    serverId: string,
+    userId: string,
+    joinedAt: string,
+    roleIds?: readonly string[],
+) =>
     contained(
-        store.waits({ serverId, operation: { type: "add", userId, joinedAt } }),
+        store.waits({
+            serverId,
+            operation: { type: "add", userId, joinedAt, ...(roleIds ? { roleIds: roleIds.slice(0, 100) } : {}) },
+        }),
         "A member who is held back could not be put on the list for their autoroles. !autorole catchup gives them later",
     )
 

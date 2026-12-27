@@ -394,6 +394,7 @@ export function startDashboardRolesWorker(
     mcpReads?: DashboardPass,
     catalogReads?: DashboardPass,
     memberSearches?: DashboardPass,
+    verificationDesk?: DashboardPass,
 ) {
     return Effect.gen(function* () {
         // The passes the wakes since the last run asked for. A wake that names none runs every pass
@@ -422,7 +423,17 @@ export function startDashboardRolesWorker(
             ["reload", runtimeReloads, "Runtime cache reload paused"],
             ["mcp", mcpReads, "MCP channel reads paused"],
             ["catalog", catalogReads, "Dashboard catalog reads paused"],
-            ["members", memberSearches, "Member searches of the website paused"],
+            [
+                "members",
+                memberSearches &&
+                    Effect.gen(function* () {
+                        const pages = [yield* memberSearches, verificationDesk && (yield* verificationDesk)].filter(
+                            Boolean,
+                        )
+                        return pages.length ? pages.join() : undefined
+                    }),
+                "Member searches and the verification page of the website paused",
+            ],
         ]
         const pages = new Map<ServiceDashboardWork, { last: string; rounds: number }>()
         const worker: { readonly wake: Effect.Effect<void> } = yield* startSignalledWorker(

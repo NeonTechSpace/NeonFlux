@@ -33,7 +33,7 @@ import {
     rolesAcknowledgment,
     roleWithdrawal,
 } from "./rolesStore.ts"
-import { requireAdministrator } from "./moderationStore.ts"
+import { requireWithdrawal } from "./verificationDesk.ts"
 import { decode, fail } from "./validation.ts"
 import { completeReactionTarget, reactionFence } from "./roleReactions.ts"
 import { evaluateLevelRole } from "./levelingRoles.ts"
@@ -88,7 +88,7 @@ export const evaluate = serviceMutation({
             return { duplicate, status, acknowledgment: await ack() }
         }
         if (op.type === "withdraw" || op.type === "withdraw-member")
-            await requireAdministrator(ctx, identity.serverId, input.actor, true)
+            await requireWithdrawal(ctx, identity.serverId, op, member.userId, input.actor)
         // A source is applied once, a replay reports the earlier result
         const receipt = await ctx.db
             .query("roleParticipationReceipts")

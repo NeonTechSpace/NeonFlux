@@ -688,6 +688,9 @@ export const MEMBER_DATA_EXEMPT: Partial<Record<TableNames, string>> = {
     dashboardCatalogJobs: STAFF,
     dashboardMemberJobs:
         "The last member someone looked for on the website and the names found, kept for a few minutes",
+    dashboardVerifyJobs:
+        "The members someone listed on the verification page and whom they marked as verified there, kept for a few minutes",
+    serverStaff: STAFF_SETTING,
     analyticsSettings: STAFF_SETTING,
     stickyMessages: STAFF_SETTING,
     sidebarLinks: STAFF_SETTING,

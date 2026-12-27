@@ -431,6 +431,8 @@ export const RolesEvaluateOperation = Schema.Union([
         type: Schema.Literal("withdraw-member"),
         consumerKey: Schema.String.check(Schema.isPattern(/^(panel:[a-z0-9][a-z0-9_-]{0,31}|autorole):[1-9]\d{0,15}$/)),
         roleId: Id,
+        /** The website's revoke that asks for it, whose person may manage the server without being an administrator */
+        jobId: optional(Token),
     }),
     /** A website role picker request. The queued member job binds the menu, role and direction */
     Schema.Struct({
@@ -551,6 +553,11 @@ export const RolesObserveRequest = Schema.Union([
 export type RolesObserveRequest = typeof RolesObserveRequest.Type
 export const RolesObserveResult = Schema.Struct({ uncertainAttempts: Int() })
 export type RolesObserveResult = typeof RolesObserveResult.Type
+/** Who never has to accept the rules: The owner, and everyone with a role that has Administrator. The bot tells it when it starts and on changes */
+export const RolesStaffRequest = Schema.Struct({ serverId: Id, ownerId: Id, adminRoleIds: Ids(1000) })
+export type RolesStaffRequest = typeof RolesStaffRequest.Type
+export const RolesStaffResult = Schema.Null
+export type RolesStaffResult = typeof RolesStaffResult.Type
 export const RolesPolicyRequest = Schema.Struct({ serverId: Id })
 export type RolesPolicyRequest = typeof RolesPolicyRequest.Type
 export const RolesPolicyResult = Schema.Struct({ settings: RolesSettings })
@@ -637,6 +644,8 @@ export const ROLES_WAITS_PAGE = 100
 export const ROLES_WAIT_MS = 30 * 86400000,
     ROLES_WAIT_RETRY_MS = 600000
 const waitingMember = { userId: Id, joinedAt: IsoTime }
+/** Roles of the member, by which the backend knows an administrator and someone staff gave the role of the rules */
+const heldRoles = { roleIds: optional(Ids(100)) }
 /**
  * Members who still get their autoroles: A hold, such as a timeout, a quarantine or a DEFCON level below 3, kept them from the roles when they
  * joined, or staff asked to catch up everyone who lacks them. until is the end of a timeout
@@ -645,11 +654,11 @@ export const RolesWaitsRequest = Schema.Struct({
     serverId: Id,
     operation: Schema.Union([
         /** The backend keeps nobody who gets the roles another way: Without autorole, or before the rules are accepted */
-        Schema.Struct({ type: Schema.Literal("add"), ...waitingMember, until: optional(Millis) }),
+        Schema.Struct({ type: Schema.Literal("add"), ...waitingMember, ...heldRoles, until: optional(Millis) }),
         Schema.Struct({
             type: Schema.Literal("catchup"),
             actor: ModerationActor,
-            members: List(Schema.Struct({ ...waitingMember, until: optional(Millis) }), ROLES_WAITS_PAGE),
+            members: List(Schema.Struct({ ...waitingMember, ...heldRoles, until: optional(Millis) }), ROLES_WAITS_PAGE),
         }),
         /** Members whose turn it is, those a hold kept waiting first */
         Schema.Struct({ type: Schema.Literal("due") }),

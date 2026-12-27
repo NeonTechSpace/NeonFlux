@@ -271,6 +271,38 @@ const findPeople = async () => {
         })
     }
 }
+/** Answers the member list of the verification page and carries out its changes */
+const verified = new Set(["Marko", "Jo"].map((name) => idOf(people, name)))
+const answerDesk = async () => {
+    const { jobs } = await bot("/verification/desk/ready", {})
+    for (const job of jobs) {
+        if (job.kind !== "list") {
+            setTimeout(() => {
+                if (job.kind === "grant") verified.add(job.memberId)
+                else verified.delete(job.memberId)
+                bot("/verification/desk/finish", { id: job.id }).catch((error) =>
+                    console.error("The change was not finished", error),
+                )
+            }, 1200)
+            continue
+        }
+        const wanted = job.text.toLowerCase(),
+            members = people
+                .map((person, index) => ({
+                    ...person,
+                    role: verified.has(person.id),
+                    ...(index === 0 ? { staff: true } : {}),
+                }))
+                .filter(({ name, username, role, staff }) =>
+                    job.filter === "verified"
+                        ? role
+                        : job.filter === "waiting"
+                          ? !role && !staff
+                          : [name.toLowerCase(), username].some((value) => value.includes(wanted)),
+                )
+        await bot("/verification/desk/answer", { id: job.id, answer: { ok: true, members } })
+    }
+}
 const unlimited = { check: () => ({ allowed: true, retryAfterSeconds: 0 }) }
 const verificationAnswer = async (request, body) => {
     const origin = request.headers.origin,
@@ -322,6 +354,7 @@ const answer = async (request, response) => {
             try {
                 const value = await backend[kind](makeFunctionReference(name), args)
                 if (name === "memberSearch:request") await findPeople()
+                if (name.startsWith("verificationDesk:") && kind === "mutation") await answerDesk()
                 return send(JSON.stringify({ value: value ?? null }), "application/json")
             } catch (error) {
                 return send(JSON.stringify({ error: String(error?.message ?? error) }), "application/json")

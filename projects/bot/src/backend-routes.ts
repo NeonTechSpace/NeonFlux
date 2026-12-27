@@ -64,6 +64,7 @@ export const backendRoutes = {
     "/roles/outcome": "rolesOutcome",
     "/roles/reconcile": "rolesReconcile",
     "/roles/observe": "rolesObserve",
+    "/roles/staff": "rolesStaff",
     "/roles/waits": "rolesWaits",
     "/greetings/query": "greetingsQuery",
     "/greetings/member": "greetingsMember",
@@ -272,6 +273,10 @@ export const backendRoutes = {
     "/verification/claim": "verificationClaim",
     "/verification/delivery": "verificationDelivery",
     "/verification/review": "verificationReview",
+    "/verification/desk/ready": "verificationDeskReady",
+    "/verification/desk/answer": "verificationDeskAnswer",
+    "/verification/desk/begin": "verificationDeskBegin",
+    "/verification/desk/finish": "verificationDeskFinish",
 } as const satisfies Record<string, BotFunction>
 
 export type BackendPath = keyof typeof backendRoutes

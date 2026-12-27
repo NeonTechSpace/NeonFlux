@@ -275,6 +275,10 @@ A posted panel counts by its `published` revision everywhere, so members' choice
 
 [memberSearch.ts](../projects/backend/convex/memberSearch.ts) lets someone who manages a server find members by name on the website. `memberSearch:request` stores the text in `dashboardMemberJobs`, one row per person and server that each search replaces, and wakes the bot's `members` pass. The bot confirms Manage community, asks Fluxer's member search for up to 10 names, or reads up to 10 members when the text is their IDs, and answers through `/member-search/answer` within 20 seconds. An answer to a search that was replaced is dropped. One person can start 40 searches a minute. NeonFlux stores no list of members, and the row goes after ten minutes
 
+[verificationDesk.ts](../projects/backend/convex/verificationDesk.ts) is the member list of the verification page. `verificationDesk:list` and `verificationDesk:change` store what someone asks for in `dashboardVerifyJobs`, which the same `members` pass of the bot reads through `/verification/desk/ready`. A list answers with up to 25 members, whom the bot finds in up to 500 of Fluxer's search results, since Fluxer cannot search for people who lack a role. A change starts with `/verification/desk/begin`, for which the bot read the member and the rights of the person who asks. Marking someone writes a solved proof into `verificationLinks`, so the role comes the same way as after a passed check. A revoke deletes the acceptance, and for as long as it runs its job allows `withdraw-member` for that one member in place of an administrator. `/verification/desk/finish` records the change in the audit log. One person can ask for 40 lists and 60 changes a minute
+
+[rulesStanding.ts](../projects/backend/convex/rulesStanding.ts) decides for every feature whether the rules still keep something from a member. The owner and everyone with a role that has Administrator never have to accept them. The bot tells who that is through `/roles/staff`, when it starts and when a role or the owner changes. Someone who holds the role of the rules without NeonFlux having given it counts as accepted too
+
 ### Access lists
 
 `memberAccessLists` keeps one row per server and feature name with allowed and blocked role and user IDs, up to 500 roles and 5,000 users in each list. A website save checks both role lists' roles natively and sends the server's role names, which fits one bot request of 262,144 characters with 500 roles each, and the four lists, read on every member request, stay under half of one 512 KiB backup segment. The role picker uses the feature name `rolepicker`. A block always wins, and empty allow lists admit every member who is not blocked
@@ -1291,6 +1295,8 @@ These tables hold a member's ID but are left out, and the member is told about s
 | `auditLogEntries` | Server audit log entries kept for 180 days so staff can review settings changes and data actions |
 | `dashboardSessions` | A website sign-in, not server data, which ends at sign-out, after 30 days without use and at most 90 days after sign-in |
 | `dashboardMemberJobs` | The last member someone looked for on the website and the names found, deleted after ten minutes |
+| `dashboardVerifyJobs` | The members someone listed on the verification page and whom they marked as verified there, deleted after ten minutes |
+| `serverStaff` | The owner and the roles with Administrator, whose holders never have to accept the rules |
 | `dashboardPrivateAccessJobs` | A website check of the member's own access to private cases, deleted within three minutes |
 | `editingPresence` | Ephemeral active dashboard editor presence rows expire within 120 seconds and are cleared on navigation or sign-out |
 | `dashboardConfigurationJobs`, `dashboardMessageJobs`, `dashboardRoleJobs`, `dashboardMetadataJobs` | Short-lived website request records kept for a day at most. Pending profile saves are also removed on deletion |

@@ -668,6 +668,27 @@ test("A multi-select role list empties in one click, which an access save sends,
     assert.ok(single.getByRole("button", { name: "Remove logs", hidden: true }))
 })
 
+test("Someone who still has to accept the rules is led to them before they try a role", async () => {
+    const live = liveClient(member({ snapshot: snapshot(["40"]), rules: { channelId: "30", messageId: "50" } }))
+    const ui = render(
+        createElement(RolePickerMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    await act(async () => {})
+    assert.equal(
+        ui.getByRole("link", { name: "Open the rules" }).getAttribute("href"),
+        "https://fluxer.com/channels/5/30/50",
+    )
+    assert.equal((ui.getByRole("button", { name: "Claim Blue" }) as HTMLButtonElement).disabled, true)
+    await live.publish(member({ snapshot: snapshot(["40"]) }))
+    assert.equal(ui.queryByRole("link", { name: "Open the rules" }), null)
+    assert.equal((ui.getByRole("button", { name: "Claim Blue" }) as HTMLButtonElement).disabled, false)
+})
+
 test("Offline RolePickerMember shows unloaded notice without queuing a lookup", async () => {
     const live = liveClient(member())
     const ui = render(

@@ -683,6 +683,48 @@ export default defineSchema({
         .index("by_live_work", ["serverId", "state", "expiresAt"])
         .index("by_state", ["state", "createdAt"])
         .index("by_cleanup", ["cleanupAt"]),
+    // What people who manage a server ask for on the verification page: A page of its members, and to mark one as verified or take that back.
+    // Each person keeps one list per server
+    dashboardVerifyJobs: defineTable({
+        serverId: v.string(),
+        actorId: v.string(),
+        actorName: v.string(),
+        kind: v.union(v.literal("list"), v.literal("grant"), v.literal("revoke")),
+        state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),
+        filter: v.optional(v.union(v.literal("waiting"), v.literal("verified"), v.literal("all"))),
+        text: v.optional(v.string()),
+        offset: v.optional(v.number()),
+        roleId: v.optional(v.string()),
+        memberId: v.optional(v.string()),
+        members: v.optional(
+            v.array(
+                v.object({
+                    id: v.string(),
+                    name: v.string(),
+                    username: v.string(),
+                    role: v.boolean(),
+                    staff: v.optional(v.literal(true)),
+                }),
+            ),
+        ),
+        next: v.optional(v.number()),
+        failure: v.optional(v.union(v.literal("access"), v.literal("indexing"), v.literal("error"))),
+        error: v.optional(v.string()),
+        createdAt: v.number(),
+        expiresAt: v.number(),
+        cleanupAt: v.number(),
+    })
+        .index("by_viewer", ["serverId", "actorId", "kind", "createdAt"])
+        .index("by_kind", ["serverId", "kind", "createdAt"])
+        .index("by_live_work", ["serverId", "state", "expiresAt"])
+        .index("by_state", ["state", "createdAt"])
+        .index("by_cleanup", ["cleanupAt"]),
+    // Who never has to accept the rules, as the bot last told it
+    serverStaff: defineTable({
+        serverId: v.string(),
+        ownerId: v.string(),
+        adminRoleIds: v.array(v.string()),
+    }).index("by_server", ["serverId"]),
     dashboardSetupJobs: defineTable({
         serverId: v.string(),
         state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),

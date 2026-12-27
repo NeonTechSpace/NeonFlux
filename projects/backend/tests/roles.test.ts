@@ -1712,7 +1712,7 @@ test("A reaction on the rules alone gives nothing, and one with a passed web che
         reactionPresent: true,
     }
     await status(await f.http("/roles/evaluate", f.evaluation(accept, member)), 403)
-    assert.equal((await read(await f.memberQuery(member))).acknowledgment.acknowledged, false)
+    assert.equal((await read(await f.memberQuery({ ...member, roleIds: [] }))).acknowledgment.acknowledged, false)
     const reaction = await read(await f.evaluate(accept, member))
     assert.equal(reaction.acknowledgment.acknowledged, true)
     assert.equal(reaction.acknowledgment.accessConfirmed, true)
@@ -2819,7 +2819,7 @@ test("A server that chose the reaction alone before gets the web check, and the 
         })
     })
     const member = { ...context, roleIds: ["41"] },
-        before = await read(await f.memberQuery(member))
+        before = await read(await f.memberQuery({ ...member, roleIds: [] }))
     assert.equal(before.acknowledgment.acknowledged, false)
     assert.equal("advancedVerificationEnabled" in before.settings, false)
     const after = await read(await f.evaluate({ type: "verify", name: rules.name, revision: 1 }, member))

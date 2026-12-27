@@ -262,7 +262,7 @@ export function RolePickerMember({
     if (!remote) return problem || <SectionSkeleton label="Loading the role picker…" />
     const refreshingRoles = pendingLookup || lookupRequested,
         checkingRoles = refreshingRoles || (connected && !snapshot && !notice && !looked.current),
-        usable = connected && !error && Boolean(snapshot?.allowed)
+        usable = connected && !error && Boolean(snapshot?.allowed) && !remote.rules
     // Requests come newest first. Only the last one for each role says how that role stands
     const latest = new Map<string, (typeof remote.requests)[number]>()
     for (const row of remote.requests) {
@@ -320,6 +320,19 @@ export function RolePickerMember({
             {snapshot && !snapshot.allowed && (
                 <p role="alert" className="notice error">
                     You cannot use the role picker in this server
+                </p>
+            )}
+            {remote.rules && (
+                <p role="status" className="notice">
+                    <span>Accept the server rules first, then you can choose your roles</span>
+                    <a
+                        className="button secondary"
+                        href={`https://fluxer.com/channels/${serverId}/${remote.rules.channelId}/${remote.rules.messageId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        Open the rules
+                    </a>
                 </p>
             )}
             {problem}

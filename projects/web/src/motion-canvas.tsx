@@ -87,8 +87,8 @@ function newRide() {
         pace: { x: 0, y: 0 },
         trail: [] as Point[],
         light: SPARK_FIRST_LIGHT,
-        /** What is drawn, which follows the light of the last check */
-        shown: SPARK_FIRST_LIGHT,
+        /** What is drawn, which follows the light of the last check. The spark lights up once it is taken, so a ring that waits never looks played already */
+        shown: 0,
         draining: false,
         /** The frame of the waiting field the ride goes on from */
         from: 0,
@@ -457,7 +457,7 @@ export function MotionCanvas({
                 mine.since = time
             }
             const drift = 1 - Math.exp(-passed / 90)
-            mine.shown += (mine.light - mine.shown) * drift
+            mine.shown += ((mine.phase === "waiting" ? 0 : mine.light) - mine.shown) * drift
             if (mine.phase === "waiting" || mine.phase === "called") {
                 // Before the ride's first sample, so no step is taken that its clock does not know
                 steer(passed / 1000)

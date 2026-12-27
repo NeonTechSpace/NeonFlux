@@ -324,6 +324,7 @@ import type { DashboardMcpStore } from "./dashboard-mcp-store.ts"
 import { processDashboardCatalogPass } from "./dashboard-catalog.ts"
 import type { DashboardCatalogStore } from "./dashboard-catalog-store.ts"
 import { processMemberSearchPass, type MemberSearchStore } from "./member-search.ts"
+import { createStaffReport, processVerificationDeskPass, type VerificationDeskStore } from "./verification-desk.ts"
 import { postInstallNote } from "./install-note.ts"
 import { isMemberDataCommand } from "./member-data-command.ts"
 import { handleMemberDataCommand } from "./member-data.ts"
@@ -402,6 +403,7 @@ export interface BotStores {
     readonly mcp?: DashboardMcpStore | undefined
     readonly catalog?: DashboardCatalogStore | undefined
     readonly memberSearch?: MemberSearchStore | undefined
+    readonly verificationDesk?: VerificationDeskStore | undefined
 }
 
 // Every gateway event a server runtime handles. Each is routed to exactly one runtime and never broadcast
@@ -1449,6 +1451,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const voiceRooms = voice
         ? createVoiceRuntime(voice, config.serverId, config.websiteUrl, config.scope?.mode === "multi")
         : undefined
+    const staffReport = stores.verificationDesk
+        ? createStaffReport(stores.verificationDesk, config.serverId)
+        : undefined
+    /** Beside its log, a change of a role or of the server may make someone an administrator or the owner */
+    const staffChanged = (serverId: string, client: Client) =>
+        staffReport && serverId === config.serverId ? staffReport(client) : Effect.void
     const pickerWatch = stores.rolePicker ? createRolePickerWatch(stores.rolePicker, config.serverId) : undefined
     const stickyMessages = stores.sticky
         ? createStickyRuntime(stores.sticky, config.serverId, optional("sticky"))
@@ -1854,7 +1862,12 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                         stores.memberSearch
                             ? processMemberSearchPass(stores.memberSearch, config.serverId, client)
                             : undefined,
+                        stores.verificationDesk && verification && roles
+                            ? processVerificationDeskPass(stores.verificationDesk, verification, roles, config, client)
+                            : undefined,
                     )).notify
+                // The server is ready without it, so commands do not wait
+                if (staffReport) yield* Effect.forkIn(staffReport(client), yield* Effect.scope)
                 if (roles) {
                     yield* skippable(
                         roles.observe({ serverId: config.serverId, mode: "restart" }),
@@ -3602,6 +3615,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                         config.serverId,
                                         context.event.userId,
                                         context.event.joinedAt,
+                                        context.event.roleIds,
                                     )
                                 if (roles && allowed && !jailed) {
                                     const joined = yield* Effect.exit(
@@ -3787,17 +3801,32 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             },
             // Resource changes compare against Fluxerly's cached prior snapshot delivered on context.previous
             guildRoleCreate: {
-                handler: ({ event, client }) => admitMetadata?.("guildRoleCreate", event, client) ?? Effect.void,
+                handler: ({ event, client }) =>
+                    Effect.andThen(
+                        staffChanged(event.guildId, client),
+                        admitMetadata?.("guildRoleCreate", event, client) ?? Effect.void,
+                    ),
             },
             guildRoleUpdate: {
                 handler: ({ event, client, context }) =>
-                    admitMetadata?.("guildRoleUpdate", event, client, context.previous) ?? Effect.void,
+                    Effect.andThen(
+                        staffChanged(event.guildId, client),
+                        admitMetadata?.("guildRoleUpdate", event, client, context.previous) ?? Effect.void,
+                    ),
             },
             guildRoleDelete: {
-                handler: ({ event, client }) => admitMetadata?.("guildRoleDelete", event, client) ?? Effect.void,
+                handler: ({ event, client }) =>
+                    Effect.andThen(
+                        staffChanged(event.guildId, client),
+                        admitMetadata?.("guildRoleDelete", event, client) ?? Effect.void,
+                    ),
             },
             guildRoleUpdateBulk: {
-                handler: ({ event, client }) => admitMetadata?.("guildRoleUpdateBulk", event, client) ?? Effect.void,
+                handler: ({ event, client }) =>
+                    Effect.andThen(
+                        staffChanged(event.guildId, client),
+                        admitMetadata?.("guildRoleUpdateBulk", event, client) ?? Effect.void,
+                    ),
             },
             guildChannelCreate: {
                 handler: ({ event, client }) =>
@@ -3963,7 +3992,10 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
             },
             guildUpdate: {
                 handler: ({ event, client, context }) =>
-                    admitMetadata?.("guildUpdate", event, client, context.previous) ?? Effect.void,
+                    Effect.andThen(
+                        staffChanged(event.id, client),
+                        admitMetadata?.("guildUpdate", event, client, context.previous) ?? Effect.void,
+                    ),
             },
             guildAuditLogEntryCreate: {
                 handler: ({ event, client }) =>

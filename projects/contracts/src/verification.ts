@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Id, Int, List, Millis, NameInput, Str } from "./common.ts"
+import { Id, Int, List, Millis, NameInput, Str, Text } from "./common.ts"
 import { ModerationActor, RolesMemberContext } from "./shared.ts"
 
 // The bot side of advanced verification, see docs/WEB.md#verification. The website's own types stay in backend/verification-contracts.d.ts
@@ -78,3 +78,77 @@ export const VerificationReviewRequest = Schema.Struct({
 export type VerificationReviewRequest = typeof VerificationReviewRequest.Type
 export const VerificationReviewResult = Schema.Struct({ reviewed: Schema.Boolean })
 export type VerificationReviewResult = typeof VerificationReviewResult.Type
+
+/** Whom the website lists: Those who still have to verify, those who did, or everyone a typed name fits */
+export const VerificationListFilter = Schema.Literals(["waiting", "verified", "all"])
+export type VerificationListFilter = typeof VerificationListFilter.Type
+export const VERIFICATION_LIST_PAGE = 25
+/** A member on the website's list. role says that they hold the role of the rules, and staff that they never have to verify */
+export const VerificationListMember = Schema.Struct({
+    id: Id,
+    name: Text(100),
+    username: Text(100),
+    role: Schema.Boolean,
+    staff: Schema.optionalKey(Schema.Literal(true)),
+})
+export type VerificationListMember = typeof VerificationListMember.Type
+const deskJob = { id: key, actorId: Id }
+/** What someone who manages the server asks for on the website: A page of members, or to mark one as verified or take that back */
+export const VerificationDeskJob = Schema.Union([
+    Schema.Struct({
+        ...deskJob,
+        kind: Schema.Literal("list"),
+        filter: VerificationListFilter,
+        text: Str(100),
+        offset: Int(),
+        roleId: Id,
+    }),
+    Schema.Struct({ ...deskJob, kind: Schema.Literals(["grant", "revoke"]), memberId: Id }),
+])
+export type VerificationDeskJob = typeof VerificationDeskJob.Type
+export const VerificationDeskReadyRequest = Schema.Struct({ serverId: Id })
+export const VerificationDeskReadyResult = Schema.Struct({ jobs: List(VerificationDeskJob, 10) })
+export type VerificationDeskReadyResult = typeof VerificationDeskReadyResult.Type
+/** next is where the following page starts, and is left out on the last one */
+export const VerificationDeskAnswerRequest = Schema.Struct({
+    serverId: Id,
+    id: key,
+    answer: Schema.Union([
+        Schema.Struct({
+            ok: Schema.Literal(true),
+            members: List(VerificationListMember, VERIFICATION_LIST_PAGE),
+            next: Schema.optionalKey(Int()),
+        }),
+        Schema.Struct({ ok: Schema.Literal(false), failure: Schema.Literals(["access", "indexing", "error"]) }),
+    ]),
+})
+export type VerificationDeskAnswerRequest = typeof VerificationDeskAnswerRequest.Type
+export const VerificationDeskAnswerResult = Schema.Null
+/** The bot checked the person who asks and read the member. allowed says that they manage the server */
+export const VerificationDeskBeginRequest = Schema.Struct({
+    serverId: Id,
+    id: key,
+    allowed: Schema.Boolean,
+    context: RolesMemberContext,
+})
+export type VerificationDeskBeginRequest = typeof VerificationDeskBeginRequest.Type
+export const VerificationDeskBeginResult = Schema.Union([
+    /** Nothing is left to do, and the website knows why */
+    Schema.Struct({ type: Schema.Literal("ended") }),
+    Schema.Struct({ type: Schema.Literal("grant"), request: VerificationReady }),
+    /** What NeonFlux gave under each version of the rules, and the role to take in any case */
+    Schema.Struct({
+        type: Schema.Literal("revoke"),
+        roleId: Id,
+        consumerKeys: List(Str(100), 100),
+        message: Schema.Struct({ channelId: Id, messageId: Id, emoji: Str(100) }),
+    }),
+])
+export type VerificationDeskBeginResult = typeof VerificationDeskBeginResult.Type
+export const VerificationDeskFinishRequest = Schema.Struct({
+    serverId: Id,
+    id: key,
+    error: Schema.optionalKey(Str(512)),
+})
+export type VerificationDeskFinishRequest = typeof VerificationDeskFinishRequest.Type
+export const VerificationDeskFinishResult = Schema.Null

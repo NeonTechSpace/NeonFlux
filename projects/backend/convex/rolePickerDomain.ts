@@ -58,7 +58,7 @@ export function memberOperation(value: unknown): RolePickerMemberOperation {
 }
 // Fixed backend refusals from the shared role rules, worded for the member who asked
 export function memberRefusal(error: string): string {
-    if (error === "Rules acknowledgment required") return "Accept the server rules before choosing roles"
+    if (error === "Rules acknowledgment required") return "Accept the server rules first"
     if (error === "Role is not eligible for self service")
         return "This role cannot be self-assigned. It may sit above the bot or carry staff permissions"
     if (error === "Role picker access denied") return "You cannot use the role picker in this server"

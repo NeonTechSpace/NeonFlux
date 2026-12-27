@@ -13,6 +13,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { MAX_ACTIVE_DASHBOARD_JOBS } from "./configurationScope.ts"
 import type { Doc, Id } from "./_generated/dataModel.js"
 import { defaultRolesSettings, ROLES_DAY, ROLES_MARGIN, ROLES_RETENTION } from "./rolesDomain.ts"
+import { rulesStanding } from "./rulesStanding.ts"
 import { decode, fail, name } from "./validation.ts"
 
 export type RolesRead = MutationCtx | QueryCtx
@@ -234,34 +235,18 @@ export async function rolesAcknowledgment(
     joinedAt: string,
     roleIds: string[],
 ): Promise<RolesAcknowledgment> {
-    const acknowledgment = await ctx.db
-        .query("roleAcknowledgments")
-        .withIndex("by_server_member", (q) => q.eq("serverId", serverId).eq("userId", userId).eq("joinedAt", joinedAt))
-        .unique()
-    const panel = await ctx.db
-        .query("rolePanels")
-        .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
-        .unique()
+    const { standing, panel, acknowledgment, owner } = await rulesStanding(ctx, serverId, {
+        userId,
+        joinedAt,
+        roleIds,
+    })
     const published = panel?.published,
-        roleId = published?.mappings[0]?.roleId
-    const current = Boolean(
-        acknowledgment &&
-        published &&
-        acknowledgment.panelName === panel?.name &&
-        acknowledgment.rulesRevision === published.revision &&
-        acknowledgment.advancedVerified === true,
-    )
-    const owner = roleId
-        ? await ctx.db
-              .query("roleOwnership")
-              .withIndex("by_server_member_role", (q) =>
-                  q.eq("serverId", serverId).eq("userId", userId).eq("joinedAt", joinedAt).eq("roleId", roleId),
-              )
-              .unique()
-        : null
+        roleId = published?.mappings[0]?.roleId,
+        // Nobody asks these for the check, so nothing about them is left to confirm
+        exempt = standing === "staff" || standing === "given"
     const refs = owner ? await ownerReferences(ctx, owner._id) : []
     const confirmed =
-        current &&
+        standing === "accepted" &&
         Boolean(
             owner &&
             owner.status === "idle" &&
@@ -269,11 +254,11 @@ export async function rolesAcknowledgment(
         ) &&
         Boolean(roleId && roleIds.includes(roleId))
     return {
-        acknowledged: current,
+        acknowledged: exempt || standing === "accepted",
         ...(acknowledgment
             ? { rulesRevision: acknowledgment.rulesRevision, acknowledgedAt: acknowledgment.acknowledgedAt }
             : {}),
-        accessConfirmed: confirmed,
+        accessConfirmed: exempt || confirmed,
         accessRolePresent: Boolean(roleId && roleIds.includes(roleId)),
     }
 }

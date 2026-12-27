@@ -25,6 +25,7 @@ import { jailHolds } from "./jailStore.ts"
 import { TEMPORARY_ROLE_KEY, temporaryRoleDesired } from "./temporaryRolesStore.ts"
 import { ONBOARDING_ROLE_KEY } from "./onboardingDomain.ts"
 import { onboardingRoleDesired } from "./onboardingStore.ts"
+import { rulesMet, rulesStanding } from "./rulesStanding.ts"
 import { fail } from "./validation.ts"
 
 export async function rolePolicy(ctx: RolesRead, serverId: string) {
@@ -85,32 +86,15 @@ export async function participationAvailability(ctx: RolesRead, serverId: string
     return policy
 }
 /**
- * Whether the member accepted the rules every feature that gives something waits for, which are set up as soon as the rules panel has a role or a
- * posted message, also while verification is off
+ * Whether the rules every feature that gives something waits for keep nothing from the member. They count as soon as the rules panel has a role or
+ * a posted message, also while verification is off
  */
 export async function rulesAccepted(
     ctx: RolesRead,
     serverId: string,
-    member: Pick<RolesMemberContext, "userId" | "joinedAt">,
+    member: Pick<RolesMemberContext, "userId" | "joinedAt"> & { readonly roleIds?: readonly string[] | undefined },
 ) {
-    const panel = await ctx.db
-        .query("rolePanels")
-        .withIndex("by_server_kind", (q) => q.eq("serverId", serverId).eq("kind", "verification"))
-        .unique()
-    if (!panel || (!panel.published && !panel.mappings.length)) return true
-    const ack = await ctx.db
-        .query("roleAcknowledgments")
-        .withIndex("by_server_member", (q) =>
-            q.eq("serverId", serverId).eq("userId", member.userId).eq("joinedAt", member.joinedAt),
-        )
-        .unique()
-    return (
-        !!panel.published &&
-        !!ack &&
-        ack.panelName === panel.name &&
-        ack.rulesRevision === panel.published.revision &&
-        ack.advancedVerified === true
-    )
+    return rulesMet((await rulesStanding(ctx, serverId, { ...member, roleIds: member.roleIds ?? [] })).standing)
 }
 export async function grantEligibility(
     ctx: RolesRead,

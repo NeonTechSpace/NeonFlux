@@ -26,6 +26,7 @@ import {
     rolesReceipt,
 } from "./rolesStore.ts"
 import { requireAdministrator } from "./moderationStore.ts"
+import { requireWithdrawal } from "./verificationDesk.ts"
 import { decode, fail, requireServer, integer, source } from "./validation.ts"
 import { cleanupAutoroleWaits } from "./autoroleWaits.ts"
 import { reactionFence } from "./roleReactions.ts"
@@ -87,6 +88,7 @@ export const dispatch = serviceMutation({
             name?: string
             revision?: number
             clearGeneration?: number
+            jobId?: string
         }
         // A reaction check read under an earlier mapping of its posted panel never changes a role after an in-place change
         const panelChanged = (panel: Doc<"rolePanels"> | null) => {
@@ -126,7 +128,7 @@ export const dispatch = serviceMutation({
             if (attempt.consumerKey === "level" || attempt.consumerKey === TEMPORARY_ROLE_KEY)
                 await levelRemovalEligibility(ctx, serverId, member, attempt.roleId)
             else if (operation.type === "withdraw" || operation.type === "withdraw-member")
-                await requireAdministrator(ctx, serverId, input.actor, true)
+                await requireWithdrawal(ctx, serverId, operation, member.userId, input.actor)
             else if (attempt.consumerKey.startsWith("picker:"))
                 await pickerRemovalEligibility(ctx, serverId, member, attempt.consumerKey, attempt.roleId)
             else {

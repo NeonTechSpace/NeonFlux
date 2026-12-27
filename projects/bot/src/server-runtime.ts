@@ -61,6 +61,7 @@ import { createStructureStore } from "./structure-store.ts"
 import { createDashboardMcpStore } from "./dashboard-mcp-store.ts"
 import { createDashboardCatalogStore } from "./dashboard-catalog-store.ts"
 import { createMemberSearchStore } from "./member-search.ts"
+import { createVerificationDeskStore } from "./verification-desk.ts"
 
 export class ServerScopeError extends Data.TaggedError("ServerScopeError")<{ readonly message: string }> {}
 export function configScope(config: BotRootConfig): DeploymentScope {
@@ -173,6 +174,7 @@ function createServerAdapters(config: BotConfig) {
         mcp: createDashboardMcpStore(backend),
         catalog: createDashboardCatalogStore(backend),
         memberSearch: createMemberSearchStore(backend),
+        verificationDesk: createVerificationDeskStore(backend),
         youtube: createYoutubeStore(backend),
         twitch: createTwitchStore(backend),
         feed: createFeedStore(backend),

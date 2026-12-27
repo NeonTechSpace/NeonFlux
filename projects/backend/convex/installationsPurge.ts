@@ -38,6 +38,8 @@ export const PURGE_INDEXES = {
     dashboardMcpReadJobs: "by_server",
     dashboardCatalogJobs: "by_member",
     dashboardMemberJobs: "by_member",
+    dashboardVerifyJobs: "by_kind",
+    serverStaff: "by_server",
     dashboardPrivateAccessJobs: "by_member",
     backupPreviewJobs: "by_server",
     dashboardStructureJobs: "by_member",

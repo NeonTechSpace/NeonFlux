@@ -42,6 +42,27 @@ A link lasts ten minutes and works only for the account that got it. After **Sta
 
 When the link cannot reach them, such as with closed direct messages, a note under the rules says what to do and goes away after 15 seconds
 
+## People who were there before
+
+Verification is about everyone in the server, not only about newcomers. Until someone is verified, NeonFlux gives them no roles, and the role picker says to accept the rules first. People who are trusted already do not have to do the check for that:
+
+| Who                                              | What is left to do                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------ |
+| The server owner and Administrators              | Nothing. They never have to verify                                       |
+| Members who already have the role the rules give | Nothing. Whoever got it from staff or another bot counts as verified     |
+| Trusted members without that role                | Let them in with one of the three ways below, or have them react as well |
+| Everyone else                                    | They react to the rules and pass the check, like newcomers               |
+
+### Let someone in without the check
+
+- **On the dashboard:** Open **Welcome**, **Verification**. **Members** lists who is not verified yet and finds anyone by name. Select **Mark as verified**, and NeonFlux gives them the role. Everyone with Manage community can do that
+- **With their reference:** A member who got a link but cannot do the check finds a reference in that message and on the page. Once they passed it on, an Administrator sends `!verify review <reference>`
+- **In Fluxer:** Give them the role the rules give. That counts too
+
+### Take it back
+
+**Revoke** in the same list takes the role away, whoever gave it. The member reacts to the rules again to get back in. Everyone marked or revoked on the dashboard is in **Run**, **History**
+
 ## When someone cannot do it
 
 Seeing the dots or following their motion is not possible for everyone. **Let the staff decide instead** on the page shows a command with a reference. The member passes it on, and an Administrator lets them in by sending it, as in `!verify review <reference>`. Many starts from one connection are sent the same way, and no IP address is stored for that
@@ -57,7 +78,7 @@ This is recommended, since Cloudflare also spots programs that steer a browser. 
 
 ## Change the rules
 
-Sending the command again with `confirm` after `set`, as in `!verify set confirm #rules @Member ✅ "Read the new rules"`, posts a new message with the new text, role, emoji or channel. Every member then accepts the rules again, because an acceptance belongs to the exact text the member saw
+Sending the command again with `confirm` after `set`, as in `!verify set confirm #rules @Member ✅ "Read the new rules"`, posts a new message with the new text, role, emoji or channel. Everyone who was verified by NeonFlux then accepts the rules again, because an acceptance belongs to the exact text the member saw. The owner, Administrators and members whom staff gave the role by hand do not have to
 
 For rules with an embed, write a [saved message](./messages.md) first:
 
@@ -67,7 +88,7 @@ For rules with an embed, write a [saved message](./messages.md) first:
 
 ## How it works
 
-- Until a member accepts the rules, role grants, temporary roles, events and birthdays wait for them. That holds from the moment the panel has a role or a posted message, even with verification off
+- Until a member is verified, role grants, temporary roles, events and birthdays wait for them. That holds from the moment the panel has a role or a posted message, even with verification off
 - [Roles given on joining](./roles.md#autorole) wait for the rules too
 - Nobody can verify while [DEFCON](./moderation.md#defcon) is below 3, and a flood of joins can lower it by itself. Members read that verification is not open. Once it is 3 again, they send `!verify`, or take their reaction off and add it again
 - `!verify status` tells a member whether the acceptance was saved and the role arrived

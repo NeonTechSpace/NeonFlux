@@ -86,7 +86,5 @@ export async function rulesRefusal(
         ack = await rolesAcknowledgment(ctx, serverId, member.userId, member.joinedAt, [...member.roleIds])
     if (!settings?.config.verificationEnabled || !panel.enabled || panel.withdrawing || !panel.published)
         return "An administrator must enable verification and publish the current rules panel"
-    return ack.accessConfirmed && ack.accessRolePresent
-        ? undefined
-        : "Accept the server rules and wait for your access role before trying again"
+    return ack.accessConfirmed ? undefined : "Accept the server rules and wait for your access role before trying again"
 }

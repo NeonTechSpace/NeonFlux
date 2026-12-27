@@ -1342,7 +1342,7 @@ test("Current configured verification requires acknowledgment, exact epoch acces
         })
     })
     const page = await f.mappingPage()
-    await status(await f.evaluate(page, 0, native(["41"])), 403)
+    await status(await f.evaluate(page, 0, native()), 403)
     await f.db.run(async (ctx) => {
         await ctx.db.insert("roleAcknowledgments", {
             advancedVerified: true,

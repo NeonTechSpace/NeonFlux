@@ -1,5 +1,5 @@
 import type { ModerationActor } from "@neonflux/contracts/shared"
-import { ROLES_WAIT_RETRY_MS, ROLES_WAITS_PAGE } from "@neonflux/contracts/roles"
+import { ROLES_WAIT_RETRY_MS } from "@neonflux/contracts/roles"
 import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Deferred, Effect, Exit, Stream } from "effect"
 import { warnFailure } from "./contained.ts"
@@ -13,6 +13,8 @@ import { startSignalledWorker } from "./signalled-worker.ts"
 const PACE_MS = 1000
 /** Pages of ten members one pass handles before the dispatcher wakes it again */
 const PAGES_PER_PASS = 10
+/** Members one request of a catch-up names, whose roles come along */
+const CATCHUP_PAGE = 50
 
 /** Runs a member's pass behind the server's earlier role work, and lets newcomers go before the next one */
 const inTurn = (client: Client, serverId: string, work: Effect.Effect<void, unknown>) =>
@@ -134,7 +136,7 @@ export function catchUpAutoroles(
     return Effect.gen(function* () {
         const reserved = new Map((settings.reservations ?? []).map((row) => [row.userId, row.roleIds])),
             now = yield* Clock.currentTimeMillis
-        let page: { userId: string; joinedAt: string; until?: number }[] = [],
+        let page: { userId: string; joinedAt: string; roleIds: string[]; until?: number }[] = [],
             added = 0
         const send = Effect.gen(function* () {
             if (!page.length) return
@@ -153,9 +155,10 @@ export function catchUpAutoroles(
                     page.push({
                         userId: member.userId,
                         joinedAt: member.joinedAt,
+                        roleIds: member.roleIds.slice(0, 100),
                         ...(until > now ? { until } : {}),
                     })
-                    if (page.length === ROLES_WAITS_PAGE) yield* send
+                    if (page.length === CATCHUP_PAGE) yield* send
                 }),
             ),
         )
