@@ -145,24 +145,14 @@ $("box").addEventListener("click", () => {
 const LAMP = [0.62, 0.64, 1],
     BLUE = [0.43, 0.63, 1],
     VIOLET = [0.72, 0.5, 1]
-/** The door opens on the first visit of a day and whenever somebody loads the page again. Whoever comes back finds the box in its place */
-function playsOpening() {
-    const today = new Date().toDateString()
-    try {
-        const seen = localStorage.getItem("nf.door") === today
-        localStorage.setItem("nf.door", today)
-        return !seen || performance.getEntriesByType("navigation")[0]?.type === "reload"
-    } catch {
-        return true
-    }
-}
 let come = -1,
     pace = 0,
     was = 0,
     clock = 0,
     alive = 0,
     hush = 0,
-    born = playsOpening() ? -1 : BIRTH,
+    // The door opens on every visit, unless somebody lands further down the page
+    born = -1,
     shown = 0,
     cameThrough = false,
     words = null,
@@ -467,15 +457,8 @@ async function start() {
     flux = await startFlux($("flux"), {
         // At the top of the page, where only the box moves
         stands: () => Math.abs(scrollY - layout.start) < 1,
-        // In the order the page needs them, and those of the door only where it opens
-        sources: {
-            ...(born < BIRTH && { pane: doorSources.pane }),
-            ...boxSources(lite),
-            ...(born < BIRTH && { pull: doorSources.pull(lite) }),
-            ...thingSources,
-            // Whoever does not see the opening still meets the door further down
-            pane: doorSources.pane,
-        },
+        // In the order the page needs them. The door comes first, and stands open once more further down
+        sources: { pane: doorSources.pane, ...boxSources(lite), pull: doorSources.pull(lite), ...thingSources },
         paint,
         // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
         onLost() {

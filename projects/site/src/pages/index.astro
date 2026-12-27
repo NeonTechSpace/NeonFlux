@@ -6,6 +6,7 @@ import Code from "../components/Code.astro"
 import Conductor from "../components/Conductor.astro"
 import Evening from "../components/Evening.astro"
 import Picture from "../components/Picture.astro"
+import Stand from "../components/Stand.astro"
 import Stream from "../components/Stream.astro"
 import { BOX, communityUrl, featureArea, featureOf, featurePath, homeDescription, homeTitle } from "../features.js"
 import Home from "../layouts/Home.astro"
@@ -137,8 +138,8 @@ const things = BOX.map(({ k, size }, i) => {
                 </div>
             </div>
             <div class="friends">
-                <Picture class="glass-box" src="/art/box-open.avif" />
-                <Picture class="keeper" src="/art/bot.webp" />
+                <Stand who="box" class="glass-box" src="/art/box-open.avif" />
+                <Stand who="bot" class="keeper" src="/art/bot.webp" />
                 <Conductor />
             </div>
         </section>

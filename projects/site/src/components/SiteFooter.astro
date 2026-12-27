@@ -7,7 +7,7 @@ import { communityUrl, FE, featurePath, repoUrl } from "../features.js"
 import BrandMark from "./BrandMark.astro"
 import Conductor from "./Conductor.astro"
 import Ground from "./Ground.astro"
-import Picture from "./Picture.astro"
+import Stand from "./Stand.astro"
 
 // `hero` is the homepage, whose last part already puts everyone on the ground
 const { current, hero = false } = Astro.props
@@ -18,7 +18,7 @@ const { current, hero = false } = Astro.props
     {
         !hero && (
             <div class="foot-scene">
-                <Picture class="foot-box" src="/art/box-open.avif" />
+                <Stand who="box" class="foot-box" src="/art/box-open.avif" />
                 <Conductor />
             </div>
         )

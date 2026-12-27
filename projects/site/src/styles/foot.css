@@ -51,7 +51,48 @@
 }
 .foot-box {
     width: clamp(118px, 11.5cqw, 210px);
+}
+/* Everyone stands on the ground with a shadow where they touch it: The box under its floor, which lies on a corner, and the bot under each foot */
+.stand {
+    position: relative;
+    display: block;
+    isolation: isolate;
+}
+.stand img {
+    display: block;
+    width: 100%;
     height: auto;
+}
+.stand::before,
+.stand[data-who="bot"]::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    background: rgb(5 6 20 / 0.9);
+    filter: blur(7px);
+}
+.stand[data-who="box"]::before {
+    left: 18%;
+    top: 66%;
+    width: 60%;
+    aspect-ratio: 1;
+    border-radius: 6%;
+    transform: matrix(0.95, 0.39, -0.47, 0.5, 0, 0);
+}
+.stand[data-who="bot"]::before,
+.stand[data-who="bot"]::after {
+    width: 38%;
+    height: 10%;
+    border-radius: 50%;
+    rotate: 7deg;
+}
+.stand[data-who="bot"]::before {
+    left: 13%;
+    bottom: -2%;
+}
+.stand[data-who="bot"]::after {
+    left: 47%;
+    bottom: -6%;
 }
 .conductor {
     display: grid;

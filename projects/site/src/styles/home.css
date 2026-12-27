@@ -435,13 +435,11 @@
 }
 .friends .glass-box {
     width: min(30%, 290px);
-    height: auto;
     margin: 0 -2% 0 0;
 }
-.keeper {
+.keeper img {
     width: auto;
     height: min(38svh, 23cqw, 330px);
-    filter: drop-shadow(0 26px 26px rgb(0 0 0 / 0.5));
 }
 .friends .conductor {
     width: min(24%, 190px);
@@ -516,7 +514,7 @@
         min-height: 0;
         padding-top: 9svh;
     }
-    .keeper {
+    .keeper img {
         height: 46cqw;
     }
 }
