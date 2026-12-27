@@ -179,8 +179,10 @@ const place = (box, [x, y, z]) => {
     return { x: box.x + x * k * box.scale, y: box.y - y * k * box.scale }
 }
 
+const throughDoor = document.querySelector("#fluxerly .doorway")
+let lit = 0
 /** The door in the part about Fluxerly, behind its conductor */
-function standDoor({ gl, made, size, pointer, from }) {
+function standDoor({ gl, made, size, dt, pointer, from }) {
     const place = doorway(),
         y = place.top - from
     if (!made.pane || !crew || y > size.height || y + place.high < 0) return
@@ -195,6 +197,8 @@ function standDoor({ gl, made, size, pointer, from }) {
         time: alive,
         // Every now and then he spits sparks into his water
         spit: (alive % 5.2) - 1.4,
+        // It lights up for whoever is about to go through
+        flash: (lit = mix(lit, throughDoor.matches(":hover, :focus-visible") ? 0.26 : 0, 1 - Math.exp(-dt * 9))),
     })
 }
 
@@ -250,7 +254,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
             glow: null,
             flows: 1,
         })
-        standDoor({ gl, made, size, pointer, from })
+        standDoor({ gl, made, size, dt, pointer, from })
         return
     }
     const rect = { left: layout.left, top: top + layout.top, width: layout.width, height: layout.height },

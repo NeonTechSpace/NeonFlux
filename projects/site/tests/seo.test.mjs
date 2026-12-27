@@ -409,6 +409,12 @@ test("The homepage links every feature page statically, pre-renders opening hero
         "Fluxerly.js has a section of its own",
     )
     assert.match(origin, /<a class="alt" href="https:\/\/fluxerly\.neontechspace\.com\/"/)
+    const door =
+        /<a class="doorway" href="https:\/\/fluxerly\.neontechspace\.com\/"[^>]*>([^]*?)<\/a>/.exec(origin)?.[1] ?? ""
+    assert.ok(
+        door.includes("data-fx-conductor") && !door.includes("<a "),
+        "The whole door is one link, with nobody's own link inside it",
+    )
     assert.ok(existsSync(join(dist, "art/fluxerly/mascot.webp")))
     assert.ok(html.includes("data-fx-face"))
 })

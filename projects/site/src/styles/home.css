@@ -338,6 +338,9 @@
     display: grid;
     justify-content: center;
     align-items: center;
+    justify-self: center;
+    /* As wide as the door is drawn, so all of it is the link and nothing beside it */
+    width: min(100%, var(--high));
     height: var(--high);
 }
 /* The canvas draws the door. Without motion or WebGL a picture of the same door stands in the same place */
