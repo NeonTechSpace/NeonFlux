@@ -14,7 +14,7 @@ import { commandAreas } from "../docs/commands.js"
 import { HOME_PARTS } from "../docs/home.js"
 import { GUIDE_ART } from "../pictures.js"
 import { pageHref, versionLinks } from "../docs/versions.js"
-import { FE, featurePath, repoUrl } from "../features.js"
+import { communityUrl, FE, featurePath, repoUrl } from "../features.js"
 import { gitFileDates, nonDefaultDocsPrefixes } from "../search-files.mjs"
 import { docsIndexGraph, featureShare, pageGraph, techArticleGraph } from "../seo.js"
 import travel from "../scripts/travel.js?raw"
@@ -164,6 +164,7 @@ const speculation = {
                     <span class="ver-one">{target.label}</span>
                 )
             }
+            <a class="out" href={communityUrl} target="_blank" rel="noopener">Community</a>
             <a class="out" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
             <a class="cta" href={dashboardUrl}>{dashboardAction}</a>
             <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations"><i></i><span>Animations</span></button>
@@ -200,6 +201,7 @@ const speculation = {
                     </div>
                 </nav>
                 <div class="side-links">
+                    <a href={communityUrl} target="_blank" rel="noopener">Community</a>
                     <a href={repoUrl} target="_blank" rel="noopener">GitHub</a>
                     <a href={dashboardUrl}>{dashboardLabel}</a>
                 </div>

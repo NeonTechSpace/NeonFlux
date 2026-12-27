@@ -311,6 +311,32 @@
     overflow-wrap: anywhere;
 }
 
+/* ---------- the server NeonFlux runs on ---------- */
+.live {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: center;
+    gap: 40px clamp(20px, 5cqw, 90px);
+    min-height: min(78svh, 940px);
+}
+.live .way-in {
+    justify-self: center;
+    width: min(100%, 48svh);
+    height: auto;
+    filter: drop-shadow(0 34px 34px rgb(0 0 0 / 0.5));
+}
+.live .tell {
+    display: grid;
+    gap: clamp(22px, 2.4cqw, 36px);
+}
+.live h2 {
+    font-size: clamp(42px, 5.6cqw, calc(92px * var(--fs)));
+}
+.live .tell p {
+    max-width: 27em;
+    color: #d9dcef;
+}
+
 /* ---------- the way home: Everyone stands on the ground the current runs into ---------- */
 .run {
     display: grid;
@@ -402,6 +428,15 @@
     .nf .glass pre {
         font-size: 14px;
     }
+    .live {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 26px;
+        min-height: 0;
+        padding-block: 5svh;
+    }
+    .live .way-in {
+        width: min(62%, 34svh);
+    }
     .run {
         grid-template-columns: minmax(0, 1fr);
         gap: 34px;
@@ -430,6 +465,7 @@
         max-width: none;
     }
     .claims-and-code,
+    .live,
     .run {
         grid-template-columns: var(--fold-l) var(--fold-r);
         column-gap: var(--fold-gap);
@@ -438,7 +474,7 @@
         max-width: var(--fold-l);
         font-size: clamp(38px, 11cqw / 2, 80px);
     }
-    .run h2 {
+    :is(.live, .run) h2 {
         font-size: clamp(38px, 10cqw / 2, 76px);
     }
 }

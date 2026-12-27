@@ -336,7 +336,7 @@ function stand(still) {
 }
 async function start() {
     flux = await startFlux($("flux"), {
-        sources: { ...boxSources, ...ringSources, ...thingSources },
+        sources: { ...boxSources(matchMedia("(pointer: coarse)").matches), ...ringSources, ...thingSources },
         paint,
         // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
         onLost() {

@@ -7,7 +7,7 @@ import Conductor from "../components/Conductor.astro"
 import Evening from "../components/Evening.astro"
 import Picture from "../components/Picture.astro"
 import Stream from "../components/Stream.astro"
-import { BOX, featureArea, featureOf, featurePath, homeDescription, homeTitle } from "../features.js"
+import { BOX, communityUrl, featureArea, featureOf, featurePath, homeDescription, homeTitle } from "../features.js"
 import Home from "../layouts/Home.astro"
 import { limitOf, OBJECTS, sizeOf } from "../pictures.js"
 import { fieldFor, float, lanes } from "../scripts/flux/things.js"
@@ -101,6 +101,17 @@ const things = BOX.map(({ k, size }, i) => {
         <section class="proof pad" id="proof">
             <h2>Don't trust it. <span class="g">Check it</span></h2>
             <Code />
+        </section>
+
+        <section class="live pad" id="community">
+            <Picture class="way-in" src="/art/big/door.webp" />
+            <div class="tell">
+                <h2>See it <span class="g">at work</span></h2>
+                <p>NeonFlux runs our own server, NeonSpace. Pick a few roles there, open a voice room and see how it feels before you run your own</p>
+                <div class="acts">
+                    <a class="alt" href={communityUrl} target="_blank" rel="noopener">Join NeonSpace</a>
+                </div>
+            </div>
         </section>
 
         <section class="run pad" id="run">

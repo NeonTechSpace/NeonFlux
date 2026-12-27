@@ -6,6 +6,9 @@ contact_links:
   - name: Usage questions
     url: https://github.com/NeonTechSpace/NeonFlux/discussions/categories/q-a
     about: Ask usage questions in Q&A
+  - name: Chat on Fluxer
+    url: https://fluxer.gg/3mLzbf87
+    about: Ask in NeonSpace, the community on Fluxer
   - name: Private security report
     url: https://github.com/NeonTechSpace/NeonFlux/security/advisories/new
     about: Report vulnerabilities privately rather than opening a public issue

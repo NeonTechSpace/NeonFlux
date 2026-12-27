@@ -2,7 +2,7 @@
 // The top bar and its features menu, one column per area. A feature page marks its own entry
 import { AREAS, areaStyle, RUN_LINKS } from "../areas.js"
 import { dashboardAction, dashboardUrl } from "../dashboard-url.js"
-import { FE, featurePath, repoUrl } from "../features.js"
+import { communityUrl, FE, featurePath, repoUrl } from "../features.js"
 import Art from "./Art.astro"
 import BrandMark from "./BrandMark.astro"
 
@@ -15,6 +15,7 @@ const { current } = Astro.props
         Features<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"></path></svg>
     </button>
     <a class="opt keep" href="/docs/">Docs</a>
+    <a class="opt" href={communityUrl} target="_blank" rel="noopener">Community</a>
     <a class="opt" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
     <a class="opt cta" href={dashboardUrl}>{dashboardAction}</a>
     <button class="tog" id="tog" type="button" role="switch" aria-checked="true" aria-label="Animations"><i></i><span>Animations</span></button>
@@ -43,10 +44,11 @@ const { current } = Astro.props
                 )
             })
         }
-        {/* The last two only show while the bar has no room for them */}
+        {/* The last three only show while the bar has no room for them */}
         <div class="fmp-ways">
             <a href="/features/">All features</a>
             <a class="fmp-dashboard" href={dashboardUrl}>{dashboardAction}</a>
+            <a class="fmp-code" href={communityUrl} target="_blank" rel="noopener">Community</a>
             <a class="fmp-code" href={repoUrl} target="_blank" rel="noopener">GitHub</a>
         </div>
     </div>

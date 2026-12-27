@@ -4,6 +4,8 @@
 import { areaById } from "./areas.js"
 
 export const repoUrl = "https://github.com/NeonTechSpace/NeonFlux"
+/** NeonSpace, the server NeonFlux runs on */
+export const communityUrl = "https://fluxer.gg/3mLzbf87"
 
 export const FE = [
     {
