@@ -9,7 +9,7 @@ import {
     type ModerationEvaluateResult,
     type ModerationJoinResult,
 } from "@neonflux/contracts/moderation"
-import { matchesAttachmentRule, stripInvisible } from "@neonflux/contracts/security-guards"
+import { matchesAttachmentRule, stripInvisible, withoutInvites } from "@neonflux/contracts/security-guards"
 import { serviceMutation } from "./serviceGuard.ts"
 import { reserveAction } from "./moderationActions.ts"
 import { domains, domainMatches, foldWords, gateFor, wordMatches } from "./moderationDomain.ts"
@@ -21,19 +21,24 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { decode, fresh, listsChannel } from "./validation.ts"
 import { recordAudit } from "./auditLog.ts"
 
-const PROBATION_INVITE = /(?:fluxer\.gg|discord\.gg|discord\.com\/invite|discordapp\.com\/invite)\/[^\s<>]+/i
+const PROBATION_INVITE =
+    /(?:fluxer\.gg|fluxer\.(?:app|com)\/invite|discord\.gg|discord\.com\/invite|discordapp\.com\/invite)\/[^\s<>]+/i
 
 const byPriority = (a: AutomodRule, b: AutomodRule) =>
     b.priority - a.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 // The rule types that judge text alone: words, domains, invites and deceptive links
 const contentTypes: readonly AutomodRule["type"][] = ["words", "domains", "invites", "deceptive-links"]
-function contentMatches(rule: AutomodRule, content: string) {
+// ownInvites are the codes in the text that lead to the server itself
+function contentMatches(rule: AutomodRule, content: string, ownInvites: readonly string[] = []) {
     if (rule.type === "deceptive-links") return deceptiveLink(content, [...protectedDomains, ...rule.patterns])
     if (rule.type === "words") {
         const folded = foldWords(content)
         return rule.patterns.some((p) => wordMatches(folded, p))
     }
-    if (rule.type === "invites") return rule.patterns.some((p) => content.toLowerCase().includes(p))
+    if (rule.type === "invites") {
+        const others = withoutInvites(content, ownInvites).toLowerCase()
+        return rule.patterns.some((p) => others.includes(p))
+    }
     if (rule.type !== "domains") return false
     return rule.domainMode === "allow"
         ? domains(content).some((host) => !domainMatches([host], rule.patterns))
@@ -412,7 +417,7 @@ export const evaluate = serviceMutation({
                                 : candidate.type === "mentions"
                                   ? massMention ||
                                     userMentions.length + (roleMentions?.length ?? 0) >= candidate.threshold
-                                  : contentMatches(candidate, content)
+                                  : contentMatches(candidate, content, input.ownInvites)
             if (hits) {
                 selected = candidate
                 break
@@ -437,7 +442,7 @@ export const evaluate = serviceMutation({
             now - input.joinedAt < probation.probationMinutes * 60000 &&
             !probation.probationExemptRoleIds.some((id) => roleIds.includes(id))
         ) {
-            const cleanContent = stripInvisible(content)
+            const cleanContent = stripInvisible(withoutInvites(content, input.ownInvites ?? []))
             if (probation.probationBlockInvites && PROBATION_INVITE.test(cleanContent))
                 probationTriggers.push("invite link")
             if (probation.probationBlockLinks && domains(cleanContent).length > 0 && !probationTriggers.length)

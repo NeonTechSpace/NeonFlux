@@ -705,6 +705,8 @@ export const ModerationEvaluateRequest = Schema.Struct({
     gate: Schema.optionalKey(Schema.Struct(gateFields)),
     /** The bot understands caught, so further catches of one rule may join the case that is already open */
     joinsCase: Schema.optionalKey(Schema.Literal(true)),
+    /** Codes of invite links in the message that lead to this very server. Filters for invites leave those links alone */
+    ownInvites: Schema.optionalKey(List(Str(32), 3)),
 }).check(
     Schema.makeFilter(
         (value) =>
@@ -756,6 +758,8 @@ export const ModerationOutcomeRequest = Schema.Struct({
     banExpiresAt: Schema.optionalKey(Schema.NullOr(UtcTime)),
     /** The bot can post a log record that says an action was not confirmed */
     logsUncertain: Schema.optionalKey(Schema.Literal(true)),
+    /** The bot can tell an author why a filter deleted their message */
+    tellsAuthors: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ModerationOutcomeRequest = typeof ModerationOutcomeRequest.Type
 /** Claims a grant right before the bot dispatches its provider action. Only the first claim may dispatch */
@@ -768,12 +772,16 @@ export const ModerationDispatchRequest = Schema.Struct({
 export type ModerationDispatchRequest = typeof ModerationDispatchRequest.Type
 /** Whether a staff log or member notice outcome was recorded */
 const Recorded = Schema.Struct({ recorded: Schema.Boolean })
-/** The member's DM about a warning, timeout, kick or ban. appeals says whether it may offer the appeal commands */
+/**
+ * The member's DM about a warning, timeout, kick, ban or a message a filter deleted. appeals says whether it may offer the appeal commands,
+ * and filter what caught the message when it was not a person
+ */
 export const ModerationNoticeGrant = Schema.Struct({
     noticeId: Token,
     caseNo: Int(1),
     targetId: Id,
-    action: Schema.Literals(["warn", "timeout", "kick", "ban", "jail", "unjail"]),
+    action: Schema.Literals(["warn", "timeout", "kick", "ban", "jail", "unjail", "delete"]),
+    filter: Schema.optionalKey(Schema.Union([AutomodRuleType, Schema.Literal("probation")])),
     reason: Str(512),
     durationSeconds: Schema.optionalKey(Int(1, 63072000)),
     timeoutUntil: Schema.optionalKey(UtcTime),

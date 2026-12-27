@@ -120,16 +120,53 @@ function scopeFor(type: string): StaffClass {
             ? "cases"
             : "moderation"
 }
-/** The member's notice of a warning, timeout, kick or ban, marked pending so it is sent at most once. Bot accounts get none */
+/** Someone whose messages keep being deleted is told about it once in this time */
+const TOLD_ABOUT_DELETIONS_MS = 600000
+/**
+ * Whether the author hears about the message a filter deleted. A wave of the same message from many accounts and a trap channel are the work of
+ * spam bots, and whoever heard of a sanction or another deletion a moment ago, or is being silenced right now, needs no second DM
+ */
+async function deletionWorthTelling(ctx: MutationCtx, row: Doc<"moderationCases">) {
+    if (row.action !== "delete" || !row.targetId || (row.origin !== "automod" && row.incident !== "probation"))
+        return false
+    const recent = await ctx.db
+        .query("moderationCases")
+        .withIndex("by_server_user", (q) => q.eq("serverId", row.serverId).eq("targetId", row.targetId))
+        .order("desc")
+        .take(20)
+    return !recent.some(
+        (other) =>
+            other._id !== row._id &&
+            other.createdAt > row.createdAt - TOLD_ABOUT_DELETIONS_MS &&
+            (other.notificationOutcome !== "none" || ["timeout", "quarantine", "jail"].includes(other.action)),
+    )
+}
+/** The type of the filter behind a case, or undefined when a person acted or the filter is gone */
+async function filterBehind(ctx: MutationCtx, row: Doc<"moderationCases">): Promise<ModerationNoticeGrant["filter"]> {
+    if (row.incident === "probation") return "probation"
+    if (row.origin === "manual" || !row.ruleName) return undefined
+    const found = await ctx.db
+        .query("automodRules")
+        .withIndex("by_server_name", (q) => q.eq("serverId", row.serverId).eq("name", row.ruleName!))
+        .unique()
+    return (found?.rule as AutomodRule | undefined)?.type
+}
+/** The member's notice of an action, marked pending so it is sent at most once. Bot accounts get none. tellsAuthors is whether the bot knows filters */
 async function memberNotice(
     ctx: MutationCtx,
     row: Doc<"moderationCases">,
     timeoutUntil?: string | null,
+    tellsAuthors = false,
 ): Promise<ModerationNoticeGrant | undefined> {
-    if (!row.targetId || row.targetBot || !["warn", "timeout", "kick", "ban", "jail", "unjail"].includes(row.action))
+    if (
+        !row.targetId ||
+        row.targetBot ||
+        !["warn", "timeout", "kick", "ban", "jail", "unjail", "delete"].includes(row.action)
+    )
         return undefined
     await ctx.db.patch(row._id, { notificationOutcome: "pending" })
     const settings = config(await readSettings(ctx, row.serverId))
+    const filter = tellsAuthors ? await filterBehind(ctx, row) : undefined
     return {
         noticeId: row._id,
         caseNo: row.caseNo,
@@ -138,8 +175,9 @@ async function memberNotice(
         reason: row.reason,
         ...(row.grant?.durationSeconds ? { durationSeconds: row.grant.durationSeconds } : {}),
         ...(timeoutUntil ? { timeoutUntil } : {}),
-        // A release has nothing to appeal
-        appeals: settings.appealsEnabled && row.action !== "unjail",
+        ...(filter ? { filter } : {}),
+        // A release and a deleted message have nothing to appeal
+        appeals: settings.appealsEnabled && row.action !== "unjail" && row.action !== "delete",
     }
 }
 function recoveryScope(row: { origin: string; action: string }): StaffClass {
@@ -731,8 +769,12 @@ export const outcome = serviceMutation({
             }
         }
         // A warning or timeout notice follows the action, since the member stays in the server
-        if (["warn", "timeout", "jail", "unjail"].includes(row.action) && input.outcome === "succeeded") {
-            const notice = await memberNotice(ctx, row, input.timeoutUntil)
+        if (
+            input.outcome === "succeeded" &&
+            (["warn", "timeout", "jail", "unjail"].includes(row.action) ||
+                (input.tellsAuthors && (await deletionWorthTelling(ctx, row))))
+        ) {
+            const notice = await memberNotice(ctx, row, input.timeoutUntil, input.tellsAuthors)
             if (notice) result.notice = notice
         }
         // The bot learns of a due penalty only with the first report of a warning's success, since any repeat stops above

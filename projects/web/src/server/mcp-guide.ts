@@ -1963,6 +1963,7 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
         [
             "Automod actions: log, delete, warn, timeout. timeout, also as probationAction, deletes the message too. Modes: dry-run, which people know as watch only, and enforce. altAction: log, quarantine, jail. probationAction: log, delete, timeout",
             "words, domains, invites, and allow-mode attachments rules require non-empty patterns. channel-burst and raid-wave require threshold >= 2",
+            "invites rules never catch Fluxer invites that lead to the server itself, so its own link needs no exception",
             "Changing staffRoleIds or defcon requires Owner or Administrator. private-role requires server Owner",
         ],
     ),

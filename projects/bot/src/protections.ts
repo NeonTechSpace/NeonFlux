@@ -29,6 +29,7 @@ import { contained, warnFailure } from "./contained.ts"
 import { actionContext, applyDefconPresence, performActionGrant } from "./moderation.ts"
 import type { ModerationStore } from "./moderation-store.ts"
 import { serverReplyStyle } from "./general-settings.ts"
+import { ownInvites } from "./own-invites.ts"
 import { NO_MENTIONS, renderCard } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
 import {
@@ -240,6 +241,7 @@ function evaluateMemberMessage(
             targetIsStaff: identity.targetIsStaff,
             context: identity.context,
             joinsCase: true,
+            ...(yield* ownInvites(client, config.serverId, facts.content)),
             ...(gate ? { gate } : {}),
         })
         return { result, identity, message }
@@ -398,6 +400,7 @@ export function handleBotProtectionMessage(
             roleIds: [],
             targetIsStaff: false,
             author: message.webhookId ? "webhook" : "bot",
+            ...(yield* ownInvites(client, config.serverId, facts.content)),
             context: { ...actionContext(authority), botAuthorizedActions },
         })
         if (result.grant)

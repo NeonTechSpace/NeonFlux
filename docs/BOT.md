@@ -473,6 +473,10 @@ Patterns are literal text, not scripts or regular expressions. A `words` pattern
 
 A filter that acts wins over one that only logs, whatever their priority, and a message that was only logged is still judged by the filters that act after an edit. Only a catch that acts keeps a command in the message from running. `timeout` deletes the message as well, and so do probation and honeypots. When the member is timed out already or may not be timed out, the message is still deleted where NeonFlux may do that. A member's further catches by one rule within its window join the case the first one opened, which counts them, and are deleted without a case or log post of their own. Warnings and new timeouts always open a case. An automatic deletion uses the permissions the evaluation read, so it costs one request
 
+`invites` rules and new-member probation leave Fluxer invites to the server itself alone. The bot looks the code up in Fluxer, remembers a known one for an hour and one that led nowhere for a minute, looks up at most 60 a minute, and passes the codes that lead to the server with the message. A failed lookup, or a message with more than three different codes, counts as an invite to elsewhere
+
+The author of a message that a filter or probation deleted gets a DM with the kind of filter in plain words, the channel and the case. It is sent once in 10 minutes at most, not beside a notice or timeout of the same time, and never for raid waves or honeypots. Warnings and timeouts by a filter name its kind the same way
+
 A host ends at Markdown marks and quotes, so bold, struck through, spoilered and quoted links match like plain ones. `repeat` compares text, files and stickers, and a message with none of them never counts
 
 `deceptive-links` flags three things: A masked link whose label names another address than the one it opens, such as `[discord.com](https://example.net)`, with or without a title behind the address, a link whose user name or password reads as an address, such as `https://discord.com@example.net`, and a link to a host that imitates a protected domain. A host imitates one when any of these holds:

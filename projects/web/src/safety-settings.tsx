@@ -208,7 +208,9 @@ const filters: Record<
     },
     invites: {
         label: "Server invites",
-        start: { patterns: ["fluxer.gg/", "discord.gg/", "discord.com/invite/"] },
+        start: {
+            patterns: ["fluxer.gg/", "fluxer.app/invite/", "fluxer.com/invite/", "discord.gg/", "discord.com/invite/"],
+        },
     },
     domains: { label: "Websites" },
     words: { label: "Words" },

@@ -52,7 +52,7 @@ A rule has a name, a type and an action. The dashboard calls rules filters
 | `mention-rate`    | **Mentions over time**: Mentions added up across messages, 10 in 30 seconds by default                                    |
 | `link-rate`       | **Links over time**: Links added up across messages, 6 in 30 seconds by default                                           |
 | `deceptive-links` | **Fake links**: Links whose text names another address, and sites that imitate well-known ones                            |
-| `invites`         | **Server invites**: Messages that contain a listed piece of an invite link                                                |
+| `invites`         | **Server invites**: Invites to other servers, by a listed piece of an invite link                                         |
 | `domains`         | **Websites**: Links to listed sites, or to every site not listed                                                          |
 | `words`           | **Words**: Listed words or phrases, also when invisible characters hide in them                                           |
 | `attachments`     | **Files**: Dangerous files such as `exe`, `bat`, `apk` or `iso`, plus listed file types. Or every type that is not listed |
@@ -60,6 +60,8 @@ A rule has a name, a type and an action. The dashboard calls rules filters
 The actions are `log`, which only writes a case, `delete`, `warn` and `timeout`. A timeout lasts 10 minutes unless `!automod update <name> duration 1h` changes it. It deletes the message too, while `warn` leaves the message in place
 
 A rule that counts acts from the message that reaches its number, and what came before stays. With `raid-wave` at its default, the first three accounts keep their messages
+
+A member whose message is deleted gets a DM that says why, such as `Too many links in a short time`, at most once in 10 minutes. The same message from many accounts and trap channels send none, since spam bots are behind those
 
 `words`, `domains` and `invites` need a list. The dashboard starts an invite filter with the usual invite links, and in chat they are written out, as in `!automod create no-invites invites delete "fluxer.gg/" "discord.gg/"`
 
@@ -72,6 +74,7 @@ A rule that counts acts from the message that reaches its number, and what came 
 - A link counts the same in bold, struck through, as a spoiler or in quotes
 - In `domains` rules, a site includes its subdomains. On the dashboard, a pasted link becomes the name of its site. `!automod update <name> domain-mode allow` turns the list around, so every other site is caught. For `attachments`, the same setting lets only the listed file types through
 - In `deceptive-links` rules, the list holds the server's own sites to protect from copies. They always pass
+- In `invites` rules, invites to the server itself always pass, so its own link needs no exception. NeonFlux asks Fluxer where a Fluxer invite leads. A message with more than three different invites gets no such check
 - NeonFlux never opens a link
 
 `!automod update <name> patterns add "first" "second"` makes a list longer. A long list is easier on the dashboard, where many lines can be pasted at once
@@ -88,13 +91,13 @@ A **Files** filter also has **Try it** under **More options**, which shows what 
 
 These checks watch new members and trap channels. They sit under **When someone joins** in **Protect**, **Moderation**, with their own choice of **Off**, **Watch only** and **Act**, and a switch for each check. In chat, `!security module on` and `!security mode enforce` do that, and each check has its own `module on`
 
-| Check                                                 | What it does                                                                                                                                       |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Many people at once**, `!security joins`            | Opens a case when 10 people join within 10 seconds. Once the checks act, it can also pause invites and raise [DEFCON](./moderation.md#defcon) to 2 |
-| **Suspicious accounts**, `!security alt`              | Looks for signs of a fake account, and writes them down, times the member out or [jails](./jail.md) them                                           |
-| **Limits right after joining**, `!security probation` | Stops links, server invites, files and forwarded messages in the first 30 minutes. The message is deleted, and the author can be timed out too     |
-| **Trap channels for spam bots**, `!security honeypot` | Deletes what is written in a chosen channel and times its author out for 15 minutes                                                                |
-| **Watchlist**, `!security watchlist`                  | Opens a case when a listed user joins. An entry lasts a year                                                                                       |
+| Check                                                 | What it does                                                                                                                                             |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Many people at once**, `!security joins`            | Opens a case when 10 people join within 10 seconds. Once the checks act, it can also pause invites and raise [DEFCON](./moderation.md#defcon) to 2       |
+| **Suspicious accounts**, `!security alt`              | Looks for signs of a fake account, and writes them down, times the member out or [jails](./jail.md) them                                                 |
+| **Limits right after joining**, `!security probation` | Stops links, invites to other servers, files and forwarded messages in the first 30 minutes. The message is deleted, and the author can be timed out too |
+| **Trap channels for spam bots**, `!security honeypot` | Deletes what is written in a chosen channel and times its author out for 15 minutes                                                                      |
+| **Watchlist**, `!security watchlist`                  | Opens a case when a listed user joins. An entry lasts a year                                                                                             |
 
 For example, `!security honeypot add #do-not-write`, `!security honeypot module on`, `!security module on` and `!security mode enforce` set a trap
 

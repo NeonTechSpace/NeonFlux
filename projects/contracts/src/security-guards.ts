@@ -93,6 +93,17 @@ export const DANGEROUS_ATTACHMENT_EXTENSIONS = [
 const builtInDangerousExtensions = new Set<string>(DANGEROUS_ATTACHMENT_EXTENSIONS)
 const EXTENSION_PATTERN = /^[a-z0-9]{1,16}$/
 
+// Fluxer's own invite links: fluxer.gg/code, and /invite/code on its app and website
+const FLUXER_INVITE =
+    /(?<![\w.-])(?:https?:\/\/)?(?:fluxer\.gg(?:\/invite)?|(?:(?:web|canary|web\.canary)\.)?fluxer\.(?:app|com)\/invite)\/([a-z0-9-]{2,32})(?![\w-])/gi
+/** The different codes of the Fluxer invite links in a text */
+export const fluxerInviteCodes = (text: string) => [
+    ...new Set([...text.matchAll(FLUXER_INVITE)].map((match) => match[1]!)),
+]
+/** A text without the Fluxer invite links that carry one of these codes */
+export const withoutInvites = (text: string, codes: readonly string[]) =>
+    codes.length ? text.replace(FLUXER_INVITE, (link, code: string) => (codes.includes(code) ? " " : link)) : text
+
 /** Normalizes a configured attachment extension pattern by removing leading dots and whitespace */
 export function normalizeAttachmentExtension(pattern: string): string {
     return stripInvisible(pattern).trim().replace(/^\.+/, "").toLowerCase()

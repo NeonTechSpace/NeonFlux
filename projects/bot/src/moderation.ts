@@ -179,7 +179,7 @@ export function sendOutcome(operation: Effect.Effect<unknown, unknown>) {
     })
 }
 
-/** How the member's notice of a warning, timeout, kick or ban went, as the staff reply reports it */
+/** How the member's notice went, as the staff reply reports it */
 export type NoticeDelivery = "sent" | "failed" | "uncertain"
 const noticeTitles = {
     warn: "Warning in",
@@ -188,7 +188,24 @@ const noticeTitles = {
     ban: "Banned from",
     jail: "Jailed in",
     unjail: "Released from jail in",
+    delete: "Your message was removed in",
 } as const
+// What a filter caught, in words for the member it caught. Its name is for staff and says little to anyone else
+const caughtBy = {
+    spam: "Too many messages in a short time",
+    repeat: "The same message several times",
+    "channel-burst": "Messages in many channels at once",
+    "raid-wave": "The same message from many accounts",
+    mentions: "Too many mentions in one message",
+    "mention-rate": "Too many mentions in a short time",
+    "link-rate": "Too many links in a short time",
+    "deceptive-links": "A link that looks like a fake",
+    invites: "An invite to another server",
+    domains: "A link to a website that is not allowed here",
+    words: "A word that is not allowed here",
+    attachments: "A file type that is not allowed here",
+    probation: "New members cannot post links, invites or files right away",
+} as const satisfies Record<NonNullable<ModerationNoticeGrant["filter"]>, string>
 /** Sends the member's notice once. It never fails, so a notice that cannot go out never holds back the sanction beyond the DM's own 5 seconds */
 function sendNotice(
     client: Client,
@@ -220,7 +237,10 @@ function sendNotice(
                 const card: Card = {
                     title: `${noticeTitles[notice.action]} ${name}`,
                     fields: [
-                        ["Reason", reasonText(notice.reason)],
+                        ["Reason", notice.filter ? caughtBy[notice.filter] : reasonText(notice.reason)],
+                        ...(notice.action === "delete" && grant.channelId
+                            ? [["Channel", format.channelMention(grant.channelId)] as const]
+                            : []),
                         ...(length ? [length] : []),
                         ["Case", `#${notice.caseNo}`],
                         // Members are offered the appeal commands only while the server takes appeals
@@ -387,6 +407,7 @@ function performGrant(
             caseNo: grant.caseNo,
             ...recorded,
             logsUncertain: true,
+            tellsAuthors: true,
         })
         if (!result.recorded) return yield* Effect.fail(new ModerationHandlingError({ stage: "outcome" }))
         // Staff type the log post's commands in the server, which needs no selector
@@ -430,7 +451,7 @@ function performGrant(
         )
         if (Exit.isFailure(logDelivery) && Cause.hasInterrupts(logDelivery.cause))
             return yield* Effect.failCause(logDelivery.cause)
-        // A warning or timeout notice follows the action, since the member stays in the server
+        // The notice of anything but a kick or ban follows the action, since the member stays in the server
         let notice: NoticeDelivery | undefined = early?.sent
         if (result.notice) {
             notice = yield* sendNotice(client, serverId, grant, result.notice, config)

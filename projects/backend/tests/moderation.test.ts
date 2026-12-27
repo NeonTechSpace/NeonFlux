@@ -1042,6 +1042,99 @@ test("Domain rules honor uppercase WWW, subdomain boundaries, punctuation, and e
     assert.equal((await read<ModerationEvaluateResult>(await f.evaluate("https://sub.allowed.test"))).grant, undefined)
     assert.ok((await read<ModerationEvaluateResult>(await f.evaluate("https://other.test"))).grant)
 })
+test("Invite filters and new-member limits let the server's own invites through, and nothing that hides beside them", async (ctx) => {
+    const f = fixture(ctx)
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("invites", { action: "delete", patterns: ["fluxer.gg/", "fluxer.app/invite/", "discord.gg/"] }),
+    })
+    const own = { ownInvites: ["HomeCode1"] }
+    const caught = async (content: string, extras: Record<string, unknown> = own) => {
+        // Past the window of the last catch, which would take the message into its case
+        f.advance(60000)
+        const result = await read<ModerationEvaluateResult>(await f.evaluate(content, extras))
+        return result.blocked
+    }
+    for (const content of [
+        "come over: https://fluxer.gg/HomeCode1",
+        "**fluxer.gg/HomeCode1**, or [here](https://web.fluxer.app/invite/HomeCode1)",
+        "fluxer.gg/HomeCode1?from=a#b",
+    ])
+        assert.equal(await caught(content), false, content)
+    for (const content of [
+        "https://fluxer.gg/other1",
+        "fluxer.gg/HomeCode1 fluxer.gg/other1",
+        "[fluxer.gg/HomeCode1](https://fluxer.gg/other1)",
+        "fluxer.gg/HomeCode1-more",
+        "fluxer.gg/homecode1",
+        "notfluxer.gg/HomeCode1",
+        "discord.gg/HomeCode1",
+    ])
+        assert.equal(await caught(content), true, content)
+    assert.equal(await caught("fluxer.gg/HomeCode1", {}), true)
+
+    await f.settings({
+        securityEnabled: true,
+        securityMode: "enforce",
+        probationEnabled: true,
+        probationAction: "delete",
+    })
+    await f.settings({ probationMinutes: 60, probationBlockInvites: true, probationBlockLinks: true })
+    const joinedAt = f.now() - 60000
+    assert.equal(await caught("fluxer.gg/HomeCode1", { ...own, joinedAt }), false)
+    const hit = await read<ModerationEvaluateResult>(await f.evaluate("fluxer.com/invite/other1", { ...own, joinedAt }))
+    assert.match(hit.case!.reason, /invite link/)
+})
+test("An author hears once why a filter deleted a message, and not beside another notice or for the work of spam bots", async (ctx) => {
+    const f = fixture(ctx)
+    await f.enable()
+    await f.settings({ automodEnabled: true, automodMode: "enforce" })
+    await f.manage({ type: "rule-create", rule: rule("words", { action: "delete" }) })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("mentions", { name: "crowd", action: "timeout", threshold: 3, priority: 9 }),
+    })
+    const tells = { tellsAuthors: true }
+    const told = async (
+        extras: Record<string, unknown> = {},
+        more: Record<string, unknown> = tells,
+        content = "blocked",
+    ) => {
+        const result = await read<ModerationEvaluateResult>(await f.evaluate(content, extras))
+        assert.ok(result.case)
+        return (await read(await f.outcome(result.case, "succeeded", more))).notice
+    }
+    // A bot from before this knows no such notice
+    assert.equal(await told({ userId: "40" }, {}), undefined)
+    const notice = await told()
+    assert.equal(notice.action, "delete")
+    assert.equal(notice.filter, "words")
+    assert.equal(notice.targetId, "20")
+    assert.equal(notice.appeals, false)
+    f.advance(300000)
+    assert.equal(await told(), undefined)
+    f.advance(600000)
+    assert.equal((await told()).action, "delete")
+    // A timeout has a notice of its own, and it says which filter it was
+    const crowd = { userId: "50", mentionedUserIds: ["1", "2", "3"] }
+    const until = new Date(f.now() + 900000).toISOString()
+    const timeout = await told(crowd, { ...tells, timeoutUntil: until }, "hello")
+    assert.equal(timeout.action, "timeout")
+    assert.equal(timeout.filter, "mentions")
+    assert.equal(await told({ userId: "50" }), undefined)
+    // A person's action carries no filter
+    const manual = await f.action("warn", { targetId: "60" })
+    assert.equal((await read(await f.outcome(manual.case, "succeeded", tells))).notice.filter, undefined)
+    // The same message from many accounts is a raid
+    await f.manage({ type: "rule-delete", name: "test" })
+    await f.manage({
+        type: "rule-create",
+        rule: rule("raid-wave", { action: "delete", threshold: 2, windowSeconds: 60, patterns: [] }),
+    })
+    await f.evaluate("free coins", { userId: "70" })
+    assert.equal(await told({ userId: "71" }, tells, "free coins"), undefined)
+})
 test("Enforcing rules and honeypots log a member NeonFlux cannot act on instead of dropping the finding", async (ctx) => {
     const f = fixture(ctx)
     await f.settings({ automodEnabled: true, automodMode: "enforce" })

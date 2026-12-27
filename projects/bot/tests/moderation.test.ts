@@ -26,6 +26,7 @@ import { Deferred, Effect, Fiber, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import type { GeneralSettingsStore } from "../src/general-settings.ts"
 import { createBotOptions } from "../src/bot.ts"
+import { forgetInvites } from "../src/own-invites.ts"
 import { moderationRechecks } from "../src/protections.ts"
 import { performActionGrant } from "../src/moderation.ts"
 import { parseSafetyCommand, safetyGateClass, safetyNames, type SafetyName } from "../src/moderation-command.ts"
@@ -1290,6 +1291,133 @@ test("enabled protection supplies fresh native context for creates and edits and
                 assert.ok(evaluations[0]!.context.botAuthorizedActions?.includes("timeout"))
                 assert.equal(p.replies.requests().length, 0)
                 assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
+test("a message's invites are looked up in Fluxer, and only the codes that lead to this server go along as its own", async () => {
+    const f = createFixtures()
+    const own: (readonly string[] | undefined)[] = []
+    const b = boundary({
+        evaluate: (input) => {
+            own.push(input.ownInvites)
+            return Effect.succeed({ duplicate: false, blocked: false })
+        },
+    })
+    b.current.automodEnabled = true
+    forgetInvites()
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
+                )
+                platform(bot, { actorOwner: false, actorPermissions: 0n })
+                const lookups = bot.rest.respond("GET /invites/:code", ({ path }) => {
+                    const code = path.split("/").at(-1)!
+                    if (code !== "home1" && code !== "other1")
+                        return { status: 404, body: { code: "UNKNOWN_INVITE", message: "Synthetic unknown invite" } }
+                    return {
+                        body: {
+                            code,
+                            type: 0,
+                            guild: f.guild({ id: code === "home1" ? f.ids.guild : f.nextId() }),
+                            channel: { id: f.nextId(), name: "lounge", type: 0 },
+                            member_count: 2,
+                            presence_count: 1,
+                            expires_at: null,
+                            temporary: false,
+                        },
+                    }
+                })
+                yield* bot.ready()
+                yield* emit(bot, "no invite here")
+                assert.equal(lookups.requests().length, 0)
+                yield* emit(bot, "https://fluxer.gg/home1 and fluxer.gg/other1")
+                assert.deepEqual(own.at(-1), ["home1"])
+                // Known answers are not asked for again
+                yield* emit(bot, "fluxer.gg/home1")
+                assert.deepEqual(own.at(-1), ["home1"])
+                assert.equal(lookups.requests().length, 2)
+                yield* emit(bot, "fluxer.gg/gone1")
+                assert.equal(own.at(-1), undefined)
+                assert.equal(lookups.requests().length, 3)
+                // A pile of invites is an advert, whatever is in it
+                yield* emit(bot, "fluxer.gg/home1 fluxer.gg/a1 fluxer.gg/a2 fluxer.gg/a3")
+                assert.equal(own.at(-1), undefined)
+                assert.equal(lookups.requests().length, 3)
+                // Made-up codes stop costing requests after 60 in a minute, and the link everyone knows still passes
+                for (let i = 0; i < 70; i++) yield* emit(bot, `fluxer.gg/made-up-${i}`)
+                assert.equal(lookups.requests().length, 60)
+                yield* emit(bot, "fluxer.gg/home1")
+                assert.deepEqual(own.at(-1), ["home1"])
+            }),
+        ),
+    )
+})
+
+test("the author of a message a filter deleted gets a DM with what was wrong in plain words and where", async () => {
+    const f = createFixtures()
+    let targetId = ""
+    const b = boundary({
+        evaluate: (input) =>
+            Effect.succeed({
+                duplicate: false,
+                blocked: true,
+                grant: {
+                    actionId: "synthetic_removal_id",
+                    caseNo: 4,
+                    sourceId: input.messageId,
+                    action: "delete" as const,
+                    reason: "Automod links",
+                    targetId: input.userId,
+                    channelId: input.channelId,
+                    messageIds: [input.messageId],
+                },
+            }),
+        outcome: (input) => {
+            assert.equal(input.tellsAuthors, true)
+            return Effect.succeed({
+                recorded: true,
+                notice: {
+                    noticeId: input.actionId,
+                    caseNo: 4,
+                    targetId,
+                    action: "delete" as const,
+                    filter: "link-rate" as const,
+                    reason: "Automod links",
+                    appeals: false,
+                },
+            })
+        },
+    })
+    b.current.automodEnabled = true
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions({ token, serverId: f.ids.guild }, { moderation: b.store }),
+                )
+                const p = platform(bot, { actorOwner: false, actorPermissions: 0n })
+                targetId = p.targetId
+                bot.rest.respond("DELETE /channels/:id/messages/:id", { status: 204 })
+                const dm = bot.rest.respond(`POST /channels/${p.dmId}/messages`, () => ({
+                    body: f.message({ channel_id: p.dmId, author: f.botUser() }),
+                }))
+                yield* bot.ready()
+                yield* emit(bot, "many links", { author: f.user({ id: targetId }) })
+                assert.deepEqual((dm.requests()[0]!.body as Body).embeds, [
+                    {
+                        color: 0x5560e6,
+                        title: "Your message was removed in Fixture Guild",
+                        fields: [
+                            { name: "Reason", value: "Too many links in a short time" },
+                            { name: "Channel", value: `<#${f.ids.channel}>` },
+                            { name: "Case", value: "#4" },
+                        ],
+                    },
+                ])
             }),
         ),
     )
