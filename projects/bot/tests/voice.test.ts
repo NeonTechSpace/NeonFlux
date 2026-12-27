@@ -2475,30 +2475,46 @@ test("a full server refuses new rooms with a notice in the generator chat", asyn
     )
 })
 
-test("a member Fluxer refuses to move, such as one ranked above the bot, is told where their room is", async () => {
-    await run({ generators: [generator()] }, (bot, native) =>
-        Effect.gen(function* () {
-            // Fluxer answers a move of a member ranked at or above the bot with Missing Permissions
-            bot.rest.respond("PATCH /guilds/:id/members/:id", {
-                status: 403,
-                body: { code: "MISSING_PERMISSIONS", message: "Missing Permissions" },
-            })
-            yield* snapshot(bot)
-            yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
-            yield* TestClock.adjust(settleMs)
-            while (!native.messages.requests().some((sent) => sent.path === `/channels/${generatorId}/messages`))
-                yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
-            const notice = native.messages.requests().find((sent) => sent.path === `/channels/${generatorId}/messages`)!
-            yield* bot.idle()
-            const [roomId] = native.created
-            assert.equal(
-                (notice.body as { content: string }).content,
-                `<@${ownerId}> Your room is <#${roomId}>. Fluxer did not let NeonFlux move you there, so join it yourself within 45 seconds`,
-            )
-            assert.equal(native.created.length, 1)
-        }),
-    )
-})
+for (const [who, status, code, advice] of [
+    // Fluxer answers a move of a member ranked at or above the bot with Missing Permissions
+    [
+        "ranked above the bot",
+        403,
+        "MISSING_PERMISSIONS",
+        ". Fluxer did not let NeonFlux move you there, so join it yourself within 45 seconds",
+    ],
+    [
+        "with an app too old for the room",
+        400,
+        "VOICE_MOVE_TARGET_UNSUPPORTED",
+        ", but your Fluxer app cannot join it yet. Update the app, then try again",
+    ],
+] as const)
+    test(`a member ${who}, whom Fluxer refuses to move, is told where their room is`, async () => {
+        await run({ generators: [generator()] }, (bot, native) =>
+            Effect.gen(function* () {
+                bot.rest.respond("PATCH /guilds/:id/members/:id", {
+                    status,
+                    body: { code, message: "Refused" },
+                })
+                yield* snapshot(bot)
+                yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
+                yield* TestClock.adjust(settleMs)
+                while (!native.messages.requests().some((sent) => sent.path === `/channels/${generatorId}/messages`))
+                    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
+                const notice = native.messages
+                    .requests()
+                    .find((sent) => sent.path === `/channels/${generatorId}/messages`)!
+                yield* bot.idle()
+                const [roomId] = native.created
+                assert.equal(
+                    (notice.body as { content: string }).content,
+                    `<@${ownerId}> Your room is <#${roomId}>${advice}`,
+                )
+                assert.equal(native.created.length, 1)
+            }),
+        )
+    })
 
 /** The notes in the generator's chat so far, once there are at least `many` */
 const notesOf = (native: ReturnType<typeof platform>, many: number) =>

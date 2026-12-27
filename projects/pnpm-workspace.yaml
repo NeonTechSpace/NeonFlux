@@ -9,14 +9,14 @@ packages:
 # with the schema values the contracts build, every package shares one Fluxerly SDK version across its universal /core, /edge
 # and Node subpaths, and TypeScript stays at one version because the Effect typecheck needs a matching @effect/tsgo release
 catalog:
-    "@neontechspace/fluxerly": 1016.1.0
+    "@neontechspace/fluxerly": 1017.0.0
     convex: 1.51.2
     effect: 4.1.5
     typescript: 7.0.2
 
 overrides:
-    # Convex pins ws below the fix for unbounded automatic pong responses
-    "convex>ws@8.23.1": 8.23.2
+    # Convex pins ws below the fixes for unbounded automatic pong responses and two later ways to exhaust it
+    "convex>ws@8.23.1": 8.23.4
     # SVGO and css-select still require 7, which has no patched selector parser
     "css-what@7.0.0": 8.1.0
     # css-select still requires 3, which has no fix for slow handling of deeply nested documents
@@ -27,7 +27,7 @@ allowBuilds:
     esbuild@0.28.2: true
 
 minimumReleaseAgeExclude:
-    - "@neontechspace/fluxerly@1016.1.0"
+    - "@neontechspace/fluxerly@1017.0.0"
     - "@pagefind/darwin-arm64@1.6.0"
     - "@pagefind/darwin-x64@1.6.0"
     - "@pagefind/freebsd-x64@1.6.0"

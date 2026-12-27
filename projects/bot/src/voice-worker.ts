@@ -413,21 +413,24 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
             yield* client!.members
                 .move({ guildId: serverId, userId, connectionId }, channelId, { auditReason: "Temporary voice room" })
                 .pipe(
-                    Effect.as(true),
+                    Effect.as(undefined),
                     Effect.catchCause((cause) =>
                         Cause.hasInterrupts(cause)
                             ? Effect.failCause(cause)
                             : warnFailure("A member could not be moved into their temporary voice room", cause).pipe(
-                                  Effect.as(false),
+                                  Effect.as(cause),
                               ),
                     ),
-                    Effect.flatMap((moved) =>
-                        moved
+                    Effect.flatMap((refusal) =>
+                        refusal === undefined
                             ? Effect.void
                             : notice(
                                   generator,
                                   userId,
-                                  `${room}. Fluxer did not let NeonFlux move you there, so ${joinWithin}`,
+                                  // Joining by themselves fails the same way with an app that is too old
+                                  errors.inspect(refusal).apiCode === "voiceMoveTargetUnsupported"
+                                      ? `${room}, but your Fluxer app cannot join it yet. Update the app, then try again`
+                                      : `${room}. Fluxer did not let NeonFlux move you there, so ${joinWithin}`,
                                   channelId,
                               ),
                     ),

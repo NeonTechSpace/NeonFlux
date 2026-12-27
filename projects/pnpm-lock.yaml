@@ -184,8 +184,8 @@ settings:
 catalogs:
   default:
     '@neontechspace/fluxerly':
-      specifier: 1016.1.0
-      version: 1016.1.0
+      specifier: 1017.0.0
+      version: 1017.0.0
     convex:
       specifier: 1.51.2
       version: 1.51.2
@@ -197,7 +197,7 @@ catalogs:
       version: 7.0.2
 
 overrides:
-  convex>ws@8.23.1: 8.23.2
+  convex>ws@8.23.1: 8.23.4
   css-what@7.0.0: 8.1.0
   domutils@3.2.2: 4.1.2
 
@@ -231,7 +231,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1016.1.0(effect@4.1.5)
+        version: 1017.0.0(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.51.2(react@19.3.1)
@@ -256,7 +256,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1016.1.0(effect@4.1.5)
+        version: 1017.0.0(effect@4.1.5)
       convex:
         specifier: 'catalog:'
         version: 1.51.2(react@19.3.1)
@@ -275,7 +275,7 @@ importers:
     dependencies:
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1016.1.0(effect@4.1.5)
+        version: 1017.0.0(effect@4.1.5)
       effect:
         specifier: 'catalog:'
         version: 4.1.5
@@ -307,7 +307,7 @@ importers:
         version: link:../contracts
       '@neontechspace/fluxerly':
         specifier: 'catalog:'
-        version: 1016.1.0(effect@4.1.5)
+        version: 1017.0.0(effect@4.1.5)
       '@tanstack/react-query':
         specifier: 5.108.7
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
@@ -1186,8 +1186,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
 
-  '@neontechspace/fluxerly@1016.1.0':
-    resolution: {integrity: sha512-JyMo4YE+qE3uRTqp24P5B6M1n2mxnEVpLl2FqBmnH7Dj+lRFDDYZPYnZGwZ2odb6lPmxvzbIclFX8bU11zfjFw==}
+  '@neontechspace/fluxerly@1017.0.0':
+    resolution: {integrity: sha512-yYS820P1YkzMSygicZSmwrDK4XhdAZtt6mm5e4Y2rE4TtUS1tjJvzw7R11lPbpLBwzLimSi2Of4h4Hsnd+hVQA==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.13.0}
     hasBin: true
     peerDependencies:
@@ -3518,8 +3518,8 @@ packages:
     resolution: {integrity: sha512-geKklwTwLAni5atRuPoIyfEM4UnKir8/tK6UuloFwdtsZzf/7AHzqlKg0CAuY+ofhevq26WEub66RWVn9TTAAg==}
     engines: {node: ^22.14.0 || >=24.0.0}
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4246,11 +4246,11 @@ snapshots:
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@neontechspace/fluxerly@1016.1.0(effect@4.1.5)':
+  '@neontechspace/fluxerly@1017.0.0(effect@4.1.5)':
     dependencies:
       effect: 4.1.5
       neverthrow: 8.2.0
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -5134,7 +5134,7 @@ snapshots:
     dependencies:
       esbuild: 0.27.0
       prettier: 3.10.3
-      ws: 8.23.2
+      ws: 8.23.4
     optionalDependencies:
       react: 19.3.1
     transitivePeerDependencies:
@@ -6890,7 +6890,7 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
 
   xml-name-validator@5.0.0: {}
 
