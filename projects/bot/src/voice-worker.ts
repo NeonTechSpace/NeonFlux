@@ -11,6 +11,7 @@ import {
     errors,
     ChannelType,
     type Client,
+    type Message,
     type PreviousSnapshots,
     type VoiceState,
     type VoiceStateSnapshot,
@@ -40,8 +41,8 @@ const loadRetryMs = 60000
 const shardRetryMs = 5000
 /** The longest wait between two tries to delete an empty room that Fluxer did not let go */
 const deleteRetryMaxMs = 3600000
-/** A member who joins a generator again and again reads the same note at most once in this time */
-const noticeGapMs = 300000
+/** How long a note in a generator's chat stays, unless it is no longer of use before. A room nobody joins is closed by then */
+export const noticeStayMs = 60000
 export function renderRoomName(template: string, ownerName: string) {
     return (
         visibleText(clip(visibleText(template.replaceAll("{owner}", visibleText(ownerName))), 100, "")) || "Voice room"
@@ -130,8 +131,9 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
     // When each member was last moved, and who dropped out right after it
     const moved = new Map<string, number>(),
         slow = new Set<string>()
-    // When each member was last sent each note in a generator's chat
-    const noticed = new Map<string, number>()
+    // The note each member was last sent in a generator's chat, for as long as it stands there, and the room it leads to
+    type Note = { text: string; roomId?: string | undefined; sent?: Pick<Message, "id" | "channelId"> }
+    const notes = new Map<string, Note>()
     let loaded = false,
         lastLoadAt = Number.NEGATIVE_INFINITY,
         synced = false,
@@ -336,18 +338,41 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                       ),
             ),
         )
-    const notice = (generator: VoiceGenerator, userId: string, text: string) =>
+    /** Takes a note away, once it is of no more use */
+    const dropNote = (userId: string, note: Note) =>
+        Effect.suspend(() => {
+            if (notes.get(userId) === note) notes.delete(userId)
+            const { sent } = note
+            delete note.sent
+            return sent
+                ? contained(
+                      client!.messages.delete({ id: sent.id, channelId: sent.channelId }, { timeoutMs: 5000 }),
+                      "A note about a temporary voice room could not be removed",
+                  )
+                : Effect.void
+        })
+    /** Tells a member something in a generator's chat. The same note is not sent twice while it stands there, and a new one replaces the last */
+    const notice = (generator: VoiceGenerator, userId: string, text: string, roomId?: string) =>
         Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis
-            for (const [key, at] of noticed) if (now - at >= noticeGapMs) noticed.delete(key)
-            const key = `${userId} ${text}`
-            if (noticed.has(key)) return
-            noticed.set(key, now)
+            const last = notes.get(userId)
+            if (last?.text === text) return
+            const note: Note = { text, roomId }
+            notes.set(userId, note)
+            if (last) yield* dropNote(userId, last)
             yield* contained(
-                client!.messages.send(generator.channelId, {
-                    content: `${format.userMention(userId)} ${text}`,
-                }),
+                client!.messages
+                    .send(generator.channelId, { content: `${format.userMention(userId)} ${text}` })
+                    .pipe(Effect.tap((sent) => Effect.sync(() => (note.sent = sent)))),
                 text,
+            )
+            // They may have found their room while the note was on its way, or a newer note took its place
+            const there = [...connections.values()].some(
+                (connection) => connection.userId === userId && connection.channelId === roomId,
+            )
+            if (!note.sent || there || notes.get(userId) !== note) return yield* dropNote(userId, note)
+            yield* fork(
+                Effect.sleep(noticeStayMs).pipe(Effect.andThen(dropNote(userId, note))),
+                "A note about a temporary voice room could not be removed",
             )
         })
     /** Waits until a member's app had time to connect to the generator, and answers the connection to move, or undefined when they left it */
@@ -364,10 +389,24 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                 yield* Effect.sleep(wait)
             }
         })
-    // Fluxer refuses to move the server owner and members ranked at or above the bot, whatever its permissions, and into an
-    // occupied room whose members all use peer-to-peer voice, so a member who could not be moved is told where their room is
+    // Fluxer lets nobody move the server owner, so they get the way to their room right away. It also refuses to move members ranked at or above
+    // the bot, whatever its permissions, and into an occupied room whose members all use peer-to-peer voice, so whoever could not be moved is
+    // told where their room is
     const move = (userId: string, channelId: string, generator: VoiceGenerator) =>
         Effect.gen(function* () {
+            const room = `Your room is ${format.channelMention(channelId)}`,
+                within = `join it yourself within ${duration(voiceGraceMs / 1000)}`
+            const ownerId = yield* client!.guilds.getOrFetch(serverId).pipe(
+                Effect.map((guild) => guild.ownerId),
+                Effect.catch(() => Effect.succeed(undefined)),
+            )
+            if (userId === ownerId)
+                return yield* notice(
+                    generator,
+                    userId,
+                    `${room}. Fluxer lets nobody move the owner of a server, so ${within}`,
+                    channelId,
+                )
             const connectionId = yield* settled(userId, generator.channelId)
             // They left or went elsewhere by themselves
             if (connectionId === undefined) return
@@ -389,7 +428,8 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                             : notice(
                                   generator,
                                   userId,
-                                  `Your room is ${format.channelMention(channelId)}. Fluxer did not let NeonFlux move you there, so join it yourself within ${duration(voiceGraceMs / 1000)}`,
+                                  `${room}. Fluxer did not let NeonFlux move you there, so ${within}`,
+                                  channelId,
                               ),
                     ),
                 )
@@ -541,6 +581,12 @@ export function createVoiceRuntime(store: VoiceStore, serverId: string, websiteU
                         since: here?.channelId === state.channelId ? here.since : now,
                     })
                     firstGrace.delete(state.channelId)
+                    const note = notes.get(state.userId)
+                    if (note?.roomId === state.channelId)
+                        yield* fork(
+                            dropNote(state.userId, note),
+                            "A note about a temporary voice room could not be removed",
+                        )
                 }
                 if (!loaded && isSynced() && previous?.channelId) yield* ensureLoaded
                 for (const channelId of new Set([previous?.channelId, state.channelId]))

@@ -41,7 +41,14 @@ import {
     VoiceDashboardError,
 } from "../src/voice-management.ts"
 import { voiceRoomPage } from "../src/voice-panel.ts"
-import { createRoomChannel, createVoiceRuntime, renderRoomName, settleMs, slowSettleMs } from "../src/voice-worker.ts"
+import {
+    createRoomChannel,
+    createVoiceRuntime,
+    noticeStayMs,
+    renderRoomName,
+    settleMs,
+    slowSettleMs,
+} from "../src/voice-worker.ts"
 import { claimed, fakeClient, mockBackend, quietSignal } from "./backend-fake.ts"
 import { shown } from "./shown.ts"
 
@@ -2486,10 +2493,10 @@ test("a full server refuses new rooms with a notice in the generator chat", asyn
     )
 })
 
-test("a member Fluxer refuses to move, such as the server owner, is told where their room is", async () => {
+test("a member Fluxer refuses to move, such as one ranked above the bot, is told where their room is", async () => {
     await run({ generators: [generator()] }, (bot, native) =>
         Effect.gen(function* () {
-            // Fluxer answers a move of the owner or a member ranked at or above the bot with Missing Permissions
+            // Fluxer answers a move of a member ranked at or above the bot with Missing Permissions
             bot.rest.respond("PATCH /guilds/:id/members/:id", {
                 status: 403,
                 body: { code: "MISSING_PERMISSIONS", message: "Missing Permissions" },
@@ -2508,6 +2515,73 @@ test("a member Fluxer refuses to move, such as the server owner, is told where t
             )
             assert.equal(native.created.length, 1)
         }),
+    )
+})
+
+/** The notes in the generator's chat so far, once there are at least `many` */
+const notesOf = (native: ReturnType<typeof platform>, many: number) =>
+    Effect.gen(function* () {
+        const all = () => native.messages.requests().filter((sent) => sent.path === `/channels/${generatorId}/messages`)
+        while (all().length < many) yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
+        return all().map((sent) => (sent.body as { content: string }).content)
+    })
+const dropped = (native: ReturnType<typeof platform>) =>
+    native.removeMessage.requests().filter((gone) => gone.path.startsWith(`/channels/${generatorId}/messages/`)).length
+
+test("the server owner, whom Fluxer lets nobody move, gets the way to their room at once, and the note goes when they are there", async () => {
+    await run({ generators: [generator()] }, (bot, native) =>
+        Effect.gen(function* () {
+            yield* snapshot(bot)
+            yield* bot.emit("GUILD_UPDATE", bot.fixtures.guild({ owner_id: serverOwnerId }))
+            yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, serverOwnerId, generatorId, "c1"))
+            // No clock moves here, so nothing waited for a move that cannot work
+            const [note] = yield* notesOf(native, 1)
+            yield* bot.idle()
+            const [roomId] = native.created
+            assert.equal(
+                note,
+                `<@${serverOwnerId}> Your room is <#${roomId}>. Fluxer lets nobody move the owner of a server, so join it yourself within 45 seconds`,
+            )
+            assert.equal(native.move.requests().length, 0)
+            assert.equal(dropped(native), 0)
+            yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, serverOwnerId, roomId!, "c1"))
+            yield* bot.idle()
+            assert.equal(dropped(native), 1)
+            // Whoever comes back to the generator needs the way again, and the old note does not come up a second time
+            yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, serverOwnerId, generatorId, "c1"))
+            assert.equal((yield* notesOf(native, 2))[1], note)
+            yield* TestClock.adjust(noticeStayMs)
+            yield* bot.idle()
+            assert.equal(dropped(native), 2)
+        }),
+    )
+})
+
+test("a note nobody acts on is gone after a minute, and joining the generator again does not repeat one that stands", async () => {
+    await run(
+        {
+            generators: [generator()],
+            rooms: Array.from({ length: 50 }, (_, index) => room(String(8000 + index), String(9000 + index))),
+        },
+        (bot, native) =>
+            Effect.gen(function* () {
+                yield* snapshot(
+                    bot,
+                    Array.from({ length: 50 }, (_, index) =>
+                        voice(bot, String(9000 + index), String(8000 + index), `o${index}`),
+                    ),
+                )
+                yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
+                yield* notesOf(native, 1)
+                yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, null, "c1"))
+                yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, ownerId, generatorId, "c1"))
+                yield* bot.idle()
+                assert.equal((yield* notesOf(native, 1)).length, 1)
+                assert.equal(dropped(native), 0)
+                yield* TestClock.adjust(noticeStayMs)
+                yield* bot.idle()
+                assert.equal(dropped(native), 1)
+            }),
     )
 })
 

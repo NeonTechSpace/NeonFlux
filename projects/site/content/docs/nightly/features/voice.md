@@ -117,7 +117,8 @@ Staff are the server owner, Administrators and members who have both a moderatio
 
 ## Limits
 
-- Up to 10 channels that open rooms and 50 rooms at once. When all are taken, a note appears in the chat of the channel, for the same member at most once in five minutes
+- Up to 10 channels that open rooms and 50 rooms at once. When all are taken, a note appears in the chat of the channel for a minute
+- Fluxer lets nobody move the owner of a server. They get a note with the way to their room instead, which goes once they are there or after a minute
 - Names have up to 100 characters
 - Region IDs are Fluxer's own. A wrong one is refused, and the reply for a room-opening channel lists the right ones
 - The owner of a room and NeonFlux cannot be blocked
