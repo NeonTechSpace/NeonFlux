@@ -56,6 +56,8 @@ const backend = {
     client: fakeClient((call) => {
         if (call.path === "/service/scope") return { mode: "single", serverIds: [f.ids.guild] }
         if (call.path === "/service/work") return noWork
+        // Who the owner and the administrators are, told once at startup
+        if (call.path === "/roles/staff") return null
         if (call.path === "/service/usage")
             return {
                 month: "2026-01",
@@ -535,12 +537,12 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // The server's first message reads what evaluation needs: the server, its roles, the bot's member and the channel. The author's
     // member comes with the message and fills the cache. One evaluation answers the gate and judges the message, AFK and responses run side by side, and analytics checks its switch lazily
     "the first ordinary message after startup, with no matching response": {
-        expected: { fluxer: 4, backend: 5, delivered: 1 },
+        expected: { fluxer: 2, backend: 5, delivered: 1 },
         run: (t) => measure(t, (bot) => ({ event: ["MESSAGE_CREATE", ordinary(bot)] })),
     },
     // Fluxer attaches no member to a webhook's message, a direct message or a message of an author who left, so evaluation reads the author
     "the first ordinary message after startup, without the author's member": {
-        expected: { fluxer: 5, backend: 5, delivered: 1 },
+        expected: { fluxer: 3, backend: 5, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => ({ event: ["MESSAGE_CREATE", ordinary(bot, "Hello everyone", undefined, false)] })),
     },
@@ -650,7 +652,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     },
     // The startup usage report answers paused, so AFK, custom responses, leveling and analytics skip the message while moderation runs
     "an ordinary message while the bill guard pauses optional work": {
-        expected: { fluxer: 4, backend: 1, delivered: 1 },
+        expected: { fluxer: 2, backend: 1, delivered: 1 },
         run: (t) => {
             guardState = "paused"
             return measure(t, (bot) => ({ event: ["MESSAGE_CREATE", ordinary(bot)] })).finally(() => {
@@ -760,7 +762,7 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
     // also reads the server's ticket panels, report channel, open LFG groups and open event cards once, so later reactions on other messages
     // cost nothing for them
     "the first reaction on a role panel": {
-        expected: { fluxer: 9, backend: 15, delivered: 1 },
+        expected: { fluxer: 7, backend: 15, delivered: 1 },
         run: (t) =>
             measure(t, (bot, native, panels) => ({
                 event: reactionAdd(
@@ -775,13 +777,13 @@ const scenarios: Record<string, { expected: Measured; run: (t: TestContext) => R
             })),
     },
     "the first reaction on a role panel, without the reactor's member": {
-        expected: { fluxer: 10, backend: 15, delivered: 1 },
+        expected: { fluxer: 8, backend: 15, delivered: 1 },
         run: (t) => measure(t, (bot, native, panels) => ({ event: reactionAdd(panels.reaction, native.targetId) })),
     },
     // Join protection takes the new member from the event, and its answer carries the gate. Greetings and autorole read Fluxer, analytics
     // checks its switch lazily on first activity, and the first join asks once whether the member has temporary roles to get back
     "a member join": {
-        expected: { fluxer: 6, backend: 10, delivered: 1 },
+        expected: { fluxer: 4, backend: 10, delivered: 1 },
         run: (t) =>
             measure(t, (bot) => {
                 const userId = bot.fixtures.nextId()
@@ -1231,6 +1233,8 @@ test("an idle bot makes the documented backend calls in a day, and an idle serve
                 bill(call.path)
                 if (call.path === "/service/scope") return { mode: "single", serverIds: [f.ids.guild] }
                 if (call.path === "/service/work") return noWork
+        // Who the owner and the administrators are, told once at startup
+        if (call.path === "/roles/staff") return null
                 if (call.path === "/service/usage")
                     return { month: "2026-01", calls: 1, budget: null, state: "normal", warn: false }
                 throw new Error(`Unexpected backend request ${call.path}`)
