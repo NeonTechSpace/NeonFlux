@@ -3,6 +3,7 @@
 // It is drawn in two layers, so the things inside and around it can pass between its back and its front
 import { FOLDS } from "./current.js"
 import { mix, smooth } from "./gl.js"
+import { LIQUID } from "./liquid.js"
 
 // The centers of the lower part and of the lid, in a cube that reaches from -1 to 1
 const BASE = { middle: [0, -0.275, 0] }
@@ -37,7 +38,7 @@ const boxShader = (front, lite) => `#version 300 es
 #define WAVES ${lite ? 1 : 2}
 #define DEPTH ${lite ? 5 : 8}
 precision highp float;in vec2 px;
-uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE;uniform sampler2D WORDS;out vec4 o;
+uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,COAT;uniform sampler2D WORDS;out vec4 o;
 const float D=${EYE}.;const vec3 BH=vec3(1.,.725,1.),LH=vec3(1.,.275,1.);
 ${FOLDS}
 float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
@@ -47,7 +48,7 @@ float cover(vec3 ro,vec3 rd,float a,float b,vec3 na,vec3 nb){float u=max(dot(rd,
 float edge(vec3 l,vec3 h){vec3 d=h-abs(l);float a=min(d.x,min(d.y,d.z)),b=max(d.x,max(d.y,d.z));return d.x+d.y+d.z-a-b;}
 vec3 sky(vec3 d){return mix(vec3(.025,.032,.12),vec3(.16,.11,.38),.5+.5*d.y)+vec3(.24,.30,.64)*pow(max(d.y,0.),5.);}
 vec4 over(vec4 under,vec4 s){return vec4(under.rgb*(1.-s.a)+s.rgb,under.a*(1.-s.a)+s.a);}
-${SHADE}
+${SHADE}${LIQUID}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 // Stars in a grid of cells, a few of them lit, each at its own spot and pace. Never smaller than a pixel, so they do not flicker away
 float stars(vec2 p,float cells,float lit){
@@ -91,6 +92,10 @@ vec3 sea(vec2 p){
   float slope=-40.*r*rise+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.050*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
   h.yz+=to*slope;return h;
 }
+// Where the eye is, in the box's own space. The mirror in the water looks from below it. Which side of the disk shows depends on that alone,
+// never on a single look, or the light over the hole would break off along a line
+vec3 eye;
+void facing(out vec3 d,out vec3 x,out vec3 y,out float g){d=normalize(HOLE-eye);g=dot(N,d);y=normalize(N-d*g);x=cross(y,d);}
 // The matter of the disk, drawn out into threads along its way round. The inner ones overtake the outer ones
 vec3 threads(float orbit,float angle){
   float l=log(orbit),w=angle-2.7*l,a=w-T*.55,c=w-T*1.05;
@@ -103,9 +108,9 @@ vec3 threads(float orbit,float angle){
 }
 // The hole and its disk along a look that passes it at B. The far side's light is bent up and over the hole, after Beloborodov, as on the conductor's face
 vec4 hole(vec3 O,vec3 d,float most){
-  float m=-dot(O,d);if(m<0.)return vec4(0);vec3 B=O+d*m;float b=length(B)+1e-4,g=dot(N,d);
+  float m=-dot(O,d);if(m<0.)return vec4(0);vec3 B=O+d*m;float b=length(B)+1e-4,g;
   if(b>UNIT*14.)return vec4(0);
-  float flat_=max(abs(g),.13),tall=sqrt(1.-flat_*flat_);vec3 y=normalize(N-d*g),x=cross(y,d),G=gulp();
+  vec3 D0,x,y,G=gulp();facing(D0,x,y,g);float flat_=max(abs(g),.13),tall=sqrt(1.-flat_*flat_);
   float up=dot(B,y)/b*sign(-g),side=dot(B,x)/b,under=max(-up,0.);
   float light=(b+max(b-H,0.)*.20*smoothstep(0.,.6,up))/UNIT,lean=tall/flat_*up,across=1./sqrt(1.+lean*lean),behind=lean*across;
   float bent=.5*(1.+behind)/max(1.-behind,.001),orbit=sqrt(bent*bent+light*light/(across*across))-bent;
@@ -131,11 +136,11 @@ vec4 hole(vec3 O,vec3 d,float most){
 }
 // The star itself, a point too bright to look at, with the rays an eye gives it. Light from behind the hole comes over it, so it is seen there
 vec4 sun(vec3 O,vec3 d,float most,out float t){
-  float a=around();vec3 y=normalize(N-d*dot(N,d)),x=cross(y,d),at=(x*cos(a)+cross(x,N)*sin(a))*ORBIT*UNIT;
-  float back=dot(at,d),far=ORBIT*UNIT,high=1.-(1.+back/far)*(1.-1./ORBIT);vec3 aside=at-d*back;aside*=far*sqrt(max(1.-high*high,0.))/sqrt(1.-1./ORBIT)/max(length(aside),1e-3);
+  float a=around(),g;vec3 D0,x,y;facing(D0,x,y,g);vec3 at=(x*cos(a)+cross(x,N)*sin(a))*ORBIT*UNIT;
+  float back=dot(at,D0),far=ORBIT*UNIT,high=1.-(1.+back/far)*(1.-1./ORBIT);vec3 aside=at-D0*back;aside*=far*sqrt(max(1.-high*high,0.))/sqrt(1.-1./ORBIT)/max(length(aside),1e-3);
   t=back-dot(O,d);if(t<0.||t>most)return vec4(0);vec3 B=O+d*(-dot(O,d))-aside;
   vec2 p=vec2(dot(B,x),dot(B,y));float r=length(p),beat=.92+.08*sin(T*5.);
-  float core=smoothstep(.030,.018,r),halo=.0016/(r*r+.0016)*.75+exp(-r*17.)*.42,ray=exp(-abs(p.x)*70.-abs(p.y)*7.)+exp(-abs(p.y)*70.-abs(p.x)*7.);
+  float core=smoothstep(.030,.018,r),halo=.0016/(r*r+.0016)*.75+exp(-r*17.)*.42,ray=exp(-abs(p.x)*80.-abs(p.y)*13.)+exp(-abs(p.y)*80.-abs(p.x)*13.);
   vec3 c=vec3(1.,.98,.95)*core*1.3+mix(CYAN,vec3(1.),.45)*(halo+ray*.55)*beat;
   return vec4(c,clamp(core+halo*.5,0.,1.));
 }
@@ -188,7 +193,7 @@ vec3 inside(vec3 p,vec3 d,float water){
     // A phone mirrors only the glow of the disk and the dark of the hole in it
     vec3 O=q-HOLE,B=O-r*dot(O,r);float b=length(B);up=mix(vec3(.02,.03,.10),mix(VIOLET,CYAN,.5+B.x*1.5)*1.3,exp(-b*b*7.)*smoothstep(H*.8,H*1.3,b))+vec3(.03,.05,.14)*r.y;
 #else
-    vec4 m=air(q+vec3(0.,.004,0.),r,1e3);up=heaven(q,r)*(1.-m.a)+m.rgb*1.2;
+    vec3 over_=eye;eye.y=2.*LEVEL-eye.y;vec4 m=air(q+vec3(0.,.004,0.),r,1e3);eye=over_;up=heaven(q,r)*(1.-m.a)+m.rgb*1.2;
 #endif
     back=mix(below(q,normalize(d+vec3(0.,-.35,0.))),up,f);
     // Light on the slopes that face the disk
@@ -196,8 +201,21 @@ vec3 inside(vec3 p,vec3 d,float water){
   }else back=heaven(p,d);
   return back*(1.-a.a)+a.rgb;
 }
+// What is left of the liquid on a box that has just come out of it. It runs down the faces in tongues and leaves the top first
+vec4 coat(vec3 cube,vec3 n,vec3 nw,float e){
+  vec3 ab=abs(n);vec2 f=ab.z>.5?cube.xy:ab.x>.5?cube.zy:cube.xz;float along=ab.y>.5?1.1+.18*cube.z:cube.y*.5+.5;
+  float tongue=vn(vec3(f.x*4.2+n.x*7.,cube.y*.55+T*.25,n.z*3.))*.42+vn(vec3(f.x*11.,cube.y*1.4+T*.4,n.x*5.+9.))*.13,left=COAT*1.75-.18-along-tongue+.28;
+  if(left<-.12)return vec4(0);
+  vec3 at=vec3(f.x*2.6,f.y*1.5+(ab.y>.5?0.:T*1.1),T*.5+n.x*3.+n.y*7.);float h=vn(at),hx=vn(at+vec3(.14,0.,0.))-h,hy=vn(at+vec3(0.,.14,0.))-h;
+  // Thick at its lower end, and drawn round over the edges of the box
+  float swell_=exp(-max(left,0.)*16.)*1.5,round_=exp(-e*6.5);vec3 up=Q*vec3(0.,1.,0.);
+  vec3 m=normalize(nw+vec3(-hx,-hy,0.)*5.2-up*swell_+(Q*normalize(cube)-nw)*round_*.9);
+  float on=smoothstep(0.,.018,left);vec3 c=liquid(m,1.)*on+vec3(.24,.82,1.)*exp(-abs(left)*46.)*.55;
+  return vec4(c,on);
+}
 // One closed face of either part: a thick, polished pane with the words standing in it as blocks, and light in the seam
 vec3 sealed(vec3 cube,vec3 n,vec3 nw,vec3 rd,vec3 look,float e,float line){
+  eye=(vec3(0,0,D)-BC)*Q+vec3(0,-.275,0);
   float nd=max(-dot(rd,nw),0.);vec3 rf=reflect(rd,nw),ab=abs(n);
   // The rim of the pane is cut at an angle, so it catches the light
   float cut=1.-smoothstep(.040-line*.5,.040+line*.5,e);float water=ab.y<.5?sea(cube.xz).x:LEVEL;vec3 m=inside(cube,look,water)*(1.-cut*.45);
@@ -225,6 +243,7 @@ vec3 sealed(vec3 cube,vec3 n,vec3 nw,vec3 rd,vec3 look,float e,float line){
   m+=neon(cube.y*.5+.5)*cut*(.10+.22*pow(max(dot(nw,normalize(vec3(-.4,.8,.45))),0.),1.5));
   m+=neon(cube.y*.5+.5)*((1.-smoothstep(0.,line,e))*.95+.10*exp(-e*28.)+(1.-smoothstep(0.,line*.8,abs(e-.040)))*.22);
   if(ab.y<.5){float beat=.6+.4*sin(cube.x*2.4+cube.z*2.4-T*1.6);m+=mix(vec3(.46,.72,1.),vec3(1.,.52,.90),beat)*(exp(-abs(cube.y-.45)*70.)*(.55+2.4*LIGHT)+exp(-abs(cube.y-.45)*9.)*.55*LIGHT);}
+  if(COAT>0.){vec4 wet=coat(cube,n,nw,e);m=m*(1.-wet.a)+wet.rgb;}
   return m;
 }
 float gone(vec3 cube){float n=vn(cube*2.4+1.)*.6+vn(cube*6.)*.4;return n*.55+(cube.y*.5+.5)*.45;}
@@ -289,7 +308,7 @@ void main(){
     }
 #else
       vec4 f=vec4(0);
-      if(top)f.rgb+=neon(.7)*((1.-smoothstep(0.,line*1.2,e))*(1.1+.9*LIGHT)+.16*exp(-e*22.))+LAMP*LIGHT*.07;
+      if(top)f.rgb+=neon(.7)*(1.-COAT)*((1.-smoothstep(0.,line*1.2,e))*(1.1+.9*LIGHT)+.16*exp(-e*22.))+LAMP*LIGHT*.07;
       else{
         float nd=max(-dot(rd,na),0.),F=.04+.7*pow(1.-nd,4.2);vec3 rf=reflect(rd,na);
         vec3 gl=sky(rf)*F*.42+pow(1.-nd,2.8)*neon(na.y*.5+.5)*.16+vec3(.82,.88,1.)*pow(max(dot(rf,normalize(vec3(-.52,.82,.58))),0.),78.);
@@ -396,7 +415,7 @@ const outline = (view, q) => {
 export function drawBox(
     gl,
     { u, use },
-    { view, size, pose, time, seal, open, light, lamp, fade = 1, words, tight = false },
+    { view, size, pose, time, seal, open, light, lamp, fade = 1, words, tight = false, coat = 0 },
 ) {
     use()
     const reach = view.scale * mix(2.3, 3.1, smooth(0, 0.6, open))
@@ -419,6 +438,7 @@ export function drawBox(
     gl.uniform1f(u.OPEN, open)
     gl.uniform1f(u.LIGHT, light)
     gl.uniform1f(u.FADE, fade)
+    gl.uniform1f(u.COAT, coat)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

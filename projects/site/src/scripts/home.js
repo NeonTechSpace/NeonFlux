@@ -4,7 +4,7 @@ import { areaLight, followPage, measure } from "./home-current.js"
 import { boxPose, boxSources, drawBox, EYE, portalFrame, wordsPicture } from "./flux/box.js"
 import { mix, pictureTexture, smooth } from "./flux/gl.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
-import { drawPortal, portalSources } from "./flux/portal.js"
+import { BIRTH, birthAt, drawPortal, portalSources } from "./flux/portal.js"
 import { drawDust, drawThing, fieldFor, float, lanes, thingSources } from "./flux/things.js"
 import { isStill, remembered } from "./motion.js"
 import { movedTo } from "./moved.js"
@@ -146,6 +146,7 @@ let come = -1,
     looked = 0,
     spin = 0,
     hush = 0,
+    born = -1,
     words = null
 // One scroll opens the box all the way, in this many seconds, and the way back to the top closes it
 const OPENS = 3.4,
@@ -155,7 +156,7 @@ const place = (box, [x, y, z]) => {
     return { x: box.x + x * k * box.scale, y: box.y - y * k * box.scale }
 }
 
-function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
+function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, unit }) {
     const gone = scrollY - layout.start,
         top = gone < 0 ? -gone : Math.min(0, layout.travel - gone),
         onStage = top > -layout.high
@@ -165,7 +166,13 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
         wanted = !locked && gone > (come > 0 ? 6 : 24) ? 1 : 0
     $("box").toggleAttribute("data-open", wanted > 0)
     if (come < 0) come = wanted
-    else if (ready && come !== wanted) {
+    // The box comes out of the pool once, for whoever sees the top of the page as it opens. A scroll hurries it, and a slow machine does
+    // not draw it out
+    if (born < 0) born = come > 0 || locked || gone > 24 ? BIRTH : 0
+    else if (ready && born < BIRTH) born = Math.min(BIRTH, born + passed * (wanted ? 3 : 1))
+    const birth = birthAt(born),
+        whole = born >= BIRTH
+    if (ready && whole && come !== wanted) {
         // Whoever is already on the way down gets to see it open too
         const hurry = 1 + 1.4 * smooth(100, 700, gone)
         pace = mix(pace, wanted ? hurry / OPENS : -1 / CLOSES, 1 - Math.exp(-dt * 5))
@@ -203,8 +210,8 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
     }
     const pose = boxPose({
         open,
-        yaw: -0.52 + Math.sin(sway * 0.24) * 0.16 + shiftX * 0.34 + jolt,
-        pitch: mix(0.4, 0.44, back) - shiftY * 0.2 + jolt * 0.4,
+        yaw: -0.52 + Math.sin(sway * 0.24) * 0.16 + shiftX * 0.34 + jolt - birth.turn * 1.7,
+        pitch: mix(0.4, 0.44, back) - shiftY * 0.2 + jolt * 0.4 + birth.turn * 0.35,
     })
     const at = place(box, pose.mouth),
         mouth = { ...at, wide: box.scale * 1.7 }
@@ -212,7 +219,7 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
     const gaze =
         pointer.on * Math.exp(-(((pointer.x - box.x) ** 2 + (pointer.y - box.y) ** 2) / (box.scale * 1.5) ** 2))
     looked = mix(looked, gaze > 0.35 ? 1 : 0, 1 - Math.exp(-dt * (gaze > 0.35 ? 9 : 1.6)))
-    spin += dt * awake * (1 + looked * 1.6)
+    spin += dt * awake * (0.5 + looked * 0.9)
     // It shrinks to what the screen and the words above it leave, and tears open wider as it closes
     const portal = {
         frame: portalFrame({
@@ -222,12 +229,21 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
         }),
         middle: [0, 0.02, -0.35],
         rim: [
-            Math.min(2.5, Math.max(1.72, (rect.width / 2 / box.scale) * 0.94)),
-            Math.min(2.35, Math.max(1.78, ((box.y - top - layout.words) / box.scale) * 0.98)),
+            Math.min(2.25, Math.max(1.6, (rect.width / 2 / box.scale) * 0.82)),
+            Math.min(1.95, Math.max(1.66, ((box.y - top - layout.words) / box.scale) * 0.92)),
         ],
+        // The far end stays where it is while the eye moves, so the look goes deeper into one side of it or the other
+        axis: [0.2 - shiftX * 0.5 + Math.sin(sway * 0.21) * 0.06, 0.36 + shiftY * 0.4 + Math.sin(sway * 0.17) * 0.05],
+        pool: birth.pool,
         strong: (locked ? 0.45 : 1 + looked * 0.25) * (1 - smooth(0.12, 0.46, come)),
         wide: smooth(0.02, 0.5, come),
     }
+    // The pointer is a magnet for its lip, counted in shares of the rim
+    portal.magnet = [
+        (pointer.x - box.x) / box.scale / portal.rim[0],
+        (box.y - pointer.y) / box.scale / portal.rim[1],
+        pointer.on * awake,
+    ]
     hush = mix(hush, held < 0 || !opened ? 0 : 1, 1 - Math.exp(-dt * 6))
     // The world slows down for a closer look, so nothing drifts away from under the pointer
     clock += dt * mix(1, 0.04, hush)
@@ -297,16 +313,30 @@ function paint({ gl, made, current, size, time, dt, pointer, ripple, unit }) {
     root.classList.add("boxed")
     const closed = seal === 1 && open === 0
     const layer = (program, tight = false) =>
-        drawBox(gl, program, { view: box, size, pose, time: alive, seal, open, light, lamp: LAMP, words, tight })
+        birth.size > 0.01 &&
+        drawBox(gl, program, {
+            view: whole ? box : { ...box, scale: box.scale * birth.size },
+            size,
+            pose,
+            time: alive,
+            seal,
+            open,
+            light,
+            lamp: LAMP,
+            fade: tight ? 1 : smooth(0.4, 1, birth.size),
+            words,
+            tight,
+            coat: birth.coat,
+        })
     const tear = (program) =>
         portal.strong > 0.004 && drawPortal(gl, program, { ...portal, view: box, size, time: alive, flow: spin })
-    tear(made.portal)
+    tear(whole ? made.portal : made.birth)
     states.sort((a, b) => a.depth - b.depth)
     for (const state of states) if (!state.boxed && state.depth < 0 && state.i !== held) show(state)
     layer(closed ? made.under : made.back)
     if (seal < 1) for (const state of states) if (state.boxed) show(state)
     layer(made.front, closed)
-    tear(made.splinters)
+    tear(made.drops)
     drawDust(gl, made.dust, { mouth, high: rect.height * 0.5, size, time, light: light * 0.9, density: size.density })
     for (const state of states) if (!state.boxed && state.depth >= 0 && state.i !== held) show(state)
     for (const state of states) {

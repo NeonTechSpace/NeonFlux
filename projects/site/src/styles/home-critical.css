@@ -53,7 +53,7 @@
     inset: 15% 0 0;
     container-type: size;
 }
-/* The first picture is the box the canvas draws a moment later, in the same place and size. The picture is 6.4 halves of a box
+/* The first picture is the shut pool the box comes out of a moment later, in the same place and size. The picture is 6.4 halves of a box
    wide and 4.9 high, with the middle of the box 2.25 below its top, and half a box is as large as fieldFor in things.js says. A tall
    screen has its own picture, where the portal is as narrow and high as the canvas draws it there */
 :is(.shut, .open-it) {

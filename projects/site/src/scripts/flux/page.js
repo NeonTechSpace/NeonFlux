@@ -88,10 +88,15 @@ async function flow(canvas, { sources, setup, paint }) {
         { passive: true, signal },
     )
     document.documentElement.addEventListener("pointerleave", () => (pointer.here = false), { signal })
-    addEventListener("pointerdown", (event) => Object.assign(ripple, { x: event.clientX, y: event.clientY, age: 0 }), {
-        passive: true,
-        signal,
-    })
+    addEventListener(
+        "pointerdown",
+        (event) => {
+            // A finger that starts a scroll is no click
+            if (event.pointerType === "touch") return
+            Object.assign(ripple, { x: event.clientX, y: event.clientY, age: 0 })
+        },
+        { passive: true, signal },
+    )
 
     /* ---------- the loop ---------- */
     let frame = 0,
@@ -128,7 +133,18 @@ async function flow(canvas, { sources, setup, paint }) {
         pointer.shiftY = pointer.on * (pointer.y / size.height - 0.5)
         ripple.age = Math.min(9, ripple.age + dt)
         const unit = Math.min(1.45, Math.max(0.56, size.width / 1500))
-        const seen = paint({ gl, made, current, size, time, dt, pointer, ripple, unit })
+        const seen = paint({
+            gl,
+            made,
+            current,
+            size,
+            time,
+            dt,
+            passed: Math.min(250, passed) / 1000,
+            pointer,
+            ripple,
+            unit,
+        })
         if (!shown) {
             shown = true
             document.documentElement.classList.add("flows")
