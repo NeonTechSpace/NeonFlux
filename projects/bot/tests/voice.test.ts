@@ -2539,7 +2539,7 @@ test("the server owner, whom Fluxer lets nobody move, gets the way to their room
     )
 })
 
-test("a member whose app drops out right after a move gets the way to their room at once, and is not moved again until a day later", async () => {
+test("a member whose app drops out right after a move gets the way to their room, and the next join is moved again", async () => {
     await run({ generators: [generator()], rooms: [room("7001")] }, (bot, native) =>
         Effect.gen(function* () {
             yield* snapshot(bot)
@@ -2547,28 +2547,32 @@ test("a member whose app drops out right after a move gets the way to their room
                 bot
                     .emit("VOICE_STATE_UPDATE", voice(bot, ownerId, channelId, connectionId))
                     .pipe(Effect.andThen(bot.idle()))
+            const pass = (wait: "2 seconds" | "5 seconds" | "44 seconds" | "1 second") =>
+                TestClock.adjust(wait).pipe(Effect.andThen(bot.idle()))
             const moves = () => native.move.requests().length
             yield* join("c1")
             yield* settledMove(native)
             yield* join("c1", "7001")
-            yield* TestClock.adjust("5 seconds")
+            yield* pass("5 seconds")
             yield* join("c1", null)
+            yield* pass("2 seconds")
             assert.match((yield* notesOf(native, 1))[0]!, new RegExp(`^<@${ownerId}> .*<#7001>.*45 seconds$`))
-            // The app would lose the next move as well, so the way comes without one, and it goes once they are in the room
+            // The room stays open for as long as the note promised
+            yield* pass("44 seconds")
+            assert.deepEqual(deletes(native), [])
             yield* join("c2")
-            assert.match((yield* notesOf(native, 2))[1]!, new RegExp(`^<@${ownerId}> .*<#7001>.*45 seconds$`))
-            yield* TestClock.adjust("20 seconds")
+            assert.deepEqual((yield* settledMove(native)).body, { channel_id: "7001", connection_id: "c2" })
             yield* join("c2", "7001")
-            assert.equal(moves(), 1)
-            assert.equal(dropped(native), 2)
-            // Leaving a room later is no drop
+            assert.equal(dropped(native), 1)
+            // Going back to the generator leaves the room first, which is no drop, and they are moved again
+            yield* pass("5 seconds")
             yield* join("c2", null)
-            assert.equal((yield* notesOf(native, 2)).length, 2)
-            yield* join("c3", "7001")
-            yield* TestClock.adjust("1 day")
+            yield* pass("1 second")
             yield* join("c3")
-            yield* settledMove(native)
-            assert.equal(moves(), 2)
+            assert.deepEqual((yield* settledMove(native)).body, { channel_id: "7001", connection_id: "c3" })
+            yield* pass("5 seconds")
+            assert.equal((yield* notesOf(native, 1)).length, 1)
+            assert.equal(moves(), 3)
         }),
     )
 })
