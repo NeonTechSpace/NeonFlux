@@ -477,7 +477,6 @@ function boundProvenance(v: GrantFields) {
             v.source?.type === "dashboard-role" &&
             v.source.jobId === v.provenance.jobId &&
             v.sourceId === `dashboard_${v.source.jobId}` &&
-            v.action === "send" &&
             !v.consumer &&
             v.draftKind === undefined
         )

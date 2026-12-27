@@ -289,6 +289,8 @@ function processDashboardRolesPass(
                                                 (content?.embed ? Permissions.EmbedLinks : 0n),
                                         })
                                       : undefined)
+                              // Nobody could find out later why a change without a reason did not work
+                              if (!reason) yield* warnFailure("A role change of the website did not work", cause)
                               yield* request("/dashboard-roles/fail", {
                                   serverId,
                                   jobId: job.id,

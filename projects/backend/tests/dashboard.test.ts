@@ -1,3 +1,5 @@
+import { DashboardPublishingReserveResult } from "@neonflux/contracts/dashboard"
+import { Schema } from "effect"
 import { DashboardOverviewSection } from "@neonflux/contracts/setup"
 import assert from "node:assert/strict"
 import type { TestContext } from "node:test"
@@ -805,7 +807,10 @@ test("A dashboard edit of a posted reaction panel changes its posted message, an
             botId: "60",
             channelId: "50",
         }
-        const grant = (await post("/dashboard-roles/reserve", context)).grant
+        // Read the way the bot does, so what it would refuse fails here
+        const grant = Schema.decodeUnknownSync(DashboardPublishingReserveResult)(
+            await post("/dashboard-roles/reserve", context),
+        ).grant!
         const binding = {
             serverId: "10",
             postNo: grant.postNo,
