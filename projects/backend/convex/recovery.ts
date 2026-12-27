@@ -247,8 +247,20 @@ async function readPublishing(ctx: QueryCtx, serverId: string, now: number) {
         // A failed count update needs nothing from staff, since the next change corrects the card
         .filter((q) => q.or(q.neq(q.field("consumer.type"), "board"), q.neq(q.field("action"), "edit")))
         .take(RECOVERY_PER_SOURCE)
+    // A failed edit needs nothing from staff once a later edit of the same post worked
+    const open = await Promise.all(
+        failed.map(async (attempt) => {
+            const post = await ctx.db
+                .query("publishingPosts")
+                .withIndex("by_server_post", (q) => q.eq("serverId", serverId).eq("postNo", attempt.postNo))
+                .unique()
+            return post?.outcome === "sent" && post.generation > attempt.generation ? [] : [attempt]
+        }),
+    )
     return Promise.all(
-        newest([...unknown, ...failed], (attempt) => attempt.createdAt).map((attempt) => publishingEntry(ctx, attempt)),
+        newest([...unknown, ...open.flat()], (attempt) => attempt.createdAt).map((attempt) =>
+            publishingEntry(ctx, attempt),
+        ),
     )
 }
 

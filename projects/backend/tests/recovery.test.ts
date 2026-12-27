@@ -57,6 +57,32 @@ test("failed suggestion recovery names its destination rather than its proposed 
     assert(entries.some((summary) => /could not be sent in (?:the )?forum post (?:<#)?40/.test(summary)))
     assert(entries.every((summary) => !summary.includes("as a forum post")))
 })
+test("a failed edit leaves the list once a later edit of the same post worked, and stays while the later one failed too", async () => {
+    const t = backend(),
+        args = await session(t)
+    await t.run(async (ctx) => {
+        for (const [postNo, outcome, generation] of [
+            [1, "sent", 3],
+            [2, "failed", 3],
+            [3, "sent", 2],
+        ] as const) {
+            await insertDocument(ctx, "publishingPosts", "10", { postNo, generation, outcome, channelId: "30" })
+            await insertDocument(ctx, "publishingAttempts", "10", {
+                postNo,
+                generation: 2,
+                action: "edit",
+                outcome: "failed",
+                unresolved: false,
+                createdAt: now,
+                channelId: "30",
+            })
+        }
+    })
+    const entries = (await t.query(api.recovery.inbox, args)).entries.flatMap((entry) =>
+        entry.kind === "work" && entry.source === "publishing" ? [entry.summary.split(":")[0]] : [],
+    )
+    assert.deepEqual(entries.sort(), ["Post #2", "Post #3"])
+})
 async function session(t: ReturnType<typeof backend>) {
     const sessionToken = "a".repeat(64)
     await t.run(async (ctx) => {
