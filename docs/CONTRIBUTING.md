@@ -1,5 +1,7 @@
 # Contributing
 
+**Come say hi first:** Contributions have a better chance when the maintainers already know who is behind them. A good place for that is [NeonSpace](https://fluxer.gg/3mLzbf87), the project's Fluxer server. Talking an idea through there builds trust on both sides and clears up questions before any code is written. Joining is optional, and contributions from outside are welcome too
+
 ## Key rules first
 
 - **Get permission before opening a PR:** Without general vouch status, a PR needs a maintainer's permission on an open issue first, plus `Issue: #123` in the PR body
