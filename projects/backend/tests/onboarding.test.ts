@@ -450,7 +450,7 @@ test("A new member's greeting carries the checklist of its route", async (contex
     await join("24")
     assert.match(
         await content(),
-        /Choose your langs roles in the \[role picker\]\(<https:\/\/dashboard\.synthetic\.example\/rolepicker>\)/,
+        /Choose your langs roles in the \[role picker\]\(<https:\/\/dashboard\.synthetic\.example\/me\/roles>\)/,
     )
     setTestEnv({ NEONFLUX_WEBSITE_URL: undefined })
     await timing("join")

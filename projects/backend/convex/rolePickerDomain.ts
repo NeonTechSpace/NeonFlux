@@ -7,12 +7,16 @@ import {
 import { memberAccessOperation } from "./memberAccess.ts"
 import { decode, fail, object } from "./validation.ts"
 
-export { ROLE_PICKER_MENU_ROLES, ROLE_PICKER_MENUS, ROLE_PICKER_ROLES } from "@neonflux/contracts/role-picker"
+export {
+    ROLE_PICKER_MENU_ROLES,
+    ROLE_PICKER_MENUS,
+    ROLE_PICKER_ROLES,
+    ROLE_PICKER_SNAPSHOT_MS,
+} from "@neonflux/contracts/role-picker"
 // The feature name in the shared member access lists
 export const ROLE_PICKER_FEATURE = "rolepicker"
 // Website member requests share the dashboard configuration job table under this family
 export const ROLE_PICKER_MEMBER_FAMILY = "member"
-export const ROLE_PICKER_SNAPSHOT_MS = 600000
 export const ROLE_PICKER_REQUEST_MS = 120000
 // Request records follow the dashboard job retention of one day
 export const ROLE_PICKER_RETENTION_MS = 86400000

@@ -3,6 +3,7 @@ import {
     ROLE_PICKER_ROLES,
     RolePickerCompleteResult,
     RolePickerFailResult,
+    RolePickerObserveResult,
     RolePickerOffer,
     RolePickerReadyResult,
     RolePickerStartResult,
@@ -10,6 +11,7 @@ import {
     type RolePickerCompleteRequest,
     type RolePickerFailRequest,
     type RolePickerManageRequest,
+    type RolePickerObserveRequest,
     type RolePickerOfferRequest,
     type RolePickerQueryRequest,
     type RolePickerReadyRequest,
@@ -49,6 +51,7 @@ export interface RolePickerStore {
     start(input: RolePickerStartRequest): Effect.Effect<RolePickerStartResult, RolePickerStoreError>
     complete(input: RolePickerCompleteRequest): Effect.Effect<RolePickerCompleteResult, RolePickerStoreError>
     fail(input: RolePickerFailRequest): Effect.Effect<RolePickerFailResult, RolePickerStoreError>
+    observe(input: RolePickerObserveRequest): Effect.Effect<RolePickerObserveResult, RolePickerStoreError>
 }
 export function createRolePickerStore(config: BackendConfig): RolePickerStore {
     const request = createBackendRequest(config)
@@ -87,6 +90,7 @@ export function createRolePickerStore(config: BackendConfig): RolePickerStore {
             ),
         complete: (input) => call("complete", input, RolePickerCompleteResult, sameJob(input)),
         fail: (input) => call("fail", input, RolePickerFailResult),
+        observe: (input) => call("observe", input, RolePickerObserveResult),
     }
 }
 export function rolePickerErrorMessage(error: RolePickerStoreError) {

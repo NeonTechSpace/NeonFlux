@@ -139,14 +139,11 @@ export function RolePickerMember({
     sessionToken,
     serverId,
     connected,
-    title = "Role picker",
 }: {
     client: ConvexReactClient
     sessionToken: string
     serverId: string
     connected: boolean
-    /** The region and heading, which differ from the settings form's when a manager opens this page beside it */
-    title?: string
 }) {
     const { data: remote, error } = useLiveQuery(client, dashboardApi.rolePickerMember, { sessionToken, serverId })
     const [lookupPending, setLookupPending] = useState<{
@@ -224,7 +221,7 @@ export function RolePickerMember({
         looked.current = true
         if (!remote.snapshot && !pendingLookup) void lookUp()
     }, [remote, connected])
-    // Someone who comes back to the page sees the roles they have now
+    // The bot tells the page about every change while the read is fresh. Someone who comes back after that sees the roles they have now
     const outdated = Boolean(remote && !remote.snapshot && known) && connected && !pendingLookup
     const lookAgain = useRef(() => {})
     lookAgain.current = () => {
@@ -233,7 +230,11 @@ export function RolePickerMember({
     useEffect(() => {
         const back = () => lookAgain.current()
         document.addEventListener("visibilitychange", back)
-        return () => document.removeEventListener("visibilitychange", back)
+        window.addEventListener("focus", back)
+        return () => {
+            document.removeEventListener("visibilitychange", back)
+            window.removeEventListener("focus", back)
+        }
     }, [])
     useEffect(() => {
         if (!lookupPending) return
@@ -268,6 +269,11 @@ export function RolePickerMember({
         const key = row.operation.type === "lookup" ? "" : row.operation.roleId
         if (!latest.has(key)) latest.set(key, row)
     }
+    const again = (
+        <button type="button" className="secondary" disabled={!connected} onClick={() => void lookUp()}>
+            Try again
+        </button>
+    )
     // One from an earlier visit is no news, so it stands there quietly
     const failure = (row: (typeof remote.requests)[number] | undefined) =>
         row?.state === "failed" &&
@@ -286,18 +292,29 @@ export function RolePickerMember({
                     </strong>
                     {row.error && <span className="pick-reason">{row.error}</span>}
                 </span>
-                <button type="button" className="quiet" onClick={() => close(row.id)}>
-                    Close
-                </button>
+                {row.operation.type === "lookup" ? (
+                    again
+                ) : (
+                    <button type="button" className="quiet" onClick={() => close(row.id)}>
+                        Close
+                    </button>
+                )}
             </p>
         )
+    const lookupFailed = latest.get("")?.state === "failed"
     return (
-        <section className="pick" aria-label={title}>
-            <h2 className="visually-hidden">{title}</h2>
-            {!snapshot && (
-                // The button below shows the same to everyone who sees it
-                <p role="status" className={refreshingRoles ? "visually-hidden" : "muted"}>
-                    {checkingRoles ? "Checking your current roles…" : "Your current roles are not loaded yet"}
+        <section className="pick" aria-label="Choose your roles">
+            <h2 className="visually-hidden">Role groups</h2>
+            {!snapshot && checkingRoles && (
+                <p role="status" className="muted">
+                    Checking your current roles…
+                </p>
+            )}
+            {/* Nobody can pick without the roles, and a lookup that failed says so itself */}
+            {!snapshot && !checkingRoles && !lookupFailed && (
+                <p role="status" className="notice">
+                    <span>Your current roles are not loaded yet</span>
+                    {again}
                 </p>
             )}
             {snapshot && !snapshot.allowed && (
@@ -362,17 +379,6 @@ export function RolePickerMember({
                     NeonFlux is slow right now. Your choices are on their way
                 </p>
             )}
-            <div className="pick-checked">
-                <button
-                    type="button"
-                    className="quiet"
-                    data-busy={refreshingRoles ? "true" : undefined}
-                    disabled={!connected || refreshingRoles}
-                    onClick={() => void lookUp()}
-                >
-                    {refreshingRoles ? "Checking…" : "Check my roles again"}
-                </button>
-            </div>
         </section>
     )
 }

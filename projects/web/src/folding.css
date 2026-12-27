@@ -137,6 +137,10 @@
     .shell-member .panel:has(.play-split) {
         padding-inline: var(--edge);
     }
+    /* What stands below the two columns stays on the left screen */
+    .shell-member .panel:has(.play-split) p {
+        max-width: calc(var(--half) - var(--edge) * 3);
+    }
     .shell-member .play-split > div {
         grid-template-columns: calc(var(--half) - var(--edge) * 3) minmax(0, 1fr);
         column-gap: calc(var(--hinge) + var(--edge) * 2);

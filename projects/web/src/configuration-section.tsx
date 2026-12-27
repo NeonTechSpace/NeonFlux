@@ -13,12 +13,11 @@ import { ConfigurationFreshContext } from "./configuration-form"
 import { useLiveQuery, registerLiveCacheCleaner } from "./live-query"
 import type { ConfigSectionProps, ConfigurationQueue, GreetingTask, TemplateOption } from "./configuration-form"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
-import { lazyComponents, memberViews, sectionNames, useMemberView } from "./dashboard-sections"
+import { lazyComponents, memberViews, sectionNames } from "./dashboard-sections"
 import type { SectionProps } from "./dashboard-sections"
 import { identitiesOf, PAGE_WINDOW, useConfigurationState } from "./configuration-live"
 import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./drafts"
 import { RequestNotices } from "./job-status"
-import { useAnimatedMount } from "./neonflux-art"
 import { preserveRemovedDefinitions } from "./configuration-retained"
 import { LoadProblem } from "./load-problem"
 import { SectionSkeleton } from "./section-skeleton"
@@ -309,132 +308,6 @@ export function ConfigurationView(props: SectionProps & { section: Configuration
         />
     )
 }
-function LazyMemberPanel({
-    feature,
-    client,
-    sessionToken,
-    serverId,
-    connected,
-    title,
-}: Pick<ConfigurationSectionProps, "client" | "sessionToken" | "serverId" | "connected"> & {
-    feature: "rolepicker" | "voice" | "showcase" | "profile"
-    title?: string
-}) {
-    const { component: View, failed, retry } = useMemberView(feature)
-    if (View)
-        return (
-            <View
-                client={client}
-                sessionToken={sessionToken}
-                serverId={serverId}
-                connected={connected}
-                {...(title ? { title } : {})}
-            />
-        )
-    if (failed)
-        return (
-            <section className="panel">
-                <p className="notice error" role="alert">
-                    <span>This part could not be loaded. Check your connection, or reload the page</span>
-                    <button type="button" className="secondary" onClick={retry}>
-                        Try again
-                    </button>
-                </p>
-            </section>
-        )
-    return <SectionSkeleton label="Loading…" />
-}
-// The member page opens only on request, since it queues a role check by itself when none is recent
-function ManagerRolePicker(
-    props: Pick<ConfigurationSectionProps, "client" | "sessionToken" | "serverId" | "connected">,
-) {
-    const [open, setOpen] = useState(false)
-    const presence = useAnimatedMount(open, 260)
-    return (
-        <details
-            open={presence.mounted}
-            onToggle={(event) => {
-                if (presence.isClosing) return
-                const nextOpen = event.currentTarget.open
-                if (nextOpen !== open) setOpen(nextOpen)
-            }}
-        >
-            <summary
-                onClick={(event) => {
-                    event.preventDefault()
-                    setOpen((value) => !value)
-                }}
-            >
-                Choose my roles
-            </summary>
-            {presence.mounted && (
-                <div
-                    className="disclosure-collapse"
-                    data-state={presence.state}
-                    aria-hidden={presence.isClosing || undefined}
-                    inert={presence.isClosing ? true : undefined}
-                    onTransitionEnd={presence.onTransitionEnd}
-                >
-                    <div className="disclosure-collapse-inner">
-                        <LazyMemberPanel
-                            feature="rolepicker"
-                            client={props.client}
-                            sessionToken={props.sessionToken}
-                            serverId={props.serverId}
-                            connected={props.connected}
-                            title="Choose my roles"
-                        />
-                    </div>
-                </div>
-            )}
-        </details>
-    )
-}
-// The member page opens only on request, since it queues a read of the room by itself when none is recent
-function ManagerVoiceRoom(
-    props: Pick<ConfigurationSectionProps, "client" | "sessionToken" | "serverId" | "connected">,
-) {
-    const [open, setOpen] = useState(false)
-    const presence = useAnimatedMount(open, 260)
-    return (
-        <details
-            open={presence.mounted}
-            onToggle={(event) => {
-                if (presence.isClosing) return
-                const nextOpen = event.currentTarget.open
-                if (nextOpen !== open) setOpen(nextOpen)
-            }}
-        >
-            <summary
-                onClick={(event) => {
-                    event.preventDefault()
-                    setOpen((value) => !value)
-                }}
-            >
-                Control my voice room
-            </summary>
-            {presence.mounted && (
-                <div
-                    className="disclosure-collapse"
-                    data-state={presence.state}
-                    aria-hidden={presence.isClosing || undefined}
-                    inert={presence.isClosing ? true : undefined}
-                    onTransitionEnd={presence.onTransitionEnd}
-                >
-                    <div className="disclosure-collapse-inner">
-                        <LazyMemberPanel
-                            feature="voice"
-                            client={props.client}
-                            sessionToken={props.sessionToken}
-                            serverId={props.serverId}
-                            connected={props.connected}
-                        />
-                    </div>
-                </div>
-            )}
-        </details>
-    )
-}
 // Only navigation metadata crosses sections. The form draft keeps the route, timing and channel.
 const greetingTasks = new WeakMap<
     ConvexReactClient,
@@ -657,41 +530,6 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
                         refreshCatalog={props.refreshCatalog}
                     />
                 </ConfigurationFreshContext.Provider>
-            )}
-            {/* Managers use the member page too, once the feature is on */}
-            {remote?.family === "voice" && remote.data.generators.length > 0 && (
-                <ManagerVoiceRoom
-                    client={client}
-                    sessionToken={sessionToken}
-                    serverId={serverId}
-                    connected={props.connected}
-                />
-            )}
-            {remote?.family === "rolepicker" && remote.data.settings.enabled && (
-                <ManagerRolePicker
-                    client={client}
-                    sessionToken={sessionToken}
-                    serverId={serverId}
-                    connected={props.connected}
-                />
-            )}
-            {remote?.family === "showcase" && remote.data.settings.enabled && (
-                <LazyMemberPanel
-                    feature="showcase"
-                    client={client}
-                    sessionToken={sessionToken}
-                    serverId={serverId}
-                    connected={props.connected}
-                />
-            )}
-            {remote?.family === "profile" && remote.data.settings.enabled && (
-                <LazyMemberPanel
-                    feature="profile"
-                    client={client}
-                    sessionToken={sessionToken}
-                    serverId={serverId}
-                    connected={props.connected}
-                />
             )}
             {remote && <RequestNotices jobs={remote.jobs} />}
         </div>

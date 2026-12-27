@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { DraftScopeProvider, MemberDraftScopeProvider } from "../src/drafts.ts"
+import { MemberDraftScopeProvider } from "../src/drafts.ts"
 import { afterEach, test } from "node:test"
 import { JSDOM } from "jsdom"
 import { createElement } from "react"
@@ -136,7 +136,7 @@ test("A member server with showcases and profiles opens a member page for each a
     assert.ok(ui.getByRole("region", { name: "Your showcases" }))
     assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)
     await act(async () => {
-        fireEvent.click(within(ui.getByRole("navigation", { name: "Member features" })).getByText("Your profile"))
+        fireEvent.click(within(ui.getByRole("navigation", { name: "Your pages" })).getByText("Your profile"))
     })
     assert.ok(ui.getByRole("region", { name: "Your profile" }))
     assert.deepEqual(live.watched, ["showcases:member", "profiles:member"])
@@ -750,36 +750,6 @@ test("A page that could not be loaded offers another try", async () => {
         assert.equal(tries, 1)
         cleanup()
     }
-})
-
-test("A manager's own page loads nothing until it is opened, and folding it keeps what was typed", async () => {
-    const live = liveClient()
-    const ui = render(
-        createElement(
-            DraftScopeProvider,
-            { value: { userId: "1", serverId: "5", section: "showcase" } },
-            createElement(ShowcaseMember, {
-                client: live.client,
-                sessionToken: "synthetic-session",
-                serverId: "5",
-                connected: true,
-            }),
-        ),
-    )
-    assert.deepEqual(live.watched, [])
-    const fold = ui.container.querySelector("details")!,
-        toggle = (open: boolean) =>
-            act(async () => {
-                fold.open = open
-                fireEvent(fold, new window.Event("toggle"))
-            })
-    await toggle(true)
-    assert.deepEqual(live.watched, ["showcases:member"])
-    const title = () => ui.getByLabelText("Title") as HTMLInputElement
-    fireEvent.change(title(), { target: { value: "Half written" } })
-    await toggle(false)
-    await toggle(true)
-    assert.equal(title().value, "Half written")
 })
 
 test("A reached limit says when or how the next showcase can go out", async () => {

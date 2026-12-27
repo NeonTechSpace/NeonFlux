@@ -332,26 +332,6 @@ export function Fold({
     )
 }
 
-/** A manager's own member page below the settings. It loads nothing until it is opened, and then keeps what was typed in it */
-export function Mine({ summary, children }: { summary: string; children: () => ReactNode }) {
-    const managing = Boolean(useDraftScope()),
-        [open, setOpen] = useState(false),
-        [opened, setOpened] = useState(false)
-    if (!managing) return <>{children()}</>
-    return (
-        <details
-            open={open}
-            onToggle={(event) => {
-                setOpen(event.currentTarget.open)
-                if (event.currentTarget.open) setOpened(true)
-            }}
-        >
-            <summary>{summary}</summary>
-            <div className="play-mine">{opened && children()}</div>
-        </details>
-    )
-}
-
 /** A word about an item's state in place of On and Off */
 export function Mark({ tone, children }: { tone: DashboardOverviewState; children: ReactNode }) {
     return (

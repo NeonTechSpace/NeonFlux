@@ -1,3 +1,4 @@
+import { ownPath } from "@neonflux/contracts/own-pages"
 import { MEMBER_ACCESS_ROLES, MEMBER_ACCESS_USERS } from "@neonflux/contracts/shared"
 import type { ProfileState } from "@neonflux/contracts/profiles"
 import type { BotEventContext } from "@neontechspace/fluxerly/effect"
@@ -65,7 +66,7 @@ export function handleProfileCommand(
     context: BotEventContext<"messageCreate">,
 ) {
     const prefix = replyPrefix(config.serverId, context.message.guildId)
-    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", "profile")
+    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", ownPath("profile"))
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
     return Effect.gen(function* () {

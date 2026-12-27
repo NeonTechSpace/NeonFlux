@@ -69,7 +69,7 @@ window.openView = (section) =>
         </div>,
     )
 /** The pages of a member who manages nothing here */
-window.openMember = (section) =>
+window.openMember = (own) =>
     root.render(
         <div className="app">
             <main className="app-main">
@@ -81,9 +81,9 @@ window.openMember = (section) =>
                         servers: [],
                         memberServers: [{ ...session.servers[0], features: ["rolepicker", "profile", "showcase"] }],
                     }}
-                    key={`member-${section}`}
-                    location={{ server: serverId, section }}
-                    navigate={(next) => window.openMember(next.section)}
+                    key={`member-${own}`}
+                    location={{ server: serverId, own }}
+                    navigate={(next) => window.openMember(next.own)}
                 />
             </main>
         </div>,

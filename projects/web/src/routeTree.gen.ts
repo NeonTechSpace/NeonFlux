@@ -18,10 +18,12 @@ import { Route as ApiReadyzRouteImport } from './routes/api.readyz'
 import { Route as ApiSessionRouteImport } from './routes/api.session'
 import { Route as ApiVerificationRouteImport } from './routes/api.verification'
 import { Route as AuthFluxerRouteImport } from './routes/auth.fluxer'
+import { Route as DashboardMePageRouteImport } from './routes/_dashboard.me.$page'
 import { Route as DashboardServersServerIdRouteImport } from './routes/_dashboard.servers.$serverId'
 import { Route as AuthFluxerCallbackRouteImport } from './routes/auth.fluxer.callback'
 import { Route as DashboardServersServerIdIndexRouteImport } from './routes/_dashboard.servers.$serverId.index'
 import { Route as DashboardServersServerIdSectionRouteImport } from './routes/_dashboard.servers.$serverId.$section'
+import { Route as DashboardServersServerIdMePageRouteImport } from './routes/_dashboard.servers.$serverId.me.$page'
 
 const DashboardRoute = DashboardRouteImport.update({
   id: '/_dashboard',
@@ -67,6 +69,11 @@ const AuthFluxerRoute = AuthFluxerRouteImport.update({
   path: '/auth/fluxer',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardMePageRoute = DashboardMePageRouteImport.update({
+  id: '/me/$page',
+  path: '/me/$page',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const DashboardServersServerIdRoute =
   DashboardServersServerIdRouteImport.update({
     id: '/servers/$serverId',
@@ -90,6 +97,12 @@ const DashboardServersServerIdSectionRoute =
     path: '/$section',
     getParentRoute: () => DashboardServersServerIdRoute,
   } as any)
+const DashboardServersServerIdMePageRoute =
+  DashboardServersServerIdMePageRouteImport.update({
+    id: '/me/$page',
+    path: '/me/$page',
+    getParentRoute: () => DashboardServersServerIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof DashboardIndexRoute
@@ -100,10 +113,12 @@ export interface FileRoutesByFullPath {
   '/api/session': typeof ApiSessionRoute
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
+  '/me/$page': typeof DashboardMePageRoute
   '/servers/$serverId': typeof DashboardServersServerIdRouteWithChildren
   '/auth/fluxer/callback': typeof AuthFluxerCallbackRoute
   '/servers/$serverId/$section': typeof DashboardServersServerIdSectionRoute
   '/servers/$serverId/': typeof DashboardServersServerIdIndexRoute
+  '/servers/$serverId/me/$page': typeof DashboardServersServerIdMePageRoute
 }
 export interface FileRoutesByTo {
   '/verify': typeof VerifyRoute
@@ -114,9 +129,11 @@ export interface FileRoutesByTo {
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
   '/': typeof DashboardIndexRoute
+  '/me/$page': typeof DashboardMePageRoute
   '/auth/fluxer/callback': typeof AuthFluxerCallbackRoute
   '/servers/$serverId/$section': typeof DashboardServersServerIdSectionRoute
   '/servers/$serverId': typeof DashboardServersServerIdIndexRoute
+  '/servers/$serverId/me/$page': typeof DashboardServersServerIdMePageRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -129,10 +146,12 @@ export interface FileRoutesById {
   '/api/verification': typeof ApiVerificationRoute
   '/auth/fluxer': typeof AuthFluxerRouteWithChildren
   '/_dashboard/': typeof DashboardIndexRoute
+  '/_dashboard/me/$page': typeof DashboardMePageRoute
   '/_dashboard/servers/$serverId': typeof DashboardServersServerIdRouteWithChildren
   '/auth/fluxer/callback': typeof AuthFluxerCallbackRoute
   '/_dashboard/servers/$serverId/$section': typeof DashboardServersServerIdSectionRoute
   '/_dashboard/servers/$serverId/': typeof DashboardServersServerIdIndexRoute
+  '/_dashboard/servers/$serverId/me/$page': typeof DashboardServersServerIdMePageRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -145,10 +164,12 @@ export interface FileRouteTypes {
     | '/api/session'
     | '/api/verification'
     | '/auth/fluxer'
+    | '/me/$page'
     | '/servers/$serverId'
     | '/auth/fluxer/callback'
     | '/servers/$serverId/$section'
     | '/servers/$serverId/'
+    | '/servers/$serverId/me/$page'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/verify'
@@ -159,9 +180,11 @@ export interface FileRouteTypes {
     | '/api/verification'
     | '/auth/fluxer'
     | '/'
+    | '/me/$page'
     | '/auth/fluxer/callback'
     | '/servers/$serverId/$section'
     | '/servers/$serverId'
+    | '/servers/$serverId/me/$page'
   id:
     | '__root__'
     | '/_dashboard'
@@ -173,10 +196,12 @@ export interface FileRouteTypes {
     | '/api/verification'
     | '/auth/fluxer'
     | '/_dashboard/'
+    | '/_dashboard/me/$page'
     | '/_dashboard/servers/$serverId'
     | '/auth/fluxer/callback'
     | '/_dashboard/servers/$serverId/$section'
     | '/_dashboard/servers/$serverId/'
+    | '/_dashboard/servers/$serverId/me/$page'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -254,6 +279,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthFluxerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_dashboard/me/$page': {
+      id: '/_dashboard/me/$page'
+      path: '/me/$page'
+      fullPath: '/me/$page'
+      preLoaderRoute: typeof DashboardMePageRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/_dashboard/servers/$serverId': {
       id: '/_dashboard/servers/$serverId'
       path: '/servers/$serverId'
@@ -282,18 +314,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardServersServerIdSectionRouteImport
       parentRoute: typeof DashboardServersServerIdRoute
     }
+    '/_dashboard/servers/$serverId/me/$page': {
+      id: '/_dashboard/servers/$serverId/me/$page'
+      path: '/me/$page'
+      fullPath: '/servers/$serverId/me/$page'
+      preLoaderRoute: typeof DashboardServersServerIdMePageRouteImport
+      parentRoute: typeof DashboardServersServerIdRoute
+    }
   }
 }
 
 interface DashboardServersServerIdRouteChildren {
   DashboardServersServerIdSectionRoute: typeof DashboardServersServerIdSectionRoute
   DashboardServersServerIdIndexRoute: typeof DashboardServersServerIdIndexRoute
+  DashboardServersServerIdMePageRoute: typeof DashboardServersServerIdMePageRoute
 }
 
 const DashboardServersServerIdRouteChildren: DashboardServersServerIdRouteChildren =
   {
     DashboardServersServerIdSectionRoute: DashboardServersServerIdSectionRoute,
     DashboardServersServerIdIndexRoute: DashboardServersServerIdIndexRoute,
+    DashboardServersServerIdMePageRoute: DashboardServersServerIdMePageRoute,
   }
 
 const DashboardServersServerIdRouteWithChildren =
@@ -304,12 +345,14 @@ const DashboardServersServerIdRouteWithChildren =
 interface DashboardRouteChildren {
   DashboardSectionRoute: typeof DashboardSectionRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
+  DashboardMePageRoute: typeof DashboardMePageRoute
   DashboardServersServerIdRoute: typeof DashboardServersServerIdRouteWithChildren
 }
 
 const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardSectionRoute: DashboardSectionRoute,
   DashboardIndexRoute: DashboardIndexRoute,
+  DashboardMePageRoute: DashboardMePageRoute,
   DashboardServersServerIdRoute: DashboardServersServerIdRouteWithChildren,
 }
 

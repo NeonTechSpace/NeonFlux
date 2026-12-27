@@ -223,6 +223,7 @@ function pickerBoundary(
                 failed.push(input.jobId)
                 return null
             }),
+        observe: () => Effect.succeed(null),
     }
     const knownJobs = new Map(jobs.map((job) => [job.id, job]))
     return { store, state, manages, started, completed, failed }
@@ -1002,7 +1003,7 @@ test("rolepicker help, status and enable replies include the direct website link
     for (const multi of [false, true]) {
         const f = createFixtures(),
             serverId = f.ids.guild,
-            pickerLink = multi ? `${websiteUrl}/servers/${serverId}/rolepicker` : `${websiteUrl}/rolepicker`
+            pickerLink = multi ? `${websiteUrl}/servers/${serverId}/me/roles` : `${websiteUrl}/me/roles`
         const state: RolePickerState = {
             revision: 1,
             settings: { enabled: true, menus: [] },
@@ -1110,7 +1111,7 @@ test("A member who sends !rolepicker gets the way to the menus, and staff settin
                         p.replies.requests().map((row) => (row.body as { content?: string }).content),
                         [
                             open
-                                ? "Choose your roles here: https://dashboard.synthetic.invalid/rolepicker"
+                                ? "Choose your roles here: https://dashboard.synthetic.invalid/me/roles"
                                 : "This server has no roles to choose on the website",
                             "Only the server owner or an administrator can manage the role picker",
                         ],

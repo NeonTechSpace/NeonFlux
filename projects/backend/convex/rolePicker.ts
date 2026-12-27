@@ -8,6 +8,7 @@ import {
     RolePickerCompleteRequest,
     RolePickerFailRequest,
     RolePickerManageRequest,
+    RolePickerObserveRequest,
     RolePickerOfferRequest,
     RolePickerQueryRequest,
     RolePickerReadyRequest,
@@ -512,6 +513,19 @@ export const complete = serviceMutation({
         // The member's roles after the change refresh the selections the website shows
         await writeSnapshot(ctx, serverId, member, now, await readRolePicker(ctx, serverId), display)
         return { job: publicPickerJob((await ctx.db.get(job._id))!) }
+    },
+})
+// A member's roles changed while the website shows them. The rest of what was read stays, and so does the time it ends
+export const observe = serviceMutation({
+    args: { request: v.any() },
+    handler: async (ctx, { request }) => {
+        const { serverId, userId, roleIds } = decode(RolePickerObserveRequest, request)
+        const row = await ctx.db
+            .query("rolePickerSnapshots")
+            .withIndex("by_member", (q) => q.eq("serverId", serverId).eq("userId", userId))
+            .unique()
+        if (row && row.expiresAt > Date.now()) await ctx.db.patch(row._id, { roleIds: [...roleIds] })
+        return null
     },
 })
 export const failRequest = serviceMutation({

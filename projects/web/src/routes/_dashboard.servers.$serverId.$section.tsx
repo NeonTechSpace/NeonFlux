@@ -6,7 +6,7 @@ export const Route = createFileRoute("/_dashboard/servers/$serverId/$section")({
         authError: parseAuthError(search.authError),
     }),
     beforeLoad: ({ params, search }) => {
-        if (params.section === "overview")
+        if (params.section === "overview" || params.section === "me")
             throw redirect({
                 to: "/servers/$serverId",
                 params: { serverId: params.serverId },

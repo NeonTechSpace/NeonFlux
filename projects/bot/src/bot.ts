@@ -225,6 +225,7 @@ import { handleRolePickerCommand } from "./rolepicker-management.ts"
 import { processRolePickerPass } from "./rolepicker-worker.ts"
 import type { StickyStore } from "./sticky-store.ts"
 import { handleStickyCommand } from "./sticky-management.ts"
+import { createRolePickerWatch } from "./rolepicker-watch.ts"
 import { createStickyRuntime } from "./sticky-worker.ts"
 import type { SidebarStore } from "./sidebar-store.ts"
 import { handleSidebarCommand } from "./sidebar-management.ts"
@@ -1448,6 +1449,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
     const voiceRooms = voice
         ? createVoiceRuntime(voice, config.serverId, config.websiteUrl, config.scope?.mode === "multi")
         : undefined
+    const pickerWatch = stores.rolePicker ? createRolePickerWatch(stores.rolePicker, config.serverId) : undefined
     const stickyMessages = stores.sticky
         ? createStickyRuntime(stores.sticky, config.serverId, optional("sticky"))
         : undefined
@@ -1776,6 +1778,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                 // Voice rooms start first and never fail setup, so another feature's startup failure cannot strand recorded rooms
                 if (voiceRooms) yield* voiceRooms.start(client)
                 if (stickyMessages) yield* stickyMessages.start(client)
+                if (pickerWatch) yield* pickerWatch.start
                 if (linkPreviews) yield* linkPreviews.start(client)
                 if (reports) yield* reports.start(client)
                 if (securityAlerts) yield* securityAlerts.start()
@@ -1821,7 +1824,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             : undefined,
                         publishing,
                         stores.rolePicker && roles
-                            ? processRolePickerPass(stores.rolePicker, roles, config.serverId, client)
+                            ? processRolePickerPass(stores.rolePicker, roles, config.serverId, client, pickerWatch)
                             : undefined,
                         setup ? processSetupCheckPass(setup, config.serverId, client) : undefined,
                         stores.privateData
@@ -3718,6 +3721,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                                 event.user?.displayName,
                                 event.nickname,
                             ])
+                        if (pickerWatch) yield* pickerWatch.changed(event.userId, event.roleIds)
                         if (jail) yield* jail.memberUpdated(event, client)
                         if (securityAlerts) yield* securityAlerts.memberUpdate(event, client)
                         // Milestones follow joins and leaves only. An update keeps the join time, and delivery rechecks membership

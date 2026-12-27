@@ -1,3 +1,4 @@
+import { ownPath } from "@neonflux/contracts/own-pages"
 import { MEMBER_ACCESS_ROLES, MEMBER_ACCESS_USERS } from "@neonflux/contracts/shared"
 import type {
     Showcase,
@@ -119,7 +120,7 @@ export function handleShowcaseCommand(
     context: BotEventContext<"messageCreate">,
 ) {
     const prefix = replyPrefix(config.serverId, context.message.guildId)
-    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", "showcase")
+    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", ownPath("showcase"))
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
     return Effect.gen(function* () {

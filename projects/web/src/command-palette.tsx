@@ -82,7 +82,8 @@ const PaletteRow = memo(function PaletteRow({
 export interface CommandPaletteProps {
     open: boolean
     onClose: () => void
-    currentSection?: SectionId | undefined
+    /** Own pages belong to no section, and the sections are listed there all the same */
+    currentSection?: SectionId | "own" | undefined
     currentServerId?: string | undefined
     drafts: ReadonlySet<string>
     multi: boolean

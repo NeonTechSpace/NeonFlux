@@ -64,7 +64,7 @@ function stepLine(row: Row, checklist: Checklist, delivery: string): { text: str
         if (!checklist.menus.enabled) return { problem: "Left out until the role picker is on" }
         return menu?.roleIds.length
             ? {
-                  text: `Choose your ${menu.title ?? name} roles in the [role picker](<${window.location.origin}${dashboardHref({ ...dashboardLocationFromPath(window.location.pathname), section: "rolepicker" })}>)`,
+                  text: `Choose your ${menu.title ?? name} roles in the [role picker](<${window.location.origin}${dashboardHref({ server: dashboardLocationFromPath(window.location.pathname)?.server, own: "rolepicker" })}>)`,
               }
             : { problem: "Left out until this menu has roles" }
     }

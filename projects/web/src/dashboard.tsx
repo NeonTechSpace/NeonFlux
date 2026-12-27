@@ -13,7 +13,7 @@ import {
 } from "./catalog"
 import type { CatalogClock } from "./catalog"
 import { CommandPalette } from "./command-palette"
-import { sessionIdentity, type WebSession } from "./dashboard-api"
+import { dashboardApi, sessionIdentity, type WebSession } from "./dashboard-api"
 import {
     areas,
     dashboardHref,
@@ -30,7 +30,7 @@ import {
     type AuthError,
     type DashboardLocation,
 } from "./dashboard-location"
-import { sectionLink, sectionNames, useMemberView, useSection } from "./dashboard-sections"
+import { sectionNames, useMemberView, useSection } from "./dashboard-sections"
 import type { SectionId, SectionProps } from "./dashboard-sections"
 import {
     DraftScopeProvider,
@@ -44,7 +44,7 @@ import {
 } from "./drafts"
 import { EditingPresenceProvider } from "./editing-presence"
 import { useConnectionStatus, useLiveClient, type ConnectionStatus } from "./live-client"
-import { clearLiveQueryCache, retryFailedQueries } from "./live-query"
+import { clearLiveQueryCache, retryFailedQueries, useLiveQuery } from "./live-query"
 import { LoadAgainContext } from "./load-problem"
 import { MemberSearchProvider } from "./member-search"
 import { NeonFluxMascot, useAnimatedMount } from "./neonflux-art"
@@ -61,7 +61,18 @@ import {
 import { SignInCoverContext } from "./sign-in-cover"
 import { NamesContext, PowerSlotContext, reveal } from "./settings-form"
 import { ServerPicker } from "./server-picker"
-import { AccountContext, AreaNav, FeatureHead, FeatureNav, placeLink, TabStrip, TopBar, type Account } from "./shell"
+import {
+    AccountContext,
+    AreaNav,
+    FeatureHead,
+    FeatureNav,
+    OwnPagesContext,
+    placeLink,
+    TabStrip,
+    TopBar,
+    type Account,
+    type OwnPages,
+} from "./shell"
 
 const OVERVIEW_MODE_PREFIX = "neonflux.overview.mode:"
 const SESSION_FRESH_MS = 5 * 60 * 1000
@@ -475,7 +486,7 @@ function DashboardSession({
 }
 const memberFeatureNames: Record<DashboardMemberFeature, string> = {
     rolepicker: "Choose your roles",
-    showcase: "Showcases",
+    showcase: "Your showcases",
     profile: "Your profile",
     voice: "Your voice room",
     private: "Private cases",
@@ -693,11 +704,26 @@ export function ServerDashboard({
     const section: SectionId = here.section ?? "overview"
     const area: AreaId | undefined = here.section ? undefined : here.area
     const memberServer = memberServerId ? memberServers.find((value) => value.id === memberServerId) : undefined
-    const shownMemberFeature = memberServer
-        ? section === "overview"
-            ? memberServer.features[0]
-            : memberServer.features.find((feature) => feature === section)
-        : undefined
+    // The pages of the person who is signed in. A member has nothing else here, and links from before these pages had an address of their
+    // own name the section. The sign-in names what a joined server offers. For a managed one it is asked once someone reaches for the menu
+    const [ownWanted, setOwnWanted] = useState(false)
+    const { data: managedFeatures } = useLiveQuery(
+        client!,
+        dashboardApi.memberFeatures,
+        client && accessAvailable && serverId && (ownWanted || here.own)
+            ? { sessionToken: session.sessionToken, serverId }
+            : undefined,
+    )
+    const ownFeatures = memberServer?.features ?? managedFeatures,
+        own =
+            here.own ??
+            (memberServer
+                ? section === "overview"
+                    ? memberServer.features[0]
+                    : (Object.keys(memberFeatureNames) as DashboardMemberFeature[]).find((id) => id === section)
+                : undefined),
+        ownServer = memberServer ?? (own ? session.servers.find((value) => value.id === serverId) : undefined),
+        shownMemberFeature = ownServer && own && (ownFeatures?.includes(own) ?? true) ? own : undefined
     const pendingSection =
         !serverId && !memberServerId && here.section && here.section !== "overview" ? here.section : undefined
     const canonical = useMemo<DashboardLocation | undefined>(() => {
@@ -706,23 +732,25 @@ export function ServerDashboard({
         if (memberServer) {
             const target: DashboardLocation = {
                 server: multi ? memberServerId : undefined,
-                section: normalizedSection,
+                ...(own ? { own } : { section: normalizedSection }),
             }
-            if (here.section !== target.section || here.server !== target.server) return target
+            if (here.section !== target.section || here.server !== target.server || here.own !== target.own)
+                return target
             return undefined
         }
         if (!multi && serverId) {
             if (here.server === serverId || (!here.server && here.section === "overview"))
-                return { section: normalizedSection, area: here.area }
+                return { section: normalizedSection, area: here.area, own: here.own }
             return undefined
         }
         return undefined
-    }, [navigate, here.server, here.section, here.area, memberServer, multi, memberServerId, serverId])
+    }, [navigate, here.server, here.section, here.area, here.own, own, memberServer, multi, memberServerId, serverId])
     const canonicalNavigateRef = useRef(navigate)
     canonicalNavigateRef.current = navigate
     const canonicalServer = canonical?.server
     const canonicalSection = canonical?.section
     const canonicalArea = canonical?.area
+    const canonicalOwn = canonical?.own
     const hasCanonical = canonical !== undefined
     useEffect(() => {
         if (!hasCanonical || !canonicalNavigateRef.current) return
@@ -731,12 +759,22 @@ export function ServerDashboard({
                 ...(canonicalServer ? { server: canonicalServer } : {}),
                 ...(canonicalSection ? { section: canonicalSection } : {}),
                 ...(canonicalArea ? { area: canonicalArea } : {}),
+                ...(canonicalOwn ? { own: canonicalOwn } : {}),
                 ...(here.target ? { target: here.target } : {}),
             },
             { replace: true },
         )
-    }, [hasCanonical, canonicalServer, canonicalSection, canonicalArea, here.server, here.section, here.target])
-    const catalogEnabled = accessAvailable && !area && !CATALOG_UNUSED_SECTIONS.has(section)
+    }, [
+        hasCanonical,
+        canonicalServer,
+        canonicalSection,
+        canonicalArea,
+        canonicalOwn,
+        here.server,
+        here.section,
+        here.target,
+    ])
+    const catalogEnabled = accessAvailable && !area && !here.own && !CATALOG_UNUSED_SECTIONS.has(section)
     const {
         catalog,
         loading: catalogLoading,
@@ -777,14 +815,14 @@ export function ServerDashboard({
     }, [serverId, section])
     const serverName = session.servers.find((value) => value.id === serverId)?.name ?? ""
     // Tabs, bookmarks and the history tell pages and servers apart by this
-    const pageName = memberServer
+    const pageName = ownServer
         ? shownMemberFeature && memberFeatureNames[shownMemberFeature]
         : area
           ? areas.find(({ id }) => id === area)!.name
           : serverId && section !== "overview"
             ? sectionNames[section]
             : undefined
-    const pageTitle = [pageName, memberServer?.name ?? serverName, "NeonFlux"].filter(Boolean).join(" · ")
+    const pageTitle = [pageName, ownServer?.name ?? serverName, "NeonFlux"].filter(Boolean).join(" · ")
     useEffect(() => {
         if (pageTitle === "NeonFlux") return
         const before = document.title
@@ -798,8 +836,8 @@ export function ServerDashboard({
         [session.user.id, serverId, serverName, section, here.target],
     )
     const memberDrafts = useMemo(
-        () => ({ userId: session.user.id, serverId: memberServerId, section: shownMemberFeature ?? "" }),
-        [session.user.id, memberServerId, shownMemberFeature],
+        () => ({ userId: session.user.id, serverId: serverId || memberServerId, section: shownMemberFeature ?? "" }),
+        [session.user.id, serverId, memberServerId, shownMemberFeature],
     )
     useEffect(() => {
         if (!serverId || section === "overview") return
@@ -824,7 +862,7 @@ export function ServerDashboard({
         focusContent.current = false
         window.scrollTo?.(0, 0)
         content.current?.focus({ preventScroll: true })
-    }, [section, area, serverId])
+    }, [section, area, own, serverId])
     const move = useCallback(
         (next: DashboardLocation) => {
             setDraftTarget(undefined)
@@ -870,6 +908,7 @@ export function ServerDashboard({
     const openSection = useCallback((id: SectionId, target?: string) => move(place(id, target)), [move, place])
     const selectServer = useCallback(
         (id: string) => {
+            if (here.own) return go({ server: id, own: here.own })
             const destination =
                 pendingSection ?? ((serverId || memberServerId) && section !== "overview" ? section : undefined)
             go(
@@ -878,7 +917,7 @@ export function ServerDashboard({
                     : { server: id },
             )
         },
-        [go, serverId, memberServerId, section, here.target, pendingSection],
+        [go, serverId, memberServerId, section, here.own, here.target, pendingSection],
     )
     const openArea = useCallback((id: AreaId) => placeLink({ server, area: id }, move), [server, move])
     const openSearch = useCallback(() => setPaletteOpen(true), [])
@@ -929,11 +968,27 @@ export function ServerDashboard({
         ],
     )
     const invite = multi ? session.inviteUrl : undefined
+    // Whoever manages the server reaches their private cases in Protect, with everyone else's
+    const ownPages = useMemo<OwnPages | undefined>(
+        () =>
+            serverId || memberServerId
+                ? {
+                      pages: (ownFeatures ?? [])
+                          .filter((id) => !serverId || id !== "private")
+                          .map((id) => ({ id, name: memberFeatureNames[id] })),
+                      open: shownMemberFeature,
+                      want: () => setOwnWanted(true),
+                      link: (id) =>
+                          placeLink({ server: multi ? serverId || memberServerId : undefined, own: id }, move),
+                  }
+                : undefined,
+        [serverId, memberServerId, ownFeatures, shownMemberFeature, multi, move],
+    )
     const commandPalette = (
         <CommandPalette
             open={paletteOpen}
             onClose={closePalette}
-            currentSection={serverId ? section : undefined}
+            currentSection={serverId ? (here.own ? "own" : section) : undefined}
             currentServerId={serverId || memberServerId || undefined}
             drafts={drafts}
             multi={multi}
@@ -990,64 +1045,84 @@ export function ServerDashboard({
                 </main>
             </div>
         )
-    if (memberServer) {
-        // The member view offers only the server's member features: The role picker, showcases, profiles, the voice room page and private cases, which the backend opens after a live check.
-        // Keep explicit member links stable when feature availability changes
-        const shown = shownMemberFeature
-        const memberPlace = (id: SectionId) => ({ server: multi ? memberServerId : undefined, section: id })
-        const memberHref = (id: SectionId) => dashboardHref(memberPlace(id)),
-            openMember = (id: SectionId) => go(memberPlace(id))
+    if (ownServer) {
+        // The pages of the person who is signed in: Their roles, showcases, profile, voice room and private cases, which the backend opens after a live check.
+        // Explicit links stay when what the server offers changes
+        const shown = shownMemberFeature,
+            pages = ownPages!.pages,
+            named = own ? memberFeatureNames[own] : sectionNames[section]
         return (
-            <div className="shell shell-member">
-                <TopBar
-                    server={memberServer}
-                    connection={connectionStatus}
-                    onSwitchServer={multi ? () => go(section === "overview" ? {} : { section }) : undefined}
-                    {...(multi ? search : undefined)}
-                />
-                <main className="page">
-                    <header className="feature-head">
-                        <h1>{shown ? memberFeatureNames[shown] : "Member features"}</h1>
-                        {(memberServer.features.length > 1 || (!shown && memberServer.features.length > 0)) && (
-                            <TabStrip label="Member features" open={shown}>
-                                {memberServer.features.map((id) => (
-                                    <a
-                                        key={id}
-                                        {...sectionLink(id, memberHref, openMember)}
-                                        aria-current={id === shown ? "page" : undefined}
-                                    >
-                                        {memberFeatureNames[id]}
+            <OwnPagesContext.Provider value={ownPages}>
+                <div className="shell shell-member">
+                    <TopBar
+                        server={ownServer}
+                        connection={connectionStatus}
+                        onSwitchServer={multi ? () => go(here.own ? { own: here.own } : {}) : undefined}
+                        {...(multi || serverId ? search : undefined)}
+                    />
+                    <main className="page" ref={content} tabIndex={-1}>
+                        <header className="feature-head">
+                            {serverId && (
+                                <a
+                                    className="feature-back"
+                                    aria-label="Back to the settings"
+                                    {...placeLink({ server }, move)}
+                                >
+                                    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M15 5l-7 7 7 7" />
+                                    </svg>
+                                </a>
+                            )}
+                            <h1>{shown || serverId ? named : "Member features"}</h1>
+                            {(pages.length > 1 || (!shown && pages.length > 0)) && (
+                                <TabStrip label="Your pages" open={shown}>
+                                    {pages.map(({ id, name }) => (
+                                        <a
+                                            key={id}
+                                            {...ownPages!.link(id)}
+                                            aria-current={id === shown ? "page" : undefined}
+                                        >
+                                            {name}
+                                        </a>
+                                    ))}
+                                </TabStrip>
+                            )}
+                        </header>
+                        {offlineNotice("Offline. Reconnecting to NeonFlux…")}
+                        {!shown &&
+                            (serverId && own ? (
+                                <p className="notice" role="status">
+                                    <span>This page is off on this server</span>
+                                    <a className="button secondary" {...placeLink(place(own), move, own)}>
+                                        Open its settings
                                     </a>
-                                ))}
-                            </TabStrip>
+                                </p>
+                            ) : (
+                                <p className="notice" role="status">
+                                    You cannot open {named} on this server.{" "}
+                                    {pages.length
+                                        ? "Choose one of the pages above"
+                                        : "No member features are available"}
+                                </p>
+                            ))}
+                        {shown && (
+                            <MemberDraftScopeProvider value={memberDrafts}>
+                                <MemberFeatureView
+                                    key={ownServer.id + ":" + shown}
+                                    feature={shown}
+                                    client={client}
+                                    sessionToken={session.sessionToken}
+                                    serverId={ownServer.id}
+                                    connected={writable}
+                                    connectionStatus={connectionStatus}
+                                    userId={session.user.id}
+                                />
+                            </MemberDraftScopeProvider>
                         )}
-                    </header>
-                    {offlineNotice("Offline. Reconnecting to NeonFlux…")}
-                    {!shown && (
-                        <p className="notice" role="status">
-                            You cannot open {sectionNames[section]} on this server.{" "}
-                            {memberServer.features.length
-                                ? "Choose one of the pages above"
-                                : "No member features are available"}
-                        </p>
-                    )}
-                    {shown && (
-                        <MemberDraftScopeProvider value={memberDrafts}>
-                            <MemberFeatureView
-                                key={memberServerId + ":" + shown}
-                                feature={shown}
-                                client={client}
-                                sessionToken={session.sessionToken}
-                                serverId={memberServerId}
-                                connected={writable}
-                                connectionStatus={connectionStatus}
-                                userId={session.user.id}
-                            />
-                        </MemberDraftScopeProvider>
-                    )}
-                </main>
-                {commandPalette}
-            </div>
+                    </main>
+                    {commandPalette}
+                </div>
+            </OwnPagesContext.Provider>
         )
     }
     if (!serverId)
@@ -1065,6 +1140,7 @@ export function ServerDashboard({
                         servers={session.servers}
                         memberServers={memberServers}
                         section={pendingSection}
+                        own={here.own}
                         target={here.target}
                         inviteUrl={invite}
                         onInvite={markInvite}
@@ -1094,118 +1170,125 @@ export function ServerDashboard({
     return (
         <CatalogRefreshProvider value={catalogRefresh}>
             <MemberSearchProvider value={memberSearch}>
-                <SaveBarProvider>
-                    <div className="shell" data-area={area ?? spot?.area.id ?? "home"}>
-                        <AreaNav current={area ?? spot?.area.id ?? "home"} server={server} drafts={drafts} go={move} />
-                        <TopBar
-                            server={openServer}
-                            connection={connectionStatus}
-                            onSwitchServer={
-                                multi
-                                    ? () =>
-                                          go(
-                                              section === "overview"
-                                                  ? {}
-                                                  : { section, ...(here.target ? { target: here.target } : {}) },
-                                          )
-                                    : undefined
-                            }
-                            {...search}
-                        />
-                        <div className={spot ? "workspace has-features" : "workspace"}>
-                            {spot && (
-                                <FeatureNav
-                                    area={spot.area}
-                                    section={section}
-                                    server={server}
-                                    drafts={drafts}
-                                    go={move}
-                                />
-                            )}
-                            <main className="page" ref={content} tabIndex={-1}>
-                                {spot && section !== "overview" && (
-                                    <FeatureHead
+                <OwnPagesContext.Provider value={ownPages}>
+                    <SaveBarProvider>
+                        <div className="shell" data-area={area ?? spot?.area.id ?? "home"}>
+                            <AreaNav
+                                current={area ?? spot?.area.id ?? "home"}
+                                server={server}
+                                drafts={drafts}
+                                go={move}
+                            />
+                            <TopBar
+                                server={openServer}
+                                connection={connectionStatus}
+                                onSwitchServer={
+                                    multi
+                                        ? () =>
+                                              go(
+                                                  section === "overview"
+                                                      ? {}
+                                                      : { section, ...(here.target ? { target: here.target } : {}) },
+                                              )
+                                        : undefined
+                                }
+                                {...search}
+                            />
+                            <div className={spot ? "workspace has-features" : "workspace"}>
+                                {spot && (
+                                    <FeatureNav
+                                        area={spot.area}
                                         section={section}
                                         server={server}
                                         drafts={drafts}
                                         go={move}
-                                        powerRef={setPowerSlot}
                                     />
                                 )}
-                                {catalogError && (
-                                    <p className="notice error" role="alert">
-                                        <span>
-                                            {catalog
-                                                ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
-                                                : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            className="secondary"
-                                            disabled={catalogBusy}
-                                            onClick={refreshCatalog}
-                                        >
-                                            {catalogRefreshing ? "Retrying…" : "Retry choices"}
-                                        </button>
+                                <main className="page" ref={content} tabIndex={-1}>
+                                    {spot && section !== "overview" && (
+                                        <FeatureHead
+                                            section={section}
+                                            server={server}
+                                            drafts={drafts}
+                                            go={move}
+                                            powerRef={setPowerSlot}
+                                        />
+                                    )}
+                                    {catalogError && (
+                                        <p className="notice error" role="alert">
+                                            <span>
+                                                {catalog
+                                                    ? "Could not refresh channels and roles. Showing earlier lists, or enter an ID manually"
+                                                    : "Could not load channels and roles. Existing selections are kept, or enter an ID manually"}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="secondary"
+                                                disabled={catalogBusy}
+                                                onClick={refreshCatalog}
+                                            >
+                                                {catalogRefreshing ? "Retrying…" : "Retry choices"}
+                                            </button>
+                                        </p>
+                                    )}
+                                    <p className="visually-hidden" role="status">
+                                        {catalogRefreshed ? "Channel and role lists refreshed" : ""}
                                     </p>
-                                )}
-                                <p className="visually-hidden" role="status">
-                                    {catalogRefreshed ? "Channel and role lists refreshed" : ""}
-                                </p>
-                                {offlineNotice(
-                                    drafts.size > 0
-                                        ? "Offline. Your changes are kept. Saving returns with the connection"
-                                        : "Offline. Saving is paused until the connection returns",
-                                )}
-                                <DraftScopeProvider value={draftScope}>
-                                    <PowerSlotContext.Provider value={powerSlot}>
-                                        <NamesContext.Provider value={names}>
-                                            {openedArea ? (
-                                                client && (
-                                                    <AreaPage
+                                    {offlineNotice(
+                                        drafts.size > 0
+                                            ? "Offline. Your changes are kept. Saving returns with the connection"
+                                            : "Offline. Saving is paused until the connection returns",
+                                    )}
+                                    <DraftScopeProvider value={draftScope}>
+                                        <PowerSlotContext.Provider value={powerSlot}>
+                                            <NamesContext.Provider value={names}>
+                                                {openedArea ? (
+                                                    client && (
+                                                        <AreaPage
+                                                            key={pageKey}
+                                                            area={openedArea}
+                                                            client={client}
+                                                            sessionToken={session.sessionToken}
+                                                            serverId={serverId}
+                                                            server={server}
+                                                            go={move}
+                                                        />
+                                                    )
+                                                ) : (
+                                                    <SectionView
                                                         key={pageKey}
-                                                        area={openedArea}
-                                                        client={client}
-                                                        sessionToken={session.sessionToken}
-                                                        serverId={serverId}
-                                                        server={server}
-                                                        go={move}
+                                                        section={section}
+                                                        Section={Section}
+                                                        failed={sectionFailed}
+                                                        retry={stableRetrySection}
+                                                        sectionProps={sectionProps}
+                                                        connected={writable}
+                                                        draftTarget={
+                                                            draftTarget?.serverId === serverId &&
+                                                            draftTarget.section === section
+                                                                ? draftTarget.form
+                                                                : undefined
+                                                        }
                                                     />
-                                                )
-                                            ) : (
-                                                <SectionView
-                                                    key={pageKey}
-                                                    section={section}
-                                                    Section={Section}
-                                                    failed={sectionFailed}
-                                                    retry={stableRetrySection}
-                                                    sectionProps={sectionProps}
-                                                    connected={writable}
-                                                    draftTarget={
-                                                        draftTarget?.serverId === serverId &&
-                                                        draftTarget.section === section
-                                                            ? draftTarget.form
-                                                            : undefined
-                                                    }
-                                                />
-                                            )}
-                                        </NamesContext.Provider>
-                                    </PowerSlotContext.Provider>
-                                </DraftScopeProvider>
-                            </main>
+                                                )}
+                                            </NamesContext.Provider>
+                                        </PowerSlotContext.Provider>
+                                    </DraftScopeProvider>
+                                </main>
+                            </div>
+                            <SaveBar
+                                section={section}
+                                drafts={forms}
+                                blocked={paletteOpen}
+                                openDraft={openDraft}
+                                discardAll={() => {
+                                    clearServerDrafts(session.user.id, serverId)
+                                    setDraftResetKey((value) => value + 1)
+                                }}
+                            />
                         </div>
-                        <SaveBar
-                            section={section}
-                            drafts={forms}
-                            blocked={paletteOpen}
-                            openDraft={openDraft}
-                            discardAll={() => {
-                                clearServerDrafts(session.user.id, serverId)
-                                setDraftResetKey((value) => value + 1)
-                            }}
-                        />
-                    </div>
-                </SaveBarProvider>
+                    </SaveBarProvider>
+                </OwnPagesContext.Provider>
                 {commandPalette}
             </MemberSearchProvider>
         </CatalogRefreshProvider>

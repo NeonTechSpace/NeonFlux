@@ -925,6 +925,25 @@ test("Lookups store role IDs and menu role names for ten minutes, and requests k
     assert.equal(await f.t.run((ctx) => ctx.db.get(job._id)), null)
 })
 
+test("Roles that change elsewhere reach the page while its read is fresh, and nothing is kept for anyone else", async () => {
+    const f = await fixture()
+    await f.manage({ type: "module", enabled: true })
+    await f.manage({ type: "menu-add", name: "colors", mode: "multi" })
+    await f.manage({ type: "menu-role-add", name: "colors", roleIds: ["40", "41"] })
+    const { sessionToken } = await f.admit()
+    const rows = () => f.t.run((ctx) => ctx.db.query("rolePickerSnapshots").collect())
+    await f.http("/rolepicker/observe", { userId: "20", roleIds: ["40"] })
+    assert.deepEqual(await rows(), [], "nobody looks at the page")
+    const { jobId } = await f.ask(sessionToken, { type: "lookup" })
+    await f.http("/rolepicker/start", { jobId, actorId: "20", context: context(["40"]) })
+    const before = (await f.view(sessionToken)).snapshot!
+    assert.deepEqual(before.roleIds, ["40"])
+    await f.http("/rolepicker/observe", { userId: "20", roleIds: ["41", "99"] })
+    const after = (await f.view(sessionToken)).snapshot!
+    assert.deepEqual(after.roleIds, ["41"], "only roles of the menus")
+    assert.equal(after.expiresAt, before.expiresAt)
+})
+
 test("Member requests are rate limited per member and bounded per server", async () => {
     const f = await fixture()
     await f.manage({ type: "module", enabled: true })

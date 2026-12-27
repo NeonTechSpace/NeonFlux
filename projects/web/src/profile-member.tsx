@@ -10,7 +10,7 @@ import { requestError } from "./request-error"
 import { Refused, useRequests, waits } from "./member-requests"
 import { SectionSkeleton } from "./section-skeleton"
 import { linkLines } from "./showcase-member"
-import { AskFirst, Mine, Posted, Split } from "./form-parts"
+import { AskFirst, Posted, Split } from "./form-parts"
 import { useStoredDraft } from "./drafts"
 
 const REQUEST_SAFETY_MS = 10_000
@@ -168,10 +168,7 @@ type ProfileProps = {
     serverId: string
     connected: boolean
 }
-export function ProfileMember(props: ProfileProps) {
-    return <Mine summary="My own profile">{() => <ProfilePage {...props} />}</Mine>
-}
-function ProfilePage({ client, sessionToken, serverId, connected }: ProfileProps) {
+export function ProfileMember({ client, sessionToken, serverId, connected }: ProfileProps) {
     const view = useLiveQuery(client, dashboardApi.profileMember, { sessionToken, serverId })
     const [sending, setSending] = useState(false),
         [notice, setNotice] = useState(""),

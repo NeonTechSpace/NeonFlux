@@ -13,6 +13,7 @@ export const dashboardApi = {
     logout: api.dashboard.logout,
     general: api.dashboardViews.general,
     roles: api.dashboardViews.roles,
+    memberFeatures: api.dashboard.memberFeatureList,
     messages: api.dashboardViews.messages,
     templates: api.dashboardViews.templates,
     greetingPreview: api.dashboardViews.templatePreview,

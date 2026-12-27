@@ -476,16 +476,6 @@
     display: grid;
     gap: 20px;
 }
-.play-mine {
-    display: grid;
-    gap: 16px;
-}
-.play-mine :is(.play-group-title, .panel > h2) {
-    display: none;
-}
-.play-mine .items {
-    gap: 26px;
-}
 
 /* On a phone the state stands below the text, so both keep their room */
 @container page (max-width: 460px) {

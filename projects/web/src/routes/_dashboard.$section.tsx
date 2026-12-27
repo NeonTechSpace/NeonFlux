@@ -7,7 +7,7 @@ export const Route = createFileRoute("/_dashboard/$section")({
         authError: parseAuthError(search.authError),
     }),
     beforeLoad: ({ params, search }) => {
-        if (params.section === "overview" || params.section === "servers")
+        if (params.section === "overview" || params.section === "servers" || params.section === "me")
             throw redirect({ to: "/", search: { authError: search.authError }, replace: true })
         if (!isSectionId(params.section) && !isAreaId(params.section)) throw notFound({ routeId: rootRouteId })
     },

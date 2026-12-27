@@ -419,6 +419,15 @@ export async function memberSession(
         )
     return found
 }
+/** The member features a server of the session offers now. Those who manage the server use the same pages */
+export const memberFeatureList = query({
+    args: { sessionToken: v.string(), serverId: v.string() },
+    handler: async (ctx, { sessionToken, serverId }): Promise<DashboardMemberFeature[]> => {
+        const found = await dashboardSession(ctx, sessionToken)
+        if (!sessionServer(found, serverId) || !(await isServed(ctx, serverId))) return []
+        return memberFeatures(ctx, serverId)
+    },
+})
 // Private cases accept a managed server, or a member server while it names a private data role. Each view still needs a passed live check
 export async function privateSession(ctx: QueryCtx | MutationCtx, token: string, serverId: string) {
     const found = await dashboardSession(ctx, token)

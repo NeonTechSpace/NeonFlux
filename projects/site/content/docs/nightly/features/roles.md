@@ -42,7 +42,7 @@ Jo receives the Green role and loses Blue
 
 1. Open **Welcome**, **Roles**, **Role picker**
 2. Give the menu a **Name**, choose its **Roles** and whether members may take **Any of them** or **Only one**
-3. Select **Create menu**, and turn on the switch at the top. Members open the server on the dashboard and pick there
+3. Select **Create menu**, and turn on the switch at the top. Members open the server on the dashboard and pick there. Whoever manages the server finds **Choose your roles** in the menu behind their picture
 
 Members read the name as it was typed, also with accents or emojis. Chat commands use a short form of it, which `!rolepicker menu list` shows
 

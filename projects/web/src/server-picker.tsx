@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
+import type { OwnFeature } from "@neonflux/contracts/own-pages"
 import { dashboardHref, searchServers, sectionNames, type SectionId } from "./dashboard-location"
 import { lightFollows, useAnimatedMount } from "./neonflux-art"
 
@@ -96,6 +97,8 @@ interface ServerPickerProps {
     servers: Server[]
     memberServers?: MemberServer[]
     section?: SectionId | undefined
+    /** The page of their own that someone wants to open, once they chose the server */
+    own?: OwnFeature | undefined
     target?: string | undefined
     inviteUrl?: string | undefined
     onSelect: (serverId: string) => void
@@ -107,7 +110,8 @@ interface ServerPickerProps {
 export function ServerPicker({
     servers,
     memberServers = [],
-    section,
+    section: wantedSection,
+    own,
     target,
     inviteUrl,
     onSelect,
@@ -116,6 +120,8 @@ export function ServerPicker({
     checking = false,
 }: ServerPickerProps) {
     const id = useId(),
+        section = own ?? wantedSection,
+        place = own ? { own } : { section, target },
         [query, setQuery] = useState(""),
         [invited, setInvited] = useState(false)
     const checkingRef = useRef(false)
@@ -212,7 +218,7 @@ export function ServerPicker({
                         <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
                                 className="server-card living"
-                                href={dashboardHref({ server: server.id, section, target })}
+                                href={dashboardHref({ server: server.id, ...place })}
                                 aria-label={
                                     unavailable
                                         ? `You cannot open ${sectionNames[section]} in ${server.name}. View member features`
@@ -300,7 +306,7 @@ export function ServerPicker({
                         <li key={server.id} style={{ "--i": index } as CSSProperties}>
                             <a
                                 className="server-card living"
-                                href={dashboardHref({ server: server.id, section, target })}
+                                href={dashboardHref({ server: server.id, ...place })}
                                 aria-label={`Configure ${server.name}`}
                                 onClick={(event) => handleCardClick(event, server.id)}
                             >

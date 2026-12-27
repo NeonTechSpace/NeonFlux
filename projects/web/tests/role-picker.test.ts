@@ -15,8 +15,7 @@ import { ServerDashboard } from "../src/dashboard.tsx"
 import { RolePickerMember } from "../src/role-picker-member.tsx"
 import { RolePickerSettings } from "../src/role-picker-settings.tsx"
 import { SearchPicker } from "../src/search-picker.tsx"
-import { ConfigurationSection, preloadForms } from "../src/configuration-section.tsx"
-import { DraftScopeProvider } from "../src/drafts.ts"
+import { preloadForms } from "../src/configuration-section.tsx"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
 for (const [name, value] of Object.entries({
@@ -128,7 +127,7 @@ test("A member who manages nothing gets only the role picker, never a manager se
         fireEvent.click(ui.getByRole("link", { name: "Choose roles in Member server" }))
     })
     assert.ok(ui.getByRole("button", { name: /Member server/ }))
-    assert.ok(ui.getByRole("region", { name: "Role picker" }))
+    assert.ok(ui.getByRole("region", { name: "Choose your roles" }))
     // The areas and features of a manager are not there
     assert.deepEqual(ui.queryAllByRole("navigation"), [])
     assert.deepEqual(live.watched, ["rolePicker:member:5"])
@@ -142,7 +141,7 @@ test("A member who manages nothing gets only the role picker, never a manager se
             accessAvailable: true,
         }),
     )
-    assert.ok(single.getByRole("region", { name: "Role picker" }))
+    assert.ok(single.getByRole("region", { name: "Choose your roles" }))
     assert.ok(single.queryByRole("button", { name: /Switch server/ }) === null)
 })
 
@@ -394,77 +393,6 @@ test("In a menu with one choice, taking back a choice that did not arrive yet re
     )
     assert.deepEqual(held(), ["50"])
     assert.equal(live.requests.length, 2)
-})
-
-test("Managers open their own role picker from the settings only when it is on, and it mounts only when opened", async () => {
-    const snapshot = (enabled: boolean) => ({
-        family: "rolepicker" as const,
-        serverId: "5",
-        configRevision: 7,
-        jobs: [],
-        data: {
-            settings: { enabled, menus: [{ name: "colors", mode: "single" as const, roleIds: ["40", "41"] }] },
-            access: { allowRoleIds: [], blockRoleIds: [], allowUserIds: [], blockUserIds: [] },
-        },
-    })
-    const mounted = async (enabled: boolean) => {
-        const watched: string[] = [],
-            requests: unknown[] = []
-        const client = {
-            connectionState: () => ({ isWebSocketConnected: true }),
-            subscribeToConnectionState: () => () => {},
-            watchQuery: (ref: unknown) => {
-                const name = getFunctionName(ref as never)
-                watched.push(name)
-                return {
-                    localQueryResult: () => (name === "rolePicker:member" ? member() : snapshot(enabled)),
-                    onUpdate: () => () => {},
-                }
-            },
-            mutation: async (_: unknown, args: { operation: unknown }) => {
-                requests.push(args.operation)
-                return { jobId: "job1" }
-            },
-        } as unknown as ConvexReactClient
-        const ui = render(
-            createElement(
-                DraftScopeProvider,
-                { value: { userId: "1", serverId: "5", section: "rolepicker" } },
-                createElement(ConfigurationSection, {
-                    client,
-                    sessionToken: "synthetic-session",
-                    serverId: "5",
-                    section: "rolepicker",
-                    connected: true,
-                    catalogLoading: false,
-                    catalogError: false,
-                }),
-            ),
-        )
-        await act(async () => {})
-        return { ui, watched, requests }
-    }
-    // Off: no disclosure
-    const off = await mounted(false)
-    assert.ok(off.ui.queryByText("Choose my roles") === null)
-    cleanup()
-    // On: a closed disclosure that reads and queues nothing
-    const on = await mounted(true)
-    const summary = on.ui.getByText("Choose my roles")
-    const details = summary.closest("details")!
-    assert.equal(details.open, false)
-    assert.ok(on.ui.queryByRole("region", { name: "Choose my roles" }) === null)
-    assert.ok(!on.watched.includes("rolePicker:member"))
-    assert.deepEqual(on.requests, [])
-    await act(async () => {
-        details.open = true
-        fireEvent(details, new window.Event("toggle"))
-    })
-    const picker = within(on.ui.getByRole("region", { name: "Choose my roles" }))
-    assert.ok(picker.getByRole("heading", { name: "Choose my roles" }))
-    assert.ok(on.watched.includes("rolePicker:member"))
-    // Opening it asks for the one role check the member page makes when none is recent
-    assert.deepEqual(on.requests, [{ type: "lookup" }])
 })
 
 test("Managers add menus and set access lists through queued role picker saves", async () => {
@@ -773,11 +701,12 @@ test("Failed role lookup clears Checking indicator cleanly for both queued-then-
     assert.match(ui.getByRole("status").textContent!, /Checking your current roles…/)
 
     await live.publish(member({ requests: [request("job1", "failed", { type: "lookup" }, "The bot was offline")] }))
-    assert.equal(ui.getByRole("status").textContent, "Your current roles are not loaded yet")
+    assert.equal(ui.queryByRole("status"), null)
+    assert.match(ui.getByRole("alert").textContent!, /The bot was offline/)
 
-    // 2. Clicking Refresh my roles after a prior failed lookup shows Checking until the new lookup fails directly
+    // 2. Trying again after a failed lookup shows Checking until the new lookup fails directly
     await act(async () => {
-        fireEvent.click(ui.getByRole("button", { name: "Check my roles again" }))
+        fireEvent.click(ui.getByRole("button", { name: "Try again" }))
     })
     assert.match(ui.getByRole("status").textContent!, /Checking your current roles…/)
 
@@ -789,5 +718,6 @@ test("Failed role lookup clears Checking indicator cleanly for both queued-then-
             ],
         }),
     )
-    assert.equal(ui.getByRole("status").textContent, "Your current roles are not loaded yet")
+    assert.equal(ui.queryByRole("status"), null)
+    assert.match(ui.getByRole("alert").textContent!, /Timed out/)
 })

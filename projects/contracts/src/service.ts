@@ -436,6 +436,7 @@ export const BOT_FUNCTIONS = {
     rolepickerStart: "mutation",
     rolepickerComplete: "mutation",
     rolepickerFail: "mutation",
+    rolepickerObserve: "mutation",
     temprolesQuery: "query",
     temprolesManage: "mutation",
     temprolesWork: "mutation",

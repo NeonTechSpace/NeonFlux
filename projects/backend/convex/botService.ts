@@ -676,6 +676,7 @@ export const rolepickerReady = botQuery(4096, rolePicker.ready)
 export const rolepickerStart = botMutation(262144, rolePicker.start)
 export const rolepickerComplete = botMutation(262144, rolePicker.complete)
 export const rolepickerFail = botMutation(4096, rolePicker.failRequest)
+export const rolepickerObserve = botMutation(262144, rolePicker.observe)
 
 export const temprolesQuery = botQuery(4096, temporaryRoles.query)
 export const temprolesManage = botMutation(262144, temporaryRoles.manage)

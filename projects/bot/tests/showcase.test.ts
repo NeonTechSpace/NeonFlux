@@ -843,8 +843,8 @@ test("profile and showcase prompts include the direct section link in single and
     for (const multi of [false, true]) {
         const f = createFixtures(),
             serverId = f.ids.guild,
-            profileLink = multi ? `${websiteUrl}/servers/${serverId}/profile` : `${websiteUrl}/profile`,
-            showcaseLink = multi ? `${websiteUrl}/servers/${serverId}/showcase` : `${websiteUrl}/showcase`
+            profileLink = multi ? `${websiteUrl}/servers/${serverId}/me/profile` : `${websiteUrl}/me/profile`,
+            showcaseLink = multi ? `${websiteUrl}/servers/${serverId}/me/showcases` : `${websiteUrl}/me/showcases`
         const profileState: ProfileState = {
             revision: 1,
             settings: { enabled: true, cooldownSeconds: null },

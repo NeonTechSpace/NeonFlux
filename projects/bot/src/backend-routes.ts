@@ -243,6 +243,7 @@ export const backendRoutes = {
     "/rolepicker/start": "rolepickerStart",
     "/rolepicker/complete": "rolepickerComplete",
     "/rolepicker/fail": "rolepickerFail",
+    "/rolepicker/observe": "rolepickerObserve",
     "/temproles/query": "temprolesQuery",
     "/temproles/manage": "temprolesManage",
     "/temproles/work": "temprolesWork",

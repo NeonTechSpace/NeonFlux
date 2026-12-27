@@ -50,11 +50,11 @@ const token = Redacted.make("synthetic-voice-test-token")
 test("voiceRoomPage omits the server ID in single mode, includes it in multi mode, and omits the link when no website is configured", () => {
     assert.equal(
         voiceRoomPage("https://dashboard.synthetic.invalid", "1576912625952882688"),
-        "https://dashboard.synthetic.invalid/voice",
+        "https://dashboard.synthetic.invalid/me/voice",
     )
     assert.equal(
         voiceRoomPage("https://dashboard.synthetic.invalid", "1576912625952882688", true),
-        "https://dashboard.synthetic.invalid/servers/1576912625952882688/voice",
+        "https://dashboard.synthetic.invalid/servers/1576912625952882688/me/voice",
     )
     assert.equal(voiceRoomPage(undefined, "1576912625952882688"), undefined)
     assert.equal(voiceRoomPage(undefined, "1576912625952882688", true), undefined)

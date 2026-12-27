@@ -8,6 +8,7 @@ import {
     useSearch,
 } from "@tanstack/react-router"
 import { useCallback, useMemo } from "react"
+import { ownFeature, ownPages } from "@neonflux/contracts/own-pages"
 import {
     Dashboard,
     isAreaId,
@@ -25,6 +26,11 @@ export function dashboardRouteTarget(location: DashboardLocation, authError?: Au
     const server = isServerId(location.server) ? location.server : undefined
     const section = isSectionId(location.section) && location.section !== "overview" ? location.section : undefined
     const search = { authError }
+    if (location.own) {
+        const page = ownPages[location.own]
+        if (server) return { to: "/servers/$serverId/me/$page" as const, params: { serverId: server, page }, search }
+        return { to: "/me/$page" as const, params: { page }, search }
+    }
     // An area's page shares the section's place in the path
     const page = section ?? (isAreaId(location.area) ? location.area : undefined)
     if (server && page)
@@ -45,16 +51,17 @@ export const Route = createFileRoute("/_dashboard")({
 
 function DashboardLayout() {
     const bootstrap = Route.useLoaderData()
-    const params = useParams({ strict: false }) as { serverId?: unknown; section?: unknown }
+    const params = useParams({ strict: false }) as { serverId?: unknown; section?: unknown; page?: unknown }
     const search = useSearch({ strict: false }) as { authError?: unknown }
     const navigate = useNavigate()
     const server = isServerId(params.serverId) ? params.serverId : undefined
     const section = isSectionId(params.section) && params.section !== "overview" ? params.section : undefined
     const area = isAreaId(params.section) ? params.section : undefined
+    const own = ownFeature(params.page)
     const target = useLocation({ select: (location) => location.hash })
     const location = useMemo<DashboardLocation>(
-        () => ({ server, section, area, target }),
-        [server, section, area, target],
+        () => ({ server, section, area, own, target }),
+        [server, section, area, own, target],
     )
     useBlocker({
         shouldBlockFn: ({ current, next }) =>

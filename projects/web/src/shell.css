@@ -274,7 +274,14 @@ kbd {
     color: var(--bright);
     font-weight: 700;
 }
-.account-menu > :is(a, button),
+.account-menu > nav {
+    display: grid;
+    gap: 2px;
+    margin-bottom: 7px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--line-strong);
+}
+.account-menu :is(a, button),
 .motion-toggle {
     display: flex;
     align-items: center;
@@ -290,7 +297,8 @@ kbd {
     text-align: left;
     text-decoration: none;
 }
-.account-menu > :is(a, button):hover {
+.account-menu :is(a, button):hover,
+.account-menu a[aria-current] {
     background: var(--sheet-3);
     color: var(--bright);
 }
@@ -465,6 +473,13 @@ kbd {
 .shell-member .feature-head h1,
 .shell-member .feature-tabs {
     flex-basis: 100%;
+}
+/* Beside the way back to the settings, the title takes what is left of its line */
+.shell-member .feature-back {
+    display: grid;
+}
+.shell-member .feature-back + h1 {
+    flex: 1 1 0;
 }
 .feature-tabs a {
     position: relative;

@@ -167,6 +167,17 @@ export const RolePickerCompleteRequest = Schema.Struct({
 export type RolePickerCompleteRequest = typeof RolePickerCompleteRequest.Type
 export const RolePickerCompleteResult = Schema.Struct({ job: RolePickerJob })
 export type RolePickerCompleteResult = typeof RolePickerCompleteResult.Type
+/** The roles a member has now, sent while the website shows them, so a role picked in chat or given by staff shows there too */
+export const RolePickerObserveRequest = Schema.Struct({
+    serverId: Id,
+    userId: Id,
+    roleIds: RolesMemberContext.fields.roleIds,
+})
+export type RolePickerObserveRequest = typeof RolePickerObserveRequest.Type
+export const RolePickerObserveResult = Schema.Null
+export type RolePickerObserveResult = typeof RolePickerObserveResult.Type
+/** How long the website keeps the roles a member was read with */
+export const ROLE_PICKER_SNAPSHOT_MS = 600000
 export const RolePickerFailRequest = Schema.Struct({ serverId: Id, jobId: Schema.String })
 export type RolePickerFailRequest = typeof RolePickerFailRequest.Type
 export const RolePickerFailResult = Schema.Null

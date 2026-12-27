@@ -52,7 +52,7 @@ When a reaction is refused, a note under the card says why and goes after 15 sec
 
 **Commands:** `!voice rename Study hall`, `!voice limit 5`, `!voice lock`, `!voice hide`, `!voice allow @Sam` and the others [below](#commands)
 
-**Web page:** Members sign in on the dashboard and open **Your voice room**. Staff find it as **Control my voice room** at the end of **Play**, **Voice rooms**
+**Web page:** Members sign in on the dashboard and open **Your voice room**. Staff who manage the server find it in the menu behind their picture
 
 ## Lock or hide a room
 

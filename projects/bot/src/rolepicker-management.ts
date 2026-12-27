@@ -1,3 +1,4 @@
+import { ownPath } from "@neonflux/contracts/own-pages"
 import {
     MEMBER_ACCESS_ROLES,
     MEMBER_ACCESS_USERS,
@@ -260,7 +261,7 @@ export function handleRolePickerCommand(
     const reply = (content: string) => replyText(context, content),
         card = (value: Card) => replyCard(context, config.serverId, value)
     const prefix = replyPrefix(config.serverId, context.message.guildId)
-    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", "rolepicker")
+    const page = dashboardUrl(config.websiteUrl, config.serverId, config.scope?.mode === "multi", ownPath("rolepicker"))
     return Effect.gen(function* () {
         if (context.message.guildId !== config.serverId) return
         if (!store) {

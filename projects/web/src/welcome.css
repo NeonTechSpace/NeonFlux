@@ -416,16 +416,6 @@
 .pick-reason {
     display: block;
 }
-.pick-checked .quiet {
-    margin-left: -20px;
-}
-.pick-checked {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 12px;
-    color: var(--muted);
-}
 
 /* A list to put in order by dragging or with arrows */
 .order-list {

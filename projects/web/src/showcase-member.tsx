@@ -8,7 +8,7 @@ import { LoadProblem } from "./load-problem"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests, Refused, useRequests, waits } from "./member-requests"
-import { AskFirst, Mark, Mine, plural, Posted, shortTime, Split } from "./form-parts"
+import { AskFirst, Mark, plural, Posted, shortTime, Split } from "./form-parts"
 import { hasDraft, useStoredDraft, useTextScope } from "./drafts"
 
 const statusMarks: Record<Showcase["status"], JSX.Element> = {
@@ -144,13 +144,7 @@ type ShowcaseProps = {
 }
 
 export function ShowcaseMember(props: ShowcaseProps) {
-    return (
-        <Mine summary="My own showcases">
-            {() => (
-                <ShowcasePage key={JSON.stringify([sessionIdentity(props.sessionToken), props.serverId])} {...props} />
-            )}
-        </Mine>
-    )
+    return <ShowcasePage key={JSON.stringify([sessionIdentity(props.sessionToken), props.serverId])} {...props} />
 }
 function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcaseProps) {
     const [cursors, setCursors] = useState<string[]>([])

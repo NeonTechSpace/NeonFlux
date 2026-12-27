@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { afterEach, mock, test } from "node:test"
 import { JSDOM } from "jsdom"
-import { StrictMode, createElement } from "react"
+import { StrictMode, createElement, type ReactElement } from "react"
 import { getFunctionName } from "convex/server"
 import type { ConvexReactClient } from "convex/react"
 import { DashboardOverviewSection } from "@neonflux/contracts/setup"
 import type {
     DashboardConfigurationSnapshot,
+    DashboardMemberFeature,
     DashboardOverview,
     DashboardRolesView,
     DashboardSetupCheck,
@@ -19,6 +20,7 @@ import type { DashboardLocation, NavigateOptions } from "../src/dashboard.tsx"
 import { navigation, preloadSections } from "../src/dashboard-sections.tsx"
 import type { SectionId } from "../src/dashboard-sections.tsx"
 import { SearchPicker } from "../src/search-picker.tsx"
+import { AccountContext } from "../src/shell.tsx"
 import { parseSearch, stringifySearch } from "../src/search-params.ts"
 import { ConfigForm } from "../src/configuration-form.tsx"
 import { useLiveQuery } from "../src/live-query.ts"
@@ -43,6 +45,7 @@ afterEach(() => {
     window.sessionStorage.clear()
     window.localStorage.clear()
     setupCheck = null
+    memberFeatures = []
     overviewSections = defaultOverviewSections
     overviewConfigured = undefined
 })
@@ -97,10 +100,13 @@ const overview = (serverId: string): DashboardOverview => ({
 })
 // Views the sections render. Other configuration families stay loading, which is enough to count their subscriptions
 let setupCheck: DashboardSetupCheck | null = null
+let memberFeatures: DashboardMemberFeature[] = []
 function result(name: string, args: { serverId: string; family?: string }) {
     switch (name) {
         case "setupCheck:view":
             return setupCheck
+        case "dashboard:memberFeatureList":
+            return memberFeatures
         case "dashboardViews:overview":
             return overview(args.serverId)
         case "dashboardViews:general":
@@ -157,6 +163,7 @@ function harness(
         location: DashboardLocation
         navigate: (location: DashboardLocation, options?: NavigateOptions) => void
     },
+    around: (page: ReactElement) => ReactElement = (page) => page,
 ) {
     const watched: string[] = [],
         active = new Map<number, string>(),
@@ -206,7 +213,7 @@ function harness(
         ...extra,
     }
     const props = { session, client, accessAvailable: true, ...(refreshSession ? { refreshSession } : {}), ...routing }
-    const ui = render(createElement(ServerDashboard, props))
+    const ui = render(around(createElement(ServerDashboard, props)))
     return {
         ui,
         watched,
@@ -1392,10 +1399,7 @@ test("ServerDashboard canonicalizes non-canonical URLs in single mode, member vi
     })
     assert.deepEqual(moves, [])
     assert.ok(unavailable.ui.getByText(/You cannot open Logs/))
-    assert.equal(
-        unavailable.ui.getByRole("navigation", { name: "Member features" }).querySelector("[aria-current]"),
-        null,
-    )
+    assert.equal(unavailable.ui.getByRole("navigation", { name: "Your pages" }).querySelector("[aria-current]"), null)
     assert.equal(unavailable.ui.getAllByRole("link").length, 2)
     assert.deepEqual(unavailable.live(), [])
     cleanup()
@@ -1435,6 +1439,73 @@ test("ServerDashboard canonicalizes non-canonical URLs in single mode, member vi
         navigate: record,
     })
     assert.deepEqual(moves, [])
+})
+
+test("Everyone's own pages have an address of their own, on one server and on many", () => {
+    for (const [location, path] of [
+        [{ own: "rolepicker" }, "/me/roles"],
+        [{ own: "profile" }, "/me/profile"],
+        [{ server: "2", own: "showcase" }, "/servers/2/me/showcases"],
+    ] as const) {
+        assert.equal(dashboardHref(location), path)
+        assert.deepEqual(dashboardLocationFromPath(path), location)
+    }
+    for (const path of ["/me", "/me/settings", "/servers/2/me", "/servers/x/me/roles", "/me/roles/more"])
+        assert.equal(dashboardLocationFromPath(path)?.own, undefined, path)
+})
+
+test("A member's page always names itself in the address, also on links from before", async () => {
+    const memberServers = [
+            { id: "5", name: "Member server", icon: null, features: ["profile" as const, "rolepicker" as const] },
+        ],
+        moves: DashboardLocation[] = []
+    const opens = (mode: WebSession["mode"], location: DashboardLocation) => {
+        harness(mode, [], { memberServers }, undefined, { location, navigate: (next) => moves.push(next) })
+        cleanup()
+        return moves.splice(0)
+    }
+    assert.deepEqual(opens("single", {}), [{ own: "profile" }])
+    assert.deepEqual(opens("single", { section: "rolepicker" }), [{ own: "rolepicker" }])
+    assert.deepEqual(opens("multi", { server: "5" }), [{ server: "5", own: "profile" }])
+    assert.deepEqual(opens("multi", { server: "5", section: "rolepicker" }), [{ server: "5", own: "rolepicker" }])
+    assert.deepEqual(opens("multi", { server: "5", own: "profile" }), [])
+})
+
+test("Whoever manages a server reaches their own pages from the account menu, and the settings from there", async () => {
+    memberFeatures = ["rolepicker", "profile", "private"]
+    const account = { name: "Synthetic user", signingOut: false, onSignOut: () => {}, onSignOutEverywhere: () => {} }
+    const { ui, live } = harness("single", servers.slice(0, 1), {}, undefined, undefined, (page) =>
+        createElement(AccountContext.Provider, { value: account }, page),
+    )
+    assert.ok(!live().some((name) => name.includes("memberFeatureList")), "nothing is asked before someone wants it")
+    await click(ui.getByRole("button", { name: "Account: Synthetic user" }))
+    // React sees a pointer that enters as one that moves over the button from elsewhere
+    await act(async () => {
+        fireEvent.pointerOver(ui.getByRole("button", { name: "Account: Synthetic user" }))
+    })
+    const links = within(ui.getByRole("navigation", { name: "Your pages" })).getAllByRole("link")
+    assert.deepEqual(
+        links.map((link) => link.getAttribute("href")),
+        ["/me/roles", "/me/profile"],
+        "private cases are with the others in Protect",
+    )
+    await click(links[1]!)
+    assert.ok(ui.getByRole("heading", { level: 1, name: "Your profile" }))
+    assert.equal(ui.queryByRole("navigation", { name: "Areas" }), null)
+    await click(ui.getByRole("link", { name: "Back to the settings" }))
+    assert.ok(isOpen(ui, "overview"))
+})
+
+test("A manager's own page that is off leads to its settings", async () => {
+    memberFeatures = ["rolepicker"]
+    const moves: DashboardLocation[] = []
+    const { ui } = harness("single", servers.slice(0, 1), {}, undefined, {
+        location: { own: "profile" },
+        navigate: (next) => moves.push(next),
+    })
+    assert.ok(ui.getByText("This page is off on this server"))
+    await click(ui.getByRole("link", { name: "Open its settings" }))
+    assert.deepEqual(moves, [{ server: undefined, section: "profile" }])
 })
 
 test("CommandPalette tailors labels and empty copy for single-mode sections and member-view servers", async () => {

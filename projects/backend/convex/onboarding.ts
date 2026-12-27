@@ -1,4 +1,5 @@
 import { v } from "convex/values"
+import { ownPath } from "@neonflux/contracts/own-pages"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import type { RolesEvaluateResult } from "@neonflux/contracts/roles"
 import { dashboardUrl } from "@neonflux/contracts/service"
@@ -67,7 +68,7 @@ async function stepViews(
                 configuredWebsiteUrl(),
                 serverId,
                 configuredServerScope().mode === "multi",
-                "rolepicker",
+                ownPath("rolepicker"),
             )
             const menu = picker.enabled
                 ? picker.menus.find((row) => row.name === step.name && row.roleIds.length)

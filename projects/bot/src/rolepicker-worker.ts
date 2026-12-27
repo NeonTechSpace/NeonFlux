@@ -3,6 +3,7 @@ import type { Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, Exit } from "effect"
 import type { RolesStore } from "./roles-store.ts"
 import { rolePickerDisplay, type RolePickerStore } from "./rolepicker-store.ts"
+import type { RolePickerWatch } from "./rolepicker-watch.ts"
 import { contained } from "./contained.ts"
 import { evaluateRoleRequest, inLine, roleMemberContext, withRoleMember } from "./roles.ts"
 import { shareServerReads } from "./safety-permissions.ts"
@@ -19,7 +20,13 @@ const chainOf = ({ operation, single }: RolePickerReadyJob) =>
 
 // Website member requests from the dashboard job queue. The bot reads the member fresh, the backend decides with the current menus,
 // access lists and role rules, and role writes use the shared role lifecycle with one-time claims and no replay of uncertain outcomes
-export function processRolePickerPass(store: RolePickerStore, roles: RolesStore, serverId: string, client: Client) {
+export function processRolePickerPass(
+    store: RolePickerStore,
+    roles: RolesStore,
+    serverId: string,
+    client: Client,
+    watch?: RolePickerWatch,
+) {
     /** Handles the requests of one member. ready says whether another one may still start in this pass */
     const handleMember = (actorId: string, own: readonly RolePickerReadyJob[], ready: () => Effect.Effect<boolean>) =>
         Effect.gen(function* () {
@@ -54,7 +61,11 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                     })
                     const operation = started.job.operation
                     // Lookups finish at start with the member's role IDs. Refused requests are already recorded with their reason
-                    if (!started.proceed || operation.type === "lookup") return fresh
+                    if (!started.proceed || operation.type === "lookup") {
+                        if (operation.type === "lookup")
+                            yield* watch?.shown(actorId, fresh.context.roleIds) ?? Effect.void
+                        return fresh
+                    }
                     const applied = yield* Effect.exit(
                         evaluateRoleRequest(
                             roles,
@@ -86,16 +97,19 @@ export function processRolePickerPass(store: RolePickerStore, roles: RolesStore,
                     yield* inLine(
                         client,
                         `picked:${serverId}:${actorId}`,
-                        Effect.suspend(() =>
-                            store.complete({
-                                serverId,
-                                jobId: job.id,
-                                actorId,
-                                context: { ...after.context, roleIds: [...held!] },
-                                display: rolePickerDisplay(serverId, after.authority.roles),
-                                ...(outcome?.retryAfterMs !== undefined ? { waited: true as const } : {}),
-                            }),
-                        ),
+                        Effect.suspend(() => {
+                            const roleIds = [...held!]
+                            return store
+                                .complete({
+                                    serverId,
+                                    jobId: job.id,
+                                    actorId,
+                                    context: { ...after.context, roleIds },
+                                    display: rolePickerDisplay(serverId, after.authority.roles),
+                                    ...(outcome?.retryAfterMs !== undefined ? { waited: true as const } : {}),
+                                })
+                                .pipe(Effect.tap(() => watch?.shown(actorId, roleIds) ?? Effect.void))
+                        }),
                     )
                     return after
                 }).pipe(

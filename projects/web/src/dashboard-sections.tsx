@@ -261,7 +261,6 @@ export interface MemberViewProps {
     serverId: string
     connected: boolean
     connectionStatus?: ConnectionStatus | undefined
-    title?: string
 }
 type MemberView = ComponentType<MemberViewProps>
 const memberView = <C,>(component: C) => component as unknown as MemberView

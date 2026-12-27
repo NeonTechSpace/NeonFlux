@@ -38,7 +38,7 @@ NeonFlux: Shows what Jo wrote, the links and the level, in Jo's color
 
 ## Write a profile or showcase
 
-Members sign in on the dashboard, choose the server and open **Your profile** or **Showcases**. Staff who manage the server find their own as **My own profile** and **My own showcases** at the end of the two pages
+Members sign in on the dashboard, choose the server and open **Your profile** or **Your showcases**. Staff who manage the server find both in the menu behind their picture
 
 | In a showcase                                     | In a profile                   |
 | ------------------------------------------------- | ------------------------------ |

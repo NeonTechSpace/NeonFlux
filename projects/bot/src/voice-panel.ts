@@ -1,3 +1,4 @@
+import { ownPath } from "@neonflux/contracts/own-pages"
 import { reactions, type Client } from "@neontechspace/fluxerly/effect"
 import { syncReactionsEffect } from "@neontechspace/fluxerly/panels"
 import { Effect } from "effect"
@@ -26,7 +27,7 @@ export const voicePanelAction = (emoji: { readonly id?: string | null; readonly 
 
 /** The website page where a member controls their room, or undefined while the bot knows no website */
 export const voiceRoomPage = (websiteUrl: string | undefined, serverId: string, multi = false) =>
-    dashboardUrl(websiteUrl, serverId, multi, "voice")
+    dashboardUrl(websiteUrl, serverId, multi, ownPath("voice"))
 
 export const voicePanelCard = (page: string | undefined): Card => ({
     title: "Room controls",

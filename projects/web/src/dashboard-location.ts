@@ -1,3 +1,4 @@
+import { ownFeature, ownPath, type OwnFeature } from "@neonflux/contracts/own-pages"
 import { fuzzyOptions } from "./fuzzy.ts"
 /** The dashboard's map: five areas, each with a few features. A feature with several sections shows them as tabs */
 export const areas = [
@@ -345,6 +346,8 @@ export interface DashboardLocation {
     section?: SectionId | undefined
     /** An area's own page, while no section is open */
     area?: AreaId | undefined
+    /** A page of the person who is signed in, such as their roles, while no section is open */
+    own?: OwnFeature | undefined
     target?: string | undefined
 }
 
@@ -361,6 +364,7 @@ export function dashboardHref(location: DashboardLocation): string {
     const section = isSectionId(location.section) && location.section !== "overview" ? location.section : undefined
     const area = !section && isAreaId(location.area) ? location.area : undefined
     const anchor = location.target && /^(?:form|preset)-[a-z0-9-]+$/.test(location.target) ? "#" + location.target : ""
+    if (location.own) return `${server ? `/servers/${server}` : ""}/${ownPath(location.own)}`
     if (server && section) return `/servers/${server}/${section}` + anchor
     if (server) return `/servers/${server}` + (area ? `/${area}` : "")
     if (section) return `/${section}` + anchor
@@ -373,6 +377,10 @@ export function dashboardLocationFromPath(pathname: string): DashboardLocation |
     if (!pathname.startsWith("/") || pathname.startsWith("//") || pathname.includes("\\")) return undefined
     const segments = pathname.slice(1).split("/")
     if (segments.some((segment) => !segment)) return undefined
+    const own = segments.at(-2) === "me" ? ownFeature(segments.at(-1)) : undefined
+    if (own && segments.length === 2) return { own }
+    if (own && segments.length === 4 && segments[0] === "servers" && isServerId(segments[1]))
+        return { server: segments[1], own }
     if (segments.length === 1) {
         const [section] = segments
         if (isAreaId(section)) return { area: section }

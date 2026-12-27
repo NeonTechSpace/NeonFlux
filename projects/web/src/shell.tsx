@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from "r
 import type { CSSProperties, MouseEvent, ReactNode } from "react"
 import { BrandMark } from "./brand-mark"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
+import type { OwnFeature } from "@neonflux/contracts/own-pages"
 import {
     areas,
     dashboardHref,
@@ -88,6 +89,16 @@ export interface Account {
 }
 export const AccountContext = createContext<Account | undefined>(undefined)
 
+/** The pages of the person who is signed in on the open server, such as their roles and their profile */
+export interface OwnPages {
+    pages: ReadonlyArray<{ id: OwnFeature; name: string }>
+    open: OwnFeature | undefined
+    /** Someone reaches for the menu, so the pages are looked up before it opens */
+    want: () => void
+    link: (id: OwnFeature) => ReturnType<typeof placeLink>
+}
+export const OwnPagesContext = createContext<OwnPages | undefined>(undefined)
+
 function safeAvatarUrl(raw: string | null | undefined): string | undefined {
     const trimmed = raw?.trim()
     if (!trimmed) return undefined
@@ -124,6 +135,7 @@ function UserAvatar({ name, avatar }: { name: string; avatar?: string | null | u
 }
 function AccountMenu({ account }: { account: Account }) {
     const [open, setOpen] = useState(false)
+    const own = useContext(OwnPagesContext)
     const root = useRef<HTMLDivElement>(null),
         id = useId()
     useEffect(() => {
@@ -158,6 +170,8 @@ function AccountMenu({ account }: { account: Account }) {
                 aria-label={`Account: ${account.name}`}
                 aria-expanded={open}
                 aria-controls={open ? id : undefined}
+                onPointerEnter={own?.want}
+                onFocus={own?.want}
                 onClick={() => setOpen(!open)}
             >
                 <UserAvatar name={account.name} avatar={account.avatar} />
@@ -165,6 +179,26 @@ function AccountMenu({ account }: { account: Account }) {
             {open && (
                 <div id={id} className="account-menu">
                     <p>{account.name}</p>
+                    {own && own.pages.length > 0 && (
+                        <nav aria-label="Your pages">
+                            {own.pages.map((page) => {
+                                const link = own.link(page.id)
+                                return (
+                                    <a
+                                        key={page.id}
+                                        {...link}
+                                        aria-current={page.id === own.open ? "page" : undefined}
+                                        onClick={(event) => {
+                                            link.onClick(event)
+                                            setOpen(false)
+                                        }}
+                                    >
+                                        {page.name}
+                                    </a>
+                                )
+                            })}
+                        </nav>
+                    )}
                     <MotionToggle />
                     <a href="https://neonflux.neontechspace.com/docs/" target="_blank" rel="noopener noreferrer">
                         Help and guides
