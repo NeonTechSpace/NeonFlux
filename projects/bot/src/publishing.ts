@@ -66,9 +66,12 @@ export const inputContent = (value: PublishingContent) => ({
     embeds: value.embed && !emptyPublishingEmbed(value.embed) ? [value.embed] : [],
 })
 
-const withoutImage = (value: PublishingContent): PublishingContent => {
-    const { image: _, ...embed } = value.embed ?? {}
-    return value.embed ? { ...value, embed } : value
+// The stored form names a color for every embed, so one that held only a picture has nothing but black left
+const withoutImage = ({ embed, ...value }: PublishingContent): PublishingContent => {
+    const { image: _, color, ...rest } = embed ?? {}
+    return emptyPublishingEmbed(rest)
+        ? value
+        : { ...value, embed: { ...rest, ...(color === undefined ? {} : { color }) } }
 }
 
 /** The one role the text of an alert or feed post names, which that message may notify. The backend writes that text, never a member */

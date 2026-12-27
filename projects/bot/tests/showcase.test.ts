@@ -359,12 +359,24 @@ test("A showcase grant posts as the bot without mentions, names the fix when the
 })
 
 test("A showcase whose picture became a file can still be edited, and one whose text someone changed cannot", async (t) => {
-    const scenarios = {
-        "the picture is a file": { attached: true, description: "Text", edited: true },
-        "the picture is gone without a file": { attached: false, description: "Text", edited: false },
-        "the text is another": { attached: true, description: "Other", edited: false },
+    const cases = {
+        "the picture is a file": { attached: true, text: "Text", edited: true },
+        "the picture is gone without a file": { attached: false, text: "Text", edited: false },
+        "the text is another": { attached: true, text: "Other", edited: false },
     }
-    for (const [name, { attached, description, edited }] of Object.entries(scenarios))
+    const image = { url: "https://example.org/shot.png" }
+    // How a showcase looks in a channel, and as a post in a gallery, where the embed held nothing but the picture
+    const layouts = {
+        "an embed": (text: string): PublishingContent => ({
+            content: "",
+            embed: { title: "My game", description: text, author: { name: "Member" }, image },
+        }),
+        "a plain message": (text: string): PublishingContent => ({ content: text, embed: { image } }),
+    }
+    const scenarios = Object.entries(layouts).flatMap(([layout, write]) =>
+        Object.entries(cases).map(([name, scenario]) => [`${layout}, ${name}`, { ...scenario, write }] as const),
+    )
+    for (const [name, { attached, text, edited, write }] of scenarios)
         await t.test(name, async () => {
             await Effect.runPromise(
                 Effect.scoped(
@@ -374,27 +386,32 @@ test("A showcase whose picture became a file can still be edited, and one whose 
                         platform(bot, { actorOwner: false, actorPermissions: 0n })
                         const now = yield* Clock.currentTimeMillis,
                             messageId = f.nextId(),
-                            image = { url: "https://example.org/shot.png" }
-                        const embed = { title: "My game", description: "Text", author: { name: "Member" }, image },
-                            content: PublishingContent = { content: "", embed: { ...embed, description: "New" } }
-                        const shown = (value: object, attachments: ReturnType<typeof f.attachment>[] = []) => ({
+                            content = write("New")
+                        const shown = (
+                            value: { content: string; embed?: object },
+                            attachments: ReturnType<typeof f.attachment>[] = [],
+                        ) => ({
                             body: f.message({
                                 id: messageId,
                                 channel_id: f.ids.channel,
                                 author: f.botUser(),
-                                content: "",
+                                content: value.content,
                                 attachments,
-                                embeds: [{ type: "rich", ...value }],
+                                embeds:
+                                    value.embed && Object.keys(value.embed).length
+                                        ? [{ type: "rich", ...value.embed }]
+                                        : [],
                             }),
                         })
-                        const { image: _, ...pictureless } = embed
+                        const before = write(text),
+                            { image: _, ...pictureless } = before.embed!
                         bot.rest.respond(
                             `GET /channels/${f.ids.channel}/messages/${messageId}`,
-                            shown({ ...pictureless, description }, attached ? [f.attachment()] : []),
+                            shown({ ...before, embed: pictureless }, attached ? [f.attachment()] : []),
                         )
                         const edits = bot.rest.respond(
                             `PATCH /channels/${f.ids.channel}/messages/${messageId}`,
-                            shown(content.embed!),
+                            shown(content),
                         )
                         const remote = publishingBoundary({
                             dispatch: () =>
@@ -414,7 +431,7 @@ test("A showcase whose picture became a file can still be edited, and one whose 
                             action: "edit",
                             channelId: f.ids.channel,
                             messageId,
-                            expectedContent: canonicalPublishingContent({ content: "", embed }),
+                            expectedContent: canonicalPublishingContent(write("Text")),
                             source: { type: "showcase", jobId: "synthetic_showcase_job", createdAt: now },
                             provenance: { type: "showcase", showcaseNo: 1 },
                             content,
