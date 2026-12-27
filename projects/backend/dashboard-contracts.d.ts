@@ -485,6 +485,7 @@ import type { GreetingsSettings } from "@neonflux/contracts/greetings"
 import type { HelpDeskAnswer, HelpDeskSettings } from "@neonflux/contracts/helpdesk"
 import type { LevelingSettings } from "@neonflux/contracts/leveling"
 import type { LfgSettings } from "@neonflux/contracts/lfg"
+import type { MemberRequestJob } from "@neonflux/contracts/member-content"
 import type { MetadataLogsSettings } from "@neonflux/contracts/metadata-logs"
 import type { MilestonesRoute, MilestonesSettings } from "@neonflux/contracts/milestones"
 import type {
@@ -519,7 +520,7 @@ import type {
 } from "@neonflux/contracts/schedules"
 import type { ServerExportPage } from "@neonflux/contracts/server-export"
 import type { MemberAccessLists } from "@neonflux/contracts/shared"
-import type { Showcase, ShowcaseJob, ShowcaseSettings } from "@neonflux/contracts/showcases"
+import type { Showcase, ShowcaseChange, ShowcaseChannel, ShowcaseSettings } from "@neonflux/contracts/showcases"
 import type { SidebarLink } from "@neonflux/contracts/sidebar"
 import type { StickyMessage } from "@neonflux/contracts/sticky"
 import type { SuggestionsDefinition, SuggestionsSettings } from "@neonflux/contracts/suggestions"
@@ -710,9 +711,11 @@ export interface DashboardRolePickerQueueResult {
 export interface DashboardShowcaseMember {
     serverId: string
     settings: ShowcaseSettings
+    /** What the bot last saw of the showcase channel. Absent until it looked */
+    channel?: ShowcaseChannel
     showcases: Showcase[]
     nextCursor: string | null
-    requests: Array<ShowcaseJob & { unconfirmed?: true }>
+    requests: Array<MemberRequestJob<ShowcaseChange> & { unconfirmed?: true }>
 }
 /**
  * The member view of profiles: The member's own profile, their current birthday sign-up with their choice to show it on the profile, or

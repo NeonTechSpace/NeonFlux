@@ -51,7 +51,7 @@ Members sign in on the dashboard, choose the server and open **Your profile** or
 - Members change and delete their showcases on the website, and the post in the channel follows. A text that is not saved yet waits in the browser tab
 - A profile also shows the member's [level](./leveling.md) and rank while levels are on. A member who signed up for a [birthday post](./birthdays.md) can choose to show the day and month, never a year or age
 
-In a forum or media channel, every showcase becomes a post of its own
+In a forum or media channel, every showcase becomes a post of its own. If the channel has tags, members choose them on the website too. Tags that only staff may set are not offered
 
 ## Limit how often and who
 

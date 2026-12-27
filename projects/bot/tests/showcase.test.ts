@@ -67,7 +67,11 @@ function showcaseBoundary(
                 lists.push(input)
                 return { showcases: input.beforeNo ? [] : listed, more: listed.length > 0 && !input.beforeNo }
             }),
-        ready: () => Effect.sync(() => ({ jobs: jobs.splice(0) })),
+        ready: () =>
+            Effect.sync(() => ({
+                jobs: jobs.splice(0),
+                ...(state.settings.channelId ? { channelId: state.settings.channelId } : {}),
+            })),
         start: (input) =>
             Effect.sync(() => {
                 started.push(structuredClone(input))
@@ -979,6 +983,92 @@ test("The picture of a showcase in a forum post becomes a file from Fluxer's own
                 ),
             )
         })
+})
+
+test("The bot tells the backend which tags members can choose, gives them to a new post and keeps staff tags on an edited one", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({ token: "synthetic-showcase-token" }),
+                    f = bot.fixtures
+                platform(bot, { actorOwner: false, actorPermissions: 0n })
+                const threadId = f.nextId(),
+                    now = yield* Clock.currentTimeMillis
+                const tag = (id: string, name: string, moderated = false) => ({
+                    id,
+                    name,
+                    moderated,
+                    emoji_id: null,
+                    emoji_name: null,
+                })
+                bot.rest.respond("GET /channels/6102", {
+                    body: f.forumChannel({
+                        id: "6102",
+                        type: 16,
+                        flags: 16,
+                        available_tags: [tag("71", "Bot"), tag("72", "Art"), tag("73", "Staff pick", true)],
+                    }),
+                })
+                bot.rest.respond(`GET /channels/${threadId}`, {
+                    body: f.thread({ id: threadId, parent_id: "6102", applied_tags: ["73", "71"] }),
+                })
+                const edits = bot.rest.respond(`PATCH /channels/${threadId}`, { body: f.thread({ id: threadId }) })
+                const content: PublishingContent = { content: "Mine" }
+                const grant = (action: "send" | "edit"): PublishingGrant => ({
+                    attemptId: "synthetic_showcase_tags",
+                    postNo: 1,
+                    generation: 1,
+                    sourceId: "showcase_synthetic_showcase_job",
+                    actorId: f.ids.bot,
+                    botId: f.ids.bot,
+                    action,
+                    channelId: action === "send" ? "6102" : threadId,
+                    ...(action === "edit"
+                        ? { messageId: threadId, expectedContent: canonicalPublishingContent(content) }
+                        : {}),
+                    source: { type: "showcase", jobId: "synthetic_showcase_job", createdAt: now },
+                    provenance: { type: "showcase", showcaseNo: 1 },
+                    content,
+                    canonicalContent: canonicalPublishingContent(content),
+                    dispatchExpiresAt: now + 120000,
+                    nativeDeadlineMs: 5000,
+                })
+                const change = { title: "Game", text: "Mine", links: [] }
+                const grants = [undefined, grant("send"), grant("edit")],
+                    given: unknown[] = []
+                const b = showcaseBoundary(
+                    [
+                        queued(f.ids.user, { type: "look" }),
+                        queued(f.ids.user, { type: "create", ...change }),
+                        queued(f.ids.user, { type: "edit", showcaseNo: 1, ...change }),
+                    ],
+                    () => {
+                        const next = grants.shift()
+                        return next ? { grant: next, tagIds: ["72"] } : {}
+                    },
+                )
+                Object.assign(b.state.settings, { channelId: "6102" })
+                yield* processShowcasePass(b.store, publishingBoundary().store, f.ids.guild, bot.client, (...args) => {
+                    given.push(args[8])
+                    return Effect.succeed({ outcome: "sent" as const, acknowledged: true })
+                })
+                assert.deepEqual(b.started[0]!.channel, {
+                    id: "6102",
+                    forum: true,
+                    tagRequired: true,
+                    tags: [
+                        { id: "71", name: "Bot" },
+                        { id: "72", name: "Art" },
+                    ],
+                })
+                assert.deepEqual(given, [["72"], ["72"]])
+                assert.deepEqual(
+                    edits.requests().map((request) => request.body),
+                    [{ applied_tags: ["73", "72"] }],
+                )
+            }),
+        ),
+    )
 })
 
 test("Deleting a forum showcase deletes the post thread, falling back to deleting the starter message without Manage threads", async (t) => {

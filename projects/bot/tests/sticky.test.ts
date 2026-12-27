@@ -227,6 +227,36 @@ test("a member message reposts the sticky, records the new copy and deletes only
     )
 })
 
+test("a sticky that still is the newest message with its text stays where it is, and any other one moves", async () => {
+    await run([sticky()], (bot, native, memory) =>
+        Effect.gen(function* () {
+            const f = bot.fixtures,
+                newest = (id: string, content: string) =>
+                    native.setHistory([f.message({ id, channel_id: channelId, author: f.botUser(), content })])
+            // What came after it was deleted before the repost
+            newest("900", "Read the pinned rules")
+            yield* say(bot, memberId, "sent and deleted")
+            yield* bot.idle()
+            assert.deepEqual([native.copies(), native.deleted()], [[], []])
+            assert.equal(memory.rows.get(channelId)!.messageId, "900")
+            // The same text saved again
+            yield* say(bot, adminId, `!sticky add <#${channelId}> Read the pinned rules`, "5002")
+            yield* bot.idle()
+            assert.deepEqual(native.copies(), [])
+            // A new text shows at once
+            yield* say(bot, adminId, `!sticky add <#${channelId}> Read them twice`, "5002")
+            yield* bot.idle()
+            assert.deepEqual([native.copies(), native.deleted()], [["Read them twice"], ["900"]])
+            // Another message is the newest
+            newest("2000", "hello")
+            yield* TestClock.adjust("1 hour")
+            yield* say(bot, memberId, "hello")
+            yield* bot.idle()
+            assert.deepEqual(native.copies(), ["Read them twice", "Read them twice"])
+        }),
+    )
+})
+
 test("the sticky moves once below several posts of NeonFlux, and a member's message never waits for them", async () => {
     await run([sticky()], (bot, native) =>
         Effect.gen(function* () {
@@ -398,7 +428,7 @@ test("a copy whose send had an unknown outcome is found among the 50 newest mess
             yield* bot.idle()
             assert.deepEqual(
                 [native.deleted(), memory.rows.get(channelId)!.messageId, native.historyReads()],
-                [[], "900", []],
+                [[], "900", ["1"]],
             )
             // Fluxer kept that copy as 1500. Members' messages and the bot's other messages are never touched
             native.setHistory([
@@ -410,13 +440,25 @@ test("a copy whose send had an unknown outcome is found among the 50 newest mess
             yield* TestClock.adjust("30 seconds")
             yield* say(bot, memberId, "again")
             yield* bot.idle()
-            assert.deepEqual([native.historyReads(), native.deleted()], [["50"], ["1500", "900"]])
+            assert.deepEqual(
+                [native.historyReads(), native.deleted()],
+                [
+                    ["1", "50"],
+                    ["1500", "900"],
+                ],
+            )
             assert.equal(memory.rows.get(channelId)!.messageId, "1001")
-            // A settled channel reads no history
+            // A settled channel reads only its newest message
             yield* TestClock.adjust("30 seconds")
             yield* say(bot, memberId, "once more")
             yield* bot.idle()
-            assert.deepEqual([native.historyReads(), native.deleted()], [["50"], ["1500", "900", "1001"]])
+            assert.deepEqual(
+                [native.historyReads(), native.deleted()],
+                [
+                    ["1", "50", "1"],
+                    ["1500", "900", "1001"],
+                ],
+            )
         }),
     )
 })

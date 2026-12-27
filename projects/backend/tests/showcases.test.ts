@@ -112,6 +112,12 @@ async function fixture() {
                 operation,
             })
         ).jobId
+    const look = async () =>
+        t.mutation(api.showcases.look, {
+            sessionToken: await token(),
+            serverId: "10",
+            requestId: `00000000-0000-4000-9000-${String(++request).padStart(12, "0")}`,
+        })
     const view = async (cursor?: string) =>
         t.query(api.showcases.member, { sessionToken: await token(), serverId: "10", ...(cursor ? { cursor } : {}) })
     const start = async (jobId: string, who = member()) =>
@@ -183,7 +189,7 @@ async function fixture() {
         now += ms
         session = undefined
     }
-    return { t, raw, http, manage, ask, view, start, deliver, complete, post, automod, later }
+    return { t, raw, http, manage, ask, look, view, start, deliver, complete, post, automod, later }
 }
 
 test("Managers configure showcases in chat with the audit log, and members see the feature at sign-in", async () => {
@@ -236,6 +242,94 @@ test("Managers configure showcases in chat with the audit log, and members see t
             { id: "profile", state: "off" },
         ],
     )
+})
+
+test("The bot looks at the channel for the page, and a showcase in a gallery is a plain post with the tags its author chose", async () => {
+    const f = await fixture()
+    await f.manage({ type: "settings", enabled: true, channelId: "40" })
+    const gallery = {
+        id: "40",
+        forum: true,
+        tagRequired: true,
+        tags: [
+            { id: "71", name: "Bot" },
+            { id: "72", name: "Art" },
+        ],
+    }
+    const queue = () => f.http("/showcase/ready", { looks: true })
+    const begin = async (jobId: string, channel: unknown = gallery) =>
+        (await f.http("/showcase/start", { jobId, actorId: "20", member: member(), channel })) as ShowcaseStartResult
+
+    assert.equal((await f.view()).channel, undefined)
+    await f.look()
+    const { jobs, channelId } = await queue()
+    assert.equal(channelId, "40")
+    assert.deepEqual(
+        jobs.map((job: ShowcaseJob) => job.operation),
+        [{ type: "look" }],
+    )
+    // A bot from before this knows no such request
+    assert.deepEqual(await f.http("/showcase/ready", {}), { jobs: [] })
+    assert.equal((await begin(jobs[0].id)).job.state, "applied")
+    const seen = await f.view()
+    assert.deepEqual(seen.channel, gallery)
+    assert.deepEqual(seen.requests, [], "a look is no news for the page")
+    // The answer holds for a while
+    await f.look()
+    assert.deepEqual((await queue()).jobs, [])
+    f.later(300001)
+    await f.look()
+    assert.equal((await queue()).jobs.length, 1)
+    await begin((await queue()).jobs[0].id)
+
+    // A tag that is gone since does not count
+    const refused = await begin(await f.ask({ type: "create", ...content, tagIds: ["99"] }))
+    assert.match(refused.job.error!, /Choose at least one tag/)
+    const jobId = await f.ask({ type: "create", ...content, tagIds: ["72", "99"] }),
+        started = await begin(jobId)
+    assert.deepEqual(started.tagIds, ["72"])
+    assert.equal("tagIds" in started.job.operation, false)
+    assert.deepEqual(started.grant!.content, {
+        content:
+            "Built over a weekend <\u200b@21>\n\n<https://example.org/repo>\n\n-# By Synthetic \\<\u200b@1\\> member",
+        embed: { image: { url: "https://example.org/shot.png" } },
+    })
+    await f.deliver(started.grant!, "sent", "500", "600")
+    await f.complete(jobId)
+    assert.deepEqual((await f.view()).showcases[0]!.tagIds, ["72"])
+
+    // An edit names the tags only when they changed, and one from a page without tags leaves them alone
+    const edit = async (operation: object) => {
+        f.later(60000)
+        const id = await f.ask({ type: "edit", showcaseNo: 1, ...content, ...operation }),
+            result = await begin(id)
+        await f.deliver(result.grant!, "sent")
+        await f.complete(id)
+        return result.tagIds
+    }
+    assert.equal(await edit({ text: "New", tagIds: ["72"] }), undefined)
+    assert.equal(await edit({ text: "Newer" }), undefined)
+    assert.deepEqual(await edit({ tagIds: ["71", "72"] }), ["71", "72"])
+    assert.deepEqual((await f.view()).showcases[0]!.tagIds, ["71", "72"])
+
+    // A text too long for a message goes into the embed
+    f.later(600000)
+    const long = await begin(
+        await f.ask({
+            type: "create",
+            title: "Long",
+            text: "x".repeat(1000),
+            links: [1, 2, 3].map((no) => `https://example.org/${String(no).repeat(400)}`),
+            tagIds: ["71"],
+        }),
+    )
+    assert.equal(long.grant!.content.content, "")
+    assert.equal(long.grant!.content.embed!.title, "Long")
+    // Another channel takes its tags along
+    await f.manage({ type: "settings", channelId: "41" })
+    const moved = await f.view()
+    assert.equal(moved.channel, undefined)
+    assert.equal(moved.showcases.at(-1)!.tagIds, undefined)
 })
 
 test("A website showcase posts through publishing as the bot, edits its message and deletes it", async () => {

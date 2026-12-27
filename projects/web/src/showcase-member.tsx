@@ -1,11 +1,13 @@
 import type { ConvexReactClient } from "convex/react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { JSX } from "react"
 import {
+    SHOWCASE_TAGS,
     showcasePicture,
     type Showcase,
+    type ShowcaseChannel,
     type ShowcaseContent,
-    type ShowcaseMemberOperation,
+    type ShowcaseChange,
 } from "@neonflux/contracts/showcases"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { useLiveQuery } from "./live-query"
@@ -13,7 +15,7 @@ import { LoadProblem } from "./load-problem"
 import { SectionSkeleton } from "./section-skeleton"
 import { localTime } from "./time"
 import { MemberRequests, Refused, useRequests, waits } from "./member-requests"
-import { AskFirst, Mark, plural, Posted, shortTime, Split } from "./form-parts"
+import { AskFirst, Mark, Picks, plural, Posted, shortTime, Split } from "./form-parts"
 import { hasDraft, useStoredDraft, useTextScope } from "./drafts"
 
 const statusMarks: Record<Showcase["status"], JSX.Element> = {
@@ -29,31 +31,47 @@ export const linkLines = (value: string) =>
         .map((line) => line.trim())
         .filter(Boolean)
 
+/** What someone writes for a showcase, with the tags they chose where the channel offers any */
+type Written = ShowcaseContent & { tagIds?: string[] }
 /** The stored name of what someone wrote for a showcase, or for a new one */
 const draftOf = (showcaseNo?: number) => `showcase:${showcaseNo ?? "new"}`
 /** What a request is about: One showcase, or a new one */
-const kind = (operation: ShowcaseMemberOperation) =>
-    operation.type === "create" ? "new" : String(operation.showcaseNo)
+const kind = (operation: ShowcaseChange) => (operation.type === "create" ? "new" : String(operation.showcaseNo))
 function ShowcaseForm({
     initial,
     showcaseNo,
+    channel,
     submitLabel,
     disabled,
     onSubmit,
     onCancel,
 }: {
-    initial: ShowcaseContent
+    initial: Written
+    /** The channel it goes to or stands in, once the bot looked at it */
+    channel: ShowcaseChannel | undefined
     showcaseNo?: number | undefined
     submitLabel: string
     disabled: boolean
     /** Resolves to whether the bot has it now, so the written text need not be kept anymore */
-    onSubmit: (content: ShowcaseContent) => Promise<boolean>
+    onSubmit: (content: Written) => Promise<boolean>
     onCancel?: () => void
 }) {
-    const [start] = useState({ title: initial.title, text: initial.text, links: initial.links.join("\n") })
+    const [start] = useState({
+        title: initial.title,
+        text: initial.text,
+        links: initial.links.join("\n"),
+        tags: initial.tagIds?.join(" ") ?? "",
+    })
     const draft = useStoredDraft(draftOf(showcaseNo), start, "Showcase"),
-        { title, text, links } = draft.value,
+        // A draft from before there were tags has none
+        { title, text, links, tags } = { ...start, ...draft.value },
         picture = showcasePicture(linkLines(links))
+    const offered = channel?.forum ? channel.tags : [],
+        chosen = offered.filter((tag) => tags.split(" ").includes(tag.id)).map((tag) => tag.id),
+        missesTag = offered.length > 0 && channel?.tagRequired === true && !chosen.length
+    const described = text.trim() || "What it is and how you made it",
+        shownLinks = linkLines(links).filter((link) => link !== picture),
+        image = picture ? { image: { url: picture } } : {}
     const change = (patch: Partial<typeof start>) => {
         const next = { ...draft.value, ...patch }
         if (JSON.stringify(next) === JSON.stringify(start)) draft.clear()
@@ -64,8 +82,13 @@ function ShowcaseForm({
             className="role-section"
             onSubmit={(event) => {
                 event.preventDefault()
-                if (disabled || linkLines(links).length > 3) return
-                void onSubmit({ title: title.trim(), text: text.trim(), links: linkLines(links) }).then((sent) => {
+                if (disabled || missesTag || linkLines(links).length > 3) return
+                void onSubmit({
+                    title: title.trim(),
+                    text: text.trim(),
+                    links: linkLines(links),
+                    ...(offered.length ? { tagIds: chosen } : {}),
+                }).then((sent) => {
                     if (sent) draft.forget()
                 })
             }}
@@ -73,18 +96,27 @@ function ShowcaseForm({
             <Split
                 preview={
                     <Posted
-                        message={{
-                            content: "",
-                            embed: {
-                                author: { name: "You" },
-                                title: title.trim() || "Your project",
-                                description: [
-                                    text.trim() || "What it is and how you made it",
-                                    ...linkLines(links).filter((link) => link !== picture),
-                                ].join("\n\n"),
-                                ...(picture ? { image: { url: picture } } : {}),
-                            },
-                        }}
+                        message={
+                            channel?.forum
+                                ? {
+                                      content: [
+                                          `**${title.trim() || "Your project"}**`,
+                                          described,
+                                          ...shownLinks,
+                                          "-# By you",
+                                      ].join("\n\n"),
+                                      ...(picture ? { embed: image } : {}),
+                                  }
+                                : {
+                                      content: "",
+                                      embed: {
+                                          author: { name: "You" },
+                                          title: title.trim() || "Your project",
+                                          description: [described, ...shownLinks].join("\n\n"),
+                                          ...image,
+                                      },
+                                  }
+                        }
                     />
                 }
             >
@@ -120,9 +152,25 @@ function ShowcaseForm({
                     />
                     {linkLines(links).length > 3 && <span className="field-help error-text">Three links fit</span>}
                 </label>
+                {offered.length > 0 && (
+                    <Picks
+                        label={channel?.tagRequired ? "Tags, at least one" : "Tags"}
+                        values={chosen}
+                        options={offered.map((tag) => ({ value: tag.id, label: tag.name }))}
+                        disabled={disabled}
+                        onChange={(id, on) =>
+                            change({
+                                tags: (on
+                                    ? [...chosen, id].slice(-SHOWCASE_TAGS)
+                                    : chosen.filter((other) => other !== id)
+                                ).join(" "),
+                            })
+                        }
+                    />
+                )}
             </Split>
             <div className="actions">
-                <button type="submit" disabled={disabled || linkLines(links).length > 3}>
+                <button type="submit" disabled={disabled || missesTag || linkLines(links).length > 3}>
                     {submitLabel}
                 </button>
                 {onCancel && (
@@ -163,7 +211,15 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
         [left, setLeft] = useState<readonly number[]>([]),
         [writing, setWriting] = useState<boolean>()
     const remote = view.data?.serverId === serverId ? view.data : undefined
-    const { open, send, close } = useRequests<ShowcaseMemberOperation>({
+    // The bot looks at the channel for its tags. Without an answer the page works as it does in a channel without tags
+    const asks = connected && remote !== undefined
+    useEffect(() => {
+        if (asks)
+            void client
+                .mutation(dashboardApi.showcaseLook, { sessionToken, serverId, requestId: crypto.randomUUID() })
+                .catch(() => {})
+    }, [client, sessionToken, serverId, asks])
+    const { open, send, close } = useRequests<ShowcaseChange>({
         rows: remote?.requests,
         kind,
         ask: (operation, requestId) =>
@@ -204,11 +260,13 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
         </LoadProblem>
     )
     if (!remote) return problem || <SectionSkeleton label="Loading your showcases…" />
-    const { settings } = remote,
+    const { settings, channel } = remote,
+        tagNames = (row: Showcase) =>
+            channel?.tags.filter((tag) => row.tagIds?.includes(tag.id)).map((tag) => tag.name) ?? [],
         next = view.current ? remote.nextCursor : null
     const titled = (showcaseNo: number) =>
         remote.showcases.find((row) => row.showcaseNo === showcaseNo)?.title ?? `showcase ${showcaseNo}`
-    const label = (operation: ShowcaseMemberOperation) =>
+    const label = (operation: ShowcaseChange) =>
         operation.type === "create"
             ? `Post ${operation.title}`
             : operation.type === "edit"
@@ -216,7 +274,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
               : `Delete ${titled(operation.showcaseNo)}`
     const editContent = (row: Showcase) => {
         const operation = latest(row.showcaseNo)?.operation
-        return operation?.type === "edit" ? operation : row
+        return operation?.type === "edit" ? { ...row, ...operation } : row
     }
     // The limits show once they are reached. The newest ones are on the first page
     const kept = remote.showcases.filter((row) => row.status !== "failed"),
@@ -257,6 +315,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                                 <>
                                     <ShowcaseForm
                                         initial={editContent(row)}
+                                        channel={row.tagIds ? channel : undefined}
                                         showcaseNo={row.showcaseNo}
                                         submitLabel="Save changes"
                                         disabled={
@@ -280,6 +339,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                             ) : (
                                 <>
                                     <p className="play-showcase-text">{row.text}</p>
+                                    {tagNames(row).length > 0 && <p className="muted">{tagNames(row).join(", ")}</p>}
                                     {row.links.length > 0 && (
                                         <ul className="play-showcase-links">
                                             {row.links.map((link, index) => (
@@ -364,6 +424,7 @@ function ShowcasePage({ client, sessionToken, serverId, connected }: ShowcasePro
                     <ShowcaseForm
                         key={recoverCreate ? JSON.stringify(recoverCreate) : "new"}
                         initial={recoverCreate ?? { title: "", text: "", links: [] }}
+                        channel={channel}
                         submitLabel="Post showcase"
                         disabled={!connected || !view.fresh || createPending || !settings.channelId}
                         onSubmit={(content) => send({ type: "create", ...content })}

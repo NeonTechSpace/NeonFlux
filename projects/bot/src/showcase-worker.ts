@@ -1,10 +1,12 @@
 import { dashboardPage } from "./signalled-worker.ts"
 import type { MemberContentContext } from "@neonflux/contracts/member-content"
-import { errors, type Client } from "@neontechspace/fluxerly/effect"
+import { SHOWCASE_TAGS, type ShowcaseChannel } from "@neonflux/contracts/showcases"
+import { ChannelFlags, errors, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect } from "effect"
 import { memberName } from "./member-evidence.ts"
 import { fixSentence } from "./permission-fix.ts"
 import { performPublishingGrant, permissionRefused } from "./publishing.ts"
+import { forumType } from "./publishing-permissions.ts"
 import type { PublishingStore } from "./publishing-store.ts"
 import { readSafetyAuthority } from "./safety-permissions.ts"
 import { attachShowcasePicture, type LoadPicture } from "./showcase-picture.ts"
@@ -84,6 +86,50 @@ function removeShowcasePost(
     )
 }
 
+/** What members can choose for a showcase in its channel. A tag only staff may set stays out. Undefined when the channel cannot be read now */
+const readShowcaseChannel = (client: Client, serverId: string, channelId: string) =>
+    client.channels.fetch(channelId, { timeoutMs: 5000 }).pipe(
+        Effect.map((channel): ShowcaseChannel | undefined =>
+            "guildId" in channel && channel.guildId === serverId
+                ? {
+                      id: channel.id,
+                      forum: forumType(channel.type),
+                      tagRequired: "flags" in channel && ((channel.flags ?? 0) & ChannelFlags.RequireTag) !== 0,
+                      tags: ("availableTags" in channel ? (channel.availableTags ?? []) : [])
+                          .filter((tag) => !tag.moderated)
+                          .map(({ id, name }) => ({ id, name })),
+                  }
+                : undefined,
+        ),
+        Effect.catch(() => Effect.succeed(undefined)),
+    )
+/** Renames an edited post and changes its tags in one request, where tags that members cannot choose stay. The showcase counts as changed without it */
+function followEdit(
+    client: Client,
+    threadId: string,
+    name: string | undefined,
+    tagIds: readonly string[] | undefined,
+    offered: ShowcaseChannel | undefined,
+) {
+    return Effect.gen(function* () {
+        let tags: string[] | undefined
+        if (tagIds) {
+            const post = yield* client.channels.fetch(threadId, { timeoutMs: 5000 }),
+                applied = "appliedTagIds" in post ? (post.appliedTagIds ?? []) : []
+            tags = [
+                ...applied.filter((id) => !offered?.tags.some((tag) => tag.id === id)),
+                ...tagIds.filter((id) => offered?.tags.some((tag) => tag.id === id)),
+            ].slice(0, SHOWCASE_TAGS)
+        }
+        if (name || tags)
+            yield* client.threads.edit(
+                threadId,
+                { ...(name ? { name } : {}), ...(tags ? { appliedTagIds: tags } : {}) },
+                { timeoutMs: 5000 },
+            )
+    }).pipe(Effect.catch(() => Effect.void))
+}
+
 // Website showcase requests from the dashboard job queue. The bot reads the member fresh, the backend decides with the current settings, access
 // lists, limits and automod rules, and the bot sends or edits its message through publishing, which never repeats an unconfirmed send
 export function processShowcasePass(
@@ -95,19 +141,43 @@ export function processShowcasePass(
     loadPicture?: LoadPicture,
 ) {
     return Effect.gen(function* () {
-        const ready = yield* store.ready({ serverId })
+        const ready = yield* store.ready({ serverId, looks: true })
+        const channel =
+            ready.channelId && ready.jobs.some((job) => job.operation.type !== "delete")
+                ? yield* readShowcaseChannel(client, serverId, ready.channelId)
+                : undefined
         for (const job of ready.jobs)
             yield* Effect.gen(function* () {
                 if ((yield* Clock.currentTimeMillis) >= job.expiresAt) return
                 const member = yield* readMemberContent(client, serverId, job.actorId)
-                const started = yield* store.start({ serverId, jobId: job.id, actorId: job.actorId, member })
+                const started = yield* store.start({
+                    serverId,
+                    jobId: job.id,
+                    actorId: job.actorId,
+                    member,
+                    ...(channel ? { channel } : {}),
+                })
                 if (started.grant) {
-                    const result = yield* performGrant(publishing, serverId, member.botId, client, started.grant)
-                    // When an edit in a forum or media post changed the title, rename the post best-effort after the starter message updates
-                    if (result.outcome === "sent" && started.grant.action === "edit" && started.forumPostTitle)
-                        yield* client.threads
-                            .edit(started.grant.channelId, { name: started.forumPostTitle }, { timeoutMs: 5000 })
-                            .pipe(Effect.catch(() => Effect.void))
+                    const result = yield* performGrant(
+                        publishing,
+                        serverId,
+                        member.botId,
+                        client,
+                        started.grant,
+                        undefined,
+                        undefined,
+                        undefined,
+                        started.tagIds,
+                    )
+                    // The title and the tags of a forum or media post follow once its first message is updated
+                    if (result.outcome === "sent" && started.grant.action === "edit")
+                        yield* followEdit(
+                            client,
+                            started.grant.channelId,
+                            started.forumPostTitle,
+                            started.tagIds,
+                            channel,
+                        )
                     const fix = result.missing
                         ? deletedPostFix
                         : result.outcome === "failed" && result.refused

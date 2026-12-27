@@ -13,7 +13,10 @@ import {
     ShowcaseSettingsRequest,
     ShowcaseStartRequest,
     type Showcase,
+    type ShowcaseChange,
+    type ShowcaseChannel,
     type ShowcaseCompleteResult,
+    type ShowcaseContent,
     type ShowcaseFailResult,
     type ShowcaseListResult,
     type ShowcaseMemberOperation,
@@ -51,6 +54,7 @@ import { blockingContentRule } from "./protection.ts"
 import { age, forumPostTitle, publicAttempt, reservePublishing } from "./publishing.ts"
 import {
     renderShowcase,
+    renderShowcasePost,
     SHOWCASE_FAMILY,
     SHOWCASE_FEATURE,
     SHOWCASE_MEMBER_VIEW,
@@ -61,6 +65,15 @@ import {
 import { decode, fail, source } from "./validation.ts"
 
 type Read = Pick<QueryCtx, "db">
+/** How long the website trusts what the bot last saw of the showcase channel */
+const CHANNEL_FRESH_MS = 300000
+// Tags are the author's business until the bot applies them, so its answers leave them out and name what to apply on its own
+const botJob = (row: Doc<"dashboardConfigurationJobs">) => {
+    const job = publicMemberJob<ShowcaseMemberOperation>(row)
+    if (job.operation.type !== "create" && job.operation.type !== "edit") return job
+    const { tagIds: _, ...operation } = job.operation
+    return { ...job, operation }
+}
 const defaultShowcaseSettings = (): ShowcaseSettings => ({
     enabled: false,
     channelId: null,
@@ -224,7 +237,7 @@ export const request = mutation({
     handler: async (ctx, input): Promise<DashboardMemberQueueResult> => {
         const session = await memberSession(ctx, input.sessionToken, input.serverId, "showcase"),
             operation = showcaseMemberOperation(input.operation)
-        if (operation.type !== "create") {
+        if (operation.type === "edit" || operation.type === "delete") {
             const row = await showcaseRow(ctx, input.serverId, operation.showcaseNo)
             if (!row || row.authorId !== session.userId) fail(404, "Showcase not found")
         }
@@ -238,6 +251,22 @@ export const request = mutation({
         )
     },
 })
+/** Asks the bot for the tags of the showcase channel when someone opens the page, unless it looked a moment ago */
+export const look = mutation({
+    args: { sessionToken: v.string(), serverId: v.string(), requestId: v.string() },
+    handler: async (ctx, { sessionToken, serverId, requestId }): Promise<null> => {
+        const session = await memberSession(ctx, sessionToken, serverId, "showcase"),
+            row = await settingsRow(ctx, serverId)
+        if (row?.channelId && (row.channel?.id !== row.channelId || row.channel.seenAt < Date.now() - CHANNEL_FRESH_MS))
+            await queueMemberRequest(
+                ctx,
+                session,
+                { serverId, requestId, family: SHOWCASE_FAMILY, operation: { type: "look" } },
+                internal.showcases.expireRequest,
+            )
+        return null
+    },
+})
 // A member with no per-member cap can have any number of showcases, so the view pages them
 export const member = query({
     args: { sessionToken: v.string(), serverId: v.string(), cursor: v.optional(v.union(v.string(), v.null())) },
@@ -248,24 +277,40 @@ export const member = query({
             .withIndex("by_author", (q) => q.eq("serverId", serverId).eq("authorId", session.userId))
             .order("desc")
             .paginate({ numItems: SHOWCASE_MEMBER_VIEW, cursor: cursor ?? null })
+        const settings = await readShowcaseSettings(ctx, serverId),
+            looked = (await settingsRow(ctx, serverId))?.channel,
+            // What the bot saw of an earlier channel says nothing about this one
+            seen = looked?.id === settings.channelId ? looked : undefined
         return {
             serverId,
-            settings: await readShowcaseSettings(ctx, serverId),
-            showcases: await Promise.all(rows.page.map((row) => publicShowcase(ctx, row))),
+            settings,
+            ...(seen
+                ? { channel: { id: seen.id, forum: seen.forum, tagRequired: seen.tagRequired, tags: seen.tags } }
+                : {}),
+            showcases: await Promise.all(
+                rows.page.map(async (row) => {
+                    const shown = await publicShowcase(ctx, row),
+                        // A post of its own in the channel whose tags the website knows
+                        tagged = seen?.forum && row.channelId === seen.id && shown.channelId !== row.channelId
+                    return tagged ? { ...shown, tagIds: row.tagIds ?? [] } : shown
+                }),
+            ),
             nextCursor: rows.isDone ? null : rows.continueCursor,
             requests: await Promise.all(
-                (await recentMemberRequests(ctx, serverId, SHOWCASE_FAMILY, session.userId)).map(async (row) => {
-                    const job = publicMemberJob<ShowcaseMemberOperation>(row)
-                    if (job.state !== "failed" || !row.attemptId) return job
-                    // A late confirmation or staff resolution can settle the post after the queue closed.
-                    const attempt = await ctx.db.get(row.attemptId)
-                    if (attempt?.unresolved) return { ...job, unconfirmed: true as const }
-                    if (attempt?.outcome === "sent" || attempt?.resolution?.matched === "intended") {
-                        const { error: _error, ...confirmed } = job
-                        return { ...confirmed, state: "applied" as const }
-                    }
-                    return job
-                }),
+                (await recentMemberRequests(ctx, serverId, SHOWCASE_FAMILY, session.userId))
+                    .filter((row) => (row.operation as ShowcaseMemberOperation).type !== "look")
+                    .map(async (row) => {
+                        const job = publicMemberJob<ShowcaseChange>(row)
+                        if (job.state !== "failed" || !row.attemptId) return job
+                        // A late confirmation or staff resolution can settle the post after the queue closed.
+                        const attempt = await ctx.db.get(row.attemptId)
+                        if (attempt?.unresolved) return { ...job, unconfirmed: true as const }
+                        if (attempt?.outcome === "sent" || attempt?.resolution?.matched === "intended") {
+                            const { error: _error, ...confirmed } = job
+                            return { ...confirmed, state: "applied" as const }
+                        }
+                        return job
+                    }),
             ),
         }
     },
@@ -281,12 +326,18 @@ async function settleShowcase(ctx: MutationCtx, job: Doc<"dashboardConfiguration
         attempt = (await ctx.db.get(attempt._id))!
     }
     if (attempt.outcome === "pending") return
-    const op = job.operation as Exclude<ShowcaseMemberOperation, { type: "delete" }>,
+    const op = job.operation as Extract<ShowcaseMemberOperation, ShowcaseContent>,
         provenance = attempt.provenance as { showcaseNo: number }
     const row = await showcaseRow(ctx, job.serverId, provenance.showcaseNo)
     // An edit that may have reached Fluxer keeps the new content, which is most likely what the message shows
     if (row && op.type === "edit" && attempt.outcome !== "failed")
-        await ctx.db.patch(row._id, { title: op.title, text: op.text, links: op.links, updatedAt: Date.now() })
+        await ctx.db.patch(row._id, {
+            title: op.title,
+            text: op.text,
+            links: op.links,
+            ...(op.tagIds ? { tagIds: op.tagIds } : {}),
+            updatedAt: Date.now(),
+        })
     if (row && op.type === "create" && attempt.outcome === "failed") await removeShowcase(ctx, row)
     await finishMemberRequest(
         ctx,
@@ -312,11 +363,12 @@ export const expireRequest = internalMutation({
 export const ready = serviceQuery({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<ShowcaseReadyResult> => {
-        const { serverId } = decode(ShowcaseReadyRequest, request)
+        const { serverId, looks } = decode(ShowcaseReadyRequest, request)
+        const jobs = (await readyMemberRequests(ctx, serverId, SHOWCASE_FAMILY)).map(botJob),
+            channelId = looks && jobs.length ? (await readShowcaseSettings(ctx, serverId)).channelId : null
         return {
-            jobs: (await readyMemberRequests(ctx, serverId, SHOWCASE_FAMILY)).map(
-                publicMemberJob<ShowcaseMemberOperation>,
-            ),
+            jobs: jobs.filter((job) => looks || job.operation.type !== "look"),
+            ...(channelId ? { channelId } : {}),
         }
     },
 })
@@ -324,6 +376,31 @@ const grantOf = (attempt: Doc<"publishingAttempts">) => {
     const { outcome, createdAt, finishedAt, noDispatch, dispatchedAt, observation, resolution, ...grant } =
         publicAttempt(attempt)
     return grant as PublishingGrant
+}
+async function rememberChannel(ctx: MutationCtx, serverId: string, channel: ShowcaseChannel) {
+    const row = await settingsRow(ctx, serverId)
+    if (row?.channelId === channel.id)
+        await ctx.db.patch(row._id, {
+            channel: { ...channel, tags: channel.tags.map((tag) => ({ ...tag })), seenAt: Date.now() },
+        })
+}
+const offeredTags = (tagIds: readonly string[] | undefined, channel: ShowcaseChannel | undefined) =>
+    channel && tagIds?.filter((id) => channel.tags.some((tag) => tag.id === id))
+/** What the bot sets on the post: The tags of a new one, and those of an edited one when its author changed them */
+function tagsToApply(
+    op: ShowcaseMemberOperation,
+    row: Doc<"showcases"> | null,
+    channel: ShowcaseChannel | undefined,
+    targetChannelId: string,
+): Pick<ShowcaseStartResult, "tagIds"> {
+    if ((op.type !== "create" && op.type !== "edit") || !channel?.forum || (row && row.channelId !== channel.id))
+        return {}
+    // An edited showcase in the channel itself is a message, which carries no tags
+    if (row && targetChannelId === row.channelId) return {}
+    const tagIds = offeredTags(op.tagIds, channel)
+    return tagIds && (row ? [...tagIds].sort().join() !== [...(row.tagIds ?? [])].sort().join() : tagIds.length)
+        ? { tagIds }
+        : {}
 }
 export const start = serviceMutation({
     args: { request: v.any() },
@@ -333,13 +410,15 @@ export const start = serviceMutation({
             now = Date.now()
         const job = await memberRequestJob(ctx, serverId, SHOWCASE_FAMILY, input.jobId, input.actorId),
             member = memberContentContext(input.member)
-        const done = async (): Promise<ShowcaseStartResult> => ({ job: publicMemberJob((await ctx.db.get(job._id))!) })
+        const done = async (): Promise<ShowcaseStartResult> => ({ job: botJob((await ctx.db.get(job._id))!) })
         const finish = async (error?: string) => {
             await finishMemberRequest(ctx, job, error)
             return done()
         }
         if (job.state !== "queued") return done()
         if (member.userId !== job.actorId || member.isBot) fail(403, "Member request grant mismatch")
+        if (input.channel) await rememberChannel(ctx, serverId, input.channel)
+        if ((job.operation as ShowcaseMemberOperation).type === "look") return finish()
         // A reserved post continues with its grant until the bot claims it, which happens once, and otherwise waits for its outcome
         if (job.attemptId) {
             const attempt = (await ctx.db.get(job.attemptId))!
@@ -358,14 +437,19 @@ export const start = serviceMutation({
                     forumPostTitle(pendingOp.title) !== forumPostTitle(pendingRow.title)
                         ? forumPostTitle(pendingOp.title)
                         : undefined
-                return { ...(await done()), grant: grantOf(attempt), ...(title ? { forumPostTitle: title } : {}) }
+                return {
+                    ...(await done()),
+                    grant: grantOf(attempt),
+                    ...(title ? { forumPostTitle: title } : {}),
+                    ...tagsToApply(pendingOp, pendingRow, input.channel, attempt.channelId),
+                }
             }
             await settleShowcase(ctx, job)
             return done()
         }
         if (!(await memberGrant(ctx, job, now)))
             return finish("Your sign-in expired before the bot could act. Sign in again and retry")
-        const op = job.operation as ShowcaseMemberOperation,
+        const op = job.operation as ShowcaseChange,
             settings = await readShowcaseSettings(ctx, serverId)
         const row = op.type === "create" ? null : await showcaseRow(ctx, serverId, op.showcaseNo)
         if (op.type !== "create") {
@@ -407,7 +491,12 @@ export const start = serviceMutation({
         if (held) return finish(held)
         const parentChannelId = row?.channelId ?? settings.channelId
         if (!parentChannelId) return finish("No showcase channel is set yet. Ask a server manager to choose one")
-        const content = { title: op.title, text: op.text, links: op.links }
+        const content = { title: op.title, text: op.text, links: op.links },
+            // The tags that are still offered. Without the bot's read of this very channel, an edit leaves them as they are
+            offered = input.channel?.id === parentChannelId ? input.channel : undefined,
+            tagIds = offeredTags(op.tagIds, offered)
+        if (offered?.forum && offered.tagRequired && op.tagIds && !tagIds?.length)
+            return finish("Choose at least one tag for this channel")
         const rule = await blockingContentRule(ctx, serverId, showcaseText(content), member.roleIds, parentChannelId)
         if (rule)
             return finish(
@@ -422,7 +511,9 @@ export const start = serviceMutation({
             channelId: targetChannelId,
             sourceId: `showcase_${job._id}`,
             source: { type: "showcase" as const, jobId: job._id, createdAt: job.createdAt },
-            content: renderShowcase(content, member.userName),
+            content: (row ? post!.channelId !== row.channelId : offered?.forum)
+                ? renderShowcasePost(content, member.userName)
+                : renderShowcase(content, member.userName),
             expiresAt: job.expiresAt,
         }
         let attemptId: string
@@ -472,6 +563,7 @@ export const start = serviceMutation({
                 showcaseNo,
                 authorId: member.userId,
                 ...content,
+                ...(tagIds?.length ? { tagIds } : {}),
                 channelId: parentChannelId,
                 postNo: reserved.post.postNo,
                 attemptId: ctx.db.normalizeId("publishingAttempts", attemptId)!,
@@ -485,6 +577,7 @@ export const start = serviceMutation({
             ...(await done()),
             grant: grantOf((await ctx.db.get(attempt))!),
             ...(renameTitle ? { forumPostTitle: renameTitle } : {}),
+            ...tagsToApply(op, row, input.channel, targetChannelId),
         }
     },
 })
@@ -508,7 +601,7 @@ export const complete = serviceMutation({
                 job,
                 `The showcase message could not be deleted. ${fix ?? "Try again shortly"}`,
             )
-        return { job: publicMemberJob((await ctx.db.get(job._id))!) }
+        return { job: botJob((await ctx.db.get(job._id))!) }
     },
 })
 export const failRequest = serviceMutation({

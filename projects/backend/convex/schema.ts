@@ -2625,6 +2625,16 @@ export default defineSchema({
         maxPerMember: v.union(v.number(), v.null()),
         intervalMinutes: v.union(v.number(), v.null()),
         nextShowcaseNo: v.number(),
+        // What the bot last saw of the showcase channel, so the website can offer its tags
+        channel: v.optional(
+            v.object({
+                id: v.string(),
+                forum: v.boolean(),
+                tagRequired: v.boolean(),
+                tags: v.array(v.object({ id: v.string(), name: v.string() })),
+                seenAt: v.number(),
+            }),
+        ),
     }).index("by_server", ["serverId"]),
     // A member's showcase, posted by the bot as a tracked publishing post. attemptId is the post's latest send or edit, and the content is the member's last accepted version
     showcases: defineTable({
@@ -2634,6 +2644,7 @@ export default defineSchema({
         title: v.string(),
         text: v.string(),
         links: v.array(v.string()),
+        tagIds: v.optional(v.array(v.string())),
         channelId: v.string(),
         postNo: v.number(),
         attemptId: v.id("publishingAttempts"),

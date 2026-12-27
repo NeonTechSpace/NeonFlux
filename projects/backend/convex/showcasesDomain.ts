@@ -1,7 +1,8 @@
 import { Schema } from "effect"
-import { Int } from "@neonflux/contracts/common"
+import { Ids, Int } from "@neonflux/contracts/common"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
+    SHOWCASE_TAGS,
     SHOWCASE_TEXT,
     SHOWCASE_TITLE,
     showcasePicture,
@@ -28,14 +29,21 @@ const createInput = Schema.Struct({
     title: Schema.Unknown,
     text: Schema.Unknown,
     links: Schema.Unknown,
+    tagIds: Schema.optionalKey(Ids(SHOWCASE_TAGS)),
 })
 const editInput = Schema.Struct({ ...createInput.fields, type: Schema.Literal("edit"), showcaseNo: Schema.Unknown })
 const deleteInput = Schema.Struct({ type: Schema.Literal("delete"), showcaseNo: Schema.Unknown })
-function showcaseContent(input: { title: unknown; text: unknown; links: unknown }): ShowcaseContent {
+function showcaseContent(input: {
+    title: unknown
+    text: unknown
+    links: unknown
+    tagIds?: readonly string[]
+}): ShowcaseContent & { tagIds?: string[] } {
     return {
         title: memberText(input.title, SHOWCASE_TITLE, "The title"),
         text: memberText(input.text, SHOWCASE_TEXT, "The text", { multiline: true }),
         links: memberLinks(input.links),
+        ...(input.tagIds ? { tagIds: [...new Set(input.tagIds)] } : {}),
     }
 }
 export function showcaseMemberOperation(value: unknown): ShowcaseMemberOperation {
@@ -46,6 +54,7 @@ export function showcaseMemberOperation(value: unknown): ShowcaseMemberOperation
         const edit = decode(editInput, input, "Invalid publishing input")
         return { type: "edit", showcaseNo: decode(Int(1), edit.showcaseNo), ...showcaseContent(edit) }
     }
+    if (input.type === "look") return { type: "look" }
     if (input.type === "delete")
         return {
             type: "delete",
@@ -69,4 +78,26 @@ export function renderShowcase(content: ShowcaseContent, userName: string): Publ
             ...(image ? { image: { url: image } } : {}),
         },
     }
+}
+// A name in the text of a message, where Markdown and links would work, unlike in an embed's author line
+const plainName = (name: string) =>
+    neutralMentions(name.replace(/[\\*_`~|<>[\]()]/g, "\\$&").replaceAll("://", ":\u200b//"))
+/**
+ * The bot's post in a forum or media channel, whose own title is the showcase's: The text, the links without a preview and who made it as a
+ * plain message, since a gallery shows the start of that on the card. The embed only carries the picture, until the bot attaches it as a file.
+ * What is too long for a message goes into the embed of other channels
+ */
+export function renderShowcasePost(content: ShowcaseContent, userName: string): PublishingContent {
+    const image = showcasePicture(content.links),
+        links = content.links.filter((link) => link !== image)
+    const text = [
+        neutralMentions(content.text),
+        links.map((link) => `<${link}>`).join("\n"),
+        `-# By ${plainName(userName)}`,
+    ]
+        .filter(Boolean)
+        .join("\n\n")
+    return text.length > 2000
+        ? renderShowcase(content, userName)
+        : { content: text, ...(image ? { embed: { image: { url: image } } } : {}) }
 }

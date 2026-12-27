@@ -173,6 +173,16 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                       }),
             })
         }).pipe(Effect.ignore)
+    // Whether the sticky already is the channel's newest message with its current text, as when the message that came after it was deleted or
+    // the same text was saved again. A read that fails leaves the repost to say what is wrong
+    const stillLast = ({ channelId, messageId, content }: StickyMessage) =>
+        messageId
+            ? client!.messages.fetchHistory(channelId, { limit: 1 }, { timeoutMs: 5000 }).pipe(
+                  // Fluxer trims a message's text
+                  Effect.map(([newest]) => newest?.id === messageId && newest.content === content.trim()),
+                  Effect.catch(() => Effect.succeed(false)),
+              )
+            : Effect.succeed(false)
     // Removes unconfirmed copies, posts a fresh copy, records it and then deletes the copy before it. Answers what became of the post
     const repost = (channelId: string): Effect.Effect<StickyRepost, unknown> =>
         lock(channelId).withPermit(
@@ -180,6 +190,8 @@ export function createStickyRuntime(store: StickyStore, serverId: string, allowe
                 const sticky = stickies.get(channelId)
                 if (!sticky || !client || sticky.problem) return "posted" as const
                 if (!(yield* allowed)) return "paused" as const
+                if (!unsettled.has(channelId) && !kept.has(channelId) && (yield* stillLast(sticky)))
+                    return "posted" as const
                 lastPostAt.set(channelId, yield* Clock.currentTimeMillis)
                 const swept = yield* sweep(channelId)
                 yield* retryKept(channelId)

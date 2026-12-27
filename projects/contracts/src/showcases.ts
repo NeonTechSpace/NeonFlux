@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Id, Int, List, Millis, Str, Token, origin } from "./common.ts"
+import { Id, Ids, Int, List, Millis, Str, Token, origin } from "./common.ts"
 import { MemberAccessLists, MemberAccessOperation, ModerationActor } from "./shared.ts"
 import { PublishingGrant } from "./publishing-base.ts"
 import { MemberContentContext, MemberRequestJob, memberLinks } from "./member-content.ts"
@@ -10,6 +10,9 @@ export const SHOWCASE_TITLE = 100,
     SHOWCASE_TEXT = 1000,
     SHOWCASE_MAX_PER_MEMBER = 50,
     SHOWCASE_MAX_INTERVAL_MINUTES = 10080
+/** Fluxer lets a post in a forum or media channel carry up to 5 tags, and a channel offer up to 20 */
+export const SHOWCASE_TAGS = 5
+const tagIds = Schema.optionalKey(Ids(SHOWCASE_TAGS))
 const text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max))
 const showcaseNo = Int(1)
 
@@ -32,6 +35,14 @@ export const ShowcaseOperation = Schema.Union([
     MemberAccessOperation,
 ])
 export type ShowcaseOperation = typeof ShowcaseOperation.Type
+/** What the bot last saw of the showcase channel. In a forum or media channel each showcase is a post of its own, which can carry the tags members may choose */
+export const ShowcaseChannel = Schema.Struct({
+    id: Id,
+    forum: Schema.Boolean,
+    tagRequired: Schema.Boolean,
+    tags: List(Schema.Struct({ id: Id, name: Str(50) }), 20),
+})
+export type ShowcaseChannel = typeof ShowcaseChannel.Type
 export const ShowcaseState = Schema.Struct({ revision: Int(), settings: ShowcaseSettings, access: MemberAccessLists })
 export type ShowcaseState = typeof ShowcaseState.Type
 /** A title of 1 to 100 characters on one line, text of 1 to 1,000 characters and up to 3 HTTP or HTTPS links */
@@ -55,6 +66,8 @@ export const Showcase = Schema.Struct({
     showcaseNo,
     authorId: Id,
     ...ShowcaseContent.fields,
+    /** The tags its author chose, on the website only and only while the showcase stands in a channel that offers some */
+    tagIds,
     channelId: Id,
     postNo: Int(1),
     messageId: Schema.optionalKey(Id),
@@ -63,12 +76,16 @@ export const Showcase = Schema.Struct({
     updatedAt: Millis,
 })
 export type Showcase = typeof Showcase.Type
+/** look asks the bot for the tags of the showcase channel, and tagIds are the ones the author chose */
 export const ShowcaseMemberOperation = Schema.Union([
-    Schema.Struct({ type: Schema.Literal("create"), ...ShowcaseContent.fields }),
-    Schema.Struct({ type: Schema.Literal("edit"), showcaseNo, ...ShowcaseContent.fields }),
+    Schema.Struct({ type: Schema.Literal("look") }),
+    Schema.Struct({ type: Schema.Literal("create"), ...ShowcaseContent.fields, tagIds }),
+    Schema.Struct({ type: Schema.Literal("edit"), showcaseNo, ...ShowcaseContent.fields, tagIds }),
     Schema.Struct({ type: Schema.Literal("delete"), showcaseNo }),
 ])
 export type ShowcaseMemberOperation = typeof ShowcaseMemberOperation.Type
+/** What an author asks for, without the page's own look at the channel */
+export type ShowcaseChange = Exclude<ShowcaseMemberOperation, { type: "look" }>
 export const ShowcaseJob = MemberRequestJob(ShowcaseMemberOperation)
 export type ShowcaseJob = typeof ShowcaseJob.Type
 export const ShowcaseManageRequest = Schema.Struct({
@@ -92,22 +109,29 @@ export const ShowcaseListRequest = Schema.Struct({
 export type ShowcaseListRequest = typeof ShowcaseListRequest.Type
 export const ShowcaseListResult = Schema.Struct({ showcases: List(Showcase, 10), more: Schema.Boolean })
 export type ShowcaseListResult = typeof ShowcaseListResult.Type
-export const ShowcaseReadyRequest = Schema.Struct({ serverId: Id })
+/** looks says that the bot understands look requests and reads the showcase channel, which the answer then names */
+export const ShowcaseReadyRequest = Schema.Struct({ serverId: Id, looks: Schema.optionalKey(Schema.Literal(true)) })
 export type ShowcaseReadyRequest = typeof ShowcaseReadyRequest.Type
-export const ShowcaseReadyResult = Schema.Struct({ jobs: List(ShowcaseJob, 4) })
+export const ShowcaseReadyResult = Schema.Struct({
+    jobs: List(ShowcaseJob, 4),
+    channelId: Schema.optionalKey(Id),
+})
 export type ShowcaseReadyResult = typeof ShowcaseReadyResult.Type
 export const ShowcaseStartRequest = Schema.Struct({
     serverId: Id,
     jobId: Token,
     actorId: Id,
     member: MemberContentContext,
+    /** The bot's fresh read of the showcase channel */
+    channel: Schema.optionalKey(ShowcaseChannel),
 })
 export type ShowcaseStartRequest = typeof ShowcaseStartRequest.Type
-/** grant is the send or edit to perform as the bot, forumPostTitle the new post title after an edit in a forum or media post, and remove the bot's message or forum post to delete. Without grant or remove, the request is already decided */
+/** grant is the send or edit to perform as the bot, forumPostTitle the new post title after an edit in a forum or media post, tagIds the tags of a new post or the changed ones of an edited post, and remove the bot's message or forum post to delete. Without grant or remove, the request is already decided */
 export const ShowcaseStartResult = Schema.Struct({
     job: ShowcaseJob,
     grant: Schema.optionalKey(PublishingGrant),
     forumPostTitle: Schema.optionalKey(Str(100).check(Schema.isMinLength(1))),
+    tagIds,
     remove: Schema.optionalKey(
         Schema.Struct({
             channelId: Id,

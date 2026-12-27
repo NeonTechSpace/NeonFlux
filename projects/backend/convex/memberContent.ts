@@ -30,7 +30,8 @@ const USUAL = { rate: 5, pending: 2 },
 /** The limit a request counts against. Requests with another limit leave it alone, so reading a room never uses up its changes */
 const limitOf = (family: MemberContentFamily, operation: unknown) => {
     const { type } = operation as { type?: unknown }
-    return (family === "member-voice" && type !== "lookup") || (family === "member-showcase" && type === "delete")
+    return (family === "member-voice" && type !== "lookup") ||
+        (family === "member-showcase" && (type === "delete" || type === "look"))
         ? QUICK
         : USUAL
 }

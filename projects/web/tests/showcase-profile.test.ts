@@ -60,7 +60,8 @@ function liveClient(profileView = profile) {
     const watched: string[] = [],
         requests: Array<{ name: string; operation?: unknown; show?: boolean }> = []
     const results: Record<string, unknown> = { "showcases:member": showcases(), "profiles:member": profileView },
-        listeners = new Set<() => void>()
+        listeners = new Set<() => void>(),
+        looks: unknown[] = []
     let nextJob = 0,
         refusal = "",
         holdNext = false,
@@ -83,6 +84,10 @@ function liveClient(profileView = profile) {
             throw new Error("Unexpected action")
         },
         mutation: async (ref: unknown, args: { operation?: unknown; show?: boolean }) => {
+            if (getFunctionName(ref as never) === "showcases:look") {
+                looks.push(args)
+                return null
+            }
             requests.push({
                 name: getFunctionName(ref as never),
                 ...(args.operation ? { operation: args.operation } : {}),
@@ -114,7 +119,7 @@ function liveClient(profileView = profile) {
             release?.()
         }
     }
-    return { client, watched, requests, publish, refuse, holdNextMutation }
+    return { client, watched, requests, looks, publish, refuse, holdNextMutation }
 }
 
 test("A member server with showcases and profiles opens a member page for each and no manager section", async () => {
@@ -223,6 +228,65 @@ test("Members post, edit and delete their showcases, each as a request for the b
         ],
     )
     assert.equal(ui.queryByText(/at once/), null, "a limit shows only once it is reached")
+})
+
+test("The page asks for the channel's tags once, and an author chooses them for a new showcase and changes them later", async () => {
+    const live = liveClient()
+    const channel = {
+        id: "40",
+        forum: true,
+        tagRequired: true,
+        tags: [
+            { id: "71", name: "Bot" },
+            { id: "72", name: "Art" },
+        ],
+    }
+    const ui = render(
+        createElement(ShowcaseMember, {
+            client: live.client,
+            sessionToken: "synthetic-session",
+            serverId: "5",
+            connected: true,
+        }),
+    )
+    const post = within(ui.getByRole("region", { name: "Post a showcase", hidden: true }))
+    assert.equal(post.queryByRole("checkbox", { name: "Bot", hidden: true }), null)
+    const first = showcases().showcases[0]!
+    await act(async () => {
+        live.publish(
+            "showcases:member",
+            showcases({
+                channel,
+                showcases: [
+                    { ...first, tagIds: ["72"] },
+                    { ...first, showcaseNo: 2, title: "Old" },
+                ],
+            }),
+        )
+    })
+    assert.equal(live.looks.length, 1)
+    fireEvent.change(post.getByLabelText("Title"), { target: { value: "New game" } })
+    fireEvent.change(post.getByLabelText("Text"), { target: { value: "Text" } })
+    const send = () => post.getByRole("button", { name: "Post showcase", hidden: true }) as HTMLButtonElement
+    assert.equal(send().disabled, true, "the channel wants a tag")
+    fireEvent.click(post.getByRole("checkbox", { name: "Bot", hidden: true }))
+    await act(async () => {
+        fireEvent.click(send())
+    })
+    const mine = within(ui.getByRole("region", { name: "Your showcases" }))
+    assert.ok(mine.getByText("Art"))
+    await act(async () => {
+        fireEvent.click(mine.getAllByRole("button", { name: "Edit" })[0]!)
+    })
+    assert.equal((mine.getByRole("checkbox", { name: "Art" }) as HTMLInputElement).checked, true)
+    fireEvent.click(mine.getByRole("checkbox", { name: "Bot" }))
+    await act(async () => {
+        fireEvent.click(mine.getByRole("button", { name: "Save changes" }))
+    })
+    assert.deepEqual(
+        live.requests.map((row) => (row.operation as { tagIds?: string[] }).tagIds),
+        [["71"], ["71", "72"]],
+    )
 })
 
 test("Members page through older showcases, each with its edit and delete controls", async () => {
