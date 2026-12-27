@@ -2,6 +2,7 @@
 // hinged lid lets the light out, the sides turn to glass and a small quasar spins on its floor.
 // It is drawn in two layers, so the things inside and around it can pass between its back and its front
 import { FOLDS } from "./current.js"
+import { downThroat, FUNNEL, setFunnel } from "./funnel.js"
 import { mix, smooth } from "./gl.js"
 import { LIQUID } from "./liquid.js"
 
@@ -38,7 +39,7 @@ const boxShader = (front, lite) => `#version 300 es
 #define WAVES ${lite ? 1 : 2}
 #define DEPTH ${lite ? 5 : 8}
 precision highp float;in vec2 px;
-uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,COAT;uniform sampler2D WORDS;out vec4 o;
+uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,COAT,AWAY;uniform sampler2D WORDS;out vec4 o;
 const float D=${EYE}.;const vec3 BH=vec3(1.,.725,1.),LH=vec3(1.,.275,1.);
 ${FOLDS}
 float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
@@ -48,7 +49,7 @@ float cover(vec3 ro,vec3 rd,float a,float b,vec3 na,vec3 nb){float u=max(dot(rd,
 float edge(vec3 l,vec3 h){vec3 d=h-abs(l);float a=min(d.x,min(d.y,d.z)),b=max(d.x,max(d.y,d.z));return d.x+d.y+d.z-a-b;}
 vec3 sky(vec3 d){return mix(vec3(.025,.032,.12),vec3(.16,.11,.38),.5+.5*d.y)+vec3(.24,.30,.64)*pow(max(d.y,0.),5.);}
 vec4 over(vec4 under,vec4 s){return vec4(under.rgb*(1.-s.a)+s.rgb,under.a*(1.-s.a)+s.a);}
-${SHADE}${LIQUID}
+${SHADE}${LIQUID}${front ? FUNNEL : ""}
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 // Stars in a grid of cells, a few of them lit, each at its own spot and pace. Never smaller than a pixel, so they do not flicker away
 float stars(vec2 p,float cells,float lit){
@@ -266,6 +267,13 @@ void main(){
   float a=0.,b=0.,a2=0.,b2=0.;vec3 na=vec3(0),nb=vec3(0),na2=vec3(0),nb2=vec3(0);
   bool h=hitBox(ro,rd,Q,BC,BH,a,b,na,nb),h2=hitBox(ro,rd,QL,LC,LH,a2,b2,na2,nb2);
   float cov=h?cover(ro,rd,a,b,na,nb):0.,cov2=h2?cover(ro,rd,a2,b2,na2,nb2):0.;
+#if FRONT==1
+  // Closed, both parts are one cube. Each with soft edges of its own, they would let what is behind them shine through their seam
+  if(OPEN<.001){
+    float t0,t1;vec3 n0,n1;bool lid=h2&&(!h||a2<a);cov=hitBox(ro,rd,Q,BC+Q*vec3(0.,.275,0.),vec3(1),t0,t1,n0,n1)?cover(ro,rd,t0,t1,n0,n1):0.;cov2=cov;
+    h=h&&!lid;h2=lid;
+  }
+#endif
   bool lidNear=h2&&(OPEN<.22||(h&&a2<a-.03)),lidHere=h2&&(FRONT==1?lidNear:!lidNear);
   vec4 acc=vec4(0);
 #if FRONT==0
@@ -329,6 +337,16 @@ void main(){
     vec3 A=Q*vec3(-1.,.45,-1.),B=Q*vec3(1.,.45,-1.);vec2 a0=A.xy*D/(D-A.z),b0=B.xy*D/(D-B.z),ab=b0-a0,at=sp-a0;
     float d=length(at-ab*clamp(dot(at,ab)/dot(ab,ab),0.,1.))*VIEW.z,hinge=(1.-smoothstep(.75,.75+1.2/VIEW.w,d))*smoothstep(.22,.4,OPEN);
     acc=mix(acc,vec4(neon(.62)*1.25,1.),hinge*.92);acc.rgb+=neon(.7)*exp(-d*.42)*.16*smoothstep(.22,.4,OPEN);
+  }
+#endif
+#if FRONT==1
+  // On its way up the throat only what is through the liquid shows. The liquid stands up against it there, and the far light lies over it
+  if(AWAY>.001){
+    float at=h?a:1e3;if(h2)at=min(at,a2);
+    if(at<1e3){
+      float wide=funnel(sp).z,free=D+rd.z*at-wallAt(wide),soft=.05+.02*AWAY;acc*=smoothstep(-soft,soft,free);
+      acc.rgb+=(mix(vec3(.34,.28,1.),vec3(.44,.88,1.),exp(-max(free,0.)*4.))*exp(-max(free,0.)*(5./(1.+AWAY*.25)))*.75*min(1.,AWAY*2.)+vec3(.30,.36,1.)*(1.-exp(-AWAY*.07)))*acc.a;
+    }
   }
 #endif
   acc*=FADE;
@@ -397,11 +415,11 @@ export function wordsPicture() {
 }
 
 /** Where a closed box lies on the screen, from the corners of its cube, with a little room for soft edges */
-const outline = (view, q) => {
+const outline = (view, q, from) => {
     const at = [-1, 1].flatMap((x) =>
         [-1, 1].flatMap((y) =>
             [-1, 1].map((z) => {
-                const [cx, cy, cz] = turn(q, [x, y, z]),
+                const [cx, cy, cz] = turn(q, [x, y, z]).map((side, i) => side + from[i]),
                     near = (view.scale * EYE) / (EYE - cz)
                 return [view.x + cx * near, view.y - cy * near]
             }),
@@ -413,16 +431,18 @@ const outline = (view, q) => {
 }
 
 /** Draws one layer of the box with its own program: what lies under a closed one, the back or the front. `tight` draws no more than the closed
- *  box covers */
+ *  box covers. While it comes out of the vortex, `away` is how far down its `funnel` it still is, and `coat` how much liquid is left on it */
 export function drawBox(
     gl,
     { u, use },
-    { view, size, pose, time, seal, open, light, lamp, fade = 1, words, tight = false, coat = 0 },
+    { view, size, pose, time, seal, open, light, lamp, fade = 1, words, tight = false, coat = 0, away = 0, funnel },
 ) {
     use()
+    const from = away ? downThroat(funnel, EYE).map((side) => side * away) : [0, 0, 0],
+        moved = (at) => at.map((side, i) => side + from[i])
     const reach = view.scale * mix(2.3, 3.1, smooth(0, 0.6, open))
     const rect = tight
-        ? outline(view, pose.q)
+        ? outline(view, pose.q, from)
         : [view.x - reach, view.y - reach * 1.12, view.x + reach, view.y + view.scale * 2.3]
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, words)
@@ -432,8 +452,8 @@ export function drawBox(
     gl.uniform4f(u.VIEW, view.x, view.y, view.scale, size.density ?? 1)
     gl.uniformMatrix3fv(u.Q, false, pose.q)
     gl.uniformMatrix3fv(u.QL, false, pose.lid)
-    gl.uniform3fv(u.BC, pose.baseAt)
-    gl.uniform3fv(u.LC, pose.lidAt)
+    gl.uniform3fv(u.BC, moved(pose.baseAt))
+    gl.uniform3fv(u.LC, moved(pose.lidAt))
     gl.uniform3fv(u.LAMP, lamp)
     gl.uniform1f(u.T, time)
     gl.uniform1f(u.SEAL, seal)
@@ -441,6 +461,8 @@ export function drawBox(
     gl.uniform1f(u.LIGHT, light)
     gl.uniform1f(u.FADE, fade)
     gl.uniform1f(u.COAT, coat)
+    gl.uniform1f(u.AWAY, Math.max(0, away))
+    if (away) setFunnel(gl, u, funnel)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)

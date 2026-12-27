@@ -10,7 +10,7 @@ import { movedTo } from "../src/scripts/moved.js"
 import { nextStop, settle } from "../src/scripts/steps.js"
 import { readSize, SHARPNESS } from "../src/pictures.js"
 import { along, fillRows } from "../src/scripts/flux/current.js"
-import { BIRTH, birthAt } from "../src/scripts/flux/portal.js"
+import { BIRTH, birthAt, LEAVES } from "../src/scripts/flux/portal.js"
 import { fieldFor, float, lanes } from "../src/scripts/flux/things.js"
 
 // These read the build, so run them after `pnpm run build`
@@ -191,11 +191,12 @@ test("Every image across the homepage, feature pages and 404 page declares expli
     }
 })
 
-test("The opening starts with the shut pool of the first picture and ends exactly where the page goes on", () => {
-    const first = birthAt(0)
-    assert.deepEqual([first.pool, first.size], [[0, 0, 0], 0])
-    const { pool, size, turn, coat } = birthAt(BIRTH)
-    assert.deepEqual([pool.slice(0, 2), size, turn, coat], [[1, 0], 1, 0, 0])
+test("The box comes up the throat from far away without turning back, and ends exactly where the page goes on", () => {
+    assert.ok(birthAt(0).rim < 0.001)
+    const way = Array.from({ length: 21 }, (_, i) => birthAt(LEAVES + i * 0.05).away)
+    assert.ok(way[0] > 20 && way.every((away, i) => i === 0 || away < way[i - 1]))
+    const { rim, away, turn, coat, here, surge } = birthAt(BIRTH)
+    assert.deepEqual([rim, Math.abs(away), turn, coat, here, surge], [1, 0, 0, 0, 1, [0, 0, 0]])
 })
 test("The box, the open box and the evening are one scroll apart, and nothing stays halfway", () => {
     const stops = [0, 100, 1400]

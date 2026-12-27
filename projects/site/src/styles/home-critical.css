@@ -53,38 +53,10 @@
     inset: 15% 0 0;
     container-type: size;
 }
-/* The first picture is the shut pool the box comes out of a moment later, in the same place and size. The picture is 6.4 halves of a box
-   wide and 4.9 high, with the middle of the box 2.25 below its top, and half a box is as large as fieldFor in things.js says. A tall
-   screen has its own picture, where the portal is as narrow and high as the canvas draws it there */
-:is(.shut, .open-it) {
-    --half: min(23.5cqh, 25cqw);
-}
-.shut {
-    position: absolute;
-    left: 50%;
-    top: 53%;
-    width: calc(var(--half) * 6.4);
-    aspect-ratio: 6.4 / 4.9;
-    translate: -50% -45.92%;
-}
-@media (max-aspect-ratio: 3/4) {
-    .shut {
-        width: calc(var(--half) * 5);
-        aspect-ratio: 5 / 6.4;
-        translate: -50% -48.44%;
-    }
-}
-.shut img {
-    width: 100%;
-    height: auto;
-}
-.boxed .shut {
-    visibility: hidden;
-    /* The canvas fades in first, so the box never dims in between */
-    transition: visibility 0s 300ms;
-}
-/* As large as the closed box is drawn while it sways, whose middle on the screen lies a little below its own */
+/* As large as the closed box is drawn while it sways, whose middle on the screen lies a little below its own. Half a box is as large as
+   fieldFor in things.js says */
 .nf .open-it {
+    --half: min(21.5cqh, 23.5cqw);
     position: absolute;
     left: 50%;
     top: calc(53% + var(--half) * 0.25);
@@ -249,7 +221,7 @@ html[data-still] .stage {
     position: relative;
     height: 100%;
 }
-html[data-still] :is(.flux, .shut, .open-it, #claim) {
+html[data-still] :is(.flux, .open-it, #claim) {
     display: none;
 }
 html[data-still] #answer {

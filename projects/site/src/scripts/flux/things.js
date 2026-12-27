@@ -71,7 +71,7 @@ export function fieldFor({ width, height, left = 0, top = 0 }) {
         x: left + width / 2,
         y: top + height * (tall ? 0.53 : 0.56),
         // The box steps back while its things come out
-        near: Math.min(height * 0.235, width * 0.25),
+        near: Math.min(height * 0.215, width * 0.235),
         far: Math.min(height * 0.15, width * (tall ? 0.17 : 0.12)),
         lift: height * 0.035,
         rise: height * 0.2,

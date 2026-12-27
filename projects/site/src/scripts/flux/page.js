@@ -5,7 +5,8 @@ import { contextOptions, programs } from "./gl.js"
 /**
  * Starts the current behind the page. `paint` runs for every frame with everything it needs to know, and
  * answers false while nothing of it is on the screen. The current flows as soon as
- * it can, and `sources` get ready meanwhile: Once they are, `setup` gets the context and `made` holds them. Resolves to null when
+ * it can, and `early` and `sources` get ready meanwhile. `made` holds the small `early` ones as soon as they are, and `sources` once `setup`
+ * has had the context too. Resolves to null when
  * the browser cannot draw the current, and the page keeps its still picture.
  * A phone takes the graphics memory from a page that waits long in the background. `onLost` hears of it, and `onBack` once the
  * browser gave it back and the current flows again
@@ -37,7 +38,7 @@ export async function startFlux(canvas, { onLost, onBack, ...scene }) {
 }
 
 /** One run of the current, from the first shader until the canvas loses its context */
-async function flow(canvas, { sources, setup, paint }) {
+async function flow(canvas, { early, sources, setup, paint }) {
     const gl = canvas.getContext("webgl2", contextOptions)
     if (!gl) return null
     const get = (group) =>
@@ -46,6 +47,7 @@ async function flow(canvas, { sources, setup, paint }) {
             return null
         })
     const first = get(currentSources),
+        soon = early && get(early),
         more = sources && get(sources)
     const made = await first
     if (!made) return null
@@ -53,6 +55,7 @@ async function flow(canvas, { sources, setup, paint }) {
     const ended = new AbortController(),
         { signal } = ended
     const current = createCurrent(gl, made)
+    void soon?.then((extra) => extra && Object.assign(made, extra))
     void more?.then(async (extra) => {
         if (!extra) return
         await setup?.(gl)

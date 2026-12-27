@@ -4,7 +4,7 @@ import { areaLight, followPage, measure } from "./home-current.js"
 import { boxPose, boxSources, drawBox, EYE, portalFrame, wordsPicture } from "./flux/box.js"
 import { mix, pictureTexture, smooth } from "./flux/gl.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
-import { BIRTH, birthAt, drawPortal, portalSources } from "./flux/portal.js"
+import { BIRTH, birthAt, drawPortal, LEAVES, portalSources } from "./flux/portal.js"
 import { drawDust, drawThing, fieldFor, float, lanes, thingSources } from "./flux/things.js"
 import { isStill, remembered } from "./motion.js"
 import { movedTo } from "./moved.js"
@@ -166,10 +166,10 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
         wanted = !locked && gone > (come > 0 ? 6 : 24) ? 1 : 0
     $("box").toggleAttribute("data-open", wanted > 0)
     if (come < 0) come = wanted
-    // The box comes out of the pool once, for whoever sees the top of the page as it opens. A scroll hurries it, and a slow machine does
-    // not draw it out
+    // The vortex turns open and the box comes out of it once, for whoever sees the top of the page as it opens. The vortex is ready first and
+    // waits for the box. A scroll hurries both, and a slow machine does not draw it out
     if (born < 0) born = come > 0 || locked || gone > 24 ? BIRTH : 0
-    else if (ready && born < BIRTH) born = Math.min(BIRTH, born + passed * (wanted ? 3 : 1))
+    else if (made.portal && born < BIRTH) born = Math.min(ready ? BIRTH : LEAVES, born + passed * (wanted ? 3 : 1))
     const birth = birthAt(born),
         whole = born >= BIRTH
     if (ready && whole && come !== wanted) {
@@ -178,7 +178,7 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
         pace = mix(pace, wanted ? hurry / OPENS : -1 / CLOSES, 1 - Math.exp(-dt * 5))
         come = Math.min(1, Math.max(0, come + pace * dt))
     } else pace = 0
-    if (ready) alive += dt
+    if (made.portal) alive += dt
     opened = come > 0.8
     const line = smooth(0.03, 0.15, come),
         said = smooth(0.48, 0.62, come)
@@ -198,8 +198,7 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
         back = smooth(0.16, 0.74, come)
     shake = Math.max(0, shake - dt * 1.6)
     const jolt = shake * shake * Math.sin(shake * 38) * 0.14
-    // The live box takes over from its picture in exactly the same place, and starts to move once the picture is gone
-    const sway = Math.max(0, alive - 0.45),
+    const sway = alive,
         awake = smooth(0, 1.4, sway),
         shiftX = pointer.shiftX * awake,
         shiftY = pointer.shiftY * awake
@@ -219,31 +218,45 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
     const gaze =
         pointer.on * Math.exp(-(((pointer.x - box.x) ** 2 + (pointer.y - box.y) ** 2) / (box.scale * 1.5) ** 2))
     looked = mix(looked, gaze > 0.35 ? 1 : 0, 1 - Math.exp(-dt * (gaze > 0.35 ? 9 : 1.6)))
-    spin += dt * awake * (0.5 + looked * 0.9)
-    // It shrinks to what the screen and the words above it leave, and tears open wider as it closes
-    const portal = {
+    spin += dt * (0.85 + looked * 0.9)
+    // It shrinks to what the screen and the words above it leave, and widens as it fades. Its far end shines past a corner of the box: beside
+    // it where the screen is wide, and above it where it is tall
+    const high = (box.y - top - layout.words) / box.scale,
+        open_ = birth.rim * (1 + smooth(0.02, 0.5, come) * 0.9),
+        rest = field.tall ? [0.28, 0.66] : [0.5, 0.58],
+        // The far end stays where it is while the eye moves, so the look goes deeper into one side of it or the other
+        far = [
+            rest[0] - shiftX * 0.3 + Math.sin(sway * 0.21) * 0.04,
+            rest[1] + shiftY * 0.24 + Math.sin(sway * 0.17) * 0.03,
+        ],
+        // Never as far out as the edge, where the vortex would have no inside left to show
+        within = Math.min(1, 0.86 / Math.hypot(...far))
+    const funnel = {
         frame: portalFrame({
             yaw: Math.sin(sway * 0.21) * 0.07 + shiftX * 0.22,
             pitch: 0.1 + Math.sin(sway * 0.17) * 0.04 - shiftY * 0.16,
             roll: -0.16 + Math.sin(sway * 0.13) * 0.05,
         }),
-        middle: [0, 0.02, -0.35],
+        middle: [field.tall ? 0 : 0.2, 0.12, -0.35],
         rim: [
-            Math.min(2.25, Math.max(1.6, (rect.width / 2 / box.scale) * 0.82)),
-            Math.min(1.95, Math.max(1.66, ((box.y - top - layout.words) / box.scale) * 0.92)),
+            Math.min(2.4, Math.max(1.6, (rect.width / 2 / box.scale) * 0.81)) * open_,
+            Math.min(1.95, Math.max(1.5, high * 0.84)) * open_,
         ],
-        // The far end stays where it is while the eye moves, so the look goes deeper into one side of it or the other
-        axis: [0.2 - shiftX * 0.5 + Math.sin(sway * 0.21) * 0.06, 0.36 + shiftY * 0.4 + Math.sin(sway * 0.17) * 0.05],
-        pool: birth.pool,
-        strong: (locked ? 0.45 : 1 + looked * 0.25) * (1 - smooth(0.12, 0.46, come)),
-        wide: smooth(0.02, 0.5, come),
+        axis: far.map((side) => side * within),
     }
-    // The pointer is a magnet for its lip, counted in shares of the rim
-    portal.magnet = [
-        (pointer.x - box.x) / box.scale / portal.rim[0],
-        (box.y - pointer.y) / box.scale / portal.rim[1],
-        pointer.on * awake,
-    ]
+    const portal = {
+        funnel,
+        surge: birth.surge,
+        // It winds itself open
+        flow: spin - 3 * (1 - birth.rim),
+        strong: (locked ? 0.45 : 1 + looked * 0.2) * (1 - smooth(0.12, 0.46, come)),
+        // The pointer is a magnet for its arms, counted in shares of the rim
+        magnet: [
+            (pointer.x - box.x) / box.scale / funnel.rim[0],
+            (box.y - pointer.y) / box.scale / funnel.rim[1],
+            pointer.on * awake,
+        ],
+    }
     hush = mix(hush, held < 0 || !opened ? 0 : 1, 1 - Math.exp(-dt * 6))
     // The world slows down for a closer look, so nothing drifts away from under the pointer
     clock += dt * mix(1, 0.04, hush)
@@ -254,7 +267,7 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
         y: mix(box.y + box.scale * 1.12, field.y + box.scale * 0.5, back),
         rx: field.rx * 1.06,
         ry: field.ry * mix(0.62, 1.06, back),
-        strong: mix(0.5, 1.25, grow) * (1 - hush * 0.35),
+        strong: mix(0.5, 1.25, grow) * (1 - hush * 0.35) * birth.here,
         grow: mix(0.3, 1, grow),
         a: BLUE,
         b: VIOLET,
@@ -309,13 +322,18 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
             near: thing.near,
         })
     }
+    const swirl = (program) =>
+        portal.strong > 0.004 &&
+        birth.rim > 0.01 &&
+        drawPortal(gl, program, { ...portal, view: box, size, time: alive })
+    if (made.portal) swirl(made.portal)
     if (!ready) return
     root.classList.add("boxed")
     const closed = seal === 1 && open === 0
     const layer = (program, tight = false) =>
-        birth.size > 0.01 &&
+        born > LEAVES &&
         drawBox(gl, program, {
-            view: whole ? box : { ...box, scale: box.scale * birth.size },
+            view: box,
             size,
             pose,
             time: alive,
@@ -323,20 +341,19 @@ function paint({ gl, made, current, size, time, dt, passed, pointer, ripple, uni
             open,
             light,
             lamp: LAMP,
-            fade: tight ? 1 : smooth(0.4, 1, birth.size),
+            fade: tight ? 1 : birth.here,
             words,
             tight,
             coat: birth.coat,
+            away: birth.away,
+            funnel,
         })
-    const tear = (program) =>
-        portal.strong > 0.004 && drawPortal(gl, program, { ...portal, view: box, size, time: alive, flow: spin })
-    tear(whole ? made.portal : made.birth)
     states.sort((a, b) => a.depth - b.depth)
     for (const state of states) if (!state.boxed && state.depth < 0 && state.i !== held) show(state)
     layer(closed ? made.under : made.back)
     if (seal < 1) for (const state of states) if (state.boxed) show(state)
     layer(made.front, closed)
-    tear(made.drops)
+    swirl(made.drops)
     drawDust(gl, made.dust, { mouth, high: rect.height * 0.5, size, time, light: light * 0.9, density: size.density })
     for (const state of states) if (!state.boxed && state.depth >= 0 && state.i !== held) show(state)
     for (const state of states) {
@@ -376,7 +393,8 @@ function stand(still) {
 async function start() {
     const lite = matchMedia("(pointer: coarse)").matches
     flux = await startFlux($("flux"), {
-        sources: { ...boxSources(lite), ...portalSources(lite), ...thingSources },
+        early: portalSources(lite),
+        sources: { ...boxSources(lite), ...thingSources },
         paint,
         // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
         onLost() {
