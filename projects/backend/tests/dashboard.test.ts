@@ -1037,7 +1037,7 @@ test("Dashboard role jobs at DEFCON 1 still switch a role feature off and refuse
     })
     assert.equal((await execute(disable.jobId!)).job.state, "applied")
 })
-test("A posted reaction panel can be queued for a fresh message, while the posted rules panel needs a change first", async () => {
+test("A posted panel can be queued for a fresh message as it is, reactions and rules alike", async () => {
     const t = backend(),
         admitted = await t.action(api.dashboard.admit, { accessToken: "synthetic-provider-token" }),
         args = { sessionToken: admitted.sessionToken, serverId: "10" }
@@ -1070,24 +1070,19 @@ test("A posted reaction panel can be queued for a fresh message, while the poste
     await insert("rules", "verification", "60")
     await insert("colors", "reaction", "61")
     const publication = { channelId: "50", content: { content: "Synthetic panel" } }
-    await assert.rejects(
-        t.action(api.dashboardRoles.queue, {
+    for (const [section, name] of [
+        ["verification", "rules"],
+        ["reaction", "colors"],
+    ] as const) {
+        const fresh = await t.action(api.dashboardRoles.queue, {
             ...args,
-            section: "verification",
+            section,
             expectedRevision: 0,
-            operation: { type: "panel-update", name: "rules", expectedRevision: 1, patch: { enabled: true } },
+            operation: { type: "panel-update", name, expectedRevision: 1, patch: { enabled: true } },
             publication,
-        }),
-        /already posted/,
-    )
-    const fresh = await t.action(api.dashboardRoles.queue, {
-        ...args,
-        section: "reaction",
-        expectedRevision: 0,
-        operation: { type: "panel-update", name: "colors", expectedRevision: 1, patch: { enabled: true } },
-        publication,
-    })
-    assert.equal(fresh.queued, true)
+        })
+        assert.equal(fresh.queued, true, name)
+    }
 })
 test("Custom responses match and render arguments with the current shared prefix", async () => {
     const t = backend(),

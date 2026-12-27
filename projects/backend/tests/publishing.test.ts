@@ -350,6 +350,37 @@ test("A composed post saves its text as a draft and sends it once, without touch
     await status(await compose("Never", "never", { context: { ...context, botAuthorized: false } }), 403)
     await status(await f.query({ type: "draft-show", kind: "draft", name: "never" }), 404)
 })
+test("A composed change goes into the posted message and the draft it came from, unless that draft was changed since", async (ctx) => {
+    const f = fixture(ctx)
+    await read(await f.manage({ type: "settings", patch: { enabled: true } }))
+    const compose = (content: string, operation = {}) =>
+        f.manage({ type: "compose", name: "rules", content: { content }, channelId: "30", context, ...operation })
+    const drafts = async () =>
+        (await read(await f.query({ type: "draft-list", kind: "draft" }))).drafts.map(
+            (row: { name: string; content: { content: string } }) => [row.name, row.content.content],
+        )
+    const first = (await read(await compose("Be kind"))).grant
+    await read(await f.outcome(first))
+    const edits = { postNo: first.postNo, expectedGeneration: 1 }
+    // Neither another channel nor an outdated state of the post is changed
+    await status(await compose("Be nice", { channelId: "31", context: { ...context, channelId: "31" }, edits }), 409)
+    await status(await compose("Be nice", { edits: { ...edits, expectedGeneration: 2 } }), 409)
+    const second = (await read(await compose("Be nice", { edits }))).grant
+    assert.deepEqual(
+        [second.action, second.postNo, second.generation, second.messageId, second.draftName],
+        ["edit", first.postNo, 2, "300", "rules"],
+    )
+    await read(await f.outcome(second))
+    assert.deepEqual(await drafts(), [["rules", "Be nice"]])
+    const rules = (await read(await f.query({ type: "draft-show", kind: "draft", name: "rules" }))).draft
+    await f.edit(rules, { type: "content", content: "Work in progress" })
+    const third = (await read(await compose("Be good", { edits: { ...edits, expectedGeneration: 2 } }))).grant
+    assert.deepEqual([third.action, third.draftName], ["edit", "rules-2"])
+    assert.deepEqual(await drafts(), [
+        ["rules", "Work in progress"],
+        ["rules-2", "Be good"],
+    ])
+})
 test("Incomplete draft storage preserves authored values but blank preview or send is rejected", async (ctx) => {
     const f = fixture(ctx)
     const empty = await f.create()

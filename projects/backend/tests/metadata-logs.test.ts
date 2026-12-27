@@ -12,7 +12,7 @@ import type {
 import { DashboardConfigurationFamily } from "@neonflux/contracts/dashboard"
 import { MetadataLogsDashboardScope } from "@neonflux/contracts/metadata-logs"
 import { Schema } from "effect"
-import { metadataEvent, metadataTone } from "../convex/metadataLogsDomain.ts"
+import { METADATA_AUDIT_WAIT_MS, metadataEvent, metadataTone } from "../convex/metadataLogsDomain.ts"
 import { adapterFixture } from "./adapter-fixture.ts"
 import { botCall } from "./bot-service.ts"
 import { defaultSettings } from "../convex/moderationDomain.ts"
@@ -526,7 +526,7 @@ test("Thread events are resource records that name their parent channel and the 
     assert.match(created.presentation!.embed.description, /Parent channel: <#31>/)
     const updated = await f.admitted(thread("thread-update", { changedFields: ["name", "archived", "locked", "tags"] }))
     assert.deepEqual(updated.event.changedFields, ["name", "archived", "locked", "tags"])
-    assert.match(updated.presentation!.embed.title, /: Thread changed$/)
+    assert.match(updated.presentation!.embed.title, /^Thread changed$/)
     // A deleted parent takes its threads along, so one record counts the threads the bot knew
     const gone = await f.admitted(thread("thread-delete", { resourceIds: ["41", "42"], count: 2 }))
     assert.equal(gone.event.count, 2)
@@ -1147,6 +1147,7 @@ test("Every page of a walk reads up to the time of its first page, while the clo
     const f = await fixture(t)
     await f.open()
     for (let i = 0; i < 55; i++) await f.admitted()
+    f.advance(METADATA_AUDIT_WAIT_MS)
     const first = await f.read(await f.work({ type: "discover" }))
     assert.equal(first.records.length, 25)
     const bound = f.now()
@@ -1173,6 +1174,7 @@ test("Indexed pages advance past twenty-five deferred entries without conflating
     const f = await fixture(t)
     await f.open()
     for (let i = 0; i < 26; i++) await f.admitted()
+    f.advance(METADATA_AUDIT_WAIT_MS)
     const first = await f.read(await f.work({ type: "discover" }))
     assert.equal(first.records.length, 25)
     assert(first.nextCursor)
@@ -1255,6 +1257,7 @@ test("Posts wait without polling while DEFCON 1 holds them or logging or their r
     // More posts than one wake batch, so allowing delivery again continues in later transactions
     const waiting: number[] = []
     for (let i = 0; i < 101; i++) waiting.push((await f.admitted()).recordNo)
+    f.advance(METADATA_AUDIT_WAIT_MS)
     for (const [pause, resume] of [
         [() => f.module(false), () => f.module(true)],
         [() => f.route("membership", "30", "10", false), () => f.route()],
@@ -1287,6 +1290,7 @@ test("Leaving DEFCON 1 wakes held posts only once logging and their route are on
     const settle = () => f.backend.finishAllScheduledFunctions(() => t.mock.timers.tick(0))
     const signal = () => f.backend.run(async (ctx) => (await ctx.db.query("workSignal").first())?.version ?? 0)
     const post = (await f.admitted()).recordNo
+    f.advance(METADATA_AUDIT_WAIT_MS)
     // DEFCON 1 straight to 3. The scheduled wake itself rings the work signal, on top of the DEFCON change's own ring, so the
     // bot dispatches at once
     await f.defcon(1)
@@ -1651,7 +1655,7 @@ test("Individual audit actions override the audit catchall and group without inf
     assert.equal(unbanned.delivery!.channelId, "33")
     assert.deepEqual(banned, { admitted: false, duplicate: false, reason: "unrouted" })
     assert.match(kicked.presentation!.embed.title, /Member kicked/)
-    assert.match(unbanned.presentation!.embed.title, /: Audit: Member unbanned$/)
+    assert.equal(unbanned.presentation!.embed.title, "Member unbanned")
     const departure = await f.admitted(f.event({ type: "member-remove", changedFields: [] }))
     // A post keeps to what a reader needs, while the record keeps the event's code name and source
     assert.doesNotMatch(departure.presentation!.embed.description, /member-remove|membership|Source|cause/)
@@ -1688,7 +1692,7 @@ test("New immutable embeds preserve category hues and semantic tones", async (t)
     )
     assert.ok(
         metadataContent(addition.recordNo, addition.event).endsWith(
-            `When: <t:${Math.floor(addition.event.observedAt / 1000)}:f>`,
+            `When: <t:${Math.floor(addition.event.observedAt / 1000)}:f> · Record #${addition.recordNo}`,
         ),
     )
     const disconnected = f.event({
@@ -1731,7 +1735,7 @@ test("A record's text names members, roles and channels as mentions with a times
         ...extra,
     })
     const cases: [MetadataLogsEvent, string][] = [
-        [event({ changedFields: ["roles"] }), "By: Unknown\nAbout: <@20>\nChanged: roles"],
+        [event({ changedFields: ["roles"] }), "Metadata #7\nAbout: <@20>\nChanged: roles"],
         [
             event({ category: "audit", type: "audit-entry", source: audit, actor: by, auditAction: 20 }),
             "By: <@10>\nAbout: <@20>",
@@ -1760,7 +1764,6 @@ test("A record's text names members, roles and channels as mentions with a times
         ],
         ...(
             [
-                [72, "Messages: 31"],
                 [50, "Webhook: 31"],
                 [61, "Emoji: 31"],
                 [83, "Stage instance: 31"],
@@ -1800,7 +1803,7 @@ test("A record's text names members, roles and channels as mentions with a times
                 parentChannelId: "31",
                 count: 3,
             }),
-            "About: <#41>, <#42>\nCount: 3",
+            "About: <#41>, <#42> and 1 more",
         ],
         [
             event({
@@ -1812,7 +1815,7 @@ test("A record's text names members, roles and channels as mentions with a times
                 privateChannel: false,
                 count: 2,
             }),
-            "Messages: 600, 601\nChannel: <#31>\nCount: 2",
+            "Metadata #7\nChannel: <#31>\nMessages: 2",
         ],
         [
             event({
@@ -1860,7 +1863,9 @@ test("A record's text names members, roles and channels as mentions with a times
         const text = metadataContent(7, value)
         assert.equal(metadataLogContent(7, value), text)
         assert.ok(
-            text.startsWith("Metadata #7\n") && text.endsWith("\nWhen: <t:1791144000:f>") && text.includes(expected),
+            text.startsWith("Metadata #7\n") &&
+                text.endsWith("\nWhen: <t:1791144000:f> · Record #7") &&
+                text.includes(expected),
             text,
         )
     }
@@ -2052,7 +2057,7 @@ test("The largest records stay within one embed description, counting what does 
     assert.match(posted, /Before:\n```\nb+…\n```/)
     assert.match(posted, /After:\n```\na+…\n```/)
     assert.match(posted, /\d+ more attachments/)
-    assert.match(posted, /When: <t:\d+:f>\nParent channel: <#455>$/)
+    assert.match(posted, /Parent channel: <#455>\nWhen: <t:\d+:f> · Record #9007199254740991$/)
     const audit: MetadataLogsEvent = valid({
         category: "audit",
         type: "audit-entry",
@@ -2077,7 +2082,7 @@ test("The largest records stay within one embed description, counting what does 
     assert.ok(audited.length <= 4096, String(audited.length))
     assert.match(audited, /Reason:\n```\nr+\n```/)
     assert.match(audited, /\d+ more changes/)
-    assert.match(audited, /\*\*Key_0\*\*: x+ → y+/)
+    assert.match(audited, /\*\*Key 0\*\*: x+ → y+/)
     // A member-chosen name cannot start a line, a mention or formatting
     assert.equal(metadataPlain("**Boss**\n<@1> [x](y)"), "\\*\\*Boss\\*\\* \\<\\@1\\> \\[x\\]\\(y\\)")
     assert.equal(metadataPlain("abcdef", 4), "abc…")
@@ -2223,7 +2228,7 @@ test("Layer 1 zero-write gating drops unrouted events without writes, and legacy
             }),
         )
         assert.equal(record.delivery?.channelId, "38")
-        assert.ok(record.presentation!.embed.title.endsWith(`: ${label}`))
+        assert.equal(`Audit: ${record.presentation!.embed.title}`, label)
         assert.match(record.presentation!.embed.description, /Stage instance: 801/)
     }
 })
@@ -3033,7 +3038,7 @@ test("Stage instance events route under resources, render stage details with sem
             },
         }),
     )
-    assert.match(created.presentation!.embed.title, /: Stage instance created$/)
+    assert.match(created.presentation!.embed.title, /^Stage instance created$/)
     assert.equal(created.presentation!.embed.color, metadataPalette.resources[0])
     assert.match(created.presentation!.embed.description, /Stage instance: 801/)
     assert.doesNotMatch(created.presentation!.embed.description, /About: <#801>/)
@@ -3052,7 +3057,7 @@ test("Stage instance events route under resources, render stage details with sem
             },
         }),
     )
-    assert.match(updated.presentation!.embed.title, /: Stage instance changed$/)
+    assert.match(updated.presentation!.embed.title, /^Stage instance changed$/)
     assert.equal(updated.presentation!.embed.color, metadataPalette.resources[2])
     assert.match(updated.presentation!.embed.description, /\*\*Topic\*\*: Town hall → Community Q&A/)
     assert.match(updated.presentation!.embed.description, /\*\*Privacy level\*\*: Guild only → Public/)
@@ -3073,7 +3078,7 @@ test("Stage instance events route under resources, render stage details with sem
     assert.match(updatedUnknown.presentation!.embed.description, /\*\*Topic\*\*: Community Q&A/)
 
     const deleted = await f.admitted(stage("stage-delete"))
-    assert.match(deleted.presentation!.embed.title, /: Stage instance deleted$/)
+    assert.match(deleted.presentation!.embed.title, /^Stage instance deleted$/)
     assert.equal(deleted.presentation!.embed.color, metadataPalette.resources[3])
     assert.match(deleted.presentation!.embed.description, /Stage instance: 801/)
     assert.match(deleted.presentation!.embed.description, /Channel: <#501>/)

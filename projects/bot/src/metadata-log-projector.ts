@@ -16,6 +16,11 @@ import { Schema } from "effect"
 import {
     AuditLogActions,
     auditLogChanges,
+    ChannelType,
+    GuildDefaultMessageNotifications,
+    GuildExplicitContentFilters,
+    GuildMfaLevels,
+    GuildVerificationLevels,
     MessageType,
     StagePrivacyLevel,
     snowflakes,
@@ -75,6 +80,22 @@ const time = (v: string | null) => {
     const at = v === null ? NaN : Date.parse(v)
     return Number.isFinite(at) ? `<t:${Math.floor(at / 1000)}:f>` : ""
 }
+// Fluxer stores these as numbers, which say nothing to people
+const words = (value: string) => {
+    const spaced = value.replace(/(?<=[a-z])(?=[A-Z])/g, " ")
+    return `${spaced[0]!.toUpperCase()}${spaced.slice(1).toLowerCase()}`
+}
+const named = (names: Record<string, number>) => (value: number) => {
+    const name = Object.entries(names).find(([, number]) => number === value)?.[0]
+    return name ? words(name) : String(value)
+}
+const channelType = named(ChannelType),
+    verificationLevel = named(GuildVerificationLevels),
+    contentFilter = named(GuildExplicitContentFilters),
+    notifications = named(GuildDefaultMessageNotifications),
+    mfaLevel = named({ Off: GuildMfaLevels.None, On: GuildMfaLevels.Elevated }),
+    seconds = (value: number) => (value ? `${value} seconds` : ""),
+    color = (value: number) => (value ? `#${value.toString(16).padStart(6, "0")}` : "")
 /** Names a value, where "" shows as none */
 type Show<T> = (value: T) => string
 // A change when both sides are known and differ. Absent means unavailable, so it is never compared
@@ -143,7 +164,7 @@ const roleIcon = (role: GuildRole) => {
 export function roleChanges(before: GuildRole, after: GuildRole) {
     const changes: Change[] = []
     value(changes, "name", before.name, after.name, plain)
-    value(changes, "color", before.color, after.color, (v) => (v ? `#${v.toString(16).padStart(6, "0")}` : ""))
+    value(changes, "color", before.color, after.color, color)
     permissions(before.permissions, after.permissions, changes)
     value(changes, "hoist", before.hoist, after.hoist, yes)
     value(changes, "mentionable", before.mentionable, after.mentionable, yes)
@@ -158,7 +179,7 @@ export function channelChanges(before: GuildChannel, after: GuildChannel) {
         b = before as Partial<Record<string, unknown>> & GuildChannel,
         a = after as Partial<Record<string, unknown>> & GuildChannel
     value(changes, "name", before.name, after.name, plain)
-    value(changes, "type", String(before.type), String(after.type), String)
+    value(changes, "type", before.type as number, after.type as number, channelType)
     value(changes, "topic", b.topic as string | null | undefined, a.topic as string | null | undefined, plain)
     value(changes, "nsfw", before.nsfw, after.nsfw, yes)
     value(
@@ -166,7 +187,7 @@ export function channelChanges(before: GuildChannel, after: GuildChannel) {
         "slowmode",
         b.rateLimitPerUser as number | undefined,
         a.rateLimitPerUser as number | undefined,
-        (v) => (v ? `${v} seconds` : ""),
+        seconds,
     )
     value(changes, "parent", before.parentId, after.parentId, (v) => (v ? channel(v) : ""))
     value(changes, "bitrate", b.bitrate as number | null | undefined, a.bitrate as number | null | undefined, (v) =>
@@ -211,10 +232,16 @@ export function guildChanges(before: Guild, after: Guild) {
     value(changes, "systemChannel", before.systemChannelId, after.systemChannelId, (v) => (v ? channel(v) : ""))
     value(changes, "afkChannel", before.afkChannelId, after.afkChannelId, (v) => (v ? channel(v) : ""))
     value(changes, "afkTimeout", before.afkTimeoutSeconds, after.afkTimeoutSeconds, (v) => `${v} seconds`)
-    value(changes, "verificationLevel", before.verificationLevel, after.verificationLevel, String)
-    value(changes, "contentFilter", before.explicitContentFilter, after.explicitContentFilter, String)
-    value(changes, "notifications", before.defaultMessageNotifications, after.defaultMessageNotifications, String)
-    value(changes, "mfaLevel", before.mfaLevel, after.mfaLevel, String)
+    value(changes, "verificationLevel", before.verificationLevel, after.verificationLevel, verificationLevel)
+    value(changes, "contentFilter", before.explicitContentFilter, after.explicitContentFilter, contentFilter)
+    value(
+        changes,
+        "notifications",
+        before.defaultMessageNotifications,
+        after.defaultMessageNotifications,
+        notifications,
+    )
+    value(changes, "mfaLevel", before.mfaLevel, after.mfaLevel, mfaLevel)
     value(changes, "nsfw", before.nsfw, after.nsfw, yes)
     return changes
 }
@@ -267,14 +294,34 @@ const auditValue = (v: unknown): string =>
         ? ""
         : typeof v === "string"
           ? metadataPlain(v)
-          : typeof v === "number" || typeof v === "boolean"
-            ? String(v)
-            : Array.isArray(v)
-              ? `${v.length} ${v.length === 1 ? "item" : "items"}`
-              : "Changed"
+          : typeof v === "boolean"
+            ? yes(v)
+            : typeof v === "number"
+              ? String(v)
+              : Array.isArray(v)
+                ? `${v.length} ${v.length === 1 ? "item" : "items"}`
+                : "Changed"
+// What the numbers of an audit entry mean, by the names Fluxer gives them
+const auditNumbers: Record<string, Show<number>> = {
+    color,
+    rate_limit_per_user: seconds,
+    afk_timeout: seconds,
+    verification_level: verificationLevel,
+    explicit_content_filter: contentFilter,
+    default_message_notifications: notifications,
+    mfa_level: mfaLevel,
+}
+// Values a reader gains nothing from: IDs the record shows already, the sizes of pictures and Fluxer's inner order of roles
+const auditNoise = /^(?:id|role_id|emoji_id|sticker_id|webhook_id|hoist_position)$|_(?:width|height)$/
 /** The values an audit entry recorded. Keys that look like credentials are left out, since only some are known to be scrubbed */
 export function auditChanges(entry: Record<string, unknown>) {
     const changes: Change[] = []
+    const action = entry.actionType as number,
+        overwriteEntry =
+            action === AuditLogActions.ChannelOverwriteCreate ||
+            action === AuditLogActions.ChannelOverwriteUpdate ||
+            action === AuditLogActions.ChannelOverwriteDelete,
+        channelEntry = action >= AuditLogActions.ChannelCreate && action <= AuditLogActions.ChannelDelete
     const items = Array.isArray(entry.changes) ? entry.changes : []
     for (const item of items) {
         const change = object(item)
@@ -284,6 +331,9 @@ export function auditChanges(entry: Record<string, unknown>) {
             typeof key !== "string" ||
             !/^[a-z0-9_]{1,64}$/.test(key) ||
             /token|secret|password/i.test(key) ||
+            auditNoise.test(key) ||
+            (key === "type" && overwriteEntry) ||
+            (key === "channel_id" && change.newValue === entry.targetId) ||
             changes.some((c) => c.field === key)
         )
             continue
@@ -321,9 +371,26 @@ export function auditChanges(entry: Record<string, unknown>) {
             formatPermissionDiff(diff.addedBits, diff.removedBits, changes, key)
             continue
         }
-        // A channel's ID shows as its mention
+        // A picture's hash says only whether there is one
+        if (/^(?:avatar|banner|icon|splash)$|_hash$/.test(key)) {
+            if (change.oldValue || change.newValue)
+                changes.push({
+                    field: key,
+                    after: !change.newValue ? "Removed" : change.oldValue ? "Changed" : "Added",
+                })
+            continue
+        }
+        // Something new lists only what it was made with
+        if (change.oldValue === undefined && (!change.newValue || key === "position")) continue
+        // The ID of a channel or a person shows as a mention
         const shown = (v: unknown) =>
-            (key === "channel_id" || key === "parent_id") && id(v) ? channel(v) : auditValue(v)
+            id(v) && /^(?:parent|.*channel)_id$/.test(key)
+                ? channel(v)
+                : id(v) && key === "owner_id"
+                  ? user(v)
+                  : typeof v === "number"
+                    ? (channelEntry && key === "type" ? channelType : (auditNumbers[key] ?? String))(v)
+                    : auditValue(v)
         const b = change.oldValue === undefined ? undefined : shown(change.oldValue),
             a = change.newValue === undefined ? undefined : shown(change.newValue)
         if (b === undefined && a === undefined) continue
@@ -346,12 +413,7 @@ export function auditChanges(entry: Record<string, unknown>) {
     }
     // Overwrite entries name the role or member the overwrite is for as their target, the channel in their options and the kind of
     // target as a type of 1 for a member. The server's own ID as the target is the everyone role
-    if (
-        (entry.actionType === AuditLogActions.ChannelOverwriteCreate ||
-            entry.actionType === AuditLogActions.ChannelOverwriteUpdate ||
-            entry.actionType === AuditLogActions.ChannelOverwriteDelete) &&
-        !changes.some((c) => c.field === "overwrite_target")
-    ) {
+    if (overwriteEntry && !changes.some((c) => c.field === "overwrite_target")) {
         const parsed = auditLogChanges.overwriteTarget(
             entry as Pick<AuditLogEntry, "actionType" | "options" | "targetId" | "changes">,
             { defaultType: "role" },

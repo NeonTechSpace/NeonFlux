@@ -44,7 +44,11 @@ import {
 import { RolesStoreError, rolesErrorMessage, type RolesStore } from "./roles-store.ts"
 import { performPublishingGrant } from "./publishing.ts"
 import { PublishingPermissionError, readPublishingAuthority } from "./publishing-permissions.ts"
-import { equalPublishingContent, type PublishingContent } from "@neonflux/contracts/publishing-base"
+import {
+    canonicalPublishingContent,
+    equalPublishingContent,
+    type PublishingContent,
+} from "@neonflux/contracts/publishing-base"
 import type { PublishingManageOperation } from "@neonflux/contracts/publishing"
 import { publishingErrorMessage, PublishingStoreError, type PublishingStore } from "./publishing-store.ts"
 import type { startRoleReactionWorker } from "./role-reconciliation.ts"
@@ -1429,7 +1433,7 @@ export function handleRoleCommand(
                 )
             }
         }
-        // Posts or edits a panel's message through publishing. Answers the post once Fluxer and the backend confirmed it, and otherwise
+        // Posts or changes a panel's message through publishing. Answers the post once Fluxer and the backend confirmed it, and otherwise
         // replies why it did not. One command message reserves one post, so a redelivered one ends here
         const sendPanel = (
             sender: SafetyAuthority,
@@ -1439,6 +1443,7 @@ export function handleRoleCommand(
                 context: Extract<PublishingManageOperation, { type: "send" }>["context"],
             ) => PublishingManageOperation,
             retry = "",
+            changes = false,
         ) =>
             Effect.gen(function* () {
                 const reserved = yield* publishing!.manage({
@@ -1468,7 +1473,7 @@ export function handleRoleCommand(
                 const postNo = reserved.post.postNo
                 yield* reply(
                     delivered.outcome === "failed"
-                        ? `The panel could not be posted. See post #${postNo} with ${code(`${prefix}publish status ${postNo}`)}${retry}`
+                        ? `The panel ${changes ? "message could not be changed" : "could not be posted"}. See post #${postNo} with ${code(`${prefix}publish status ${postNo}`)}${retry}`
                         : `The panel post is not confirmed yet, run ${code(`${prefix}publish reconcile ${postNo}`)}`,
                 )
                 return undefined
@@ -1548,20 +1553,42 @@ export function handleRoleCommand(
             const state = command.type === "set" ? yield* memberState : undefined,
                 rules = state?.panels.find((panel) => panel.kind === "verification")
             const place = command.type === "post" ? yield* panelFor(command, sender) : { name: "rules", panel: rules }
-            // Members accept the exact text they saw, so any other rules message asks everyone again
+            // The text of the rules is free to change. Another channel, role or emoji takes a new message, which everyone accepts again
             const posted = rules?.published
             if (command.type === "set" && posted && !command.confirmed) {
                 const where = format.channelMention(posted.channelId),
+                    again = `send the same command, but start it with ${code(`${prefix}verify set confirm`)}`,
                     same =
                         posted.revision === rules.revision &&
                         posted.channelId === command.channelId &&
-                        posted.content.content === command.text &&
                         rules.mappings.length === 1 &&
                         rules.mappings[0]!.emoji === command.emoji &&
                         rules.mappings[0]!.roleId === command.roleId
+                if (same && !equalPublishingContent(posted.content, canonicalPublishingContent(content))) {
+                    const changed = yield* sendPanel(
+                        sender,
+                        posted.channelId,
+                        content,
+                        (postContext) => ({
+                            type: "compose",
+                            name: rules.name,
+                            content,
+                            channelId: posted.channelId,
+                            context: postContext,
+                            edits: { postNo: posted.postNo, expectedGeneration: posted.postGeneration },
+                        }),
+                        `. If the message is gone, ${again}`,
+                        true,
+                    )
+                    if (changed)
+                        yield* reply(
+                            `The rules in ${where} have the new text, and whoever accepted them stays verified. To ask everyone again, ${again}`,
+                        )
+                    return
+                }
                 yield* reply(
                     !same
-                        ? `The rules panel is already posted in ${where}. A new one asks every member to accept the rules again, and features such as autorole and birthdays wait for each member until then. To post it, send the same command, but start it with ${code(`${prefix}verify set confirm`)}`
+                        ? `The rules panel is already posted in ${where}. Another channel, role or emoji takes a new one, which asks every member to accept the rules again, and features such as autorole and birthdays wait for each member until then. To post it, ${again}`
                         : state!.settings.verificationEnabled && rules.enabled
                           ? `Rules verification is already on with that panel in ${where}. If its message is gone, send the same command, but start it with ${code(`${prefix}verify set confirm`)}`
                           : `That rules panel is already posted in ${where}. Turn it on with ${code(rules.enabled ? `${prefix}verify module on` : `${prefix}roles enable ${rules.name}`)}`,
@@ -1652,7 +1679,7 @@ export function handleRoleCommand(
                                         "Members accept the rules again on this message. The earlier one no longer counts, so it can be deleted",
                                     ]
                                   : []),
-                              `Change the text, role, emoji or channel by sending ${code(`${prefix}verify set`)} again, which asks every member to accept again. Turn verification off with ${code(`${prefix}verify module off`)}`,
+                              `Change the text by sending ${code(`${prefix}verify set`)} again, and everyone stays verified. Another role, emoji or channel asks every member to accept again. Turn verification off with ${code(`${prefix}verify module off`)}`,
                           ].join("\n"),
                       },
             )
@@ -1664,11 +1691,11 @@ export function handleRoleCommand(
                 return
             }
             const panel = yield* command.name === undefined ? verificationPanel : findPanel(command.name)
-            // The verification panel binds one message to each revision, so a second one would never work. A reaction
-            // panel's fresh message takes a new revision
+            // Fresh rules ask everyone again, which nobody should do by accident
             if (panel.kind === "verification" && panel.published?.revision === panel.revision) {
+                const [rule] = panel.mappings
                 yield* reply(
-                    `Panel ${panel.name} is already posted with its current settings. Change its roles or mode first`,
+                    `The rules are already posted. Change their text with ${code(`${prefix}publish edit ${panel.published.postNo} ${command.draftName}`)}, and everyone stays verified. To ask everyone again on a new message, first send ${code(`${prefix}verify configure ${rule ? `@role ${rule.emoji}` : "@role <emoji>"}`)}`,
                 )
                 return
             }

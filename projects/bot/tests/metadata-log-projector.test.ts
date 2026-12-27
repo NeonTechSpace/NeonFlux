@@ -386,18 +386,12 @@ test("an overwrite entry names its channel and its target as Fluxer records them
         metadataLogContent(1, decode(e) as MetadataLogsEvent, f.ids.guild).split("\n")
     const role = shown(entry(13, "777", { channelId: f.ids.channel, type: 0 }))
     assert.ok(role.includes(`**Channel**: <#${f.ids.channel}>`), role.join("\n"))
-    assert.ok(role.includes("**Permission overwrite for**: <@&777>"), role.join("\n"))
+    assert.ok(role.includes("**For**: <@&777>"), role.join("\n"))
     assert.equal(role.filter((line) => line.startsWith("About:")).length, 0)
-    assert.ok(
-        shown(entry(14, "778", { channelId: f.ids.channel, type: 1 })).includes("**Permission overwrite for**: <@778>"),
-    )
-    assert.ok(
-        shown(entry(15, f.ids.guild, { channelId: f.ids.channel, type: 0 })).includes(
-            "**Permission overwrite for**: Everyone",
-        ),
-    )
+    assert.ok(shown(entry(14, "778", { channelId: f.ids.channel, type: 1 })).includes("**For**: <@778>"))
+    assert.ok(shown(entry(15, f.ids.guild, { channelId: f.ids.channel, type: 0 })).includes("**For**: Everyone"))
 })
-test("an audit entry shows a channel's recorded ID as its mention", () => {
+test("an audit entry shows a channel's category as its mention, and not the channel itself once more", () => {
     const e = projectMetadataEvent(
         "guildAuditLogEntryCreate",
         {
@@ -415,10 +409,57 @@ test("an audit entry shows a channel's recorded ID as its mention", () => {
         scope,
     )!
     assert.deepEqual(e.details?.changes, [
-        { field: "channel_id", after: "<#901>" },
         { field: "parent_id", after: "<#902>" },
         { field: "name", after: "general" },
     ])
+})
+test("an audit entry reads in words: types, levels, colors and pictures by name, without what says nothing", () => {
+    const changes = (actionType: number, list: { key: string; oldValue?: unknown; newValue?: unknown }[]) =>
+        projectMetadataEvent(
+            "guildAuditLogEntryCreate",
+            { guildId: f.ids.guild, id: f.nextId(), userId: f.ids.user, targetId: "901", actionType, changes: list },
+            scope,
+        )!.details?.changes?.map((c) => [c.field, c.before, c.after])
+    assert.deepEqual(
+        changes(11, [
+            { key: "type", oldValue: 0, newValue: 5 },
+            { key: "nsfw", oldValue: false, newValue: true },
+        ]),
+        [
+            ["type", "Text", "Announcement"],
+            ["nsfw", "No", "Yes"],
+        ],
+    )
+    assert.deepEqual(
+        changes(30, [
+            { key: "role_id", newValue: "901" },
+            { key: "name", newValue: "Helper" },
+            { key: "color", newValue: 3003583 },
+            { key: "position", newValue: 1 },
+            { key: "hoist_position", newValue: null },
+            { key: "icon_hash", newValue: null },
+            { key: "mentionable", newValue: false },
+        ]),
+        [
+            ["name", undefined, "Helper"],
+            ["color", undefined, "#2dd4bf"],
+        ],
+    )
+    assert.deepEqual(
+        changes(1, [
+            { key: "banner_hash", oldValue: null, newValue: "4a854fa0" },
+            { key: "banner_width", oldValue: null, newValue: 2048 },
+            { key: "splash_hash", oldValue: "afb346d8", newValue: "3570e9ee" },
+            { key: "verification_level", oldValue: 0, newValue: 2 },
+            { key: "owner_id", oldValue: "77", newValue: "78" },
+        ]),
+        [
+            ["banner_hash", undefined, "Added"],
+            ["splash_hash", undefined, "Changed"],
+            ["verification_level", "None", "Medium"],
+            ["owner_id", "<@77>", "<@78>"],
+        ],
+    )
 })
 test("an audit reason cut at its limit never splits an emoji", () => {
     const e = projectMetadataEvent(
@@ -450,7 +491,6 @@ test("message deletions, webhook changes and prunes from the audit log are logge
     assert.equal(metadataEventLabel(`audit-entry:${deleted.auditAction}`), "Audit: Message deleted")
     assert.deepEqual(deleted.actor, { kind: "audit", userId: f.ids.user })
     assert.ok(lines(deleted).includes(`By: <@${f.ids.user}>`))
-    assert.ok(lines(deleted).includes("Messages: 901"))
     assert.ok(lines(deleted).includes(`**Channel**: <#${f.ids.channel}>`))
     const webhook = audit(50, "902", { changes: [{ key: "name", newValue: "Synthetic hook" }] })
     decode(webhook)

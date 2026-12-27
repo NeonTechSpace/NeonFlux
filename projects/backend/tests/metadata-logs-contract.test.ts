@@ -25,6 +25,7 @@ import { pathToFileURL } from "node:url"
 import { readFileSync } from "node:fs"
 import { cleanupMetadataLogs } from "../convex/metadataLogsRetention.ts"
 import { retentionPass } from "../convex/retentionStore.ts"
+import { METADATA_AUDIT_WAIT_MS } from "../convex/metadataLogsDomain.ts"
 import type { ModerationManageRequest, ModerationQueryResult } from "@neonflux/contracts/moderation"
 import type { ChannelMemberContext, ModerationActor } from "@neonflux/contracts/shared"
 import { adapterFixture } from "./adapter-fixture.ts"
@@ -174,6 +175,8 @@ async function fixture(t: TestContext) {
     const admitted = async (current = event()) => {
         const result = await admit(current)
         assert.equal(result.admitted, true)
+        // Until its post is due, since a change waits a moment for its audit entry
+        f.advance(METADATA_AUDIT_WAIT_MS)
         return result.record
     }
     const work = (operation: MetadataLogsWorkOperation) =>
@@ -981,8 +984,9 @@ test("actual gateway projection admit discovery worker SDK send claim and outcom
     const { projectMetadataEvent } = await import("../../bot/src/metadata-log-projector.ts")
     const { processMetadataLogsPass } = await import("../../bot/src/metadata-log-worker.ts")
     let saved: MetadataLogsRecord | undefined
-    await withNative(f, ({ Effect, Deferred }, bot) =>
-        Effect.gen(function* () {
+    await withNative(f, (runtime, bot) =>
+        runtime.Effect.gen(function* () {
+            const { Deferred, Effect } = runtime
             const native = nativeSend(bot),
                 operations: string[] = []
             const admitted = yield* Deferred.make()
@@ -1024,6 +1028,7 @@ test("actual gateway projection admit discovery worker SDK send claim and outcom
                         ),
                     ),
             }
+            yield* advanceNative(f, runtime, METADATA_AUDIT_WAIT_MS)
             const result = yield* processMetadataLogsPass(wrapped, "1", bot.client)
             assert.equal(result.sent, 1)
             assert.equal(native.send.requests().length, 1)
@@ -1090,7 +1095,7 @@ test("actual projector keeps audit reasons and changes, no bulk text, and origin
         changes: [{ field: "nick", before: "SyntheticPrivateOld", after: "SyntheticPrivateNew" }],
         reason: "SyntheticPrivateReason",
     })
-    assert.match(audited.presentation.embed.description, /\*\*Nick\*\*: SyntheticPrivateOld → SyntheticPrivateNew/)
+    assert.match(audited.presentation.embed.description, /\*\*Nickname\*\*: SyntheticPrivateOld → SyntheticPrivateNew/)
     const removal = projectMetadataEvent(
         "guildMemberRemove",
         { guildId: "1", userId: "20", actorId: "11", reason: "SyntheticPrivateReason" },
@@ -1256,6 +1261,7 @@ test("a change Fluxer sends as an event and as an audit entry posts once with wh
     const nameEntry = (newValue: string) => audit(31, "40", "10", [{ key: "name", oldValue: "Helper", newValue }])
     // The records whose posts are still to be sent. Each check starts after the time in which records are paired
     const waiting = async () => {
+        f.advance(METADATA_AUDIT_WAIT_MS)
         const { records } = await f.discover()
         for (const record of records) {
             const grant = await f.reserve(record)
@@ -1267,6 +1273,7 @@ test("a change Fluxer sends as an event and as an audit entry posts once with wh
     }
     // Without its audit entry the event posts, and an entry that comes late posts too
     const alone = await renamed("A")
+    assert.deepEqual((await f.discover()).records, [], "The post waits a moment for the entry")
     assert.deepEqual(await waiting(), [alone])
     const late = await nameEntry("A")
     assert.deepEqual(await waiting(), [late])
@@ -1281,10 +1288,22 @@ test("a change Fluxer sends as an event and as an audit entry posts once with wh
     await renamed("D")
     const second = await renamed("E", "D"),
         only = await nameEntry("D")
-    assert.deepEqual(await waiting(), [second, only])
+    assert.deepEqual((await waiting()).toSorted(), [second, only].toSorted())
     const color = await admit(projectMetadataEvent("guildRoleUpdate", { ...role, color: 5 }, scope(), role as never)),
         other = await nameEntry("F")
-    assert.deepEqual(await waiting(), [color, other])
+    assert.deepEqual((await waiting()).toSorted(), [color, other].toSorted())
+    // A channel's permissions have entries of their own, so the entry for its other values stands for the whole event
+    const channel = { id: "30", guildId: "1", name: "news", type: 0, topic: "Old", permissionOverwrites: [] }
+    await admit(
+        projectMetadataEvent(
+            "guildChannelUpdate",
+            { ...channel, topic: "New", permissionOverwrites: [{ id: "1", type: "role", allow: 0n, deny: 2048n }] },
+            scope(),
+            channel as never,
+        ),
+    )
+    const topic = await audit(11, "30", "10", [{ key: "topic", oldValue: "Old", newValue: "New" }])
+    assert.deepEqual(await waiting(), [topic])
     // A ban by NeonFlux is a departure, its own audit entry and a case. The case names the moderator
     const departed = await admit(projectMetadataEvent("guildMemberRemove", { userId: "20", guildId: "1" }, scope())),
         banned = await audit(22, "20", "999")

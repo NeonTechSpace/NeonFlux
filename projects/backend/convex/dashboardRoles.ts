@@ -229,16 +229,6 @@ async function queueRoleJob(
             .unique()
         if (!panel || panel.kind !== (input.section === "reaction" ? "reaction" : "verification"))
             fail(400, "Wrong panel section")
-        // The verification panel binds one message to each revision, so a second one could never be bound. A reaction
-        // panel's fresh message takes a new revision
-        if (
-            publication &&
-            panel.kind === "verification" &&
-            op.patch.mappings === undefined &&
-            op.patch.exclusive === undefined &&
-            panel.published?.revision === panel.revision
-        )
-            fail(409, "This panel is already posted with these settings. Change its roles or mode first")
         // An edit changes the posted message of a panel that changes in place
         if (
             publication?.edit &&

@@ -467,7 +467,7 @@ test("sending a setup command again changes what it made, and nothing else is ov
             assert.match((yield* one("!welcome dm set Hi {channel.id}")).text, /cannot fill in \{channel\.id\}/)
             assert.match((yield* one("!welcome set #welcome Hi", "member")).text, /Only the server owner/)
 
-            // Members accept the exact rules they saw, so a panel is replaced only on purpose, and they accept again on the new message
+            // New text goes into the posted rules and keeps everyone in. A new message is posted only on purpose, and asks everyone again
             yield* one('!verify set #rules @Member ✅ "Read the rules and react"')
             yield* acceptRules(posted("rules")[0]!)
             assert.deepEqual(heldRoles(ids.member), [roles.Member])
@@ -477,9 +477,17 @@ test("sending a setup command again changes what it made, and nothing else is ov
             )
             assert.match(
                 (yield* one("!verify set #rules @Member ✅ Be kind")).text,
+                /have the new text.*stays verified/,
+            )
+            assert.deepEqual(
+                posted("rules").map((message) => message.content),
+                ["Be kind"],
+            )
+            assert.match(
+                (yield* one("!verify set #announcements @Member ✅ Be kind")).text,
                 /accept the rules again.*`!verify set confirm`/,
             )
-            assert.equal(posted("rules").length, 1)
+            assert.equal(posted("announcements").length, 0)
             assert.match((yield* one("!verify status", "member")).text, /Rules accepted: Yes/)
             const moved = yield* one("!verify set confirm @Member #announcements ✅ Be kind,\nthen react to confirm")
             assert.equal(moved.title, "Rules verification is on")

@@ -128,7 +128,7 @@ export function roleHelp(name: RoleCommandName) {
         return [
             "!verify: Accept the server rules to get access",
             "!verify status: Whether your acceptance was saved and you have the access role",
-            `${verifySetExample}: Post the rules panel and turn it on. Members react, pass a short web check and get the role`,
+            `${verifySetExample}: Post the rules and turn them on, or change the text of the posted ones. Members react, pass a short web check and get the role`,
             "!verify module on|off: Turn rules verification on or off",
             "!verify cloudflare on|off: Ask Cloudflare in the web check too, which is recommended where the bot's host set that up",
             "Send !verify help all for the other commands",

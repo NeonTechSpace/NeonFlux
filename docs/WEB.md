@@ -152,7 +152,7 @@ The bot applies each change after checking the manager's current permissions and
 - **Not applied, changed elsewhere**: The settings changed before the bot applied the request. Review them and save again
 - **Outcome unknown**: The bot could not confirm whether a message was sent. Check the channel before sending again. NeonFlux never resends it on its own
 
-A change to a posted reaction panel applies to the message that stands in the channel, and a changed text edits that message. **Post it again as a new message** posts a fresh one instead, after which the earlier message no longer gives roles. Allowing only one role needs a new message. The form names the emojis whose reactions NeonFlux still has to update
+A change to a posted panel applies to the message that stands in the channel, and a changed text edits that message. **Post it again as a new message** posts a fresh one instead, after which the earlier message no longer gives roles. Allowing only one role needs a new message. The form names the emojis whose reactions NeonFlux still has to update
 
 Under each reaction or verification panel, **Take back the roles** removes every role the panel gave and unpublishes it, while **Delete** removes the roles across every retained revision and deletes the panel. Under Roles on joining, **Take these roles back from everyone** removes the roles given on joining, after its default and reserved roles are cleared. All three need the server owner or an Administrator. A long removal goes on by itself and shows how many roles are done, and an interrupted one appears at the top of the page with **Continue**
 
@@ -267,7 +267,7 @@ Sets the channel welcome, the direct message and the goodbye, as [`!welcome` and
 
 ### Verification
 
-Members get in by a reaction to the rules and a check on the website, so a bot without a website has no verification. A posted rules message counts only for the version a member saw, so posting a changed one asks everyone to accept again whom NeonFlux let in. Members who got in by the reaction alone, which earlier versions allowed, pass the check once. See [rules verification](BOT.md#rules-verification)
+Members get in by a reaction to the rules and a check on the website, so a bot without a website has no verification. A changed text edits the posted rules, and everyone stays verified. Another emoji or role takes a new message, and so does **Post it again as a new message**, which asks everyone to accept again whom NeonFlux let in. Members who got in by the reaction alone, which earlier versions allowed, pass the check once. See [rules verification](BOT.md#rules-verification)
 
 The website check works on every installation with a website and runs only at DEFCON 3. While DEFCON is raised a link stays good, and the page says to try again in a few minutes. Where the host set the Turnstile keys, a server also chooses whether Cloudflare is asked before the start. That is recommended and starts off. **Ask Cloudflare too** and [`!verify cloudflare`](BOT.md#rules-verification) set it, with the same permission as the rest of verification
 

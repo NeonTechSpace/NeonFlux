@@ -21,11 +21,13 @@ import type { MutationCtx, QueryCtx } from "./_generated/server.js"
 import { cleanupAdmin, cleanupAuthority, cleanupAutomation } from "./cleanupStore.ts"
 import {
     metadataAbout,
+    metadataAwaitsAudit,
     metadataContext,
     metadataCovers,
     metadataNumber,
     metadataPresentation,
     metadataSourceKey,
+    METADATA_AUDIT_WAIT_MS,
     METADATA_CAPACITY,
     METADATA_DAY,
     METADATA_RETENTION,
@@ -666,6 +668,7 @@ export async function admitMetadata(
     }
     const recordNo = state.nextRecordNo
     if (!Number.isSafeInteger(recordNo + 1)) fail(503, "Metadata sequence exhausted")
+    const postAt = metadataAwaitsAudit(event) ? now + METADATA_AUDIT_WAIT_MS : now
     const delivery: MetadataLogsDelivery = {
         recordNo,
         routeRevision: destination.routeRevision,
@@ -675,7 +678,7 @@ export async function admitMetadata(
         ownerId: destination.ownerId,
         ...(destination.routeEventType ? { routeEventType: destination.routeEventType } : {}),
         state: "queued",
-        nextCheckAt: now,
+        nextCheckAt: postAt,
     }
     const member = recordMember(event),
         aboutId = metadataAbout(event)
@@ -690,7 +693,7 @@ export async function admitMetadata(
         presentation: metadataPresentation(recordNo, event, serverId),
         delivery,
         actionable: true,
-        nextCheckAt: now,
+        nextCheckAt: postAt,
         ...(aboutId ? { aboutId } : {}),
         ...(own ? { own } : {}),
     })

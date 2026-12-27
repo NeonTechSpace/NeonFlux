@@ -7,7 +7,7 @@ import {
     type MetadataLogsEvent,
     MetadataLogsBinding,
     type MetadataLogsEventType,
-    metadataEventLabel,
+    metadataEventTitle,
     metadataLogContent as metadataContent,
     type MetadataLogsPresentation,
 } from "@neonflux/contracts/metadata-logs"
@@ -235,13 +235,13 @@ export function metadataPresentation(
     } else {
         const label =
             event.auditAction !== undefined
-                ? metadataEventLabel(`audit-entry:${event.auditAction}`)
+                ? metadataEventTitle(`audit-entry:${event.auditAction}`)
                 : event.type === "gateway-discontinuity" && event.outcome === "reconnected"
                   ? "Gateway reconnected"
                   : event.type === "gateway-discontinuity" && event.outcome === "disconnected"
                     ? "Gateway disconnected"
-                    : metadataEventLabel(event.type)
-        title = `Metadata #${recordNo}: ${label}`
+                    : metadataEventTitle(event.type)
+        title = label
     }
     return {
         format: "embed-v1",
@@ -254,6 +254,8 @@ export function metadataPresentation(
 }
 /** How close together Fluxer's event, its audit entry and a moderation case about one change arrive */
 export const METADATA_SAME_CHANGE_MS = 10000
+/** How long the post of a change waits for the audit entry that names who made it, which usually comes within a second */
+export const METADATA_AUDIT_WAIT_MS = 2500
 // The audit actions that record what an event of Fluxer's shows. Message events are not here, since only they show the text
 const eventAudits: Partial<Record<MetadataLogsEventType, readonly number[]>> = {
     "member-remove": [AuditLogActions.MemberKick, AuditLogActions.MemberBanAdd],
@@ -321,6 +323,9 @@ export function metadataAbout(event: MetadataLogsEvent): string | undefined {
         ? event.resourceIds[0]
         : undefined
 }
+/** Whether Fluxer's audit log may still say who made the change an event shows, so its post waits a moment for that */
+export const metadataAwaitsAudit = (event: MetadataLogsEvent) =>
+    event.type !== "audit-entry" && eventAudits[event.type] !== undefined && event.actor.kind === "unknown"
 /**
  * Whether a record about the same thing shows all that another one does and who did it: An audit entry with every value the event
  * names, or a moderation case about what NeonFlux's own audit entry records
@@ -336,8 +341,13 @@ export function metadataCovers(better: MetadataLogsEvent, other: MetadataLogsEve
     if (better.type !== "audit-entry" || better.actor.kind === "unknown") return false
     if (!eventAudits[other.type]?.includes(better.auditAction!)) return false
     if (overwriteAudit(better.auditAction)) return other.changedFields.every((field) => field === "overwrites")
+    // Changed permissions of a channel have audit entries of their own, beside the one for its other values
     const recorded = new Set(better.details?.changes?.map((change) => change.field))
-    return other.changedFields.every((field) => auditField(field).some((name) => recorded.has(name)))
+    return other.changedFields.every(
+        (field) =>
+            (field === "overwrites" && other.changedFields.length > 1) ||
+            auditField(field).some((name) => recorded.has(name)),
+    )
 }
 export const metadataNumber = (value: unknown) => decode(Int(1), value)
 export const metadataIds = (value: unknown, max = 20): string[] =>

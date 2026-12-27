@@ -78,13 +78,17 @@ This is recommended, since Cloudflare also spots programs that steer a browser. 
 
 ## Change the rules
 
-Sending the command again with `confirm` after `set`, as in `!verify set confirm #rules @Member ✅ "Read the new rules"`, posts a new message with the new text, role, emoji or channel. Everyone who was verified by NeonFlux then accepts the rules again, because an acceptance belongs to the exact text the member saw. The owner, Administrators and members whom staff gave the role by hand do not have to
+The text can change at any time, and everyone stays verified. Edit it in **Welcome**, **Verification** and select **Save changes**, or send `!verify set` again with the same channel, role and emoji and the new text. NeonFlux edits the message where it stands
+
+Another role, emoji or channel takes a new message, and so does **Post it again as a new message**. Everyone who was verified by NeonFlux then accepts the rules again. The owner, Administrators and members whom staff gave the role by hand do not have to. In chat this asks for `confirm` after `set`, as in `!verify set confirm #rules @Member ✅ "Read the new rules"`
 
 For rules with an embed, write a [saved message](./messages.md) first:
 
 1. Send `!publish create rules` and `!publish set rules title "Rules of the server"`
 2. Send `!verify configure @Member ✅`
 3. Send `!verify publish #rules rules`, and `!verify on` if verification is off
+
+`!publish edit <post number> rules` puts a later change of the saved message into the rules
 
 ## How it works
 
@@ -97,19 +101,19 @@ For rules with an embed, write a [saved message](./messages.md) first:
 
 ## Commands
 
-| Command                                     | Who      | What it does                                                                                            |
-| ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `!verify`                                   | Everyone | Says what is left: react, open the link or nothing                                                      |
-| `!verify status`                            | Everyone | Shows whether the acceptance was saved and the role arrived                                             |
-| `!verify set #channel @role <emoji> "text"` | Admins   | Posts the rules and turns verification on. `confirm` after `set` replaces a posted message              |
-| `!verify on\|off`                           | Admins   | Turns verification on or off                                                                            |
-| `!verify cloudflare on\|off`                | Admins   | Asks Cloudflare too, or not, where the host set it up                                                   |
-| `!verify review <reference>`                | Admins   | Lets in a member who cannot do the web check                                                            |
-| `!verify configure @role <emoji>`           | Admins   | Chooses the role and the emoji without posting                                                          |
-| `!verify publish #channel <name>`           | Admins   | Posts the rules from a saved draft                                                                      |
-| `!verify reconcile [@user] [next]`          | Admins   | Checks access roles again after a change Fluxer did not confirm                                         |
-| `!verify withdraw [@user]`                  | Admins   | Takes a member's access role back                                                                       |
-| `!verify retire`                            | Admins   | Takes the rules message out of use and takes its roles back. `!verify retire next` goes on after a stop |
+| Command                                     | Who      | What it does                                                                                                                 |
+| ------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `!verify`                                   | Everyone | Says what is left: react, open the link or nothing                                                                           |
+| `!verify status`                            | Everyone | Shows whether the acceptance was saved and the role arrived                                                                  |
+| `!verify set #channel @role <emoji> "text"` | Admins   | Posts the rules and turns verification on, or changes the text of the posted ones. `confirm` after `set` posts a new message |
+| `!verify on\|off`                           | Admins   | Turns verification on or off                                                                                                 |
+| `!verify cloudflare on\|off`                | Admins   | Asks Cloudflare too, or not, where the host set it up                                                                        |
+| `!verify review <reference>`                | Admins   | Lets in a member who cannot do the web check                                                                                 |
+| `!verify configure @role <emoji>`           | Admins   | Chooses the role and the emoji without posting                                                                               |
+| `!verify publish #channel <name>`           | Admins   | Posts the rules from a saved draft                                                                                           |
+| `!verify reconcile [@user] [next]`          | Admins   | Checks access roles again after a change Fluxer did not confirm                                                              |
+| `!verify withdraw [@user]`                  | Admins   | Takes a member's access role back                                                                                            |
+| `!verify retire`                            | Admins   | Takes the rules message out of use and takes its roles back. `!verify retire next` goes on after a stop                      |
 
 ## Limits
 

@@ -71,9 +71,8 @@ export const panelWords: FieldWords = {
         (JSON.parse(value) as RolesMapping[]).map(({ emoji, roleId }) => `${emoji} ${name(roleId)}`).join(", "),
     message: { keep: "Change the posted one", new: "Post a new one" },
 }
-/** A reaction panel posted at its current revision changes under its posted message */
-export const postedInPlace = (panel: RolesPanel) =>
-    panel.kind === "reaction" && panel.published?.revision === panel.revision
+/** A panel posted at its current revision changes under its posted message */
+export const postedInPlace = (panel: RolesPanel) => panel.published?.revision === panel.revision
 /** The form values of a panel, or of a new one that is posted as soon as it is created */
 export function panelValues(kind: PanelKind, panel?: RolesPanel, catalog?: DashboardCatalog, name = ""): FormValues {
     const mapping: RolesMapping = { emoji: "✅", roleId: "", prerequisiteRoleIds: [], exclusionRoleIds: [] }
@@ -238,12 +237,17 @@ export function PanelFields({
     const { keys, addKey, removeKey } = useRowKeys(mappings.length)
     const roleName = (id: string) => roles.find((role) => role.id === id)?.name ?? `Role ${id}`,
         channelName = (id: string) => channels.find((channel) => channel.id === id)?.name ?? `channel ${id}`
-    // The posted message of a rules panel, or of one that fell behind, does not follow a change, so the change posts a new one
+    // The posted message of a panel that fell behind does not follow a change, so the change posts a new one
     const change = (key: string, value: string | boolean) => {
         edit(key, value)
         if (wasPosted && !inPlace && !values.publish) edit("publish", true)
     }
-    const changeMappings = (rows: RolesMapping[]) => change("mappings", JSON.stringify(rows))
+    const changeMappings = (rows: RolesMapping[]) => {
+        change("mappings", JSON.stringify(rows))
+        // Accepted rules stand for the role they gave, so another emoji or role asks everyone again on a new message
+        if (inPlace && kind === "verification")
+            edit("message", JSON.stringify(rows) === JSON.stringify(panel!.mappings) ? "keep" : "new")
+    }
     const patch = (index: number, row: Partial<RolesMapping>) =>
         changeMappings(mappings.map((mapping, i) => (i === index ? { ...mapping, ...row } : mapping)))
     const message = JSON.parse(String(values.content)) as PublishingContent
@@ -451,7 +455,9 @@ export function PanelFields({
             </label>
             {wasPosted && publishing && (
                 <p className="field-help" role="status">
-                    The old message stops giving roles
+                    {kind === "verification"
+                        ? "Everyone NeonFlux let in accepts the rules again"
+                        : "The old message stops giving roles"}
                 </p>
             )}
             {outdated && !publishing && (

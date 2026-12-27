@@ -679,9 +679,9 @@ function PlaceFields({
                     message={{
                         content: "",
                         embed: {
-                            title: "Metadata #1042: Message deleted",
+                            title: "Message deleted",
                             description:
-                                "Author: @Robin\nChannel: #general\nText:\n```\nIs anyone up for a game tonight?\n```",
+                                "Author: @Robin\nChannel: #general\nText:\n```\nIs anyone up for a game tonight?\n```\nWhen: 6:42 PM · Record #1042",
                             color: 0x0e7490,
                         },
                     }}

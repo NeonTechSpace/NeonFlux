@@ -330,8 +330,7 @@ async function changePanelInPlace(
     now: number,
 ): Promise<RolesManageResult> {
     const published = panel.published
-    if (panel.kind !== "reaction" || !published || published.revision !== panel.revision)
-        fail(409, "Panel is not posted at its current revision")
+    if (!published || published.revision !== panel.revision) fail(409, "Panel is not posted at its current revision")
     if (!maps.length)
         fail(
             409,
@@ -345,6 +344,12 @@ async function changePanelInPlace(
     const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
         (emoji) => before.get(emoji) !== after.get(emoji),
     )
+    // An accepted rules message stands for the role it gave, so another emoji or role asks everyone again
+    if (
+        panel.kind === "verification" &&
+        (changed.length || (patch.exclusive !== undefined && patch.exclusive !== panel.exclusive))
+    )
+        fail(409, "Another emoji or role for the rules needs a new message", "REFUSED")
     const pendingClear = [...new Set([...(published.pendingClear ?? []), ...changed])]
     if (pendingClear.length > 40)
         fail(
@@ -562,11 +567,10 @@ export async function applyRoleManagement(
                 panel.published.revision !== panel.revision)
         )
             fail(409, "Old panel message cannot be reinterpreted")
-        // A fresh message of a posted reaction panel takes a new revision, so the earlier message keeps the grants it gave
-        // under its own revision and gives nothing more
+        // A fresh message of a posted panel takes a new revision, so the earlier message keeps the grants it gave under its
+        // own revision and gives nothing more. Fresh rules are accepted again
         let revision = panel.revision
         if (panel.published?.revision === panel.revision && panel.published.messageId !== post.messageId) {
-            if (panel.kind !== "reaction") fail(409, "Panel revision already published")
             if (current.nextPanelRevision >= Number.MAX_SAFE_INTEGER) fail(429, "Panel revision sequence exhausted")
             revision = current.nextPanelRevision
             await ctx.db.patch(current._id, { nextPanelRevision: revision + 1 })

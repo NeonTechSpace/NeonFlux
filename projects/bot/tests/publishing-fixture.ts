@@ -140,7 +140,8 @@ export function publishingBoundary(overrides: Partial<PublishingStore> = {}) {
                     }
                     if (op.type === "preview")
                         return Effect.succeed({ duplicate: false, type: "preview", draft: structuredClone(draft) })
-                    const previous = op.type === "edit" ? posts.get(op.postNo) : undefined
+                    const target = op.type === "edit" ? op : op.type === "compose" ? op.edits : undefined,
+                        previous = target && posts.get(target.postNo)
                     const postNo = previous?.postNo ?? ++nextPostNo
                     const grant: PublishingGrant = {
                         attemptId: `synthetic_attempt_${postNo}_${previous ? previous.generation + 1 : 1}`,
@@ -149,7 +150,7 @@ export function publishingBoundary(overrides: Partial<PublishingStore> = {}) {
                         sourceId: input.messageId,
                         actorId: input.actor.userId,
                         botId: op.context.botId,
-                        action: op.type === "compose" ? "send" : op.type,
+                        action: previous ? "edit" : "send",
                         channelId: op.context.channelId,
                         dispatchExpiresAt: now + 180000,
                         nativeDeadlineMs: 5000,

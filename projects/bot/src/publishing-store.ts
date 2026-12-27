@@ -103,8 +103,12 @@ function matchesManage(input: PublishingManageRequest, result: PublishingManageR
     if (op.type === "compose")
         return (
             sent &&
-            value.action === "send" &&
-            value.generation === 1 &&
+            (op.edits
+                ? value.action === "edit" &&
+                  value.postNo === op.edits.postNo &&
+                  value.generation === op.edits.expectedGeneration + 1 &&
+                  value.messageId === result.post.messageId
+                : value.action === "send" && value.generation === 1) &&
             value.draftKind === "draft" &&
             value.draftName !== undefined &&
             equalPublishingContent(value.content, op.content)

@@ -396,6 +396,8 @@ export function RoleSettings(props: Props) {
                     inPlace = postedInPlace(panel) && draft.message !== "new"
                 if (inPlace && patch.exclusive === true && !panel.exclusive)
                     throw new FormInputError("Allowing only one role needs a new message")
+                if (inPlace && kind === "verification" && patch.mappings)
+                    throw new FormInputError("Another emoji or role needs a new message")
                 return queue(
                     `panel:${panel.name}`,
                     {

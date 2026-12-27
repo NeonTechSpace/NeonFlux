@@ -503,6 +503,35 @@ async function composeDraft(
     }
     fail(409, `Too many drafts are named like ${base}. Delete one with !publish delete, then try again`, "REFUSED")
 }
+/** Saves the new text of a posted message in the draft that message came from. A draft that was changed since is left as it is */
+async function composeEdit(
+    ctx: MutationCtx,
+    existing: Doc<"publishingPosts">,
+    name: string,
+    content: PublishingContent,
+    now: number,
+) {
+    const { serverId } = existing,
+        sent = existing.attemptId ? await ctx.db.get(existing.attemptId) : null
+    const row =
+        sent?.draftKind === "draft" && sent.draftName !== undefined
+            ? await ctx.db
+                  .query("publishingDrafts")
+                  .withIndex("by_server_kind_name", (q) =>
+                      q.eq("serverId", serverId).eq("kind", "draft").eq("name", sent.draftName!),
+                  )
+                  .unique()
+            : null
+    if (!row || row.revision !== sent!.draftRevision) return composeDraft(ctx, serverId, name, content, now)
+    await applyPublishingConfiguration(
+        ctx,
+        serverId,
+        { type: "draft-set", kind: "draft", name: row.name, expectedRevision: row.revision, content },
+        now,
+    )
+    await bumpConfigurationRevision(ctx, serverId, "publishing")
+    return draft(ctx, serverId, "draft", row.name)
+}
 const configuration = (op: PublishingManageOperation): op is PublishingConfigurationOperation =>
     op.type === "settings" || op.type.startsWith("draft-")
 export const manage = serviceMutation({
@@ -570,16 +599,18 @@ export const manage = serviceMutation({
             await settle(ctx, row, attempt, op.outcome, now, messageId)
             return { duplicate: false, type: "resolved", post: await publicPost(ctx, (await ctx.db.get(row._id))!) }
         }
+        const target = op.type === "edit" ? op : op.type === "compose" ? op.edits : undefined,
+            existing = target ? await post(ctx, identity.serverId, target.postNo, target.expectedGeneration) : null
         const selected =
-            op.type === "compose"
-                ? await composeDraft(ctx, identity.serverId, op.name, op.content, now)
-                : await draft(ctx, identity.serverId, op.kind, op.name, op.expectedRevision)
+            op.type !== "compose"
+                ? await draft(ctx, identity.serverId, op.kind, op.name, op.expectedRevision)
+                : existing
+                  ? await composeEdit(ctx, existing, op.name, op.content, now)
+                  : await composeDraft(ctx, identity.serverId, op.name, op.content, now)
         const content = publishingContent(selected.content, true)
         if (op.type === "preview") return { duplicate: false, type: "preview", draft: publicDraft(selected) }
         const { botId, channelId, botAuthorized, actorAuthorized } = op.context
         if (!botAuthorized || !actorAuthorized) fail(403, "Publishing channel permission required")
-        const existing =
-            op.type === "edit" ? await post(ctx, identity.serverId, op.postNo, op.expectedGeneration) : null
         if (existing) {
             if (!(await livePanelPost(ctx, identity.serverId, existing.postNo, existing.messageId)))
                 await protectedPanelPost(ctx, identity.serverId, existing.postNo)
@@ -593,8 +624,8 @@ export const manage = serviceMutation({
         )
             fail(409, "Tracked post cannot be edited")
         if (
-            channelId !== (existing?.channelId ?? (op.type === "edit" ? undefined : op.channelId)) ||
-            (existing && botId !== existing.botId)
+            (existing && (channelId !== existing.channelId || botId !== existing.botId)) ||
+            (op.type !== "edit" && channelId !== op.channelId)
         )
             fail(409, "Publishing destination changed")
         const reserved = await reservePublishing(ctx, {

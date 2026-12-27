@@ -779,7 +779,7 @@ test("A posted reaction panel keeps, edits or replaces its posted message", asyn
     assert.ok(fresh.requests[0]?.publication)
 })
 
-test("A posted rules message that is changed is posted again with the change", async () => {
+test("The text of a posted rules message changes in place, and another emoji or role posts it again", async () => {
     const requests: Array<Record<string, unknown>> = []
     const client = {
         action: async (_: unknown, args: Record<string, unknown>) => {
@@ -823,14 +823,42 @@ test("A posted rules message that is changed is posted again with the change", a
         connected: true,
         catalog,
     }
-    const ui = render(createElement(RoleSettings, { ...props, remote }))
-    const form = within(ui.getByRole("region", { name: "The message people react to" }))
-    assert.equal(form.queryByText(/older than the last change/), null)
-    fireEvent.change(form.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "🟣" } })
-    assert.equal((form.getByLabelText("Post it again as a new message") as HTMLInputElement).checked, true)
-    await act(async () => {
-        fireEvent.submit(form.getByRole("button", { name: "Save changes" }).closest("form")!)
-    })
+    const open = () => {
+        cleanup()
+        requests.length = 0
+        const ui = render(createElement(RoleSettings, { ...props, remote }))
+        return within(ui.getByRole("region", { name: "The message people react to" }))
+    }
+    const save = (form: ReturnType<typeof open>) =>
+        act(async () => {
+            fireEvent.submit(form.getByRole("button", { name: "Save changes" }).closest("form")!)
+        })
+    const again = (form: ReturnType<typeof open>) =>
+        form.getByLabelText("Post it again as a new message") as HTMLInputElement
+    const text = open()
+    assert.equal(text.queryByText(/older than the last change/), null)
+    fireEvent.change(text.getByRole("textbox", { name: "Message text" }), { target: { value: "Read these" } })
+    assert.equal(again(text).checked, false)
+    await save(text)
+    assert.equal((requests[0]?.operation as { inPlace?: true }).inPlace, true)
+    assert.deepEqual(requests[0]?.publication, { channelId: "999", content: { content: "Read these" }, edit: true })
+    const emoji = open()
+    fireEvent.change(emoji.getByRole("textbox", { name: "Emoji 1" }), { target: { value: "🟣" } })
+    assert.equal(again(emoji).checked, true)
+    assert.ok(emoji.getByText("Everyone NeonFlux let in accepts the rules again"))
+    // The posted message cannot take another emoji
+    fireEvent.click(again(emoji))
+    await save(emoji)
+    assert.equal(requests.length, 0)
+    assert.ok(emoji.getAllByRole("alert").some((node) => /needs a new message/.test(node.textContent ?? "")))
+    fireEvent.click(again(emoji))
+    await save(emoji)
+    assert.equal((requests[0]?.operation as { inPlace?: true }).inPlace, undefined)
+    assert.deepEqual(requests[0]?.publication, { channelId: "999", content: { content: "Read this" } })
+    // The same rules can be posted once more, which asks everyone again
+    const same = open()
+    fireEvent.click(again(same))
+    await save(same)
     assert.equal((requests[0]?.operation as { inPlace?: true }).inPlace, undefined)
     assert.deepEqual(requests[0]?.publication, { channelId: "999", content: { content: "Read this" } })
     cleanup()

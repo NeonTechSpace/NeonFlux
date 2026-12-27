@@ -596,6 +596,57 @@ test("native role commands compose current panels, explicit choices and the rule
     )
 })
 
+test("!verify set changes the text of the posted rules in their message, and asks before anything else posts new ones", async () => {
+    const f = createFixtures(),
+        publishing = publishingBoundary(),
+        remote = rolesBoundary(publishing.store)
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot(
+                    createBotOptions(
+                        { token, serverId: f.ids.guild, websiteUrl: "https://dashboard.synthetic.invalid" },
+                        { moderation: boundary().store, publishing: publishing.store, roles: remote.store },
+                    ),
+                )
+                const p = nativeRoles(bot)
+                bot.rest.respond("PUT /channels/:id/messages/:id/reactions/:emoji/@me", { status: 204 })
+                const edits = bot.rest.respond("PATCH /channels/:id/messages/:id", (request) => {
+                    const id = request.path.split("/").at(-1)!,
+                        changed = {
+                            ...p.messages.get(id)!,
+                            content: (request.body as { content: string }).content,
+                        }
+                    p.messages.set(id, changed)
+                    return { body: changed }
+                })
+                yield* bot.ready()
+                const set = (text: string, role = p.role.id, first = "") =>
+                    emit(bot, `!verify set ${first}<#${f.ids.channel}> <@&${role}> ✅ "${text}"`)
+                const said = () => (p.send.requests().at(-1)!.body as { content?: string }).content ?? ""
+                yield* set("Read the rules")
+                const posted = remote.panels.get("rules")!.published!
+                yield* set("Read the rules, please")
+                assert.deepEqual(
+                    edits
+                        .requests()
+                        .map(({ path, body }) => [path.split("/").at(-1), (body as { content: string }).content]),
+                    [[posted.messageId, "Read the rules, please"]],
+                )
+                assert.match(said(), /have the new text, and whoever accepted them stays verified/)
+                assert.equal(remote.panels.get("rules")!.published!.messageId, posted.messageId)
+                // Another role is no change of the text
+                yield* set("Read the rules, please", p.second.id)
+                assert.match(said(), /asks every member to accept the rules again.*!verify set confirm/)
+                assert.equal(edits.requests().length, 1)
+                yield* set("Read the rules, please", p.second.id, "confirm ")
+                assert.notEqual(remote.panels.get("rules")!.published!.messageId, posted.messageId)
+                assert.equal(bot.failures().length, 0)
+            }),
+        ),
+    )
+})
+
 test("chat verification finds its panel by kind and leaves a reaction panel named rules alone", async () => {
     const f = createFixtures(),
         remote = rolesBoundary(),

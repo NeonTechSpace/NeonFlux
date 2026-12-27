@@ -328,6 +328,8 @@ export function metadataEventLabel(selector: string) {
         ? `Audit: ${auditLabels[Number(action) as (typeof metadataAuditActions)[number]] ?? "Log entry"}`
         : (eventLabels[selector as (typeof metadataEventTypes)[number]] ?? selector)
 }
+/** The title of a record's post. Its text says who did it, so the title does not say that Fluxer's audit log told so */
+export const metadataEventTitle = (selector: string) => metadataEventLabel(selector).replace(/^Audit: /, "")
 export const MetadataLogsEventSelector = Schema.Literals(metadataEventSelectors)
 const metadataLogCategories = metadataCategories
 const text = (max: number = EmbedLimits.description) => Str(max).check(Schema.isMinLength(1))
@@ -1212,11 +1214,34 @@ const changeLabels: Record<string, string> = {
     systemChannel: "System channel",
     userLimit: "User limit",
     verificationLevel: "Verification level",
-    overwrites: "Permission overwrites changed for",
-    channel_id: "Channel",
-    overwrite_target: "Permission overwrite for",
+    overwrites: "Permissions changed for",
+    overwrite_target: "For",
+    hoist: "Shown separately",
+    parent: "Category",
+    parent_id: "Category",
+    nick: "Nickname",
+    communication_disabled_until: "Timeout",
+    rate_limit_per_user: "Slowmode",
+    applied_tags: "Tags",
+    applied_tag_ids: "Tags",
+    allow: "Allowed",
+    deny: "Denied",
+    mfa_level: "MFA level",
+    afk_channel_id: "AFK channel",
+    afk_timeout: "AFK timeout",
+    explicit_content_filter: "Content filter",
+    default_message_notifications: "Notifications",
+    splash: "Invite picture",
+    splash_hash: "Invite picture",
+    embed_splash_hash: "Link preview picture",
+    unicode_emoji: "Icon",
+    delete_messages: "Messages deleted from the last",
 }
-const changeLabel = (field: string) => changeLabels[field] ?? `${field[0]!.toUpperCase()}${field.slice(1)}`
+// Fluxer's own names of the values it records, such as banner_hash or system_channel_id, read as words
+const changeLabel = (field: string) => {
+    const words = field.replace(/_(?:hash|id)$/, "").replaceAll("_", " ")
+    return changeLabels[field] ?? `${words[0]!.toUpperCase()}${words.slice(1)}`
+}
 const oneLine = (value: string) => value.replace(/[\r\n\u2028\u2029]/g, " ")
 function changeLine(change: typeof MetadataLogsChange.Type) {
     const parts = [
@@ -1319,7 +1344,13 @@ export function metadataLogContent(
         (edited || type === "webhook-message-create") && serverId && event.channelId && ids.length === 1
             ? `Message: [Jump to message](${metadataMessageLink(serverId, event.channelId, ids[0]!)})`
             : undefined
-    // An overwrite entry's target is the role or member it is for, not a channel, and its changes name both
+    // A change of many at once names the first few
+    const few = (shown: readonly string[]) =>
+        event.count > Math.min(shown.length, 6)
+            ? `${shown.slice(0, 5).join(", ")} and ${event.count - Math.min(shown.length, 5)} more`
+            : shown.join(", ")
+    // An overwrite entry's target is the role or member it is for, not a channel, and its changes name both. The ID of a message that
+    // is gone leads nowhere, so only what it was shows
     const about =
         !ids.length || (action >= 13 && action <= 15)
             ? undefined
@@ -1328,7 +1359,7 @@ export function metadataLogContent(
               : type === "server-update" || action === 1
                 ? "About: This server"
                 : type.startsWith("message-") || type.startsWith("webhook-message-") || (action >= 72 && action <= 75)
-                  ? `Messages: ${ids.join(", ")}`
+                  ? undefined
                   : type === "webhook-change" ||
                       (type === "alert-action" && event.changedFields.includes("delete-webhook")) ||
                       (action >= 50 && action <= 52)
@@ -1341,12 +1372,17 @@ export function metadataLogContent(
                           ? `Sticker: ${ids.join(", ")}`
                           : type === "privilege-change" && event.changedFields.includes("member-roles")
                             ? `About: ${[user(ids[0]!), ...ids.slice(1).map(role)].join(", ")}`
-                            : `About: ${ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "invite-used" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel).join(", ")}`
+                            : `About: ${few(ids.map(type.startsWith("member-") || type.startsWith("voice-") || type === "bot-join" || type === "invite-used" || type === "impersonation" || type === "lockdown-change" || type === "anti-nuke-incident" || type === "jail-change" || type === "bot-rights" || (type === "alert-action" && event.changedFields.includes("kick-bot")) || (action >= 20 && action <= 28) ? user : type.startsWith("role-") || type === "privilege-change" || type === "alert-action" || (action >= 30 && action <= 32) ? role : channel))}`
     // NeonFlux wrote these itself, so no Fluxer event is behind them. A lockdown or an incident with no person came from anti-nuke
     const antiNukeRecord = type === "lockdown-change" || type === "anti-nuke-incident"
     const ownRecord = antiNukeRecord || type === "jail-change" || type === "bot-rights"
     const head = [
-        `By: ${event.actor.kind === "unknown" ? (antiNukeRecord ? "Anti-nuke" : ownRecord ? "NeonFlux" : "Unknown") : user(event.actor.userId)}`,
+        // Fluxer does not always say who did it, and a line that says so would only repeat on every post
+        ...(event.actor.kind !== "unknown"
+            ? [`By: ${user(event.actor.userId)}`]
+            : ownRecord
+              ? [`By: ${antiNukeRecord ? "Anti-nuke" : "NeonFlux"}`]
+              : []),
         ...(d.authorId ? [`Author: ${user(d.authorId)}`] : []),
         ...(d.webhookId
             ? [`Author: ${d.webhookName ? `${d.webhookName} (webhook ${d.webhookId})` : `Webhook ${d.webhookId}`}`]
@@ -1356,7 +1392,7 @@ export function metadataLogContent(
         ...(d.toChannelId ? [`To: ${channel(d.toChannelId)}`] : []),
         ...(event.channelId && !d.toChannelId ? [`Channel: ${channel(event.channelId)}`] : []),
         ...(event.changedFields.length && !d.changes ? [`Changed: ${event.changedFields.join(", ")}`] : []),
-        ...(event.count > 1 ? [`Count: ${event.count}`] : []),
+        ...(event.count > 1 && type.includes("message") ? [`Messages: ${event.count}`] : []),
         ...(d.authors
             ? [`Authors: ${d.authors.map((a) => `${user(a.userId)} (${a.count})`).join(", ")}`]
             : type === "message-bulk-delete"
@@ -1367,7 +1403,7 @@ export function metadataLogContent(
             ? [`Earlier values: Unavailable, NeonFlux had not seen this ${earlierOf[type]} since it started`]
             : []),
     ]
-    const tail = [`When: <t:${Math.floor(event.observedAt / 1000)}:f>`, ...notes]
+    const tail = [...notes, `When: <t:${Math.floor(event.observedAt / 1000)}:f> · Record #${recordNo}`]
     // Text blocks, each with its label. Absent text is unknown, empty text is known to be empty. A zero-width space follows
     // every backtick that another follows, so no run of backticks inside can end its block
     const blocks: { label: string; text: string }[] = [],

@@ -150,13 +150,15 @@ export const PublishingManageOperation = Schema.Union([
     ...PublishingConfigurationOperation.members,
     Schema.Struct({ type: Schema.Literal("preview"), ...revised }),
     Schema.Struct({ type: Schema.Literal("send"), ...revised, channelId: Id, context: PublishingContext }),
-    // Saves the text as a draft and sends it at once. The draft takes the name, or the name with a number when another draft has it
+    // Saves the text as a draft and sends it at once. The draft takes the name, or the name with a number when another draft has it.
+    // With edits, the text goes into that posted message instead, and into the draft the message came from
     Schema.Struct({
         type: Schema.Literal("compose"),
         name: SchedulesNameInput,
         content: PublishingContent,
         channelId: Id,
         context: PublishingContext,
+        edits: optional(Schema.Struct(tracked)),
     }),
     Schema.Struct({ type: Schema.Literal("edit"), ...revised, ...tracked, context: PublishingContext }),
     Schema.Struct({ type: Schema.Literal("forget"), ...tracked }),

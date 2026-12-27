@@ -999,7 +999,7 @@ test("An exclusive posted panel refuses an emoji for a role another emoji gives,
     const added = await grant(await panelReaction(f, cleared, ["🔴"], member))
     assert.deepEqual([added.action, added.roleId], ["add", "42"])
 })
-test("Rule changes in place keep every reaction counting, while one choice, verification and an empty panel are refused", async (test) => {
+test("Rule changes in place keep every reaction counting, while one choice, another role for the rules and an empty panel are refused", async (test) => {
     const f = fixture(test),
         panel = await f.ready("colors", [mapping("40", "🔵"), mapping("41", "🟢")])
     const rules = (
@@ -1024,6 +1024,8 @@ test("Rule changes in place keep every reaction counting, while one choice, veri
     assert.equal(toggled.published!.exclusive, false)
     const rulesPanel = await f.ready("rules", [mapping("44")], "verification")
     await status(await changeInPlace(f, rulesPanel, { mappings: [mapping("45")] }), 409)
+    const off = (await read(await changeInPlace(f, rulesPanel, { enabled: false }))).panel as RolesPanel
+    assert.deepEqual([off.enabled, off.published!.messageId], [false, rulesPanel.published!.messageId])
     const unposted = await f.create("draft", [mapping("46", "🔵")])
     await status(await changeInPlace(f, unposted, { mappings: [mapping("47", "🔵")] }), 409)
 })
@@ -1041,8 +1043,6 @@ test("A fresh message of a posted reaction panel binds a newer revision, and the
         (x: { consumerKey: string }) => x.consumerKey,
     )
     assert.deepEqual(keys, [`panel:colors:${panel.revision}`, `panel:colors:${fresh.revision}`])
-    const rulesPanel = await f.ready("rules", [mapping("44")], "verification")
-    await assert.rejects(f.publish(rulesPanel))
 })
 test("A role picked on an earlier message of a panel stays until the member gives it back on the fresh one", async (test) => {
     const f = fixture(test),
@@ -1080,7 +1080,7 @@ test("A cleared emoji report for a panel that is off still counts the emoji agai
         403,
     )
 })
-test("The live reaction panel post can be edited, and its confirmed text becomes the panel's posted text", async (test) => {
+test("The live post of a panel can be edited, and its confirmed text becomes the panel's posted text", async (test) => {
     const f = fixture(test),
         panel = await f.ready(),
         published = panel.published!
@@ -1128,7 +1128,7 @@ test("The live reaction panel post can be edited, and its confirmed text becomes
     assert.equal(shown.published!.postGeneration, 2)
     assert.equal(shown.published!.messageId, published.messageId)
     await status(await pub({ type: "forget", postNo: published.postNo, expectedGeneration: 2 }), 409)
-    // An earlier message of the panel and a rules panel message stay protected
+    // An earlier message of the panel stays protected
     const fresh = await f.publish(shown)
     await status(
         await pub({
@@ -1143,19 +1143,6 @@ test("The live reaction panel post can be edited, and its confirmed text becomes
         409,
     )
     assert.notEqual(fresh.published!.postNo, published.postNo)
-    const rulesPanel = await f.ready("rules", [mapping("44")], "verification")
-    await status(
-        await pub({
-            type: "edit",
-            kind: "draft",
-            name: "synthetic_1",
-            expectedRevision: 3,
-            postNo: rulesPanel.published!.postNo,
-            expectedGeneration: 1,
-            context: { botId: "999", channelId: "30", botAuthorized: true, actorAuthorized: true },
-        }),
-        409,
-    )
 })
 test("Pre-existing roles are referenced without removal ownership and withdrawal never removes them", async (test) => {
     const f = fixture(test),
@@ -1307,6 +1294,46 @@ test("Rules acknowledgment is distinct from uncertain access and gates all self-
     assert.equal(custom.roleId, "40")
     const auto = await grant(await f.evaluate({ type: "join" }))
     assert.equal(auto.roleId, "42")
+})
+test("New text in the posted rules keeps everyone verified, and the same rules posted afresh are accepted again", async (test) => {
+    const f = fixture(test),
+        rules = await f.ready("rules", [mapping("41")], "verification"),
+        { postNo, messageId } = rules.published!
+    await read(await f.settings({ verificationEnabled: true, autoroleEnabled: true, autoroleIds: ["42"] }))
+    await read(await f.evaluate({ type: "verify", name: rules.name, revision: 1 }))
+    const { grant: edit } = await read(
+        await f.http(
+            "/publishing/manage",
+            f.manageRequest({
+                type: "compose",
+                name: "rules",
+                content: { content: "Be kind" },
+                channelId: "30",
+                context: { botId: "999", channelId: "30", botAuthorized: true, actorAuthorized: true },
+                edits: { postNo, expectedGeneration: 1 },
+            }),
+        ),
+    )
+    const bound = {
+        serverId: "1",
+        postNo,
+        attemptId: edit.attemptId,
+        sourceId: edit.sourceId,
+        generation: edit.generation,
+        claimToken: edit.sourceId.padStart(32, "0"),
+    }
+    await read(await f.http("/publishing/dispatch", bound))
+    await read(await f.http("/publishing/outcome", { ...bound, outcome: "sent", messageId }))
+    const shown = (await read(await f.query({ type: "panel-show", name: "rules" }))).panel as RolesPanel
+    assert.deepEqual(
+        [shown.published!.content, shown.published!.messageId, shown.revision],
+        [{ content: "Be kind" }, messageId, rules.revision],
+    )
+    assert.equal((await grant(await f.evaluate({ type: "join" }))).roleId, "42")
+    const fresh = await f.publish(shown)
+    assert.ok(fresh.revision > rules.revision)
+    await status(await f.evaluate({ type: "join" }, { ...context, userId: "21" }), 403)
+    await status(await f.evaluate({ type: "verify", name: "rules", revision: rules.revision }), 409)
 })
 test("A verification after the join unlocks autoroles through its own later source", async (test) => {
     const f = fixture(test),
