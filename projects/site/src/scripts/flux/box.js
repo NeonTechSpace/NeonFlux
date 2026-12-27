@@ -76,9 +76,9 @@ float shell(vec3 p,vec3 d,float r,float cells,float lit){
   vec2 f=w.z>max(w.x,w.y)?q.xy/w.z:w.x>w.y?q.yz/w.x+9.:q.xz/w.y+21.;
   return stars(f,cells,lit);
 }
-// The world in the box: The black hole of the Fluxerly conductor over its water. HOLE is where it hangs, H its shadow and N the axis of its
-// disk, which the closed box is seen almost along
-const vec3 HOLE=vec3(.0,.33,-.02),N=vec3(.0696,.9590,-.2736);const float H=.215,UNIT=H/2.6,LEVEL=-.42;
+// The world in the box: The black hole of the Fluxerly conductor over its water. HOLE is where it hangs, H its shadow and AXIS the axis of
+// its disk, which the closed box is seen almost along
+const vec3 HOLE=vec3(.0,.33,-.02),AXIS=vec3(.0696,.9590,-.2736);const float H=.215,UNIT=H/2.6,LEVEL=-.42;
 // A star circles it out here, in units of the hole, and loses its matter to the disk
 const float ORBIT=9.6;float around(){return T*.24+2.2;}
 const vec3 CYAN=vec3(.36,.92,1.),VIOLET=vec3(.62,.42,1.);
@@ -94,7 +94,9 @@ vec3 sea(vec2 p){
 }
 // Where the eye is, in the box's own space. The mirror in the water looks from below it. Which side of the disk shows depends on that alone,
 // never on a single look, or the light over the hole would break off along a line
-vec3 eye;
+vec3 eye,N;
+// The disk is always seen a little from above. Where the box turns too far for that, it leans along
+void lookIn(vec3 from){eye=from;vec3 d=normalize(HOLE-eye);float g=dot(AXIS,d);N=normalize(AXIS+d*(min(g,-.15)-g));}
 void facing(out vec3 d,out vec3 x,out vec3 y,out float g){d=normalize(HOLE-eye);g=dot(N,d);y=normalize(N-d*g);x=cross(y,d);}
 // The matter of the disk, drawn out into threads along its way round. The inner ones overtake the outer ones
 vec3 threads(float orbit,float angle){
@@ -215,7 +217,7 @@ vec4 coat(vec3 cube,vec3 n,vec3 nw,float e){
 }
 // One closed face of either part: a thick, polished pane with the words standing in it as blocks, and light in the seam
 vec3 sealed(vec3 cube,vec3 n,vec3 nw,vec3 rd,vec3 look,float e,float line){
-  eye=(vec3(0,0,D)-BC)*Q+vec3(0,-.275,0);
+  lookIn((vec3(0,0,D)-BC)*Q+vec3(0,-.275,0));
   float nd=max(-dot(rd,nw),0.);vec3 rf=reflect(rd,nw),ab=abs(n);
   // The rim of the pane is cut at an angle, so it catches the light
   float cut=1.-smoothstep(.040-line*.5,.040+line*.5,e);float water=ab.y<.5?sea(cube.xz).x:LEVEL;vec3 m=inside(cube,look,water)*(1.-cut*.45);
