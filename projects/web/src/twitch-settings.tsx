@@ -199,7 +199,7 @@ export function TwitchSettings(props: ConfigSectionProps<"twitch">) {
                 </Items>
             )}
             {!data.configured ? (
-                <NotConnected service="Twitch" serverId={props.remote.serverId} />
+                <NotConnected service="Twitch" />
             ) : saved.length < TWITCH_LIMIT ? (
                 <Adder
                     label="Follow a Twitch channel"

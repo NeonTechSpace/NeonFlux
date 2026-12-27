@@ -1,12 +1,14 @@
 import {
     FEED_ACCOUNT_HINTS,
     FEED_LIMIT,
+    GAME_STORES,
     isGameStore,
     feedAccountKey,
     feedPendingHandle,
     feedProviderNames,
     type FeedProvider,
     type FeedSubscription,
+    type GameStore,
 } from "@neonflux/contracts/feeds"
 import { ConfigForm, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
@@ -25,11 +27,17 @@ import {
     PostChannel,
 } from "./feed-parts"
 import { Item, Items } from "./page-parts"
-import { Adder, Choices, Split, DraftFold, Gone, Named } from "./form-parts"
+import { Adder, Choices, Picks, Split, DraftFold, Gone, Named } from "./form-parts"
 import { FormInputError } from "./settings-form"
 import type { FormValues } from "./settings-form"
 
-const feedColors: Record<FeedProvider, number> = { bluesky: 0x1185fe, x: 0x000000, steam: 0x249ee4, epic: 0x9675ff }
+const feedColors: Record<FeedProvider, number> = {
+    bluesky: 0x1185fe,
+    x: 0x000000,
+    steam: 0x249ee4,
+    epic: 0x9675ff,
+    gog: 0x86328a,
+}
 function accountValue(provider: FeedProvider, value: string | boolean | undefined) {
     const key = feedAccountKey(provider, typeof value === "string" ? value : "")
     if (!key) throw new FormInputError(FEED_ACCOUNT_HINTS[provider])
@@ -264,8 +272,6 @@ function SocialFeeds(props: ConfigSectionProps<"feeds">) {
     )
 }
 
-const stores = ["epic", "steam"] as const
-type Store = (typeof stores)[number]
 const regions = [
     { value: "DE", label: "Germany" },
     { value: "US", label: "United States" },
@@ -273,19 +279,27 @@ const regions = [
 function GameAlerts(props: ConfigSectionProps<"feeds">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
-    const rows = data.subscriptions.filter((row): row is FeedSubscription & { provider: Store } =>
+    const rows = data.subscriptions.filter((row): row is FeedSubscription & { provider: GameStore } =>
             isGameStore(row.provider),
         ),
-        left = stores.filter((store) => !rows.some((row) => row.provider === store))
-    const operation = (provider: Store, region: string, values: FormValues, current?: string) => ({
+        // As many as the server has room for
+        left = GAME_STORES.filter((store) => !rows.some((row) => row.provider === store)).slice(
+            0,
+            Math.max(FEED_LIMIT - data.subscriptions.length, 0),
+        ),
+        chosen = (values: FormValues) => left.filter((store) => values[store])
+    const options = (values: FormValues) => ({
+        gameOptions: { trials: Boolean(values.trials), dlc: Boolean(values.dlc) },
+    })
+    const operation = (provider: GameStore, region: string, values: FormValues, current?: string) => ({
         type: "add" as const,
         provider,
         accountId: `games:${region.toLowerCase()}`,
         channelId: channelValue(values),
         ...mentionValue(values, current),
-        ...(provider === "steam" ? { gameOptions: { trials: Boolean(values.trials), dlc: Boolean(values.dlc) } } : {}),
+        ...(provider === "steam" ? options(values) : {}),
     })
-    const post = (values: FormValues, store: Store, region: string) => (
+    const post = (values: FormValues, store: GameStore, region: string) => (
         <FeedPost
             catalog={props.catalog}
             channelId={values.channelId}
@@ -295,12 +309,14 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                 color: feedColors[store],
                 author: { name: `Free to keep · ${feedProviderNames[store]}` },
                 description: `~~19.99~~ → **Free**\nKeep it in your library after claiming\nClaim by Thursday, 17:00\n[Open ${feedProviderNames[store]}](https://store.example)`,
-                footer: { text: `${feedProviderNames[store]} · ${region}` },
+                footer: {
+                    text: `${feedProviderNames[store]} · ${region}${store === "steam" ? " · Discovery by FreeSteamGames.now" : ""}`,
+                },
             }}
             picture="The game's picture"
         />
     )
-    const extras = (values: FormValues, edit: Edit, disabled: boolean) => (
+    const extras = (values: FormValues, edit: Edit, disabled: boolean, of = "") => (
         <>
             <label>
                 <input
@@ -309,7 +325,7 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                     disabled={disabled}
                     onChange={(event) => edit("trials", event.target.checked)}
                 />
-                Free weekends too
+                Free weekends{of} too
             </label>
             <label>
                 <input
@@ -318,7 +334,7 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                     disabled={disabled}
                     onChange={(event) => edit("dlc", event.target.checked)}
                 />
-                Add-ons for games you own too
+                Add-ons for games you own{of} too
             </label>
         </>
     )
@@ -426,71 +442,75 @@ function GameAlerts(props: ConfigSectionProps<"feeds">) {
                     })}
                 </Items>
             )}
-            {left.length === 0 ? null : data.subscriptions.length >= FEED_LIMIT ? (
+            {rows.length === GAME_STORES.length ? null : !left.length ? (
                 <FeedFull limit={FEED_LIMIT} unit="accounts and game stores together" />
             ) : (
-                <Adder label="Follow a store" draftKey="Follow a store" made={rows.length} open={!rows.length}>
+                <Adder
+                    label={left.length > 1 ? "Follow game stores" : `Follow ${feedProviderNames[left[0]!]}`}
+                    draftKey="Follow a store"
+                    made={rows.length}
+                    open={!rows.length}
+                >
                     <ConfigForm<"feeds">
                         {...common}
                         embedded
                         title="Follow a store"
                         description=""
-                        submitLabel="Follow store"
+                        submitLabel="Follow"
                         snapshot={{
                             revision,
                             values: {
-                                store: left[0]!,
-                                region: "DE",
-                                channelId: "",
-                                roleId: "",
+                                ...Object.fromEntries(left.map((store) => [store, true])),
+                                // Another store most often goes where the first one does
+                                region: rows[0]?.accountId.slice(-2).toUpperCase() ?? "DE",
+                                channelId: rows[0]?.channelId ?? "",
+                                roleId: rows[0]?.roleId ?? "",
                                 trials: false,
                                 dlc: false,
                             },
                         }}
                         operation={(values) => {
-                            // The other store when someone followed this one in the meantime, as the form shows
-                            const store = left.find((name) => name === values.store) ?? left[0]!
-                            return operation(store, String(values.region), values)
+                            const [store, ...also] = chosen(values)
+                            if (!store) throw new FormInputError("Choose at least one store")
+                            return {
+                                ...operation(store, String(values.region), values),
+                                ...(also.length ? { also } : {}),
+                                ...(also.includes("steam") ? options(values) : {}),
+                            }
                         }}
-                        fields={(values, edit, disabled) => {
-                            const store = left.find((name) => name === values.store) ?? left[0]!
-                            return (
-                                <Split preview={post(values, store, String(values.region))}>
-                                    <Choices
-                                        label="Store"
-                                        value={store}
+                        fields={(values, edit, disabled) => (
+                            <Split preview={post(values, chosen(values)[0] ?? left[0]!, String(values.region))}>
+                                {left.length > 1 && (
+                                    <Picks
+                                        label="Stores"
+                                        values={chosen(values)}
                                         options={left.map((name) => ({ value: name, label: feedProviderNames[name] }))}
                                         disabled={disabled}
-                                        onChange={(value) => edit("store", value)}
+                                        onChange={edit}
                                     />
-                                    <PostChannel
-                                        section={props}
-                                        values={values}
-                                        edit={edit}
-                                        disabled={disabled}
-                                        forums={false}
-                                    />
-                                    <MentionRole section={props} values={values} edit={edit} disabled={disabled} />
-                                    <Choices
-                                        label="Country of the store"
-                                        value={String(values.region)}
-                                        options={regions}
-                                        disabled={disabled}
-                                        onChange={(value) => edit("region", value)}
-                                    />
-                                    {store === "steam" && extras(values, edit, disabled)}
-                                </Split>
-                            )
-                        }}
+                                )}
+                                <PostChannel
+                                    section={props}
+                                    values={values}
+                                    edit={edit}
+                                    disabled={disabled}
+                                    forums={false}
+                                />
+                                <MentionRole section={props} values={values} edit={edit} disabled={disabled} />
+                                <Choices
+                                    label="Country of the store"
+                                    value={String(values.region)}
+                                    options={regions}
+                                    disabled={disabled}
+                                    onChange={(value) => edit("region", value)}
+                                />
+                                {chosen(values).includes("steam") &&
+                                    extras(values, edit, disabled, left.length > 1 ? " on Steam" : "")}
+                            </Split>
+                        )}
                     />
                 </Adder>
             )}
-            <p className="field-help">
-                Steam offers from{" "}
-                <a href="https://www.freesteamgames.now/feeds/" target="_blank" rel="noreferrer">
-                    FreeSteamGames.now
-                </a>
-            </p>
         </div>
     )
 }

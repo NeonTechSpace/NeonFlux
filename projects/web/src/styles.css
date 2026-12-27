@@ -1169,6 +1169,9 @@ div.notice > :is(button, .button) {
     font-family: var(--font-display);
     font-size: 21px;
 }
+.empty > .button {
+    margin-top: 10px;
+}
 
 /* Someone else is editing the same section */
 .presence-collapse {

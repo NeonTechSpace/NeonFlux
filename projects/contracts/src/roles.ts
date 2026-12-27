@@ -556,7 +556,8 @@ export type RolesObserveResult = typeof RolesObserveResult.Type
 /** Who never has to accept the rules: The owner, and everyone with a role that has Administrator. The bot tells it when it starts and on changes */
 export const RolesStaffRequest = Schema.Struct({ serverId: Id, ownerId: Id, adminRoleIds: Ids(1000) })
 export type RolesStaffRequest = typeof RolesStaffRequest.Type
-export const RolesStaffResult = Schema.Null
+/** The role of the posted rules while verification is on, which these people get without the check */
+export const RolesStaffResult = Schema.Struct({ roleId: Schema.NullOr(Id) })
 export type RolesStaffResult = typeof RolesStaffResult.Type
 export const RolesPolicyRequest = Schema.Struct({ serverId: Id })
 export type RolesPolicyRequest = typeof RolesPolicyRequest.Type

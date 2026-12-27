@@ -10,7 +10,7 @@ import { ChannelType, Permissions } from "@neontechspace/fluxerly/effect"
 import { createFixtures, createTestBot } from "@neontechspace/fluxerly/effect/testing"
 import { Effect, Redacted } from "effect"
 import { createBotOptions } from "../src/bot.ts"
-import { processStructurePass, readClosedThreads } from "../src/structure.ts"
+import { processStructurePass } from "../src/structure.ts"
 import { createStructureStore } from "../src/structure-store.ts"
 import { fakeClient, type BackendCall } from "./backend-fake.ts"
 import { platform, token } from "./moderation-fixture.ts"
@@ -455,12 +455,6 @@ test("Stage channels appear in structure reads without thread lookups and can be
                         [ids.rules, "text", "rules", ids.info],
                     ],
                 )
-                // Stage channels do not hold threads, so closed thread reads return empty without querying thread routes
-                assert.deepEqual(yield* readClosedThreads(bot.client, f.ids.guild, f.ids.user, stageId), {
-                    channelId: stageId,
-                    threads: [],
-                    more: false,
-                })
                 yield* processStructurePass(b.store, f.ids.guild, bot.client)
                 assert.deepEqual(
                     rename.requests().map((request) => request.body),

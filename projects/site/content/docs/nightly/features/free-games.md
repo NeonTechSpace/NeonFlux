@@ -1,25 +1,26 @@
 ---
 title: Free games
 searchTitle: Free game alerts on Fluxer
-description: Announce limited-time PC games from Epic Games Store and Steam, including offers already running
+description: Announce limited-time PC games from Epic Games Store, Steam and GOG, including offers already running
 ---
 
-When a paid PC game is free for a short time on the Epic Games Store or Steam, NeonFlux posts a card with the link and the deadline. Nothing is posted until a store is followed
+When a paid PC game is free for a short time on the Epic Games Store, Steam or GOG, NeonFlux posts a card with the link and the deadline. Nothing is posted until a store is followed
 
 ## Set it up
 
 ### On the dashboard
 
 1. Open **Talk**, **Feeds**, **Free games**
-2. Choose the **Store**, the channel to **Post in** and the **Country of the store**
-3. Select **Follow store**. The games that are free right now follow within a few minutes
+2. Choose the channel to **Post in** and the **Country of the store**. All **Stores** are on, and a click turns one off
+3. Select **Follow**. The games that are free right now follow within a few minutes
 
-The other store is added with **Follow a store**
+Each store then has its own row, with its own channel and role to mention
 
 ### In chat
 
 1. Send `!feed add epic DE #free-games`
 2. Send `!feed add steam DE #free-games`
+3. Send `!feed add gog DE #free-games`
 
 `DE` is Germany. For the United States, it is `US`. The games that are free right now follow within a few minutes. This needs the server owner, an Administrator or Manage community
 
@@ -59,17 +60,17 @@ Cards that were posted stay in the channel
 
 - NeonFlux looks every 15 minutes, and tries again by itself when a store does not answer
 - Cards wait while [DEFCON](./moderation.md) is below 3
-- Epic reports its own offers. For Steam, NeonFlux asks [FreeSteamGames.now](https://www.freesteamgames.now/feeds/) for games on offer in the United States and has Steam confirm them for the chosen country, so an offer for one region only can be missed
+- Epic reports its own offers. For Steam, NeonFlux asks [FreeSteamGames.now](https://www.freesteamgames.now/feeds/) for games on offer in the United States and has Steam confirm them for the chosen country, so an offer for one region only can be missed. GOG shows its giveaways on its home page, where NeonFlux reads them
 - A store can refuse a game to a single account, for example because of its region
 
 ## Commands
 
-| Command                                 | What it does                                         |
-| --------------------------------------- | ---------------------------------------------------- |
-| `!feed add epic\|steam DE\|US #channel` | Follows a store, or moves and restarts its alerts    |
-| `!feed status epic\|steam`              | Shows the last check, the free games and any problem |
-| `!feed test epic\|steam`                | Posts a test card now                                |
-| `!feed remove epic\|steam`              | Stops following a store                              |
+| Command                                      | What it does                                         |
+| -------------------------------------------- | ---------------------------------------------------- |
+| `!feed add epic\|steam\|gog DE\|US #channel` | Follows a store, or moves and restarts its alerts    |
+| `!feed status epic\|steam\|gog`              | Shows the last check, the free games and any problem |
+| `!feed test epic\|steam\|gog`                | Posts a test card now                                |
+| `!feed remove epic\|steam\|gog`              | Stops following a store                              |
 
 ## Limits
 

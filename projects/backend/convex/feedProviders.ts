@@ -10,6 +10,7 @@ export const feedConnections: Record<FeedProvider, FeedConnection> = {
     x: xConnection,
     epic: gameStoreConnection("epic"),
     steam: gameStoreConnection("steam"),
+    gog: gameStoreConnection("gog"),
 }
 /** Whether NeonFlux posts one provider item, see the provider's own rules. The detector evals score this */
 export const feedItemPosted = (provider: FeedProvider, account: string, item: unknown) =>

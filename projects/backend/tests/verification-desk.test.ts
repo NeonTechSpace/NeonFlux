@@ -154,8 +154,39 @@ test("The owner, administrators and people whom staff gave the role never have t
     })
     assert.equal(await f.standing("20", [ACCESS]), "earlier")
     // Another owner takes the place of the one before
-    await f.http("/roles/staff", { ownerId: "12", adminRoleIds: [] })
+    const told = await f.http("/roles/staff", { ownerId: "12", adminRoleIds: [] })
+    assert.deepEqual(told.body, { roleId: ACCESS })
     assert.deepEqual([await f.standing("10"), await f.standing("11", [ADMIN])], ["none", "none"])
+})
+
+test("Turning verification on asks the bot to give its role to those who never have to verify", async (test) => {
+    const f = await fixture(test)
+    const turn = (verificationEnabled: boolean, messageId: string) =>
+        f.http("/roles/manage", {
+            messageId,
+            createdAt: f.now(),
+            actor: {
+                originServerId: "1",
+                userId: "10",
+                roleIds: [],
+                isOwner: true,
+                isAdministrator: false,
+                nativePermissionAuthorized: true,
+            },
+            operation: { type: "settings", patch: { verificationEnabled } },
+        })
+    assert.equal((await turn(false, "70")).status, 200)
+    // Without the check there is nothing to show
+    assert.deepEqual((await f.http("/roles/staff", { ownerId: "10", adminRoleIds: [ADMIN] })).body, { roleId: null })
+    assert.deepEqual(await f.jobs(), [])
+    assert.equal((await turn(true, "71")).status, 200)
+    const jobs = await f.jobs()
+    assert.deepEqual(
+        jobs.map(({ kind, roleId }) => [kind, roleId]),
+        [["staff", ACCESS]],
+    )
+    await f.http("/verification/desk/finish", { id: jobs[0].id })
+    assert.deepEqual(await f.jobs(), [])
 })
 
 test("Someone who manages the server marks a member as verified, and the bot gives the role on that word", async (test) => {

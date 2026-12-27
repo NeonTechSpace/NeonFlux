@@ -6,15 +6,13 @@ import {
     type StructureChannel,
     type StructureReadAnswer,
     type StructureReadyJob,
-    type StructureThreadPage,
     type StructureWriteResult,
 } from "@neonflux/contracts/structure"
 import { Effect, Schema } from "effect"
 import { createBackendRequest } from "./backend-http.ts"
 import type { BackendConfig } from "./config.ts"
 
-export type StructureAnswer =
-    { read: StructureReadAnswer } | { threads: StructureThreadPage } | { failure: "access" | "error" }
+export type StructureAnswer = { read: StructureReadAnswer } | { failure: "access" | "error" }
 
 /** The structure editor's backend requests. A new store starts armed, since reads kept from before a restart may still be open, and a recorded read arms one change notice again. The next channel event of the server sends it */
 export function createStructureStore(backend: BackendConfig) {

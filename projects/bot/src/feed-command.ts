@@ -19,7 +19,7 @@ export type FeedCommand =
 
 export const feedHelp = [
     `!feed add bluesky <handle-or-link> #channel: Post a Bluesky account's new posts there, up to ${FEED_LIMIT} accounts. Run it again to move or restart its posts`,
-    "!feed add epic DE #free-games: Announce current and future free games for Germany. US is also available",
+    "!feed add epic|gog DE #free-games: Announce current and future free games for Germany. US is also available",
     "!feed add steam DE #free-games: Announce Steam games to keep. Optional trials and DLC are in Free games on the dashboard",
     "!feed add x <username-or-link> #channel: The same for an X account, where this NeonFlux has an X key",
     "!feed add <service> <name> #channel @role: The same, and each post mentions that role. Write none instead of a role to stop that",

@@ -99,6 +99,24 @@ export async function applyFeedManagement(
     identity: ConfigurationIdentity,
     op: FeedOperation,
 ): Promise<FeedManageResult> {
+    if (op.type === "remove" || !op.also?.length) return manageFeed(ctx, identity, op)
+    const { also, gameOptions, ...shared } = op
+    let first: FeedManageResult | undefined
+    for (const provider of [op.provider, ...also]) {
+        const result = await manageFeed(ctx, identity, {
+            ...shared,
+            provider,
+            ...(gameOptions && provider === "steam" ? { gameOptions } : {}),
+        })
+        first ??= result
+    }
+    return first!
+}
+async function manageFeed(
+    ctx: MutationCtx,
+    identity: ConfigurationIdentity,
+    op: FeedOperation,
+): Promise<FeedManageResult> {
     const { serverId } = identity,
         { provider } = op,
         handle = feedPendingHandle(op.accountId),

@@ -104,6 +104,8 @@ export const VerificationDeskJob = Schema.Union([
         roleId: Id,
     }),
     Schema.Struct({ ...deskJob, kind: Schema.Literals(["grant", "revoke"]), memberId: Id }),
+    /** Verification was turned on, so the owner and administrators get the role of the rules */
+    Schema.Struct({ id: key, kind: Schema.Literal("staff"), roleId: Id }),
 ])
 export type VerificationDeskJob = typeof VerificationDeskJob.Type
 export const VerificationDeskReadyRequest = Schema.Struct({ serverId: Id })

@@ -81,7 +81,7 @@ The calls below come with activity on a server that has seen a message of the me
 | Reread of what the bot remembers                | At most once an hour while such events arrive: 1 for the prefix, reply style and command rules, 1 for log routing, 2 for role panels, 1 for suggestion cards and 1 for event cards. Changes are read at once, so this only bounds a change the bot missed |
 | Analytics                                       | 1 every five minutes while members are active and analytics is on                                                                                                                                        |
 
-[Free games](BACKEND.md#free-games) shares the feed poller. At the normal 15-minute interval each active store and region adds up to 96 checks per day across all servers. Epic uses one HTTP request per check. Steam uses one for discovery and one batched storefront request when there are candidates
+[Free games](BACKEND.md#free-games) shares the feed poller. At the normal 15-minute interval each active store and region adds up to 96 checks per day across all servers. Epic uses one HTTP request per check. GOG uses one, and one more for each giveaway. Steam uses one for discovery and one batched storefront request when there are candidates
 
 [Bluesky and X feeds](BACKEND.md#bluesky-and-x-feeds) add no call while a deployment follows no account. While it follows any, computed from the code and not read from a bill:
 

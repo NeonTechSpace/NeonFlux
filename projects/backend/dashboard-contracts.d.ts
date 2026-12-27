@@ -274,9 +274,9 @@ export type StructureResult = Infer<typeof structureResult>
 /** unanswered: The bot did not answer in time. access: The manager is no longer a member. error: A Fluxer read failed. uncertain: A save started and was not confirmed */
 export type StructureFailure = Infer<typeof structureFailure>
 /**
- * One manager's structure editor: the latest read, closed threads loaded on demand and the latest save. state belongs to the latest
- * request: queued waits for the bot, applying means the bot is saving, and failed names why. changedAt is set when a channel was
- * created, changed, deleted or reordered after the read
+ * One manager's structure editor: the latest read and the latest save. state belongs to the latest request: queued waits for the bot,
+ * applying means the bot is saving, and failed names why. changedAt is set when a channel was created, changed, deleted or reordered
+ * after the read
  */
 export interface DashboardStructure {
     serverId: string
@@ -286,7 +286,6 @@ export interface DashboardStructure {
     failure?: StructureFailure
     read: StructureRead | null
     changedAt?: number
-    archived: Array<{ channelId: string; threads: StructureThread[]; more: boolean }>
     save: { requestedAt: number; results: StructureResult[] } | null
 }
 /** A draft checked against the latest read, item by item, as a save would decide */

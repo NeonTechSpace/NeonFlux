@@ -4,7 +4,6 @@ import { Id, Int, List, Millis, STRUCTURE_CHANNELS, Str, origin } from "./common
 // The server structure editor's requests between the bot and the backend, see docs/BACKEND.md#server-structure-editor
 
 export const STRUCTURE_THREADS = 1000
-export const STRUCTURE_ARCHIVED = 100
 /** Changes one save may make */
 export const STRUCTURE_CHANGES = 100
 /** Waiting requests the bot answers in one pass */
@@ -85,21 +84,8 @@ export type StructureRead = StructureReadAnswer & { readonly readAt: number }
 /** A read as the bot answers it. The backend adds readAt */
 export const StructureReadAnswer = Schema.Struct(read).check(threadsUnder)
 export type StructureReadAnswer = typeof StructureReadAnswer.Type
-/** One page of a channel's closed threads */
-export const StructureThreadPage = Schema.Struct({
-    channelId: Id,
-    threads: List(StructureThread, STRUCTURE_ARCHIVED),
-    more: Schema.Boolean,
-}).check(
-    Schema.makeFilter(
-        (page) => unique(page.threads) && page.threads.every((thread) => thread.parentId === page.channelId),
-    ),
-)
-export type StructureThreadPage = typeof StructureThreadPage.Type
-
 export const StructureWork = Schema.Union([
     Schema.Struct({ type: Schema.Literal("read") }),
-    Schema.Struct({ type: Schema.Literal("threads"), channelId: Id }),
     Schema.Struct({ type: Schema.Literal("save") }),
 ])
 export type StructureWork = typeof StructureWork.Type
@@ -114,15 +100,14 @@ export type StructureReadyResult = typeof StructureReadyResult.Type
 // The waiting request a bot request answers
 const job = { serverId: Id, userId: Id, requestedAt: Millis }
 /**
- * A read or a closed thread page for a waiting request, or why the bot could not answer it: access when the manager is no longer a
+ * A read for a waiting request, or why the bot could not answer it: access when the manager is no longer a
  * member and error when a Fluxer read failed. Facts about what the manager can see must name this server in originServerId
  */
 export const StructureAnswerRequest = Schema.Union([
     Schema.Struct({ ...origin, ...job, work: Schema.Literal("read"), read: StructureReadAnswer }),
-    Schema.Struct({ ...origin, ...job, work: Schema.Literal("threads"), threads: StructureThreadPage }),
     Schema.Struct({
         ...job,
-        work: Schema.Literals(["read", "threads", "save"]),
+        work: Schema.Literals(["read", "save"]),
         failure: Schema.Literals(["access", "error"]),
     }),
 ])

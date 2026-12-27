@@ -99,6 +99,10 @@ test("Two follows that post into one channel are saved side by side, and removin
         assert.deepEqual(configurationScopes(family, { type: "remove", ...one }), first)
         assert.deepEqual(deletedScopeKeys(family, { type: "remove", ...one }), first)
     }
+    // Several stores followed in one step change each store's own scope
+    const store = (provider: string, also?: string[]) =>
+        configurationScopes("feeds", add({ provider, accountId: "games:de", ...(also ? { also } : {}) }))
+    assert.deepEqual(store("epic", ["steam", "gog"]), [...store("epic"), ...store("steam"), ...store("gog")])
 })
 
 test("Phase 3: catches ABA toggles (A -> B -> A) in general and moderation via expectedFieldRevs with actor/source attribution", async () => {

@@ -213,6 +213,8 @@ test("A full server or a deployment without YouTube alerts offers no add form", 
     assert.ok(full.ui.getByText(/follows the maximum of 10 YouTube channels/))
     cleanup()
     const off = setup({ configured: false, subscriptions: [{ ...followed, youtubeChannelId: OTHER }] })
-    assert.ok(off.ui.getByText("YouTube is not connected yet"))
+    // What to do about it stands there, with a link to the steps
+    assert.ok(off.ui.getByText("Connect YouTube first"))
+    assert.match(off.ui.getByRole("link", { name: "Show me how" }).getAttribute("href")!, /#youtube-alerts$/)
     assert.ok(off.ui.queryByRole("region", { name: "Follow a YouTube channel", hidden: true }) === null)
 })

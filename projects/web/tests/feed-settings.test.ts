@@ -186,17 +186,54 @@ test("A server at the limit is told so and cannot add another", () => {
     assert.match(ui.container.textContent!, /maximum of 10 accounts and game stores/)
     assert.equal(ui.queryByRole("region", { name: "Follow an account", hidden: true }) === null, true)
 })
+const box = (form: ReturnType<typeof within>, name: string | RegExp) =>
+    form.getByRole("checkbox", { name, hidden: true }) as HTMLInputElement
+test("Every game store is followed in one step, and the button says what is missing instead of staying dead", async () => {
+    const { ui, calls } = setup(view(), true)
+    const form = section(ui, "Follow a store")
+    const button = form.getByRole("button", { name: "Follow", hidden: true }) as HTMLButtonElement
+    assert.equal(button.disabled, false)
+    await submit(form)
+    assert.match(form.getByRole("alert").textContent ?? "", /Choose a channel/)
+    pick(form, "news")
+    await submit(form)
+    assert.deepEqual(calls, [
+        {
+            type: "add",
+            provider: "epic",
+            accountId: "games:de",
+            channelId: "124",
+            also: ["steam", "gog"],
+            gameOptions: { trials: false, dlc: false },
+        },
+    ])
+})
+test("A store added later starts with the channel and country of the first, and no store at all is refused", async () => {
+    const epic: FeedSubscription = { ...stoppedFields, provider: "epic", accountId: "games:us", enabled: true }
+    const { ui, calls } = setup(view({ subscriptions: [epic] }), true)
+    await openAll(ui)
+    const form = section(ui, "Follow a store")
+    assert.equal(form.queryByRole("checkbox", { name: "Epic Games Store", hidden: true }), null)
+    fireEvent.click(box(form, "Steam"))
+    fireEvent.click(box(form, "GOG"))
+    await submit(form)
+    assert.match(form.getByRole("alert").textContent ?? "", /at least one store/)
+    fireEvent.click(box(form, "GOG"))
+    await submit(form)
+    assert.deepEqual(calls, [{ type: "add", provider: "gog", accountId: "games:us", channelId: "123" }])
+})
 test("Free games keeps social feeds separate and starts Steam with only the requested extras", async () => {
     const { ui, calls } = setup(view({ subscriptions: [running] }), true)
     const form = section(ui, "Follow a store")
-    fireEvent.click(form.getByRole("radio", { name: "Steam", hidden: true }))
+    fireEvent.click(box(form, "Epic Games Store"))
+    fireEvent.click(box(form, "GOG"))
     assert.equal(ui.queryByText(HANDLE), null)
     const picker = form.getByRole("combobox", { name: "Post in", hidden: true })
     fireEvent.change(picker, { target: { value: "posts" } })
     assert.equal(form.queryByRole("option", { name: /posts/, hidden: true }), null)
     fireEvent.change(picker, { target: { value: "news" } })
     fireEvent.keyDown(picker, { key: "Enter" })
-    fireEvent.click(form.getByLabelText(/Free weekends/))
+    fireEvent.click(box(form, /Free weekends/))
     await submit(form)
     assert.deepEqual(calls, [
         {

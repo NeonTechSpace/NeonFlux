@@ -1,6 +1,12 @@
 import { v } from "convex/values"
 
-export const feedProvider = v.union(v.literal("bluesky"), v.literal("x"), v.literal("epic"), v.literal("steam"))
+export const feedProvider = v.union(
+    v.literal("bluesky"),
+    v.literal("x"),
+    v.literal("epic"),
+    v.literal("steam"),
+    v.literal("gog"),
+)
 export const gameOptions = v.object({ trials: v.boolean(), dlc: v.boolean() })
 export const gameOffer = v.object({
     kind: v.union(v.literal("keep"), v.literal("dlc"), v.literal("trial")),

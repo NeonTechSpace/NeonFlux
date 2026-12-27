@@ -48,12 +48,14 @@ const modules = Object.fromEntries([
 const TID = "234567abcdefghijklmnopqrstuvwxyz"
 /** A sortable record key, as Bluesky's are */
 const tid = (n: number) => `3mz${Array.from({ length: 10 }, (_, i) => TID[(n >> (5 * (9 - i))) & 31]).join("")}`
+const GIVEAWAY = "5fc1d634-cb15-4288-a390-3d4da7d981b6"
 let clock = start,
     requests: string[] = [],
     profile: Response | (() => Response) = () =>
         Response.json({ did: DID, handle: HANDLE, displayName: "Synthetic News" }),
     feed: () => Response = () => Response.json({ feed: [] }),
     timeline: () => Response = () => Response.json({ meta: { result_count: 0 } }),
+    gog: (url: URL) => Response = () => new Response(null, { status: 404 }),
     user: () => Response = () => Response.json({ data: { id: X_ID, username: "synthetic", name: "Synthetic" } })
 const entry = (n: number, fields: Record<string, unknown> = {}, publishedAt = clock) => {
     const at = new Date(publishedAt).toISOString()
@@ -86,6 +88,7 @@ const test = scopedTest({
         profile = () => Response.json({ did: DID, handle: HANDLE, displayName: "Synthetic News" })
         feed = () => Response.json({ feed: [] })
         timeline = () => Response.json({ meta: { result_count: 0 } })
+        gog = () => Response.json({ sections: [{ sectionId: GIVEAWAY, sectionType: "PRODUCTS_SECTION" }] })
         user = () => Response.json({ data: { id: X_ID, username: "synthetic", name: "Synthetic" } })
         t.mock.method(Date, "now", () => clock)
         t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -96,6 +99,7 @@ const test = scopedTest({
             if (url.includes("app.bsky.feed.getAuthorFeed")) return feed()
             if (url.includes("freeGamesPromotions") || url.includes("freesteamgames.now")) return feed()
             if (url.includes("IStoreBrowseService")) return timeline()
+            if (url.startsWith("https://sections.gog.com/")) return gog(new URL(url))
             if (url.includes("/tweets")) return timeline()
             if (url.startsWith("https://api.x.com/2/users/")) return user()
             throw new Error(`Unexpected request ${url}`)
@@ -1272,6 +1276,86 @@ test("Following an account again reads it at once after failures, but not before
     assert.ok(waitUntil! > clock + HOUR)
     await f.add()
     assert.equal((await f.source())!.dueAt, waitUntil)
+})
+/** GOG's home page with a giveaway among its sections */
+const gogHome = (properties: object | undefined) => (url: URL) =>
+    url.pathname.endsWith(`/sections/${GIVEAWAY}`)
+        ? Response.json({ properties })
+        : Response.json({
+              sections: [
+                  { sectionId: "00000000-0000-4000-8000-000000000001", sectionType: "PRODUCTS_SECTION" },
+                  ...(properties ? [{ sectionId: GIVEAWAY, sectionType: "GIVEAWAY_SECTION" }] : []),
+              ],
+          })
+const gogGame = (end: number) => ({
+    // GOG writes its times with an offset
+    endDate: new Date(end + 2 * HOUR).toISOString().replace("Z", "+02:00"),
+    product: {
+        id: "1207659803",
+        title: "Sample adventure",
+        slug: "sample-adventure",
+        productType: "game",
+        coverHorizontal: "https://images.gog-statics.com/sample.png",
+        price: { base: "€19.99", final: "€1.99" },
+    },
+})
+test("GOG announces the game its home page gives away for free, and closes the card once GOG takes it down", async () => {
+    const f = fixture()
+    gog = gogHome(gogGame(start + 5 * HOUR))
+    await f.add({ provider: "gog", accountId: region })
+    await f.settle()
+    assert.match(requests[0]!, /countryCode=DE.*currencyCode=EUR/)
+    const offer = () => f.t.run(async (ctx) => (await ctx.db.query("feedItems").first())!)
+    const { text, url, game, itemId } = await offer()
+    // The game's own page asks for its price, so the card leads to the giveaway
+    assert.deepEqual([text, url], ["Sample adventure", "https://www.gog.com/#giveaway"])
+    assert.deepEqual(game, { kind: "keep", end: start + 5 * HOUR, price: "€19.99" })
+    assert.match(itemId, /^[a-z0-9]{1,30}$/)
+    assert.deepEqual(
+        (await f.rows()).map((row) => row.state),
+        ["queued"],
+    )
+    // The same giveaway read again is no second offer
+    await f.advance(15 * MINUTE)
+    assert.equal((await f.rows()).length, 1)
+    gog = gogHome(undefined)
+    await f.advance(15 * MINUTE)
+    assert.equal((await offer()).game!.end <= clock, true)
+})
+test("A GOG answer that is not its page counts as a failed read, and one without a giveaway as none", async () => {
+    const f = fixture()
+    await f.add({ provider: "gog", accountId: "games:us" })
+    await f.settle()
+    assert.match(requests[0]!, /countryCode=US.*currencyCode=USD/)
+    const state = () => f.t.run(async (ctx) => (await ctx.db.query("feedSources").first())!)
+    assert.deepEqual([(await state()).failures, (await f.rows()).length], [0, 0])
+    gog = () => Response.json({ message: "Moved" })
+    await f.advance(15 * MINUTE)
+    assert.match((await state()).lastError ?? "", /GOG changed its format/)
+})
+test("Several stores are followed in one step, and only Steam gets the choices that are its own", async () => {
+    const f = fixture(),
+        gameOptions = { trials: true, dlc: false }
+    feed = () => epicCatalog(start + HOUR)
+    await f.add({ ...epicFollow, also: ["steam", "gog"], gameOptions })
+    const { subscriptions } = await f.query()
+    assert.deepEqual(
+        subscriptions.map((row: Record<string, unknown>) => [
+            row.provider,
+            row.accountId,
+            row.channelId,
+            row.gameOptions,
+        ]),
+        [
+            ["epic", region, "50", undefined],
+            ["gog", region, "50", undefined],
+            ["steam", region, "50", gameOptions],
+        ],
+    )
+    await f.add({ ...epicFollow, also: ["epic"] }, 400)
+    await f.add({ ...epicFollow, also: ["bluesky"] }, 400)
+    await f.add({ also: ["epic"] }, 400)
+    await f.add({ ...epicFollow, also: ["gog"], gameOptions }, 400)
 })
 test("A store that names nothing at all closes no offer that still runs", async () => {
     const f = fixture()

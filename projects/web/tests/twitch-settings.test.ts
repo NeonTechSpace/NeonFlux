@@ -295,6 +295,8 @@ test("A full server or a deployment without Twitch alerts offers no add form", (
     assert.ok(full.ui.getByText(/follows the maximum of 10 Twitch channels/))
     cleanup()
     const off = setup({ configured: false, subscriptions: [{ ...followed, twitchChannelId: OTHER }] })
-    assert.ok(off.ui.getByText("Twitch is not connected yet"))
+    // What to do about it stands there, with a link to the steps
+    assert.ok(off.ui.getByText("Connect Twitch first"))
+    assert.match(off.ui.getByRole("link", { name: "Show me how" }).getAttribute("href")!, /#twitch-alerts$/)
     assert.ok(off.ui.queryByRole("region", { name: "Follow a Twitch channel", hidden: true }) === null)
 })

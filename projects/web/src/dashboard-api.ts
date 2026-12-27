@@ -60,7 +60,6 @@ export const dashboardApi = {
     reconcileBackupRestore: api.backup.restoreReconcile,
     structure: api.structure.view,
     requestStructure: api.structure.request,
-    structureThreads: api.structure.threads,
     structurePreview: api.structure.preview,
     saveStructure: api.structure.save,
     exportStart: api.serverExport.start,

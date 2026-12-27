@@ -295,7 +295,7 @@ const features: Record<DashboardOverviewSection, { name: string; permissions: bi
     freegames: {
         name: "Free games",
         permissions: 0n,
-        on: "Choose a store with `!feed add epic DE #free-games` or `!feed add steam DE #free-games`",
+        on: "Choose a store with `!feed add epic DE #free-games`, and the same with `steam` or `gog`",
         setup: "Check `!feed status` and restore posting permissions in the selected channel",
     },
 }
@@ -309,7 +309,7 @@ const otherWords: Partial<Record<DashboardOverviewSection, readonly string[]>> =
     alerts: ["invites"],
     helpdesk: ["solved", "answer", "escalate"],
     publishing: ["announcements"],
-    freegames: ["epic", "steam"],
+    freegames: ["epic", "steam", "gog"],
 }
 // Words in a feature's name that name nothing on their own
 const plainWords: ReadonlySet<string> = new Set([

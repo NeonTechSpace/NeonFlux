@@ -554,7 +554,7 @@ export const FE = [
         f: [
             "One message holds up to 2,000 characters and an embed with 25 fields",
             "A server follows up to ten YouTube channels and ten Twitch streamers, and ten Bluesky accounts, X accounts and game stores together",
-            "Games that are free to keep on Epic and Steam are announced with their deadline",
+            "Games that are free to keep on Epic, Steam and GOG are announced with their deadline",
             "A link to X, TikTok, Instagram, Reddit or Bluesky that shows no preview gets one",
             "A sticky message stays at the bottom of a busy channel",
             "Custom commands and automatic replies answer in the server's own words",

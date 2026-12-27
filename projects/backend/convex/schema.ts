@@ -121,13 +121,7 @@ import {
 import { memberAccessFields, rolePickerMenu, rolePickerRoleDisplay } from "./rolePickerValidators.ts"
 import { temporaryRoleDefault, temporaryRoleProblem } from "./temporaryRolesValidators.ts"
 import { onboardingStep } from "./onboardingValidators.ts"
-import {
-    structureFailure,
-    structureRead,
-    structureResult,
-    structureThread,
-    structureWork,
-} from "./structureValidators.ts"
+import { structureFailure, structureRead, structureResult, structureWork } from "./structureValidators.ts"
 import { youtubeDeliveryState, youtubeMode, youtubePreview, youtubeProblem } from "./youtubeValidators.ts"
 import { twitchDeliveryState, twitchMode, twitchProblem } from "./twitchValidators.ts"
 import { feedDeliveryState, feedProblem, feedProvider, gameOptions, gameOffer } from "./feedValidators.ts"
@@ -689,7 +683,7 @@ export default defineSchema({
         serverId: v.string(),
         actorId: v.string(),
         actorName: v.string(),
-        kind: v.union(v.literal("list"), v.literal("grant"), v.literal("revoke")),
+        kind: v.union(v.literal("list"), v.literal("grant"), v.literal("revoke"), v.literal("staff")),
         state: v.union(v.literal("queued"), v.literal("done"), v.literal("failed")),
         filter: v.optional(v.union(v.literal("waiting"), v.literal("verified"), v.literal("all"))),
         text: v.optional(v.string()),
@@ -785,7 +779,7 @@ export default defineSchema({
         .index("by_server", ["serverId"])
         .index("by_state", ["state", "createdAt"])
         .index("by_outcome", ["outcomeDue", "createdAt"]),
-    // One structure editor per manager and server: the latest read for that manager, closed threads loaded on demand and the latest save.
+    // One structure editor per manager and server: the latest read for that manager and the latest save.
     // A queued row waits for the bot, and an applying row holds a save the bot claimed. The row is deleted a day after its last request, see structure.ts
     dashboardStructureJobs: defineTable({
         mcpTokenId: v.optional(v.id("dashboardMcpTokens")),
@@ -801,7 +795,8 @@ export default defineSchema({
         failure: v.optional(structureFailure),
         read: v.optional(structureRead),
         changedAt: v.optional(v.number()),
-        archived: v.array(v.object({ channelId: v.string(), threads: v.array(structureThread), more: v.boolean() })),
+        // Only in rows from before the closed thread list was removed, which are gone a day after that update
+        archived: v.optional(v.any()),
         save: v.optional(
             v.object({ requestedAt: v.number(), results: v.array(structureResult), pending: v.array(v.number()) }),
         ),

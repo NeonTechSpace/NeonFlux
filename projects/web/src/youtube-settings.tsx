@@ -188,7 +188,7 @@ export function YoutubeSettings(props: ConfigSectionProps<"youtube">) {
                 </Items>
             )}
             {!data.configured ? (
-                <NotConnected service="YouTube" serverId={props.remote.serverId} />
+                <NotConnected service="YouTube" />
             ) : saved.length < YOUTUBE_LIMIT ? (
                 <Adder
                     label="Follow a YouTube channel"

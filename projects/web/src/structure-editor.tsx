@@ -1,10 +1,4 @@
-import {
-    STRUCTURE_ARCHIVED,
-    STRUCTURE_CHANGES,
-    STRUCTURE_THREADS,
-    structureChanges,
-    threadParents,
-} from "@neonflux/contracts/structure"
+import { STRUCTURE_CHANGES, STRUCTURE_THREADS, structureChanges, threadParents } from "@neonflux/contracts/structure"
 import type {
     DashboardStructure,
     DashboardStructurePreview,
@@ -39,7 +33,6 @@ import { localTime } from "./time"
 
 const AUTO_READ_COOLDOWN_MS = 60 * 1000
 const REQUEST_SAFETY_TIMEOUT_MS = 15_000
-const THREADS_SAFETY_TIMEOUT_MS = 10_000
 const COOLDOWN_NOTE_MS = 6_000
 const noAnswer = "NeonFlux could not be asked for the channels. Check your connection and try again"
 const MAX_UNDO_STEPS = 50
@@ -96,7 +89,6 @@ const failures: Record<StructureFailure, string> = {
 
 const working = {
     read: "NeonFlux is reading the channels…",
-    threads: "NeonFlux is looking for closed threads…",
     save: "Waiting for NeonFlux to save your changes…",
 }
 
@@ -303,18 +295,15 @@ export function StructureSection({
     const [sent, setSent] = useState<number | undefined>(base.value?.sent)
     const [kept, setKept] = useState<ReadonlySet<string>>()
 
-    // Optimistic 0ms refresh & closed-threads states
+    // Optimistic 0ms refresh state
     const [requesting, setRequesting] = useState(false)
     const [saving, setSaving] = useState(false)
     const [cooldownNote, setCooldownNote] = useState(false)
-    const [loadingThreadsFor, setLoadingThreadsFor] = useState<string | null>(null)
     const mountedRef = useRef(true)
     const requestInFlightRef = useRef(false)
     const requestSeqRef = useRef(0)
     const autoRequestSeqRef = useRef(0)
     const cooldownSeqRef = useRef(0)
-    const threadsInFlightRef = useRef(false)
-    const threadsSeqRef = useRef(0)
     const reviewInFlightRef = useRef(false)
     const reviews = useRef(0)
     const saveInFlightRef = useRef(false)
@@ -322,10 +311,8 @@ export function StructureSection({
     const requestBaselineReadAtRef = useRef<number | null>(null)
     const requestBaselineStateRef = useRef<string | null>(null)
     const requestBaselineRequestedAtRef = useRef<number | null>(null)
-    const threadsBaselineRequestedAtRef = useRef<number | null>(null)
     const requestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-    const threadsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     // Workbench UI states
     const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -365,32 +352,22 @@ export function StructureSection({
         }
     }, [])
 
-    const clearThreadsTimer = useCallback(() => {
-        if (threadsTimerRef.current !== null) {
-            clearTimeout(threadsTimerRef.current)
-            threadsTimerRef.current = null
-        }
-    }, [])
-
     useEffect(() => {
         mountedRef.current = true
         return () => {
             mountedRef.current = false
             requestInFlightRef.current = false
-            threadsInFlightRef.current = false
             reviewInFlightRef.current = false
             saveInFlightRef.current = false
             requestSeqRef.current++
             autoRequestSeqRef.current++
             cooldownSeqRef.current++
-            threadsSeqRef.current++
             reviews.current++
             saveSeqRef.current++
             clearRequestTimer()
             clearCooldownTimer()
-            clearThreadsTimer()
         }
-    }, [clearRequestTimer, clearCooldownTimer, clearThreadsTimer])
+    }, [clearRequestTimer, clearCooldownTimer])
 
     // Reset transient UI state when switching servers or sessions
     const prevScopeRef = useRef(scopeIdentity)
@@ -398,20 +375,17 @@ export function StructureSection({
         if (prevScopeRef.current === scopeIdentity) return
         prevScopeRef.current = scopeIdentity
         requestInFlightRef.current = false
-        threadsInFlightRef.current = false
         reviewInFlightRef.current = false
         saveInFlightRef.current = false
         requestSeqRef.current++
         autoRequestSeqRef.current++
         cooldownSeqRef.current++
-        threadsSeqRef.current++
         reviews.current++
         saveSeqRef.current++
         pendingFocusRowIdRef.current = null
         inlineClosedRef.current = true
         clearRequestTimer()
         clearCooldownTimer()
-        clearThreadsTimer()
         setSelectedId(null)
         setInspect(false)
         setEditingId(null)
@@ -426,10 +400,9 @@ export function StructureSection({
         setRequesting(false)
         setSaving(false)
         setCooldownNote(false)
-        setLoadingThreadsFor(null)
         setKept(undefined)
         setSent(undefined)
-    }, [scopeIdentity, clearRequestTimer, clearCooldownTimer, clearThreadsTimer])
+    }, [scopeIdentity, clearRequestTimer, clearCooldownTimer])
 
     const read = data?.read ?? null
     const busy = data?.state === "queued" || data?.state === "applying"
@@ -540,22 +513,6 @@ export function StructureSection({
             setRequesting(false)
         }
     }, [requesting, data?.state, data?.requestedAt, read, clearRequestTimer])
-
-    // Clear optimistic closed-threads loading once the page arrives or request settles
-    useEffect(() => {
-        if (!loadingThreadsFor) return
-        const loaded = data?.archived.some((page) => page.channelId === loadingThreadsFor)
-        const settled =
-            data !== undefined &&
-            data !== null &&
-            data.requestedAt !== threadsBaselineRequestedAtRef.current &&
-            (data.state === "failed" || (data.state === "done" && data.work === "threads"))
-        if (loaded || settled) {
-            threadsInFlightRef.current = false
-            clearThreadsTimer()
-            setLoadingThreadsFor(null)
-        }
-    }, [loadingThreadsFor, data?.archived, data?.state, data?.work, data?.requestedAt, clearThreadsTimer])
 
     // 60s auto-read cooldown on mount (bypassed on failed state, never burned on rejected request)
     const autoRequestedRef = useRef<string | undefined>(undefined)
@@ -1016,69 +973,6 @@ export function StructureSection({
                 },
             )
     }, [base, scope, named, connected, busy, saving, sent, client, serverId])
-
-    const requestClosedThreads = useCallback(
-        (channelId: string) => {
-            if (busy || saving || !connected || loadingThreadsFor !== null || threadsInFlightRef.current) return
-            threadsInFlightRef.current = true
-            setProblem("")
-            clearCooldownTimer()
-            setCooldownNote(false)
-            threadsBaselineRequestedAtRef.current = data?.requestedAt ?? null
-            setLoadingThreadsFor(channelId)
-            clearThreadsTimer()
-            const seq = ++threadsSeqRef.current
-            threadsTimerRef.current = setTimeout(() => {
-                threadsTimerRef.current = null
-                if (!mountedRef.current || threadsSeqRef.current !== seq) return
-                threadsInFlightRef.current = false
-                setLoadingThreadsFor((currentId) => (currentId === channelId ? null : currentId))
-            }, THREADS_SAFETY_TIMEOUT_MS)
-            client
-                .mutation(dashboardApi.structureThreads, {
-                    sessionToken: sessionTokenRef.current,
-                    serverId,
-                    channelId,
-                })
-                .then(
-                    (rawResult: unknown) => {
-                        if (!mountedRef.current || threadsSeqRef.current !== seq) return
-                        const result = readRequestResult(rawResult)
-                        if (result.status === "cooldown") {
-                            threadsInFlightRef.current = false
-                            clearThreadsTimer()
-                            setLoadingThreadsFor((currentId) => (currentId === channelId ? null : currentId))
-                            setCooldownNote(true)
-                            clearCooldownTimer()
-                            const cooldownSeq = ++cooldownSeqRef.current
-                            cooldownTimerRef.current = setTimeout(() => {
-                                cooldownTimerRef.current = null
-                                if (!mountedRef.current || cooldownSeqRef.current !== cooldownSeq) return
-                                setCooldownNote(false)
-                            }, COOLDOWN_NOTE_MS)
-                        }
-                    },
-                    (cause: unknown) => {
-                        if (!mountedRef.current || threadsSeqRef.current !== seq) return
-                        threadsInFlightRef.current = false
-                        clearThreadsTimer()
-                        setLoadingThreadsFor((currentId) => (currentId === channelId ? null : currentId))
-                        setProblem(requestError(cause, "Closed threads could not be requested. Try again"))
-                    },
-                )
-        },
-        [
-            busy,
-            saving,
-            connected,
-            loadingThreadsFor,
-            data?.requestedAt,
-            client,
-            serverId,
-            clearThreadsTimer,
-            clearCooldownTimer,
-        ],
-    )
 
     // Reasons name channels and roles as mentions
     const reason = useCallback(
@@ -1627,7 +1521,6 @@ export function StructureSection({
             <FluxerChannelGlyph kind="thread" size={14} className="fx-thread-glyph" />
             <span className="fx-inspector-thread-name">{thread.name}</span>
             {thread.private && <span className="fx-tag">Private</span>}
-            {thread.archived && <span className="fx-tag">Closed</span>}
         </li>
     )
 
@@ -1643,16 +1536,9 @@ export function StructureSection({
     const selectedNameInvalid = Boolean(
         selectedEntry && (!selectedEntry.name.trim() || selectedEntry.name.trim().length > 100),
     )
-    const selectedCanHaveThreads = Boolean(
-        selectedEntry && threadParents.has(selectedEntry.type) && current.has(selectedEntry.id),
-    )
     const selectedActiveThreads = selectedEntry
         ? (read?.threads.filter((thread) => thread.parentId === selectedEntry.id) ?? [])
         : []
-    const selectedClosedPage = selectedEntry
-        ? data?.archived.find((page) => page.channelId === selectedEntry.id)
-        : undefined
-    const isLoadingSelectedThreads = Boolean(selectedEntry && loadingThreadsFor === selectedEntry.id)
 
     const results = data?.save
     const loadAgain = (
@@ -2026,59 +1912,18 @@ export function StructureSection({
                                         </div>
                                     </div>
 
-                                    {selectedCanHaveThreads && (
+                                    {selectedActiveThreads.length > 0 && (
                                         <div className="fx-inspector-threads">
                                             <div className="fx-field-label-row">
                                                 <span className="fx-field-caption">Threads</span>
-                                                <span className="muted">
-                                                    {selectedActiveThreads.length || "None"} active
-                                                </span>
+                                                <span className="muted">{selectedActiveThreads.length} active</span>
                                             </div>
-                                            {selectedActiveThreads.length > 0 && (
-                                                <ul
-                                                    className="fx-inspector-thread-list"
-                                                    aria-label={`Threads in ${nameOf(selectedEntry.id)}`}
-                                                >
-                                                    {selectedActiveThreads.map(renderInspectorThreadItem)}
-                                                </ul>
-                                            )}
-
-                                            {selectedClosedPage ? (
-                                                <div className="fx-closed-threads-block">
-                                                    {selectedClosedPage.threads.length > 0 ? (
-                                                        <ul
-                                                            className="fx-inspector-thread-list"
-                                                            aria-label={`Closed threads in ${nameOf(selectedEntry.id)}`}
-                                                        >
-                                                            {selectedClosedPage.threads.map(renderInspectorThreadItem)}
-                                                        </ul>
-                                                    ) : (
-                                                        <p className="muted">No closed threads</p>
-                                                    )}
-                                                    {selectedClosedPage.more && (
-                                                        <p className="muted">
-                                                            Only the {STRUCTURE_ARCHIVED} most recently closed threads
-                                                            are shown
-                                                        </p>
-                                                    )}
-                                                </div>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    className="secondary"
-                                                    aria-label={`Show closed threads of ${nameOf(selectedEntry.id)}`}
-                                                    data-refreshing={isLoadingSelectedThreads ? "true" : undefined}
-                                                    disabled={
-                                                        busy || saving || !connected || loadingThreadsFor !== null
-                                                    }
-                                                    onClick={() => requestClosedThreads(selectedEntry.id)}
-                                                >
-                                                    {isLoadingSelectedThreads && <RefreshIcon />}
-                                                    <span>
-                                                        {isLoadingSelectedThreads ? "Loading…" : "Show closed threads"}
-                                                    </span>
-                                                </button>
-                                            )}
+                                            <ul
+                                                className="fx-inspector-thread-list"
+                                                aria-label={`Threads in ${nameOf(selectedEntry.id)}`}
+                                            >
+                                                {selectedActiveThreads.map(renderInspectorThreadItem)}
+                                            </ul>
                                         </div>
                                     )}
                                 </>

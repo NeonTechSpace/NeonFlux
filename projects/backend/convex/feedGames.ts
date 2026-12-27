@@ -1,5 +1,5 @@
 import { cutText } from "@neonflux/contracts/common"
-import { isGameRegion } from "@neonflux/contracts/feeds"
+import { isGameRegion, type GameStore } from "@neonflux/contracts/feeds"
 import { feedRequest, feedRefusal, record, type FeedConnection, type FeedItem, type FeedRead } from "./feedRead.ts"
 
 // The community catalog supplies candidate Steam app IDs only. All user-facing content,
@@ -166,7 +166,41 @@ export function steamPromotions(body: unknown, requested: readonly number[], now
     return { kind: "items", items }
 }
 
-export function gameStoreConnection(store: "steam" | "epic"): FeedConnection {
+/** The sections of GOG's home page that give a game away. Null when the answer is not that page */
+export function gogGiveaways(body: unknown): string[] | null {
+    const sections = record(body)?.sections
+    if (!Array.isArray(sections) || !sections.length) return null
+    return objects(sections)
+        .filter((row) => row.sectionType === "GIVEAWAY_SECTION")
+        .map((row) => text(row.sectionId))
+        .filter((id) => /^[0-9a-f-]{36}$/.test(id))
+        .slice(0, 3)
+}
+export function gogPromotion(body: unknown, sectionId: string, now: number): FeedItem | "ended" | undefined {
+    const properties = record(record(body)?.properties),
+        product = record(properties?.product),
+        end = date(properties?.endDate),
+        id = text(product?.id),
+        title = text(product?.title)
+    if (!product || !Number.isFinite(end) || !/^[1-9]\d{0,14}$/.test(id) || !title) return undefined
+    if (!validEnd(end, now)) return "ended"
+    const image = product.coverHorizontal
+    return {
+        // GOG names no start, so its section tells a repeat giveaway of the same game apart
+        id: "g" + id + "x" + slugKey(sectionId),
+        publishedAt: now,
+        posted: true,
+        text: cutText(title, 200),
+        // The game's own page shows its price. Only the home page gives it away
+        url: "https://www.gog.com/#giveaway",
+        ...(typeof image === "string" && /^https:\/\/images\.gog(?:-statics)?\.com\//.test(image) && image.length < 1800
+            ? { image }
+            : {}),
+        game: { kind: product.productType === "dlc" ? "dlc" : "keep", end, ...price(record(product.price)?.base) },
+    }
+}
+
+export function gameStoreConnection(store: GameStore): FeedConnection {
     return {
         async resolve() {
             return { kind: "missing" }
@@ -182,6 +216,23 @@ export function gameStoreConnection(store: "steam" | "epic"): FeedConnection {
                         region,
                 )
                 return answer?.status === 200 ? epicPromotions(answer.body, Date.now()) : feedRefusal(answer)
+            }
+            if (store === "gog") {
+                const page = "https://sections.gog.com/v1/pages/2f",
+                    query = `?countryCode=${region}&locale=en-US&currencyCode=${region === "DE" ? "EUR" : "USD"}`
+                const home = await feedRequest(page + query)
+                if (home?.status !== 200) return feedRefusal(home)
+                const sections = gogGiveaways(home.body)
+                if (!sections) return { kind: "shape-change" }
+                const items: FeedItem[] = []
+                for (const id of sections) {
+                    const answer = await feedRequest(`${page}/sections/${id}${query}`)
+                    if (answer?.status !== 200) return feedRefusal(answer)
+                    const offer = gogPromotion(answer.body, id, Date.now())
+                    if (!offer) return { kind: "shape-change" }
+                    if (offer !== "ended") items.push(offer)
+                }
+                return { kind: "items", items }
             }
             const candidates = await feedRequest("https://www.freesteamgames.now/api/offers")
             if (candidates?.status !== 200) return feedRefusal(candidates)

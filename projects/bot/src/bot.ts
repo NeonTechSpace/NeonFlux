@@ -1456,7 +1456,7 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
         : undefined
     /** Beside its log, a change of a role or of the server may make someone an administrator or the owner */
     const staffChanged = (serverId: string, client: Client) =>
-        staffReport && serverId === config.serverId ? staffReport(client) : Effect.void
+        staffReport && serverId === config.serverId ? staffReport.report(client) : Effect.void
     const pickerWatch = stores.rolePicker ? createRolePickerWatch(stores.rolePicker, config.serverId) : undefined
     const stickyMessages = stores.sticky
         ? createStickyRuntime(stores.sticky, config.serverId, optional("sticky"))
@@ -1863,11 +1863,18 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             ? processMemberSearchPass(stores.memberSearch, config.serverId, client)
                             : undefined,
                         stores.verificationDesk && verification && roles
-                            ? processVerificationDeskPass(stores.verificationDesk, verification, roles, config, client)
+                            ? processVerificationDeskPass(
+                                  stores.verificationDesk,
+                                  verification,
+                                  roles,
+                                  config,
+                                  client,
+                                  staffReport,
+                              )
                             : undefined,
                     )).notify
                 // The server is ready without it, so commands do not wait
-                if (staffReport) yield* Effect.forkIn(staffReport(client), yield* Effect.scope)
+                if (staffReport) yield* Effect.forkIn(staffReport.report(client), yield* Effect.scope)
                 if (roles) {
                     yield* skippable(
                         roles.observe({ serverId: config.serverId, mode: "restart" }),
@@ -3737,6 +3744,8 @@ function createScopedBotOptions(config: BotConfig, stores: BotStores, paused: ()
                             ])
                         if (pickerWatch) yield* pickerWatch.changed(event.userId, event.roleIds)
                         if (jail) yield* jail.memberUpdated(event, client)
+                        if (staffReport && !isJailed(config.serverId, event.userId))
+                            yield* staffReport.memberUpdated(client, event, context.previous)
                         if (securityAlerts) yield* securityAlerts.memberUpdate(event, client)
                         // Milestones follow joins and leaves only. An update keeps the join time, and delivery rechecks membership
                         // A role change may finish the newcomer checklist. Protection already ran when the member joined, and the check never fails the handler

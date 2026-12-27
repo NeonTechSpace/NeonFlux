@@ -59,6 +59,7 @@ export const structureResult = v.object({
 })
 export const structureWork = v.union(
     v.object({ type: v.literal("read") }),
+    // Requests from before the closed thread list was removed. Their rows are gone a day after that update
     v.object({ type: v.literal("threads"), channelId: v.string() }),
     v.object({ type: v.literal("save"), base: v.array(structureEntry), draft: v.array(structureEntry) }),
 )

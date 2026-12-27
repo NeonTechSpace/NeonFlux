@@ -232,17 +232,19 @@ export const ready = serviceQuery({
             .take(10)
         return {
             jobs: rows.map((row) =>
-                row.kind === "list"
-                    ? {
-                          id: row._id,
-                          actorId: row.actorId,
-                          kind: row.kind,
-                          filter: row.filter!,
-                          text: row.text!,
-                          offset: row.offset!,
-                          roleId: row.roleId!,
-                      }
-                    : { id: row._id, actorId: row.actorId, kind: row.kind, memberId: row.memberId! },
+                row.kind === "staff"
+                    ? { id: row._id, kind: row.kind, roleId: row.roleId! }
+                    : row.kind === "list"
+                      ? {
+                            id: row._id,
+                            actorId: row.actorId,
+                            kind: row.kind,
+                            filter: row.filter!,
+                            text: row.text!,
+                            offset: row.offset!,
+                            roleId: row.roleId!,
+                        }
+                      : { id: row._id, actorId: row.actorId, kind: row.kind, memberId: row.memberId! },
             ),
         }
     },
@@ -304,7 +306,8 @@ export const begin = serviceMutation({
             await ctx.db.patch(row._id, { state: "failed", error })
             return { type: "ended" as const }
         }
-        if (row.state !== "queued" || row.kind === "list" || row.expiresAt <= now) return { type: "ended" }
+        if (row.state !== "queued" || (row.kind !== "grant" && row.kind !== "revoke") || row.expiresAt <= now)
+            return { type: "ended" }
         if (!input.allowed) return end(NO_ACCESS)
         if (member.userId !== row.memberId) return end("NeonFlux read another member. Try again")
         if (member.isBot) return end("Bots do not verify")
@@ -422,6 +425,7 @@ export const finish = serviceMutation({
             row = await jobById(ctx, input.serverId, input.id)
         if (row.state !== "queued" || row.kind === "list") return null
         if (input.error) await ctx.db.patch(row._id, { state: "failed", error: input.error })
+        else if (row.kind === "staff") await ctx.db.patch(row._id, { state: "done" })
         else await finished(ctx, row, row.kind === "grant")
         return null
     },

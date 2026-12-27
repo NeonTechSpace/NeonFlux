@@ -5,6 +5,7 @@ import {
     FeedOperation,
     feedProviderNames,
     type FeedProvider,
+    type GameStore,
 } from "@neonflux/contracts/feeds"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import { neutralMentions } from "@neonflux/contracts/member-content"
@@ -102,6 +103,7 @@ export const feedColor: Record<FeedProvider, number> = {
     x: 0x000000,
     steam: 0x249ee4,
     epic: 0x9675ff,
+    gog: 0x86328a,
 }
 /** How a source appears: Its display name and handle, or whichever is known */
 export const feedAuthorName = (source: { name?: string; handle?: string } | null | undefined, fallback: string) => {
@@ -146,7 +148,7 @@ export const feedProfileUrl = (provider: FeedProvider, accountId: string, handle
         : `https://x.com/${handle ?? "i"}`
 
 export function renderGameCard(
-    provider: "steam" | "epic",
+    provider: GameStore,
     accountId: string,
     item: Pick<FeedItem, "text" | "image" | "game" | "url"> | undefined,
     now: number,

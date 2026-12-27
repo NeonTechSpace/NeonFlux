@@ -56,24 +56,85 @@ const readStaff = (client: Client, serverId: string) =>
                 .sort(),
         }
     })
-/** Tells the backend who never has to verify, when the bot starts and whenever a role or the owner changes that */
+/** An administrator role on a server holds a handful of people. Whoever comes after these can still react to the rules */
+const STAFF_MEMBERS = 100
+/**
+ * Gives the role of the rules to the owner and the administrators who lack it. They never have to accept the rules, and Fluxer shows by
+ * the role who is verified
+ */
+function giveStaffRole(client: Client, serverId: string, roleId: string) {
+    return Effect.gen(function* () {
+        const { ownerId, adminRoleIds } = yield* readStaff(client, serverId),
+            people = new Map<string, readonly string[]>()
+        const owner = yield* client.members.getOrFetch({ guildId: serverId, userId: ownerId }, reads)
+        people.set(ownerId, owner.roleIds)
+        for (const adminRoleId of adminRoleIds) {
+            // Where everyone is an administrator, nobody has to be told apart
+            if (adminRoleId === serverId) return
+            const found = yield* client.members.search(
+                serverId,
+                { roleIds: [adminRoleId], isBot: false, limit: STAFF_MEMBERS },
+                reads,
+            )
+            for (const hit of found.members)
+                people.set(
+                    hit.userId,
+                    (yield* client.members.get({ guildId: serverId, userId: hit.userId }))?.roleIds ?? hit.roleIds,
+                )
+        }
+        for (const [userId, roleIds] of people)
+            if (!roleIds.includes(roleId)) yield* giveRole(client, serverId, userId, roleId)
+    })
+}
+const giveRole = (client: Client, serverId: string, userId: string, roleId: string) =>
+    client.members.addRole({ guildId: serverId, userId }, roleId, {
+        ...reads,
+        auditReason: "Never has to verify as the owner or an administrator",
+    })
+const roleNotGiven = "The owner and administrators could not get the role of the rules. They are let in without it"
+/** Tells the backend who never has to verify and gives these people the role, when the bot starts and whenever that changes */
 export function createStaffReport(store: VerificationDeskStore, serverId: string) {
-    let told: string | undefined
-    return (client: Client) =>
+    let told: { readonly ownerId: string; readonly adminRoleIds: readonly string[] } | undefined,
+        role: string | null = null
+    const report = (client: Client) =>
         contained(
             Effect.gen(function* () {
-                const staff = yield* readStaff(client, serverId),
-                    now = JSON.stringify(staff)
-                if (now === told) return
-                yield* store.staff({ serverId, ...staff })
-                told = now
+                const staff = yield* readStaff(client, serverId)
+                if (told?.ownerId === staff.ownerId && told.adminRoleIds.join() === staff.adminRoleIds.join()) return
+                role = (yield* store.staff({ serverId, ...staff })).roleId
+                told = staff
+                if (role) yield* contained(giveStaffRole(client, serverId, role), roleNotGiven)
             }),
             "The website could not be told who the administrators are, so they may be asked to verify",
         )
+    return {
+        report,
+        /** Verification was turned on, or its role changed */
+        roleKnown: (client: Client, roleId: string) =>
+            Effect.suspend(() => {
+                role = roleId
+                return giveStaffRole(client, serverId, roleId)
+            }),
+        /** Someone who just became an administrator gets the role. One that was taken away by hand stays away */
+        memberUpdated: (
+            client: Client,
+            member: { readonly userId: string; readonly roleIds: readonly string[]; readonly isBot: boolean },
+            before: { readonly roleIds: readonly string[] } | undefined,
+        ) =>
+            Effect.suspend(() => {
+                if (!role || !told || member.isBot || member.roleIds.includes(role)) return Effect.void
+                const { adminRoleIds } = told,
+                    admin = (roleIds: readonly string[]) => adminRoleIds.some((id) => roleIds.includes(id))
+                return admin(member.roleIds) && !(before && admin(before.roleIds))
+                    ? contained(giveRole(client, serverId, member.userId, role), roleNotGiven)
+                    : Effect.void
+            }),
+    }
 }
+export type StaffReport = ReturnType<typeof createStaffReport>
 
 type Listing = Extract<VerificationDeskJob, { kind: "list" }>
-type Change = Exclude<VerificationDeskJob, Listing>
+type Change = Extract<VerificationDeskJob, { memberId: string }>
 /** Members one page looks at before it says how far it came, since Fluxer cannot be asked for those who lack a role */
 const SCAN_PAGES = 5,
     SCAN = 100
@@ -217,6 +278,7 @@ export function processVerificationDeskPass(
     roles: RolesStore,
     config: BotConfig,
     client: Client,
+    staff?: StaffReport,
 ) {
     const { serverId } = config
     return Effect.gen(function* () {
@@ -225,23 +287,34 @@ export function processVerificationDeskPass(
             jobs,
             (job) =>
                 contained(
-                    job.kind !== "list"
-                        ? changeMember(store, verification, roles, config, client, job)
-                        : Effect.gen(function* () {
-                              const { nativePermissionAuthorized } = yield* readSafetyAuthority(
-                                  client,
-                                  serverId,
-                                  job.actorId,
-                                  { permission: Permissions.ManageGuild, cached: true },
-                              )
-                              return nativePermissionAuthorized
-                                  ? yield* listMembers(client, serverId, job)
-                                  : { ok: false as const, failure: "access" as const }
-                          }).pipe(
-                              Effect.timeout("15 seconds"),
-                              Effect.catch(() => Effect.succeed({ ok: false as const, failure: "error" as const })),
-                              Effect.flatMap((answer) => store.answer({ serverId, id: job.id, answer })),
-                          ),
+                    job.kind === "staff"
+                        ? (staff?.roleKnown(client, job.roleId) ?? Effect.void).pipe(
+                              Effect.timeout("60 seconds"),
+                              Effect.matchEffect({
+                                  onSuccess: () => store.finish({ serverId, id: job.id }),
+                                  onFailure: (error) =>
+                                      store
+                                          .finish({ serverId, id: job.id, error: roleNotGiven })
+                                          .pipe(Effect.andThen(warnFailure(roleNotGiven, error))),
+                              }),
+                          )
+                        : job.kind !== "list"
+                          ? changeMember(store, verification, roles, config, client, job)
+                          : Effect.gen(function* () {
+                                const { nativePermissionAuthorized } = yield* readSafetyAuthority(
+                                    client,
+                                    serverId,
+                                    job.actorId,
+                                    { permission: Permissions.ManageGuild, cached: true },
+                                )
+                                return nativePermissionAuthorized
+                                    ? yield* listMembers(client, serverId, job)
+                                    : { ok: false as const, failure: "access" as const }
+                            }).pipe(
+                                Effect.timeout("15 seconds"),
+                                Effect.catch(() => Effect.succeed({ ok: false as const, failure: "error" as const })),
+                                Effect.flatMap((answer) => store.answer({ serverId, id: job.id, answer })),
+                            ),
                     "A request of the verification page could not be answered",
                 ),
             { concurrency: 4, discard: true },

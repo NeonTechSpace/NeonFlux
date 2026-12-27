@@ -34,6 +34,7 @@ import { waitingReports } from "./reports.ts"
 import { readGiveawaySettings } from "./giveawaysStore.ts"
 import { readBoardSettings } from "./boardsStore.ts"
 import { readCounterSettings } from "./countersStore.ts"
+import { GAME_STORES, type FeedProvider } from "@neonflux/contracts/feeds"
 import { decode } from "./validation.ts"
 import { ringWork } from "./workSignal.ts"
 import { publicAlerts, readAlerts } from "./alerts.ts"
@@ -73,7 +74,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         return state(!!first, first?.enabled)
     }
     // One indexed row per provider, regardless of how many social accounts a server follows.
-    const feedState = async (providers: ("bluesky" | "x" | "epic" | "steam")[]) => {
+    const feedState = async (providers: readonly FeedProvider[]) => {
         const rows = await Promise.all(
             providers.map((provider) =>
                 ctx.db
@@ -223,7 +224,7 @@ export async function readSetupSections(ctx: QueryCtx, serverId: string): Promis
         subscription("youtubeSubscriptions"),
         subscription("twitchSubscriptions"),
         feedState(["bluesky", "x"]),
-        feedState(["epic", "steam"]),
+        feedState(GAME_STORES),
     ])
     const moderation = moderationConfig(moderationRow)
     const roles = rolesRow?.config ?? defaultRolesSettings()

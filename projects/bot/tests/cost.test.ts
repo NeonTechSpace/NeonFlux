@@ -57,7 +57,7 @@ const backend = {
         if (call.path === "/service/scope") return { mode: "single", serverIds: [f.ids.guild] }
         if (call.path === "/service/work") return noWork
         // Who the owner and the administrators are, told once at startup
-        if (call.path === "/roles/staff") return null
+        if (call.path === "/roles/staff") return { roleId: null }
         if (call.path === "/service/usage")
             return {
                 month: "2026-01",
@@ -1234,7 +1234,7 @@ test("an idle bot makes the documented backend calls in a day, and an idle serve
                 if (call.path === "/service/scope") return { mode: "single", serverIds: [f.ids.guild] }
                 if (call.path === "/service/work") return noWork
                 // Who the owner and the administrators are, told once at startup
-                if (call.path === "/roles/staff") return null
+                if (call.path === "/roles/staff") return { roleId: null }
                 if (call.path === "/service/usage")
                     return { month: "2026-01", calls: 1, budget: null, state: "normal", warn: false }
                 throw new Error(`Unexpected backend request ${call.path}`)

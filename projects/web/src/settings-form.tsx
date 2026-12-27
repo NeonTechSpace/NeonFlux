@@ -900,7 +900,7 @@ export function SettingsForm({
         const { base, baseFieldRevs } = self.current.draft,
             keys = save.keys.filter((field) => save.values[field] !== base.values[field]),
             finish = (end: SaveEnd) => line.end(save, end, settle)
-        if (!keys.length && !submitUnchanged) return finish({ saved: true, message: "" })
+        if (!keys.length && !submitUnchanged && !isCreateAction) return finish({ saved: true, message: "" })
         const change = { sent: pick(save.values, keys), before: pick(base.values, keys) },
             values = { ...base.values, ...change.sent }
         dispatch({ type: "sent", change })
@@ -1064,7 +1064,8 @@ export function SettingsForm({
                 (latest.keys.some((field) => draft.values[field] !== latest.values[field]) ||
                     [...draft.dirtyKeys].some((field) => !latest.keys.includes(field)))),
         busy = !unsent,
-        submittable = latest ? unsent : dirty || submitUnchanged
+        // A form that makes something new always takes a click, and then says what is missing
+        submittable = latest ? unsent : dirty || submitUnchanged || isCreateAction
     useEffect(() => {
         if (!effectiveFresh) {
             if (draft.hydrated || sameSnapshot(draft.current, snapshot)) return

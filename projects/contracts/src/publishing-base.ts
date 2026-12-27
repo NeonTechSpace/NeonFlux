@@ -222,15 +222,17 @@ export const PublishingTwitchConsumer = Schema.Struct({
 })
 export type PublishingTwitchConsumer = typeof PublishingTwitchConsumer.Type
 /** A feed account's stable ID, which is a Bluesky DID or an X user ID, and a post's record key or number, used to deduplicate posts */
-export const isGameStore = (provider: string): provider is "epic" | "steam" =>
-    provider === "epic" || provider === "steam"
+export const GAME_STORES = ["epic", "steam", "gog"] as const
+export type GameStore = (typeof GAME_STORES)[number]
+export const isGameStore = (provider: string): provider is GameStore =>
+    (GAME_STORES as readonly string[]).includes(provider)
 export const isGameRegion = (key: string) => /^games:(de|us)$/.test(key)
 export const isFeedAccountId = (value: string) =>
         isGameRegion(value) || /^(?:did:plc:[a-z2-7]{24}|did:web:[a-z0-9.-]{1,80}|[0-9]{1,25})$/.test(value),
     isFeedItemId = (value: string) => /^[a-z0-9]{1,30}$/.test(value)
 export const PublishingFeedConsumer = Schema.Struct({
     type: Schema.Literal("feed"),
-    provider: Schema.Literals(["bluesky", "x", "steam", "epic"]),
+    provider: Schema.Literals(["bluesky", "x", ...GAME_STORES]),
     accountId: Schema.String.check(Schema.makeFilter(isFeedAccountId)),
     itemId: Schema.String.check(Schema.makeFilter(isFeedItemId)),
 })

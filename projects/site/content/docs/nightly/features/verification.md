@@ -48,7 +48,7 @@ Verification is about everyone in the server, not only about newcomers. Until so
 
 | Who                                              | What is left to do                                                       |
 | ------------------------------------------------ | ------------------------------------------------------------------------ |
-| The server owner and Administrators              | Nothing. They never have to verify                                       |
+| The server owner and Administrators              | Nothing. NeonFlux gives them the role, so Fluxer shows them as verified  |
 | Members who already have the role the rules give | Nothing. Whoever got it from staff or another bot counts as verified     |
 | Trusted members without that role                | Let them in with one of the three ways below, or have them react as well |
 | Everyone else                                    | They react to the rules and pass the check, like newcomers               |

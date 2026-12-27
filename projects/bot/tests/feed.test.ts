@@ -556,7 +556,7 @@ test("A post for a forum becomes its own forum post through the publisher, claim
 })
 
 test("Store commands accept supported regions and disambiguate stores in the same region", () => {
-    for (const provider of ["steam", "epic"]) {
+    for (const provider of ["steam", "epic", "gog"]) {
         assert.deepEqual(parseFeedCommand(["add", provider, "DE", "<#5001>"]), {
             type: "add",
             provider,

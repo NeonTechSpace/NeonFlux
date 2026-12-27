@@ -363,7 +363,7 @@ export const commandTable = [
         feature: "feeds",
         group: "community",
         audience: "manager",
-        description: "Follow free games on Steam and Epic or social posts on Bluesky and X",
+        description: "Follow free games on Epic, Steam and GOG or social posts on Bluesky and X",
     },
     {
         name: "giveaway",

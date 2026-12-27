@@ -79,7 +79,7 @@ An export from the dashboard is always one file. A chat export larger than about
 | `jail` | Jail `settings`, with whether it is on, the role and the channel. Jailed members are moderation records, not settings |
 | `rights` | Bot-only staff rights `settings`, with whether they are on, which roles hold which rights and each right's limit. Backups leave these out |
 | `twitch` | Followed Twitch broadcaster `subscriptions`, each with its Twitch broadcaster ID, alert channel, the role its alerts mention, whether alerts are on, the problem that turned them off and when it was added |
-| `feeds` | Followed Bluesky and X accounts and free game stores as `subscriptions`, each with its service (`bluesky`, `x`, `epic` or `steam`), account ID, or country for a store, post channel, the role its posts mention, whether posts are on, the problem that turned them off and when it was added |
+| `feeds` | Followed Bluesky and X accounts and free game stores as `subscriptions`, each with its service (`bluesky`, `x`, `epic`, `steam` or `gog`), account ID, or country for a store, post channel, the role its posts mention, whether posts are on, the problem that turned them off and when it was added |
 | `counters` | Counter channels `enabled` and `counters`, each with its channel, kind, counted role, name template, whether it is on, the problem that turned it off and when it was added |
 | `boards` | Boards `enabled` and `boards`, each with its name, emoji, channel, threshold, whether an author's reaction and messages of bots count, ignored channels, the problem that stopped it and when it was created |
 | `links` | Link preview `settings`: Whether they are on, the host of each platform or `null` for one left alone, and the ignored channels |

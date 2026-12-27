@@ -49,7 +49,6 @@ function sampleStructure(overrides: Partial<DashboardStructure> = {}): Dashboard
             threads: [],
             threadsTruncated: false,
         },
-        archived: [],
         save: null,
         ...overrides,
     }

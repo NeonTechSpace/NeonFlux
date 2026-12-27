@@ -29,6 +29,7 @@ import {
     safeRole,
 } from "./rolesDomain.ts"
 import { rolePolicy } from "./roleClaims.ts"
+import { queueStaffRole } from "./rulesStanding.ts"
 import {
     keepRoleRemovalOpen,
     forgetRoleOwner,
@@ -428,6 +429,8 @@ export async function applyRoleManagement(
         }
         await ctx.db.patch(current._id, { config: next })
         if (changedRoles) await configReferences(ctx, identity.serverId, `autorole:${next.revision}`, configured, now)
+        if (next.verificationEnabled && !current.config.verificationEnabled)
+            await queueStaffRole(ctx, identity.serverId, now)
         return { duplicate: false, type: "settings", settings: next }
     }
     if (op.type === "panel-create") {
@@ -602,6 +605,7 @@ export async function applyRoleManagement(
             now,
             postNo,
         )
+        if (panel.kind === "verification") await queueStaffRole(ctx, identity.serverId, now)
         return { duplicate: false, type: "panel", panel: publicRolePanel((await ctx.db.get(panel._id))!) }
     }
     if (op.type === "withdraw" || op.type === "autorole-withdraw") {

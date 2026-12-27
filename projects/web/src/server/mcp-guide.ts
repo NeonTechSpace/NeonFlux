@@ -1656,13 +1656,13 @@ const CONFIG_GUIDES: Record<DashboardConfigurationFamily, GuideTemplate> = {
     ),
     feeds: configGuide(
         "feeds",
-        "Free games on Epic and Steam, and social feeds on Bluesky and X",
+        "Free games on Epic, Steam and GOG, and social feeds on Bluesky and X",
         [
             {
                 type: "add",
                 description:
-                    "Enable Epic PC offers in a text or announcement channel. Use games:de or games:us for either store. Includes currently active free games.",
-                example: { type: "add", provider: "epic", accountId: "games:de", channelId: CH1 },
+                    "Enable Epic or GOG PC offers in a text or announcement channel (provider epic or gog). Use games:de or games:us for every store. Includes currently active free games. also names more stores to follow the same way in one step",
+                example: { type: "add", provider: "epic", accountId: "games:de", channelId: CH1, also: ["gog"] },
             },
             {
                 type: "add",

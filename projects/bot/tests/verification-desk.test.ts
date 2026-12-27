@@ -18,7 +18,7 @@ import { rolesBoundary } from "./roles-fixture.ts"
 import { nativeRoles } from "./roles-native-fixture.ts"
 
 /** The backend's side of the verification page: It hands out these jobs and keeps what the bot says to them */
-function desk(jobs: VerificationDeskJob[], begun?: VerificationDeskBeginResult) {
+function desk(jobs: VerificationDeskJob[], begun?: VerificationDeskBeginResult, roleId: string | null = null) {
     const answers: VerificationDeskAnswerRequest["answer"][] = [],
         begins: VerificationDeskBeginRequest[] = [],
         finished: VerificationDeskFinishRequest[] = [],
@@ -43,7 +43,7 @@ function desk(jobs: VerificationDeskJob[], begun?: VerificationDeskBeginResult) 
         staff: (input) =>
             Effect.sync(() => {
                 staff.push(input)
-                return null
+                return { roleId }
             }),
     }
     return { store, answers, begins, finished, staff }
@@ -207,9 +207,82 @@ test("The backend hears who the owner and the administrators are once, and again
                 bot.rest.respond("GET /guilds/:id", { body: bot.fixtures.guild({ owner_id: "77" }) })
                 bot.rest.respond("GET /guilds/:id/roles", { body: [admin, plain] })
                 const report = createStaffReport(f.store, server)
-                yield* report(bot.client)
-                yield* report(bot.client)
+                yield* report.report(bot.client)
+                yield* report.report(bot.client)
                 assert.deepEqual(f.staff, [{ serverId: server, ownerId: "77", adminRoleIds: [admin.id] }])
+            }),
+        ),
+    )
+})
+
+test("The owner and administrators get the role of the rules without the check, and someone who becomes one gets it then", async () => {
+    await Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const bot = yield* createTestBot({}),
+                    server = bot.fixtures.ids.guild,
+                    access = bot.fixtures.role({ position: 2, permissions: "0" }),
+                    admin = bot.fixtures.role({ position: 4, permissions: String(Permissions.Administrator) }),
+                    f = desk([{ id: "job-3", kind: "staff", roleId: access.id }])
+                bot.rest.respond("GET /guilds/:id", { body: bot.fixtures.guild({ owner_id: "77" }) })
+                bot.rest.respond("GET /guilds/:id/roles", { body: [admin, access] })
+                bot.rest.respond(`GET /guilds/${server}/members/77`, {
+                    body: bot.fixtures.member({ user: bot.fixtures.user({ id: "77" }), roles: [] }),
+                })
+                const hit = (id: string, roles: string[]) => ({
+                    id: `${server}:${id}`,
+                    guild_id: server,
+                    user_id: id,
+                    username: `user_${id}`,
+                    discriminator: "0001",
+                    global_name: null,
+                    nickname: null,
+                    role_ids: roles,
+                    joined_at: 1700000000,
+                    supplemental: { join_source_type: null, source_invite_code: null, inviter_id: null },
+                    is_bot: false,
+                })
+                const members = [hit("78", [admin.id]), hit("79", [admin.id, access.id])],
+                    search = bot.rest.respond(`POST /guilds/${server}/members-search`, {
+                        body: {
+                            guild_id: server,
+                            members,
+                            page_result_count: 2,
+                            total_result_count: 2,
+                            indexing: false,
+                        },
+                    }),
+                    added = bot.rest.respond(`PUT /guilds/${server}/members/:id/roles/${access.id}`, { status: 204 }),
+                    people = () => added.requests().map((request) => /members\/(\d+)\//.exec(request.path)![1])
+                const report = createStaffReport(f.store, server)
+                // Nothing is given while the rules do not count
+                yield* report.report(bot.client)
+                assert.deepEqual(people(), [])
+                yield* processVerificationDeskPass(
+                    f.store,
+                    verification,
+                    rolesBoundary().store,
+                    { token, serverId: server },
+                    bot.client,
+                    report,
+                )
+                assert.deepEqual(people(), ["77", "78"])
+                assert.deepEqual(search.requests()[0]!.body, {
+                    role_ids: [admin.id],
+                    is_bot: false,
+                    limit: 100,
+                    offset: 0,
+                })
+                assert.deepEqual(f.finished, [{ serverId: server, id: "job-3" }])
+                const now = (userId: string, roleIds: string[], before: string[], isBot = false) =>
+                    report.memberUpdated(bot.client, { userId, roleIds, isBot }, { roleIds: before })
+                yield* now("80", [admin.id], [])
+                // Not for a role taken away by hand, someone who has it, a bot or a role that makes nobody an administrator
+                yield* now("81", [admin.id], [admin.id, access.id])
+                yield* now("82", [admin.id, access.id], [])
+                yield* now("83", [admin.id], [], true)
+                yield* now("84", ["5"], [])
+                assert.deepEqual(people(), ["77", "78", "80"])
             }),
         ),
     )

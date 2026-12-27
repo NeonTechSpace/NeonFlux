@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
 import type { DashboardCatalog, DashboardOverviewState } from "@neonflux/backend/dashboard-contracts"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
-import { CopyInstruction } from "./copy-instruction"
 import { FluxerMessagePreview } from "./fluxer-preview"
 import { Empty } from "./page-parts"
 import { selectableRoles } from "./catalog-options"
@@ -169,14 +168,30 @@ export function FeedFacts({ facts }: { facts: ReadonlyArray<readonly [string, Re
 }
 export const momentOf = (at: number | undefined) => (at === undefined ? "Nothing yet" : shortTime(at))
 
-/** Shown in place of the + button while the person who hosts the bot has not connected a service */
-export function NotConnected({ service, serverId }: { service: string; serverId: string }) {
+const connections = {
+    YouTube: {
+        needs: "It takes one command, no account and no key. Whoever runs this bot does it once",
+        steps: "youtube-alerts",
+    },
+    Twitch: {
+        needs: "NeonFlux sees who is live through a free Twitch app. Whoever runs this bot sets it up once",
+        steps: "twitch-alerts",
+    },
+}
+/** Shown in place of the + button until the service is connected: What is missing, who can add it, and the steps */
+export function NotConnected({ service }: { service: keyof typeof connections }) {
+    const { needs, steps } = connections[service]
     return (
-        <Empty title={`${service} is not connected yet`}>
-            <CopyInstruction
-                label="Copy for whoever hosts this bot"
-                text={`Please set up ${service} alerts for NeonFlux on server ${serverId} and let me know when I can add channels`}
-            />
+        <Empty title={`Connect ${service} first`}>
+            <p>{needs}</p>
+            <a
+                className="button button-primary"
+                href={`https://neonflux.neontechspace.com/docs/self-hosting/optional-services/#${steps}`}
+                target="_blank"
+                rel="noreferrer"
+            >
+                Show me how
+            </a>
         </Empty>
     )
 }

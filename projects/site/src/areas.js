@@ -60,7 +60,7 @@ export const AREAS = [
             ["link-previews", "Link previews", "Shows the post behind a link that shows nothing"],
             ["command-rules", "Command rules", "Where a command works, and who may use it"],
             ["stream-alerts", "Stream alerts", "New YouTube videos and Twitch streams"],
-            ["free-games", "Free games", "Games that are free to keep on Epic and Steam"],
+            ["free-games", "Free games", "Games that are free to keep on Epic, Steam and GOG"],
             ["feeds", "Bluesky and X", "Posts from accounts the server follows. X needs the host's paid key"],
         ],
     },

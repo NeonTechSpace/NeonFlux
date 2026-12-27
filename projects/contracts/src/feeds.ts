@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { Id, List, Millis, origin } from "./common.ts"
 import { ModerationActor } from "./shared.ts"
 import {
+    GAME_STORES,
     isGameRegion,
     isGameStore,
     isFeedAccountId,
@@ -9,7 +10,15 @@ import {
     PublishingFeedConsumer,
     PublishingGrant,
 } from "./publishing-base.ts"
-export { feedSourceId, isFeedAccountId, isFeedItemId, isGameStore, isGameRegion } from "./publishing-base.ts"
+export {
+    feedSourceId,
+    GAME_STORES,
+    isFeedAccountId,
+    isFeedItemId,
+    isGameStore,
+    isGameRegion,
+    type GameStore,
+} from "./publishing-base.ts"
 
 // Bluesky and X feeds, see docs/BOT.md#bluesky-and-x-feeds
 
@@ -18,12 +27,13 @@ export const FEED_LIMIT = 10,
     FEED_WORK_BATCH = 10
 export const FeedProvider = PublishingFeedConsumer.fields.provider
 export type FeedProvider = typeof FeedProvider.Type
-export const FEED_PROVIDERS = ["bluesky", "x", "epic", "steam"] as const satisfies readonly FeedProvider[]
+export const FEED_PROVIDERS = ["bluesky", "x", ...GAME_STORES] as const satisfies readonly FeedProvider[]
 export const feedProviderNames: Record<FeedProvider, string> = {
     bluesky: "Bluesky",
     x: "X",
     epic: "Epic Games Store",
     steam: "Steam",
+    gog: "GOG",
 }
 /** A followed game store in a sentence, such as free games of Steam for DE */
 export const feedGameName = (provider: FeedProvider, accountId: string) =>
@@ -31,6 +41,7 @@ export const feedGameName = (provider: FeedProvider, accountId: string) =>
 export const FEED_ACCOUNT_HINTS: Record<FeedProvider, string> = {
     epic: "Use DE or US for the Epic Games Store region",
     steam: "Use DE or US for the Steam region",
+    gog: "Use DE or US for the GOG region",
     bluesky: "Enter a Bluesky handle or a bsky.app/profile/<handle> link",
     x: "Enter an X username or an x.com/<username> link",
 }
@@ -140,9 +151,23 @@ export const FeedOperation = Schema.Union([
         /** The role its posts mention. null mentions none, and absent keeps what a followed account has */
         roleId: optional(Schema.NullOr(Id)),
         gameOptions: optional(GameOptions),
+        /** More game stores to follow the same way, for the same country */
+        also: optional(List(Schema.Literals(GAME_STORES), GAME_STORES.length - 1)),
     }),
     Schema.Struct({ type: Schema.Literal("remove"), provider: FeedProvider, accountId: FeedAccountKey }),
-]).check(Schema.makeFilter(validFeedSource))
+]).check(
+    Schema.makeFilter((op) => {
+        const also = op.type === "add" ? (op.also ?? []) : []
+        if (!also.length) return validFeedSource(op)
+        const stores: string[] = [op.provider, ...also]
+        return (
+            isGameStore(op.provider) &&
+            isGameRegion(op.accountId) &&
+            new Set(stores).size === stores.length &&
+            (!("gameOptions" in op) || !op.gameOptions || stores.includes("steam"))
+        )
+    }),
+)
 export type FeedOperation = typeof FeedOperation.Type
 /** Chat changes carry the server manager's fresh native authority, like sticky messages */
 export const FeedManageRequest = Schema.Struct({

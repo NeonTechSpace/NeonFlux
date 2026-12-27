@@ -474,7 +474,7 @@ Applying a preset changes exactly the settings that were shown. When one of them
 
 Renames and reorders categories and channels. It cannot create or delete them or change their permissions, and a moved channel keeps its own permissions, not those of its new category
 
-- **What shows:** Only channels the member can view, read by the bot with its own token. A private thread shows only when the bot can see it and the member can manage threads there. Threads cannot be moved. Closed threads load on request, the latest 100 per channel
+- **What shows:** Only channels the member can view, read by the bot with its own token. A private thread shows only when the bot can see it and the member can manage threads there. Threads cannot be moved
 - **Reading:** The server is read when the page opens and on request, at most every 10 seconds. A read the bot does not answer within two minutes fails. The page says when the server changed after the read
 - **Drafts:** Changes stay in the browser tab, together with the structure they started from, until they are saved. **Discard all** asks once more, since **Undo** cannot bring them back
 - **Saving:** The bot reads the server again, compares it with the draft and its start, and checks every change with the member's current permissions. A change that conflicts with someone else's is reported and not written, and the others are saved. Both the member and the bot need Manage channels in each changed channel

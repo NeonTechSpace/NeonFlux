@@ -375,13 +375,9 @@
     color: var(--amber);
 }
 .fx-field,
-.fx-inspector-threads,
-.fx-closed-threads-block {
+.fx-inspector-threads {
     display: grid;
     gap: 8px;
-}
-.fx-inspector-threads > button {
-    justify-self: start;
 }
 .fx-field-label-row {
     display: flex;

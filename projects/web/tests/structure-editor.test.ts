@@ -109,7 +109,6 @@ const view = (overrides: Partial<DashboardStructure> = {}): DashboardStructure =
     state: "done",
     work: "read",
     requestedAt: 1,
-    archived: [],
     save: null,
     read: {
         readAt: Date.UTC(2026, 9, 1, 9, 0),
@@ -187,8 +186,8 @@ test("Fluxer shared glyphs render every channel kind, collapsed state, lock, gri
     assert.ok(ui.container.querySelector("svg.fx-drag-grip"))
 })
 
-test("The workbench opens with a fresh read, renders nested non-draggable threads, locks unmanageable channels, and loads closed threads from Inspector", async () => {
-    const { calls, convex, update } = client(view({ changedAt: Date.UTC(2026, 9, 1, 9, 5) }))
+test("The workbench opens with a fresh read, renders nested non-draggable threads, locks unmanageable channels and lists a channel's threads beside it", async () => {
+    const { calls, convex } = client(view({ changedAt: Date.UTC(2026, 9, 1, 9, 5) }))
     const ui = render(createElement(StructureSection, props(convex)))
     await act(async () => {})
     assert.deepEqual(calls, [["structure:request", { sessionToken: "synthetic-session", serverId: "2" }]])
@@ -233,41 +232,12 @@ test("The workbench opens with a fresh read, renders nested non-draggable thread
         /The channels changed on the server in the meantime/,
     )
 
-    // Select general to inspect threads and load closed threads with instant Loading feedback
+    // A channel with threads lists them beside it, and one without says nothing about threads
     await selectRow(ui, "201")
     const inspectorThreads = within(ui.getByRole("list", { name: "Threads in general" })).getAllByRole("listitem")
     assert.equal(inspectorThreads.length, 2)
-    const loadBtn = ui.getByRole("button", { name: "Show closed threads of general" })
-    await act(async () => {
-        fireEvent.click(loadBtn)
-    })
-    assert.equal(loadBtn.getAttribute("data-refreshing"), "true")
-    assert.match(loadBtn.textContent ?? "", /Loading…/)
-    assert.deepEqual(calls.at(-1), [
-        "structure:threads",
-        { sessionToken: "synthetic-session", serverId: "2", channelId: "201" },
-    ])
-
-    // When closed threads arrive, Inspector renders them with truncation note
-    await act(async () => {
-        update(
-            view({
-                requestedAt: 2,
-                work: "threads",
-                archived: [
-                    {
-                        channelId: "201",
-                        more: true,
-                        threads: [{ id: "950", parentId: "201", name: "old-topic", private: false, archived: true }],
-                    },
-                ],
-            }),
-        )
-    })
-    const closedItems = within(ui.getByRole("list", { name: "Closed threads in general" })).getAllByRole("listitem")
-    assert.equal(closedItems.length, 1)
-    assert.match(closedItems[0]?.textContent ?? "", /old-topic/)
-    assert.ok(ui.getByText(/most recently closed threads are shown/))
+    await selectRow(ui, "300")
+    assert.equal(ui.queryByText("Threads"), null)
 })
 
 test("Names and order change via Inspector, inline rename, buttons, keyboard shortcuts, category select, and drag-and-drop, then review and save", async () => {
@@ -918,7 +888,6 @@ test("Stage channels render the stage glyph and badge, offer no threads section,
 
     await selectRow(ui, "203")
     assert.ok(ui.getByText("Stage channel"))
-    assert.equal(ui.queryByRole("button", { name: "Show closed threads of town-hall" }), null)
 
     await act(async () => {
         fireEvent.change(ui.getByRole("textbox", { name: "Name of stage town-hall" }), { target: { value: "keynote" } })
@@ -1278,32 +1247,6 @@ test("Rapid double-click on Check again fires only one mutation and server switc
     })
     assert.equal(ui.queryByText("Checked just now"), null)
     assert.equal(ui.queryByRole("alert"), null)
-})
-
-test("Closed-threads loading disables concurrent channel requests and clears after the 10s safety timeout", async (context) => {
-    context.mock.timers.enable({ apis: ["setTimeout"] })
-    const { calls, convex } = client(view({ read: { ...view().read!, readAt: Date.now() - 10_000 } }))
-    const ui = render(createElement(StructureSection, props(convex)))
-    await act(async () => {})
-
-    await selectRow(ui, "201")
-    const generalLoadBtn = ui.getByRole("button", { name: "Show closed threads of general" }) as HTMLButtonElement
-    await act(async () => {
-        fireEvent.click(generalLoadBtn)
-    })
-    assert.equal(generalLoadBtn.disabled, true)
-    assert.equal(calls.filter(([name]) => name === "structure:threads").length, 1)
-
-    // Switching to another text channel keeps Load closed threads disabled while general is loading
-    await selectRow(ui, "300")
-    const welcomeLoadBtn = ui.getByRole("button", { name: "Show closed threads of welcome" }) as HTMLButtonElement
-    assert.equal(welcomeLoadBtn.disabled, true)
-
-    // After the 10s safety timeout, Loading clears so the control is never stuck
-    await act(async () => {
-        context.mock.timers.tick(10_000)
-    })
-    assert.equal(welcomeLoadBtn.disabled, false)
 })
 
 test("Channel tree remains reachable via Tab when the selected row is hidden by search, collapse, or Changes only", async () => {

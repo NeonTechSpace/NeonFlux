@@ -11,7 +11,6 @@ import {
     StructureReadyRequest,
     StructureRecordRequest,
     structureChanges,
-    threadParents,
     type StructureAnswerResult,
     type StructureChangedResult,
     type StructureChannel,
@@ -47,8 +46,7 @@ export const STRUCTURE_APPLY_MS = 90000
 export const STRUCTURE_SETTLE_MS = 30000
 /** A manager's editor row is deleted a day after their last request */
 export const STRUCTURE_KEEP_MS = 86400000
-const ARCHIVED_CHANNELS = 10
-// Editor rows carry whole reads, archived threads and saves, so scans of several rows stop at this many bytes, half of Convex's read limit
+// Editor rows carry whole reads and saves, so scans of several rows stop at this many bytes, half of Convex's read limit
 const STRUCTURE_READ_BYTES = 8 * 1048576
 
 type Row = Doc<"dashboardStructureJobs">
@@ -62,12 +60,11 @@ const busy = (row: Row, now: number) => (row.state === "queued" || row.state ===
 const publicStructure = (row: Row): DashboardStructure => ({
     serverId: row.serverId,
     state: row.state,
-    work: row.work.type,
+    work: row.work.type === "save" ? "save" : "read",
     requestedAt: row.createdAt,
     ...(row.failure ? { failure: row.failure } : {}),
     read: (row.read as DashboardStructure["read"]) ?? null,
     ...(row.changedAt !== undefined ? { changedAt: row.changedAt } : {}),
-    archived: row.archived,
     save:
         row.save && row.state !== "applying"
             ? { requestedAt: row.save.requestedAt, results: row.save.results as StructureResult[] }
@@ -103,7 +100,6 @@ async function queue(
             serverId: owner.serverId,
             userId: owner.userId,
             ...fields,
-            archived: [],
         })
     await ctx.scheduler.runAt(fields.expiresAt, internal.structure.expire, {
         serverId: owner.serverId,
@@ -208,27 +204,6 @@ export const request = mutation({
         return requestStructureForActor(ctx, serverId, session.userId, session.userName)
     },
 })
-/** Ask the bot for the closed threads of one channel from the latest read */
-export const threads = mutation({
-    args: { ...sessionArgs, channelId: v.string() },
-    handler: async (ctx, { sessionToken, serverId, channelId }) => {
-        const session = await dashboardSession(ctx, sessionToken, serverId),
-            row = await rowOf(ctx, serverId, session.userId),
-            now = Date.now()
-        const channel = row?.read?.channels.find((entry) => entry.id === channelId)
-        if (!row || !channel || !threadParents.has(channel.type)) fail(400, "Unknown channel")
-        if (busy(row, now)) return null
-        await queue(
-            ctx,
-            row,
-            { serverId, userId: session.userId, userName: session.userName },
-            { type: "threads", channelId },
-            now,
-        )
-        await ringWork(ctx)
-        return null
-    },
-})
 const layoutArgs = { ...sessionArgs, base: v.array(structureEntry), draft: v.array(structureEntry) }
 /** What saving the draft would do against the latest read, decided as a save decides */
 export const preview = query({
@@ -308,12 +283,12 @@ export const ready = serviceQuery({
             jobs: rows.map((row) => ({
                 userId: row.userId,
                 requestedAt: row.createdAt,
-                work: row.work.type === "save" ? { type: "save" } : row.work,
+                work: { type: row.work.type === "save" ? "save" : "read" },
             })),
         }
     },
 })
-/** A read or a closed thread page, or why the bot could not answer. A late answer is dropped */
+/** A read, or why the bot could not answer. A late answer is dropped */
 export const answer = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<StructureAnswerResult> => {
@@ -326,28 +301,10 @@ export const answer = serviceMutation({
             return { recorded: true }
         }
         origin(r)
-        if (r.work === "read") {
-            const row = await waiting(ctx, r, "read")
-            if (!row) return { recorded: false }
-            // A fresh read starts over: closed threads load again on request, and the change notice waits for the next change
-            await ctx.db.patch(row._id, {
-                state: "done",
-                read: { readAt: now, ...r.read },
-                changedAt: undefined,
-                archived: [],
-            })
-            return { recorded: true }
-        }
-        const page = r.threads,
-            row = await waiting(ctx, r, "threads")
-        if (!row || row.work.type !== "threads" || row.work.channelId !== page.channelId) return { recorded: false }
-        await ctx.db.patch(row._id, {
-            state: "done",
-            archived: [page, ...row.archived.filter((entry) => entry.channelId !== page.channelId)].slice(
-                0,
-                ARCHIVED_CHANNELS,
-            ),
-        })
+        const row = await waiting(ctx, r, "read")
+        if (!row) return { recorded: false }
+        // A fresh read starts over, so the change notice waits for the next change
+        await ctx.db.patch(row._id, { state: "done", read: { readAt: now, ...r.read }, changedAt: undefined })
         return { recorded: true }
     },
 })

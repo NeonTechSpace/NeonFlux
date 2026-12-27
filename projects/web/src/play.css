@@ -46,6 +46,23 @@
     opacity: 0.6;
     cursor: not-allowed;
 }
+/* A tick tells choices of which several can be on from choices of one */
+.play-pick.play-pick {
+    gap: 9px;
+}
+.play-pick::before {
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--muted);
+    border-radius: 5px;
+    background: transparent center / 12px no-repeat;
+    content: "";
+}
+.play-pick:has(:checked)::before {
+    border-color: var(--area);
+    background-color: var(--area);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%230a0b16' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.4 4.8 9 10 3.4'/%3E%3C/svg%3E");
+}
 .play-amount {
     display: grid;
     gap: 14px;

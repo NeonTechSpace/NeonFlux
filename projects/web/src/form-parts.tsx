@@ -380,6 +380,38 @@ export function Choices({
         </fieldset>
     )
 }
+/** Several choices side by side, any number of them on */
+export function Picks({
+    label,
+    values,
+    options,
+    onChange,
+    disabled,
+}: {
+    label: string
+    values: readonly string[]
+    options: readonly Choice[]
+    onChange: (value: string, on: boolean) => void
+    disabled?: boolean | undefined
+}) {
+    return (
+        <fieldset className="play-choices" disabled={disabled}>
+            <legend>{label}</legend>
+            <div>
+                {options.map((option) => (
+                    <label key={option.value} className="play-choice play-pick">
+                        <input
+                            type="checkbox"
+                            checked={values.includes(option.value)}
+                            onChange={(event) => onChange(option.value, event.target.checked)}
+                        />
+                        <span>{option.label}</span>
+                    </label>
+                ))}
+            </div>
+        </fieldset>
+    )
+}
 const OTHER = "other"
 /** A few named amounts, and any other one typed in */
 export function Amount({

@@ -1,6 +1,5 @@
 import { dashboardPage } from "./signalled-worker.ts"
 import {
-    STRUCTURE_ARCHIVED,
     STRUCTURE_JOBS,
     STRUCTURE_THREADS,
     places,
@@ -127,53 +126,6 @@ export function readStructure(client: Client, serverId: string, userId: string, 
                 })),
             },
             botManages,
-        }
-    })
-}
-
-/** One page of a channel's closed threads, newest archived first. Private ones need Manage threads for both the bot and the manager */
-export function readClosedThreads(client: Client, serverId: string, userId: string, channelId: string) {
-    return Effect.gen(function* () {
-        const { guild, roles, actor, bot } = yield* readSafetyAuthority(client, serverId, userId)
-        const channel = yield* client.channels.fetch(channelId, { timeoutMs: 5000 })
-        const actorBits =
-            channel.guildId === serverId ? client.permissions.calculate({ guild, member: actor, roles, channel }) : 0n
-        if (!has(actorBits, Permissions.ViewChannel) || !threadParents.has(kinds[channel.type] ?? ""))
-            return { channelId, threads: [], more: false }
-        const pages = [
-            yield* client.threads.fetchArchived(
-                channelId,
-                { scope: "public", limit: STRUCTURE_ARCHIVED },
-                { timeoutMs: 5000 },
-            ),
-        ]
-        if (
-            channel.type === ChannelType.Text &&
-            has(actorBits, Permissions.ManageThreads) &&
-            has(client.permissions.calculate({ guild, member: bot, roles, channel }), Permissions.ManageThreads)
-        ) {
-            pages.push(
-                yield* client.threads.fetchArchived(
-                    channelId,
-                    { scope: "private", limit: STRUCTURE_ARCHIVED },
-                    { timeoutMs: 5000 },
-                ),
-            )
-        }
-        const threads = pages
-            .flatMap((page) => page.threads)
-            .filter((thread) => thread.parentId === channelId)
-            .sort((a, b) => b.archiveTimestamp.localeCompare(a.archiveTimestamp))
-        return {
-            channelId,
-            threads: threads.slice(0, STRUCTURE_ARCHIVED).map((thread) => ({
-                id: thread.id,
-                parentId: channelId,
-                name: label(thread.name, thread.id),
-                private: thread.type === ChannelType.PrivateThread,
-                archived: true,
-            })),
-            more: threads.length > STRUCTURE_ARCHIVED || pages.some((page) => page.hasMore),
         }
     })
 }
@@ -305,12 +257,6 @@ function runJob(store: StructureStore, serverId: string, client: Client, job: St
     return Effect.gen(function* () {
         if (job.work.type === "read") {
             yield* store.answer(serverId, job, { read: (yield* readStructure(client, serverId, job.userId)).read })
-            return
-        }
-        if (job.work.type === "threads") {
-            yield* store.answer(serverId, job, {
-                threads: yield* readClosedThreads(client, serverId, job.userId, job.work.channelId),
-            })
             return
         }
         const { read, botManages } = yield* readStructure(client, serverId, job.userId, false)

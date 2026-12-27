@@ -169,8 +169,10 @@ export function configurationScopes(family: ScopedConfigurationFamily, operation
         case "youtube":
         case "twitch":
         case "feeds": {
-            const key = followKey(op)
-            return key ? [`item:${key}`] : ["*"]
+            const keys = [op.provider, ...(Array.isArray(op.also) ? op.also : [])].map((provider) =>
+                followKey({ ...op, provider }),
+            )
+            return keys.every((key) => key !== undefined) ? keys.map((key) => `item:${key}`) : ["*"]
         }
         case "counters":
         case "boards": {

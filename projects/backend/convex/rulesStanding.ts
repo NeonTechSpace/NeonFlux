@@ -1,9 +1,11 @@
-import { RolesStaffRequest } from "@neonflux/contracts/roles"
+import { RolesStaffRequest, type RolesStaffResult } from "@neonflux/contracts/roles"
 import { v } from "convex/values"
 import type { Doc } from "./_generated/dataModel.js"
 import type { MutationCtx, QueryCtx } from "./_generated/server.js"
+import { readRolesSettings } from "./rolesStore.ts"
 import { serviceMutation } from "./serviceGuard.ts"
 import { decode } from "./validation.ts"
+import { ringWork } from "./workSignal.ts"
 
 type Read = Pick<MutationCtx | QueryCtx, "db">
 /**
@@ -85,16 +87,44 @@ export async function rulesStanding(
 export const rulesMet = (standing: RulesStanding) =>
     standing === "open" || standing === "staff" || standing === "accepted" || standing === "given"
 
+/** The role people get for accepting the rules, while there are posted rules and verification is on */
+export async function acceptedRole(ctx: Read, serverId: string) {
+    const panel = await rulesPanel(ctx, serverId)
+    if (!panel?.enabled || panel.withdrawing) return undefined
+    return (await readRolesSettings(ctx as QueryCtx, serverId))?.config.verificationEnabled
+        ? panel.published?.mappings[0]?.roleId
+        : undefined
+}
+/**
+ * Asks the bot to give that role to the owner and the administrators once verification counts. They never have to accept the rules, and
+ * Fluxer shows by the role who is verified
+ */
+export async function queueStaffRole(ctx: MutationCtx, serverId: string, now: number) {
+    const roleId = await acceptedRole(ctx, serverId)
+    if (!roleId) return
+    await ctx.db.insert("dashboardVerifyJobs", {
+        serverId,
+        actorId: "",
+        actorName: "",
+        kind: "staff",
+        state: "queued",
+        roleId,
+        createdAt: now,
+        expiresAt: now + 600000,
+        cleanupAt: now + 600000,
+    })
+    await ringWork(ctx)
+}
 /** The bot says who the owner is and which roles make an administrator, when it starts and when that changes */
 export const staff = serviceMutation({
     args: { request: v.any() },
-    handler: async (ctx, { request }) => {
+    handler: async (ctx, { request }): Promise<RolesStaffResult> => {
         const { serverId, ownerId, adminRoleIds } = decode(RolesStaffRequest, request),
             row = await staffRow(ctx, serverId),
             value = { ownerId, adminRoleIds: [...new Set(adminRoleIds)].sort() }
         if (!row) await ctx.db.insert("serverStaff", { serverId, ...value })
         else if (row.ownerId !== ownerId || row.adminRoleIds.join() !== value.adminRoleIds.join())
             await ctx.db.patch(row._id, value)
-        return null
+        return { roleId: (await acceptedRole(ctx, serverId)) ?? null }
     },
 })

@@ -256,7 +256,7 @@ const answerRead = (t: ReturnType<typeof backend>, requestedAt: number, layout =
         read: read(layout),
     })
 
-test("A manager's read, closed threads and change notice run through the bot, which answers with its own reads", async () => {
+test("A manager's read and change notice run through the bot, which answers with its own reads", async () => {
     const t = backend(),
         args = await session(t),
         start = now
@@ -269,7 +269,6 @@ test("A manager's read, closed threads and change notice run through the bot, wh
         work: "read",
         requestedAt: start,
         read: null,
-        archived: [],
         save: null,
     })
     // The work dispatcher wakes the server's dashboard worker, which asks for the waiting requests
@@ -311,39 +310,12 @@ test("A manager's read, closed threads and change notice run through the bot, wh
     assert.equal((await t.query(api.structure.view, args))?.changedAt, now)
     assert.deepEqual(await json(await botCall(t, "/structure/changed", { serverId: "10" })), { marked: 0 })
 
-    // Closed threads of a channel from the read load on request
-    await assert.rejects(t.mutation(api.structure.threads, { ...args, channelId: "200" }))
-    await t.mutation(api.structure.threads, { ...args, channelId: "201" })
-    assert.deepEqual(await json(await botCall(t, "/structure/ready", { serverId: "10" })), {
-        jobs: [{ userId: "20", requestedAt: now, work: { type: "threads", channelId: "201" } }],
-    })
-    const page = {
-        channelId: "201",
-        threads: [{ id: "901", parentId: "201", name: "old plans", private: false, archived: true }],
-        more: false,
-    }
-    assert.deepEqual(
-        await json(
-            await botCall(t, "/structure/answer", {
-                serverId: "10",
-                originServerId: "10",
-                userId: "20",
-                requestedAt: now,
-                work: "threads",
-                threads: page,
-            }),
-        ),
-        { recorded: true },
-    )
-    assert.deepEqual((await t.query(api.structure.view, args))?.archived, [page])
-
-    // The next read clears the notice and the closed threads
-    now += 1
+    // The next read clears the notice
+    now += STRUCTURE_INTERVAL_MS
     await t.mutation(api.structure.request, args)
     assert.deepEqual(await json(await answerRead(t, now)), { recorded: true })
     const fresh = await t.query(api.structure.view, args)
     assert.equal(fresh?.changedAt, undefined)
-    assert.deepEqual(fresh?.archived, [])
 
     // A request the bot does not answer in time fails, and its late answer is dropped
     now += STRUCTURE_INTERVAL_MS
@@ -529,8 +501,6 @@ test("Stage channels round-trip through reads, reject closed thread requests, an
     assert.deepEqual(await json(await answerRead(t, now, withStage)), { recorded: true })
     const view = await t.query(api.structure.view, args)
     assert.equal(view?.read?.channels.find((channel) => channel.id === "203")?.type, "stage")
-    // Stage channels do not hold threads
-    await assert.rejects(t.mutation(api.structure.threads, { ...args, channelId: "203" }))
     const preview = await t.query(api.structure.preview, { ...args, base: withStage, draft: stageDraft })
     assert.deepEqual(
         preview?.items.map((item) => [item.change.type, item.change.channelId, item.disposition]),
