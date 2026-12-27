@@ -312,6 +312,67 @@
 }
 
 /* ---------- the server NeonFlux runs on ---------- */
+/* ---------- where the box came from: The conductor in the door it came through ---------- */
+.origin {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 40px clamp(20px, 5cqw, 90px);
+    min-height: min(82svh, 980px);
+}
+.origin .tell {
+    display: grid;
+    gap: clamp(22px, 2.4cqw, 36px);
+}
+.origin h2 {
+    font-size: clamp(42px, 5.6cqw, calc(92px * var(--fs)));
+}
+.origin .tell p {
+    max-width: 27em;
+    color: #d9dcef;
+}
+.doorway {
+    --high: min(70svh, 42cqw, 700px);
+    position: relative;
+    display: grid;
+    justify-content: center;
+    align-items: center;
+    height: var(--high);
+}
+/* The canvas draws the door. Without motion or WebGL a picture of the same door stands in the same place */
+.pane {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: calc(var(--high) * 1.4);
+    max-width: none;
+    height: auto;
+    translate: -50% -50%;
+}
+.doored .pane {
+    visibility: hidden;
+}
+/* He has come out of it and floats on this side */
+.origin .conductor {
+    z-index: 1;
+    width: calc(var(--high) * 0.47);
+    margin: calc(var(--high) * 0.16) 0 0;
+    translate: -4% 0;
+    filter: drop-shadow(0 30px 30px rgb(3 4 16 / 0.6)) drop-shadow(0 0 26px rgb(96 120 255 / 0.3));
+    animation: hover-there 6.5s ease-in-out infinite alternate;
+}
+.origin .fx-conductor::before {
+    display: none;
+}
+@keyframes hover-there {
+    from {
+        transform: translateY(1.6%) rotate(-0.8deg);
+    }
+    to {
+        transform: translateY(-1.6%) rotate(0.8deg);
+    }
+}
+
 .live {
     display: grid;
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -378,6 +439,10 @@
     height: min(38svh, 23cqw, 330px);
     filter: drop-shadow(0 26px 26px rgb(0 0 0 / 0.5));
 }
+.friends .conductor {
+    width: min(24%, 190px);
+    margin: 0 0 -1.2% 2%;
+}
 /* ---------- square inner screens of folding phones and tablets ---------- */
 @container nf (max-width: 1120px) {
     .window {
@@ -428,11 +493,15 @@
     .nf .glass pre {
         font-size: 14px;
     }
-    .live {
+    :is(.origin, .live) {
         grid-template-columns: minmax(0, 1fr);
         gap: 26px;
         min-height: 0;
         padding-block: 5svh;
+    }
+    .doorway {
+        --high: min(48svh, 80cqw);
+        margin-top: 14px;
     }
     .live .way-in {
         width: min(62%, 34svh);
@@ -446,15 +515,6 @@
     .keeper {
         height: 46cqw;
     }
-    .conductor {
-        width: 26cqw;
-        margin-left: 2cqw;
-    }
-    /* On two lines, or the bot's hand covers the first word */
-    .run .built {
-        white-space: normal;
-        text-align: center;
-    }
 }
 
 /* ---------- a hinge down the middle ---------- */
@@ -465,6 +525,7 @@
         max-width: none;
     }
     .claims-and-code,
+    .origin,
     .live,
     .run {
         grid-template-columns: var(--fold-l) var(--fold-r);
@@ -474,7 +535,7 @@
         max-width: var(--fold-l);
         font-size: clamp(38px, 11cqw / 2, 80px);
     }
-    :is(.live, .run) h2 {
+    :is(.origin, .live, .run) h2 {
         font-size: clamp(38px, 10cqw / 2, 76px);
     }
 }

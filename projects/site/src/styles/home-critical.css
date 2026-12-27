@@ -3,22 +3,12 @@
 .pin {
     /* One screen, bounded so a very tall window does not stretch the stage */
     --screen: min(100svh, 255vw);
-    position: relative;
-    /* One click of the wheel. The first one opens the box, and the next one already moves the page */
-    --hold: 100px;
-    height: calc(var(--screen) + var(--hold));
-}
-/* One swipe reaches further than one turn of the wheel */
-@media (pointer: coarse) {
-    .pin {
-        --hold: 45svh;
-    }
-}
-.stage {
-    position: sticky;
-    top: 0;
     height: var(--screen);
     min-height: 420px;
+}
+.stage {
+    position: relative;
+    height: 100%;
     overflow: clip;
 }
 .lines {

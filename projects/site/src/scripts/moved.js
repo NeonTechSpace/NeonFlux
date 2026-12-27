@@ -6,7 +6,6 @@ const parts = {
     "#board": "#evening",
     "#more": "/features/",
     "#faq": "/docs/questions/",
-    "#fluxerly": "#run",
     "#end": "#run",
     "#home": "/",
 }

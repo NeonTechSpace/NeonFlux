@@ -17,8 +17,6 @@
     background:
         radial-gradient(60% 46% at 50% 0, rgb(134 124 255 / 0.55), transparent 74%),
         linear-gradient(180deg, #23265f 0, #191b45 22%, #121433 58%, #0e1028);
-    perspective: 420px;
-    perspective-origin: 50% 0;
 }
 /* The edge of the ground, in the colors of the five areas */
 .ground::after {
@@ -33,32 +31,6 @@
         #000 99.9%
     );
     mask: radial-gradient(ellipse var(--bow) 100% at 50% 100%, transparent 98.4%, rgb(0 0 0 / 0.35) 99.2%, #000 99.9%);
-}
-/* They arrive above the names of the areas and end there, so no light runs behind the words */
-.strands {
-    position: absolute;
-    left: 50%;
-    top: 0;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    width: 70%;
-    height: 400px;
-    transform-origin: 50% 0;
-    transform: translateX(-50%) rotateX(50deg);
-    opacity: 0.9;
-    -webkit-mask-image: linear-gradient(transparent 4px, #000 26px 84px, transparent 176px);
-    mask-image: linear-gradient(transparent 4px, #000 26px 84px, transparent 176px);
-}
-.strands .stream {
-    position: relative;
-    height: 100%;
-    margin-inline: -12%;
-}
-.strands .stream i {
-    background: var(--c);
-}
-.strands .stream:nth-child(even) {
-    scale: -1 1;
 }
 @media (max-width: 700px), (horizontal-viewport-segments: 2) {
     .foot {
@@ -85,9 +57,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
-    gap: 10px;
     width: clamp(104px, 10.5cqw, 160px);
-    margin: 0 0 clamp(20px, 2.8vw, 66px) clamp(8px, 2cqw, 36px);
 }
 .fx-conductor {
     position: relative;
@@ -102,43 +72,40 @@
 .fx-face {
     position: absolute;
 }
-.built {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    font-weight: 600;
-    line-height: 1.25;
-    white-space: nowrap;
+/* He sits on the ground like everyone beside him, with his shadow under him */
+.fx-conductor::before {
+    content: "";
+    position: absolute;
+    left: 4%;
+    right: 4%;
+    bottom: -5%;
+    height: 12%;
+    border-radius: 50%;
+    background: rgb(5 6 20 / 0.72);
+    filter: blur(9px);
 }
-@media (hover: hover) {
-    .built:hover {
-        text-decoration: underline;
-        text-underline-offset: 0.25em;
-    }
-}
-
-/* His words start where he stands and run away from the box */
 .foot-scene .conductor {
-    justify-items: start;
-    width: clamp(84px, 7.6cqw, 138px);
-    margin: 0;
+    width: clamp(92px, 8.6cqw, 156px);
+    margin: 0 0 clamp(6px, 0.7cqw, 14px);
 }
 
 /* ---------- what it says: Areas first, then the ways on, and the small print last ---------- */
 .foot-in {
     position: relative;
-    padding: clamp(110px, 9cqw, 170px) var(--gut) 34px;
+    --sky: clamp(110px, 9cqw, 170px);
+    padding: var(--sky) var(--gut) 34px;
     font-size: calc(17px * var(--fs));
     line-height: 1.5;
 }
 .foot-scene + .foot-in {
-    padding-top: clamp(120px, 10.5cqw, 200px);
+    --sky: clamp(120px, 10.5cqw, 200px);
 }
 .foot a {
     color: #d5d8ee;
     text-decoration: none;
 }
 .foot-areas {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 34px clamp(16px, 2.4cqw, 40px);
@@ -148,6 +115,35 @@
     color: #fff;
     font: 660 calc(25px * var(--fs)) / 1.15 var(--display);
     letter-spacing: -0.024em;
+}
+/* The arms of the current lie on the ground. Their near ends stand in the same columns as the names of the areas, and from there they run away
+   towards the middle of the horizon, so each one arrives at its own name */
+.strands {
+    position: absolute;
+    inset: auto 0 calc(100% - 6px);
+    display: grid;
+    grid-template-columns: inherit;
+    column-gap: inherit;
+    height: calc(var(--sky) * 2.9);
+    transform-origin: 50% 100%;
+    transform: perspective(calc(var(--sky) * 3)) rotateX(52deg);
+    opacity: 0.9;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(transparent 5%, #000 34% 72%, transparent 100%);
+    mask-image: linear-gradient(transparent 5%, #000 34% 72%, transparent 100%);
+}
+.strands .stream {
+    position: relative;
+    width: clamp(150px, 17cqw, 330px);
+    height: 100%;
+    /* Over the middle of the name, not of the column */
+    margin-left: calc(46px * var(--fs) - clamp(150px, 17cqw, 330px) / 2);
+}
+.strands .stream i {
+    background: var(--c);
+}
+.strands .stream:nth-child(even) {
+    scale: -1 1;
 }
 /* Where the current of this area arrives */
 .foot h2::before {
@@ -216,18 +212,21 @@
     font-size: calc(15px * var(--fs));
 }
 @container foot (max-width: 1080px) {
-    .strands {
-        -webkit-mask-image: linear-gradient(transparent 4px, #000 22px 56px, transparent 128px);
-        mask-image: linear-gradient(transparent 4px, #000 22px 56px, transparent 128px);
-    }
     .foot-areas {
         grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    /* Only the first row stands at the horizon */
+    .strands .stream:nth-child(n + 4) {
+        display: none;
     }
 }
 @container foot (max-width: 680px) {
     .foot-areas {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 30px 14px;
+    }
+    .strands .stream:nth-child(n + 3) {
+        display: none;
     }
     .foot-end {
         grid-template-columns: minmax(0, 1fr);

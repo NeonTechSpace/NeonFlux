@@ -7,10 +7,11 @@ import { cut, readClaims } from "../src/excerpts.js"
 import { BOX, FE, featureArea, featureDocs, featurePath } from "../src/features.js"
 import { markAt } from "../src/scripts/place.js"
 import { movedTo } from "../src/scripts/moved.js"
-import { nextStop, settle } from "../src/scripts/steps.js"
+import { nextStep, settle } from "../src/scripts/steps.js"
 import { readSize, SHARPNESS } from "../src/pictures.js"
 import { along, fillRows } from "../src/scripts/flux/current.js"
-import { BIRTH, birthAt, LEAVES } from "../src/scripts/flux/portal.js"
+import { BIRTH, birthAt, doorAt, LEAVES } from "../src/scripts/flux/door.js"
+import { EYE } from "../src/scripts/flux/space.js"
 import { fieldFor, float, lanes } from "../src/scripts/flux/things.js"
 
 // These read the build, so run them after `pnpm run build`
@@ -168,7 +169,7 @@ test("The homepage avoids eager hidden art fetches, never preloads the things in
 test("A very tall window does not stretch the stage, and without scripts everything below it shows", () => {
     const css = page.replace(/\s/g, "")
     assert.match(css, /\.pin\{[^}]*--screen:min\(100svh,255vw\)/)
-    assert.match(css, /\.stage\{[^}]*height:var\(--screen\)/)
+    assert.match(css, /\.pin\{[^}]*height:var\(--screen\)/)
     assert.match(page, /<noscript><link rel="stylesheet"/)
 })
 
@@ -191,26 +192,71 @@ test("Every image across the homepage, feature pages and 404 page declares expli
     }
 })
 
-test("The box comes up the throat from far away without turning back, and ends exactly where the page goes on", () => {
-    assert.ok(birthAt(0).rim < 0.001)
-    const way = Array.from({ length: 21 }, (_, i) => birthAt(LEAVES + i * 0.05).away)
-    assert.ok(way[0] > 20 && way.every((away, i) => i === 0 || away < way[i - 1]))
-    const { rim, away, turn, coat, here, surge } = birthAt(BIRTH)
-    assert.deepEqual([rim, Math.abs(away), turn, coat, here, surge], [1, 0, 0, 0, 1, [0, 0, 0]])
+test("The opening is short, and the box glides from the conductor's mouth to its place in one movement, without a jerk or a step back", () => {
+    assert.ok(BIRTH <= 2.2, "People come back to this page")
+    for (const [tall, side, high] of [
+        [false, 4.9, 1.9],
+        [true, 2, 2.6],
+    ]) {
+        const at = (seconds) => doorAt({ birth: birthAt(seconds), pitch: 0.4, tall, room: { side, high } })
+        const long = (step) => Math.hypot(...step)
+        assert.ok(at(LEAVES).grown < 0.05)
+        const places = Array.from(
+            { length: Math.ceil((BIRTH - LEAVES) * 60) + 1 },
+            (_, i) => at(Math.min(BIRTH, LEAVES + i / 60)).from,
+        )
+        const steps = places.slice(1).map((place, i) => place.map((way, k) => way - places[i][k]))
+        assert.ok(
+            steps.every((step, i) => i === 0 || long(step.map((way, k) => way - steps[i - 1][k])) < 0.03),
+            "No jerk",
+        )
+        const end = steps.slice(steps.length / 2)
+        assert.ok(
+            end.every((step, i) => step[2] > 0 && (i === 0 || long(step) < long(end[i - 1]))),
+            "Slower and slower, never back",
+        )
+        assert.ok(long(places.at(-1)) < 1e-9)
+    }
+    const { turn, here, high, light } = birthAt(BIRTH)
+    assert.deepEqual([turn, here, high, light], [0, 1, 0, 0])
 })
-test("The box, the open box and the evening are one scroll apart, and nothing stays halfway", () => {
-    const stops = [0, 100, 1400]
-    assert.equal(nextStop(0, 100, stops), 100, "The first scroll opens the box")
-    assert.equal(nextStop(100, 100, stops), 1400, "The next one leads to the evening")
-    assert.equal(nextStop(1400, 100, stops), null, "Below, the browser scrolls")
-    assert.equal(nextStop(1400, -100, stops), 100, "One scroll up leads back to the open box")
-    assert.equal(nextStop(1460, -100, stops), 100, "Also from a little further down")
-    assert.equal(nextStop(2600, -100, stops), null)
-    assert.equal(nextStop(100, -100, stops), 0, "And one more closes it")
-    assert.equal(nextStop(0, -100, stops), null)
+test("The door keeps clear of the words above it and the side of the screen, and the box still fits through", () => {
+    const birth = { wide: [1, 1, 1], high: 1, left: 0 }
+    for (const [tall, side, above] of [
+        [false, 4.9, 1.9],
+        [true, 2, 2.6],
+        [false, 2.9, 2.1],
+        [true, 1.9, 2],
+    ]) {
+        const { door } = doorAt({ birth, pitch: 0.4, tall, room: { side, high: above } })
+        assert.ok(
+            door.pane.every((half) => half >= 1.5),
+            `${side} ${above} leaves room for the box`,
+        )
+        for (const x of [-1, 1]) {
+            const [px, py, pz] = [0, 1, 2].map(
+                (i) => door.middle[i] + door.frame[i] * door.pane[0] * x + door.frame[i + 3] * door.pane[1],
+            )
+            assert.ok(
+                (px * EYE) / (EYE - pz) <= side + 0.1 && (py * EYE) / (EYE - pz) <= above + 0.1,
+                `${side} ${above} fits`,
+            )
+        }
+    }
+})
+test("The first scroll opens the box and moves nothing, the next one leads to the evening, and nothing stays halfway", () => {
+    const stops = [0, 1400]
+    assert.equal(nextStep(0, 100, false, stops), "open")
+    assert.equal(nextStep(0, 100, true, stops), 1400)
+    assert.equal(nextStep(1400, 100, true, stops), null, "Below, the browser scrolls")
+    assert.equal(nextStep(1400, -100, true, stops), 0, "One scroll up leads back to the open box")
+    assert.equal(nextStep(1460, -100, true, stops), 0, "Also from a little further down")
+    assert.equal(nextStep(2600, -100, true, stops), null)
+    assert.equal(nextStep(0, -100, true, stops), "close", "And one more closes it")
+    assert.equal(nextStep(0, -100, false, stops), null)
     assert.deepEqual(
-        [600, 600, 50, 100, 1400, 2000].map((y, i) => settle(y, i === 1 ? -1 : 1, stops)),
-        [1400, 100, 100, null, null, null],
+        [600, 600, 0, 1400, 2000].map((y, i) => settle(y, i === 1 ? -1 : 1, stops)),
+        [1400, 0, null, null, null],
     )
     assert.doesNotMatch(`${page}\n${cssAssets}`, /scroll-snap-type:\s*y\s+mandatory/)
 })

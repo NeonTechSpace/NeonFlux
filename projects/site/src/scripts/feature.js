@@ -26,7 +26,7 @@ const read = () => {
 }
 new ResizeObserver(read).observe(page)
 
-function paint({ current, size, time, pointer, ripple, unit }) {
+function paint({ current, size, time, top, clip, pointer, ripple, unit }) {
     const { art, example, type, know, foot } = places,
         { width } = size,
         slim = width < 700,
@@ -34,7 +34,8 @@ function paint({ current, size, time, pointer, ripple, unit }) {
     const point = (y, x, wide, strong, [r, g, b] = color) => ({ y, x, wide: body * wide, strong, r, g, b })
     current.draw({
         time,
-        top: scrollY,
+        top,
+        clip,
         unit,
         pointer,
         ripple,

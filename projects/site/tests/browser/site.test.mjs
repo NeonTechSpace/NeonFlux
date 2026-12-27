@@ -184,7 +184,7 @@ test("The homepage opens its box, shows pictures while the browser has taken its
     const page = await open(t, "/", PHONE, { still: false })
     await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
     await page.locator("#box").click()
-    await page.waitForFunction(() => scrollY > 40)
+    await page.locator("#box[data-open]").waitFor({ state: "attached" })
     const picture = page.locator("#things img").first()
     assert.equal(await picture.isVisible(), false)
     await page.evaluate(() => {
@@ -233,18 +233,20 @@ test("A swipe opens the box and the next one leads on to the evening, however sh
                 }),
         )
     }
-    const [open, evening] = await page.evaluate(() => {
-        const pin = document.getElementById("pin").offsetHeight - document.getElementById("stage").offsetHeight
-        return [pin, document.querySelector("#evening .window").getBoundingClientRect().top]
-    })
-    assert.ok(Math.abs((await swipe(24)) - open) <= 2, "One short swipe opens the box")
+    const evening = await page.evaluate(() => document.querySelector("#evening .window").getBoundingClientRect().top),
+        isOpen = () => page.evaluate(() => document.getElementById("box").hasAttribute("data-open"))
+    assert.deepEqual(
+        [await swipe(24), await isOpen()],
+        [0, true],
+        "One short swipe opens the box, and the page stays where it is",
+    )
     const down = await swipe(24)
-    assert.ok(down > open + 100 && down < evening, "The next one leads to the evening")
+    assert.ok(down > 100 && down < evening, "The next one leads to the evening")
     const on = await swipe(200)
     assert.ok(on > down + 60, "From there the page scrolls with the finger")
     await page.evaluate((y) => scrollTo({ top: y, behavior: "instant" }), down)
-    assert.ok(Math.abs((await swipe(-24)) - open) <= 2, "A swipe back leads to the open box")
-    assert.equal(await swipe(-24), 0, "And one more closes it")
+    assert.deepEqual([await swipe(-24), await isOpen()], [0, true], "A swipe back leads to the open box")
+    assert.deepEqual([await swipe(-24), await isOpen()], [0, false], "And one more closes it")
 })
 
 test("Whoever writes in the evening's chat gets the level the bot would give", async (t) => {

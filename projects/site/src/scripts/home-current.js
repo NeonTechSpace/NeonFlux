@@ -27,14 +27,40 @@ export function measure() {
             }
         )
     }
-    places = { window: find("#evening .window"), proof: find("#proof"), run: find("#run"), foot: find(".foot") }
+    places = {
+        window: find("#evening .window"),
+        proof: find("#proof"),
+        origin: find("#fluxerly"),
+        door: find("#fluxerly .doorway"),
+        run: find("#run"),
+        foot: find(".foot"),
+    }
 }
 
-export function followPage({ current, size, time, dt, pointer, ripple, unit, disc, glow, flows, stars = 0 }) {
+/** Where the door of the part about Fluxerly stands in the page */
+export function doorway() {
     if (!places) measure()
-    const { window: talk, proof, run, foot } = places,
-        { width } = size,
-        top = scrollY
+    return places.door
+}
+
+export function followPage({
+    current,
+    size,
+    time,
+    dt,
+    top,
+    clip,
+    pointer,
+    ripple,
+    unit,
+    disc,
+    glow,
+    flows,
+    stars = 0,
+}) {
+    if (!places) measure()
+    const { window: talk, proof, origin, run, foot } = places,
+        { width } = size
     work = work.map((part, i) => part + (toward[i] - part) * (1 - Math.exp(-dt * 1.6)))
     const paint = ([r, g, b]) => ({ r, g, b })
     const slim = width < 700,
@@ -79,11 +105,19 @@ export function followPage({ current, size, time, dt, pointer, ripple, unit, dis
             ...paint(BLUE),
         },
         { y: proof.bottom, x: width * (slim ? 0.14 : 0.12), wide: body * 0.42, strong: 0.8, ...paint(BLUE) },
+        // Between the words about Fluxerly and the door of its conductor
+        {
+            y: origin.top + origin.high * 0.5,
+            x: width * (slim ? 0.03 : 0.51),
+            wide: body * 0.5,
+            strong: 0.8,
+            ...paint(VIOLET),
+        },
         { y: run.top + run.high * 0.42, x: width * 0.42, wide: body * 1, strong: 1, ...paint(VIOLET) },
         { y: foot.top - 60, x: width * 0.5, wide: Math.min(width * 0.36, body * 2.6), strong: 1.1, ...paint(PINK) },
         { y: foot.top + 80, x: width * 0.5, wide: Math.min(width * 0.44, body * 3.4), strong: 1, ...paint(BLUE) },
     ]
     // The ring moves with the stage, so the first points may pass the ones that stand still
     for (let i = 1; i < points.length; i++) points[i].y = Math.max(points[i].y, points[i - 1].y + 24)
-    current.draw({ time, points, top, unit, pointer, ripple, disc, glow, stars })
+    current.draw({ time, points, top, clip, unit, pointer, ripple, disc, glow, stars })
 }

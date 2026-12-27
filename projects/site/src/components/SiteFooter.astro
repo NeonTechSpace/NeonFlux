@@ -25,6 +25,9 @@ const { current, hero = false } = Astro.props
     }
     <div class="foot-in">
         <div class="foot-areas">
+            <div class="strands" aria-hidden="true">
+                {AREAS.map((area, i) => <div class="stream" style={`${areaStyle(area)};--pace:${26 + ((i * 7) % 12)}s`}><i></i></div>)}
+            </div>
             {
                 AREAS.map((area) => {
                     const own = FE.filter((feature) => feature.area === area.id).map((feature) => [featurePath(feature), feature.n, feature.k])

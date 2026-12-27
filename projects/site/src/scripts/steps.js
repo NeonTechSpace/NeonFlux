@@ -1,19 +1,20 @@
-// The top of the homepage has three places to be: The sealed box, the open box and the evening. One scroll leads to the next one, never
-// halfway, and from the evening one scroll up leads back to the open box. Everywhere below, the browser scrolls by itself
+// The top of the homepage has two places to be, the box and the evening, and the box is closed or open. At the top the first scroll opens the box
+// and moves nothing else, the next one leads to the evening, and nothing stays halfway. One scroll up leads back to the open box, and one more
+// closes it. Everywhere below, the browser scrolls by itself
 
-/** Where a scroll from `y` leads, or null where the browser may do it. `stops` are the three places, from the top down */
-export function nextStop(y, delta, [sealed, open, evening]) {
-    if (delta > 0) return y < open - 2 ? open : y < evening - 2 ? evening : null
-    if (y <= sealed + 2) return null
-    if (y <= open + 2) return sealed
-    return y + delta < evening - 2 ? open : null
+/** What a scroll from `y` does: "open" or "close" for the box, a place to go to, or null where the browser may do it. `stops` are the two places,
+ *  from the top down */
+export function nextStep(y, delta, isOpen, [top, evening]) {
+    const atBox = y <= top + 2
+    if (delta > 0) return atBox && !isOpen ? "open" : y < evening - 2 ? evening : null
+    if (atBox) return isOpen ? "close" : null
+    return y + delta < evening - 2 ? top : null
 }
 
-/** Where a page that came to rest between two places goes on to, in the direction it moved, or null when it stands well */
-export function settle(y, direction, [sealed, open, evening]) {
-    if (y <= sealed + 2 || y >= evening - 2 || Math.abs(y - open) <= 2) return null
-    if (y < open) return direction > 0 ? open : sealed
-    return direction > 0 ? evening : open
+/** Where a page that came to rest between the two goes on to, in the direction it moved, or null when it stands well */
+export function settle(y, direction, [top, evening]) {
+    if (y <= top + 2 || y >= evening - 2) return null
+    return direction > 0 ? evening : top
 }
 
 const KEYS = { ArrowDown: 40, ArrowUp: -40, PageDown: 800, PageUp: -800, " ": 800 }
@@ -21,8 +22,9 @@ const KEYS = { ArrowDown: 40, ArrowUp: -40, PageDown: 800, PageUp: -800, " ": 80
 const PAUSE = 180,
     HOLD = 420
 
-/** `stops` returns the three places, and `active` says whether the page moves in steps at all right now */
-export function startSteps({ stops, active }) {
+/** `stops` returns the two places, `box` opens and closes the box and knows whether it is open, and `active` says whether the page moves in steps at
+ *  all right now */
+export function startSteps({ stops, box, active }) {
     let target = null,
         late = 0,
         idle = 0,
@@ -35,6 +37,7 @@ export function startSteps({ stops, active }) {
         target = null
     }
     const go = (to) => {
+        if (to === "open" || to === "close") return box.set(to === "open")
         target = to
         clearTimeout(late)
         late = setTimeout(arrive, 1600)
@@ -57,7 +60,7 @@ export function startSteps({ stops, active }) {
         const running = way === wheel.way && gap < PAUSE && size <= wheel.size * 2.2 + 12
         Object.assign(wheel, { at: now, size, way })
         if (wheel.taken === way && (now < wheel.until || (running && !click))) return event.preventDefault()
-        const to = nextStop(target ?? scrollY, delta, stops())
+        const to = nextStep(target ?? scrollY, delta, box.isOpen(), stops())
         if (to === null && target === null) {
             wheel.taken = 0
             return
@@ -72,7 +75,7 @@ export function startSteps({ stops, active }) {
         if (event.key === "Home" || event.key === "End") return arrive()
         const way = event.key === " " && event.shiftKey ? -800 : KEYS[event.key]
         if (!way || event.target.closest?.("input, textarea, select, button, a, [role=tablist], .fmp")) return
-        const to = nextStop(target ?? scrollY, way, stops())
+        const to = nextStep(target ?? scrollY, way, box.isOpen(), stops())
         if (to === null && target === null) return
         event.preventDefault()
         if (to !== null && to !== target && !event.repeat) go(to)
@@ -80,7 +83,7 @@ export function startSteps({ stops, active }) {
     // A swipe counts as one scroll too, however short it is. Its first move decides, since the browser cannot be stopped once it scrolls
     const swipe = { x: 0, y: 0, way: 0, taken: false, free: false }
     const lead = (way) => {
-        const to = nextStop(target ?? scrollY, way * innerHeight * 0.2, stops())
+        const to = nextStep(target ?? scrollY, way * innerHeight * 0.2, box.isOpen(), stops())
         if (to !== null && to !== target) go(to)
         return to !== null || target !== null
     }
@@ -141,7 +144,7 @@ export function startSteps({ stops, active }) {
     // A listener that may stop a scroll makes the browser ask before every one, so it is only there where it is needed
     let bound = false
     const bind = () => {
-        const near = active() && scrollY < stops()[2] + innerHeight
+        const near = active() && scrollY < stops()[1] + innerHeight
         if (near === bound) return
         bound = near
         for (const [type, listener] of [

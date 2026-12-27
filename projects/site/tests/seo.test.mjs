@@ -400,11 +400,15 @@ test("The homepage links every feature page statically, pre-renders opening hero
     const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "")
     assert.match(heading ?? "", /^NeonFlux\b.*\bFluxer bot\b/, "The heading must say what NeonFlux is")
     assert.match(html, /<p>NeonFlux is free and open source\./, "The page must say that it is free and open source")
-    assert.match(html, /id="fluxerly"/)
     const mascot = /<a\b[^>]*\bdata-fx-conductor\b[^>]*>[^]*?<\/a>/.exec(html)?.[0]
     assert.ok(mascot?.includes("data-fx-mascot"), "The mascot needs a link even before its animation loads")
     assert.ok(mascot.includes('href="https://fluxerly.neontechspace.com/"'))
-    assert.match(html, /<a[^>]*href="https:\/\/fluxerly\.neontechspace\.com\/"[^>]*>Built on Fluxerly\.js<\/a>/)
+    const origin = /<section\b[^>]*id="fluxerly"[^>]*>[^]*?<\/section>/.exec(html)?.[0] ?? ""
+    assert.ok(
+        origin.includes("data-fx-conductor") && /<h2>Built on /.test(origin),
+        "Fluxerly.js has a section of its own",
+    )
+    assert.match(origin, /<a class="alt" href="https:\/\/fluxerly\.neontechspace\.com\/"/)
     assert.ok(existsSync(join(dist, "art/fluxerly/mascot.webp")))
     assert.ok(html.includes("data-fx-face"))
 })

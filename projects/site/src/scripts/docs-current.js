@@ -28,18 +28,19 @@ export function startDocsCurrent() {
             foot: foot.top + scrollY,
         }
     }
-    const paint = ({ current, size, time, pointer, ripple, unit }) => {
+    const paint = ({ current, size, time, top, clip, pointer, ripple, unit }) => {
         const { art, foot } = places,
             { width, height } = size,
             slim = width < 700,
             body = Math.min(170, width * (slim ? 0.2 : 0.1)),
             x = art?.x ?? width * (slim ? 0.86 : 0.84),
             low = art ? art.bottom - art.wide * 0.12 : 300
-        const seen = scrollY < low + 420 || scrollY + height > foot - 520
+        const seen = top < low + 420 || top + height > foot - 520
         const point = (y, at, wide, strong, [r, g, b] = color) => ({ y, x: at, wide: body * wide, strong, r, g, b })
         current.draw({
             time,
-            top: scrollY,
+            top,
+            clip,
             unit,
             pointer,
             ripple,
@@ -55,7 +56,7 @@ export function startDocsCurrent() {
             ],
             disc: art && {
                 x: art.x,
-                y: low - scrollY,
+                y: low - top,
                 rx: Math.min(art.wide * 1.35, width - art.x + art.wide * 0.4),
                 ry: art.wide * 0.42,
                 strong: 1.05,

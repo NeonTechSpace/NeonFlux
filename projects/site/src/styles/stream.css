@@ -1,13 +1,26 @@
-/* The canvas that draws the current behind the homepage and the feature pages */
+/* The canvas that draws the current behind the pages. It is part of the page and moves with it, and page.js brings it along: A browser scrolls
+   by itself and tells the drawing a moment later, so a canvas that stood still on the screen would always be a little behind. It reaches past
+   the screen by --over on both ends, for the way it is behind. Only while the homepage's stage stands still does it stand still too */
 .flux {
-    position: fixed;
-    inset: 0;
+    --over: 64px;
+    position: absolute;
+    top: 0;
+    left: 0;
     z-index: -1;
     width: 100%;
-    height: 100lvh;
+    height: calc(100lvh + 2 * var(--over));
     pointer-events: none;
     opacity: 0;
     transition: opacity 260ms ease-out;
+}
+.flux[data-stands] {
+    position: fixed;
+    top: calc(-1 * var(--over));
+}
+@media (pointer: coarse) {
+    .flux {
+        --over: 96px;
+    }
 }
 .flows .flux {
     opacity: 1;

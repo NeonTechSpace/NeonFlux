@@ -187,11 +187,21 @@ export function createCurrent(gl, { current, scaleUp }) {
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, soft, 0)
             gl.bindFramebuffer(gl.FRAMEBUFFER, null)
         },
-        draw({ time, points, top, unit = 1, pointer, ripple, disc, glow, stars = 0 }) {
+        /** `clip` leaves out what is above and below two heights of the canvas */
+        draw({ time, points, top, unit = 1, pointer, ripple, disc, glow, stars = 0, clip }) {
             const u = current.u
             gl.disable(gl.BLEND)
             gl.bindFramebuffer(gl.FRAMEBUFFER, target)
             gl.viewport(0, 0, Math.ceil(width / px), Math.ceil(height / px))
+            const cut = (scale, spare) => {
+                const from = Math.max(0, Math.floor((height - clip[1]) * scale) - spare),
+                    to = Math.ceil((height - clip[0]) * scale) + spare
+                gl.scissor(0, from, Math.ceil(width * scale), Math.max(0, to - from))
+            }
+            if (clip) {
+                gl.enable(gl.SCISSOR_TEST)
+                cut(1 / px, 3)
+            }
             current.use()
             gl.activeTexture(gl.TEXTURE0)
             gl.bindTexture(gl.TEXTURE_2D, table)
@@ -218,7 +228,9 @@ export function createCurrent(gl, { current, scaleUp }) {
             gl.bindTexture(gl.TEXTURE_2D, soft)
             gl.uniform1i(scaleUp.u.SOFT, 0)
             gl.uniform2f(scaleUp.u.RS, gl.drawingBufferWidth, gl.drawingBufferHeight)
+            if (clip) cut(gl.drawingBufferHeight / height, 0)
             gl.drawArrays(gl.TRIANGLES, 0, 3)
+            gl.disable(gl.SCISSOR_TEST)
         },
     }
 }
