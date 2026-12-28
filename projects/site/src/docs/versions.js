@@ -1,6 +1,9 @@
 // Every docs version the site serves, each with its own folder under content/docs/.
 // A Stable release joins with an entry such as { folder: "1000.0.0", channel: "stable" } and a copy of the docs in that folder
-export const versions = [{ folder: "nightly", channel: "nightly" }]
+export const versions = [
+    { folder: "1000.0.0", channel: "stable" },
+    { folder: "nightly", channel: "nightly" },
+]
 
 const stableVersionPattern = /^([1-9]\d{3,})\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
