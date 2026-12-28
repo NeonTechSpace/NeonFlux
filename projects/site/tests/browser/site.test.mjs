@@ -145,7 +145,7 @@ test("A search that fits no command says so, in a guide, on the page with all co
     }
 })
 
-test("The way to the dashboard is in the bar, and in the menu where the bar has no room for it", async (t) => {
+test("The ways to the dashboard and the other guides are in the bar, and in the menu where the bar has no room for them", async (t) => {
     for (const viewport of [PHONE, TABLET, DESKTOP]) {
         const small = viewport !== DESKTOP
         for (const path of ["/", "/features/tickets/"]) {
@@ -157,7 +157,10 @@ test("The way to the dashboard is in the bar, and in the menu where the bar has 
         const page = await open(t, "/docs/features/tickets/", viewport)
         assert.equal(await page.locator("#bar .cta").isVisible(), !small)
         if (viewport === PHONE) await page.locator("#menu").click()
-        assert.equal(await page.locator(".side-links a").last().isVisible(), small)
+        assert.equal(await page.locator(".side-links a:not(.other-ver)").last().isVisible(), small)
+        // The other version of the guides is always one of the two ways
+        assert.equal(await page.locator("#ver summary").isVisible(), viewport !== PHONE)
+        assert.equal(await page.locator(".side-links .other-ver").first().isVisible(), viewport === PHONE)
     }
 })
 
