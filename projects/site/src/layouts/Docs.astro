@@ -204,6 +204,13 @@ const speculation = {
                     <a href={communityUrl} target="_blank" rel="noopener">Community</a>
                     <a href={repoUrl} target="_blank" rel="noopener">GitHub</a>
                     <a href={dashboardUrl}>{dashboardLabel}</a>
+                    {links
+                        .filter((link) => !link.current)
+                        .map((link) => (
+                            <a class="other-ver" href={link.href} rel={!link.isDefault ? "nofollow" : undefined}>
+                                {link.label} docs
+                            </a>
+                        ))}
                 </div>
             </aside>
             <main id="content" data-pagefind-body data-pagefind-filter={`version:${target.folder}`}>

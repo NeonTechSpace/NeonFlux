@@ -626,6 +626,7 @@ main {
     view-transition-name: object;
 }
 .side-links,
+.side-links .other-ver,
 .side-scrim {
     display: none;
 }
@@ -1789,7 +1790,8 @@ html:not([data-bar-hidden]) .narrow {
     }
     .side-links {
         display: flex;
-        gap: 22px;
+        flex-wrap: wrap;
+        gap: 0 22px;
         padding: 10px 0;
     }
     .scroll {
@@ -1881,8 +1883,12 @@ html:not([data-bar-hidden]) .narrow {
         padding-inline: 10px;
     }
     .bar .here,
-    .bar .menu span {
+    .bar .menu span,
+    .ver {
         display: none;
+    }
+    .side-links .other-ver {
+        display: flex;
     }
     .bar .menu {
         display: inline-flex;
@@ -1912,6 +1918,7 @@ html:not([data-bar-hidden]) .narrow {
         position: fixed;
         inset: 0 auto 0 0;
         z-index: 50;
+        align-self: stretch;
         width: min(86vw, 350px);
         height: auto;
         padding: 0 16px;
@@ -1994,6 +2001,19 @@ html:not([data-bar-hidden]) .narrow {
         flex: none;
     }
 }
+/* The narrowest phones have room for the search's sign only */
+@media (max-width: 380px) {
+    .find {
+        flex: none;
+        justify-content: center;
+        width: 46px;
+        margin-inline: auto 0;
+        padding: 0;
+    }
+    .find-label {
+        display: none;
+    }
+}
 
 /* ---------- a hinge down the middle: The guides on the left half, the page on the right ---------- */
 @media (horizontal-viewport-segments: 2) {
@@ -2025,8 +2045,12 @@ html:not([data-bar-hidden]) .narrow {
     .bar .out,
     .tog span,
     .find kbd,
+    .ver,
     .ver-one {
         display: none;
+    }
+    .side-links .other-ver {
+        display: flex;
     }
     .bar .logo {
         flex: 0 0 calc(var(--half) + var(--hinge));
