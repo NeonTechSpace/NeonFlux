@@ -299,7 +299,7 @@ export function appendEarlyHintHeaders(headersText, routeHints) {
 function collectInlineScriptTokens(htmlFiles, contents) {
     const hashes = new Set()
     let hasSpeculationRules = false
-    const pattern = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi
+    const pattern = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi
     for (let i = 0; i < htmlFiles.length; i++) {
         for (const match of contents[i].matchAll(pattern)) {
             const attrs = match[1] ?? "",

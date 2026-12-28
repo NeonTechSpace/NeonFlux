@@ -117,14 +117,14 @@ A plain restart, `docker compose restart bot`, is right after a change of the se
 
 `ghcr.io/neontechspace/neonflux-bot` and `ghcr.io/neontechspace/neonflux-dashboard` exist for `linux/amd64` and `linux/arm64`, with the same tags
 
-| Tag        | What it is                                                                   |
-| ---------- | ---------------------------------------------------------------------------- |
-| `latest`   | The newest stable version. This is the one the guides use                    |
-| `1000.0.0` | Exactly this stable version, which is never changed or removed               |
-| `1000.0`   | The newest fix of that version                                               |
-| `nightly`  | The newest code, built up to twice a day. It can break something at any time |
+| Tag        | What it is                                                                  |
+| ---------- | --------------------------------------------------------------------------- |
+| `latest`   | The newest stable version. This is the one the guides use                   |
+| `1000.0.0` | Exactly this stable version, which is never changed or removed              |
+| `1000.0`   | The newest fix of that version                                              |
+| `nightly`  | The newest code, built up to once a day. It can break something at any time |
 
-- **Nightly builds go away.** Each new one replaces the one before, also under its `sha-` tag and its digest. Only a stable version is safe to stay on
+- **Nightly builds go away.** Each new one replaces the one before, also under its own version such as `1000.0.1-nightly.20261228.70`, its `sha-` tag and its digest. Only a stable version is safe to stay on
 - **Security updates** of the system inside an image come only with a new version, so an installation that never updates misses them
 - **The commit of an image** is in its label `org.opencontainers.image.revision`. The functions in the database come from the same commit
 - **A fixed version:** `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/neontechspace/neonflux-bot:latest` prints the name with its digest. In `docker-compose.yml` in place of the name with `latest`, it keeps the bot at that version until the line is changed. `1000.0.0` in place of `latest` does the same

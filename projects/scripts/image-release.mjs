@@ -128,7 +128,7 @@ export function tagsOf(name, { version, sha, released = false }) {
     const parts = parseStable(version)
     const tags = parts
         ? [version, `${parts[0]}.${parts[1]}`, "latest", `sha-${sha.slice(0, 7)}`]
-        : ["nightly", ...(released ? [] : [`sha-${sha.slice(0, 7)}`])]
+        : ["nightly", version, ...(released ? [] : [`sha-${sha.slice(0, 7)}`])]
     return tags.map((tag) => `${imageOf(name)}:${tag}`)
 }
 

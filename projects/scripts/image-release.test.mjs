@@ -105,8 +105,15 @@ test("What a release ships follows the Dockerfiles and includes the database fun
 
 test("A nightly never moves a tag of a Stable, and a Stable leaves the nightly tag alone", () => {
     const names = (options) => tagsOf("neonflux-bot", { sha, ...options }).map((tag) => tag.split(":")[1])
-    assert.deepEqual(names({ version: "1000.0.1-nightly.20261230.60" }), ["nightly", "sha-aaaaaaa"])
-    assert.deepEqual(names({ version: "1000.0.1-nightly.20261230.60", released: true }), ["nightly"])
+    assert.deepEqual(names({ version: "1000.0.1-nightly.20261230.60" }), [
+        "nightly",
+        "1000.0.1-nightly.20261230.60",
+        "sha-aaaaaaa",
+    ])
+    assert.deepEqual(names({ version: "1000.0.1-nightly.20261230.60", released: true }), [
+        "nightly",
+        "1000.0.1-nightly.20261230.60",
+    ])
     assert.deepEqual(names({ version: "1000.2.3" }), ["1000.2.3", "1000.2", "latest", "sha-aaaaaaa"])
 })
 

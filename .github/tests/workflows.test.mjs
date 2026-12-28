@@ -360,7 +360,7 @@ test("images.yml splits parallel PR verification, unprivileged planning and nati
   }
 
   assert.deepEqual(wf.on.schedule, [
-    { cron: "20 0,12 * * *", timezone: "Europe/Berlin" },
+    { cron: "0 0 * * *", timezone: "Europe/Berlin" },
   ]);
   // Two publishing runs at once could move the nightly back or remove an image that is being released
   assert.deepEqual(wf.concurrency, {

@@ -29,10 +29,10 @@ on:
       - projects/web/vite.config.ts
       - projects/web/public/**
       - projects/web/src/**
-  # Twice a day, as Fluxerly's nightlies, but not on the full hour, when GitHub delays or drops scheduled runs. The plan job ends
-  # such a run without a build before the first Stable release and whenever nothing changed
+  # Once a day at midnight, together with Fluxerly's nightly. The plan job ends such a run without a build before the first Stable
+  # release and whenever nothing changed
   schedule:
-    - cron: '20 0,12 * * *'
+    - cron: '0 0 * * *'
       timezone: Europe/Berlin
   workflow_dispatch:
     inputs:

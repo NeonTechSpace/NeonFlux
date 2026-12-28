@@ -11,7 +11,7 @@ const attestationTag = /^sha256-([0-9a-f]{64})$/
 
 /**
  * The versions of one image that nothing kept needs, with older nightlies before their parts. A version is kept when it
- * is `current`, when it has any tag other than a nightly's commit tag, or when a kept version names it or it signs one.
+ * is `current`, when it has any tag other than a nightly's version and commit, or when a kept version names it or it signs one.
  * `contents` holds the manifest of every version by digest
  */
 export function leftovers({ versions, contents, current }) {
@@ -20,8 +20,10 @@ export function leftovers({ versions, contents, current }) {
     const isKept = ({ digest, tags }) => {
         const named = contents.get(digest).annotations?.["org.opencontainers.image.version"]
         const own = tags.filter((tag) => !attestationTag.test(tag))
-        if (digest === current || own.some((tag) => tag !== "nightly" && !/^sha-[0-9a-f]{7,40}$/.test(tag))) return true
-        // Only a nightly's own index may go with its commit tag. An index that names another version, or none, was not made by one
+        const ofNightly = (tag) =>
+            tag === "nightly" || /^sha-[0-9a-f]{7,40}$/.test(tag) || nightlyDay(tag) !== undefined
+        if (digest === current || !own.every(ofNightly)) return true
+        // Only a nightly's own index may go with its tags. An index that names another version, or none, was not made by one
         return named === undefined ? own.length > 0 : nightlyDay(named) === undefined
     }
     const kept = new Set(versions.filter(isKept).map((version) => version.digest))

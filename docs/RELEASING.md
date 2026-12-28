@@ -7,7 +7,7 @@ For operator environment setup, see [the self-hosting guide](SELF_HOSTING.md)
 
 NeonFlux uses two release channels: Nightly and Stable
 
-- **Nightly:** Follows `main`. A maintainer starts each one by hand until the first Stable release exists, and from then on they [start by themselves](#automatic-nightlies). Its version is `CORE-nightly.YYYYMMDD.N`, such as `1000.0.1-nightly.20261205.12`: The lowest version the next Stable can have, the UTC build date and the workflow run number. Images built before this format carry `nightly-YYYYMMDD.N`. A nightly can include breaking changes at any time and never moves Stable container tags or `/docs/` once a Stable exists
+- **Nightly:** Follows `main`. A maintainer starts each one by hand until the first Stable release exists, and from then on they [start by themselves](#automatic-nightlies). Its version is `CORE-nightly.YYYYMMDD.N`, such as `1000.0.1-nightly.20261205.12`: The lowest version the next Stable can have, the UTC build date and the workflow run number. A nightly can include breaking changes at any time and never moves Stable container tags or `/docs/` once a Stable exists
 - **Stable:** Gives the tested images of the newest nightly an exact Epoch SemVer version with no suffix, starting at `1000.0.0`. It is [never made from anything else](#stable-comes-from-the-newest-nightly)
 
 ## Version bumps
@@ -26,7 +26,7 @@ Public documentation folders (`projects/site/content/docs/<VERSION>/`) and OCI v
 
 ## Automatic nightlies
 
-[Container images](../.github/workflows/images.yml) starts at 00:20 and 12:20 Berlin time, and [image-release.mjs](../projects/scripts/image-release.mjs) decides what the run does. Nothing has to be switched on: The run looks for a Stable release tag such as `v1000.0.0` itself and does nothing before the first one
+[Container images](../.github/workflows/images.yml) starts once a day at midnight Berlin time, together with Fluxerly's nightly, and [image-release.mjs](../projects/scripts/image-release.mjs) decides what the run does. Nothing has to be switched on: The run looks for a Stable release tag such as `v1000.0.0` itself and does nothing before the first one
 
 | What the run finds | What it does |
 | --- | --- |
@@ -52,7 +52,7 @@ Between the docs snapshot and the end of step 5, nothing else is merged to `main
 3. On the merged commit, run `git fetch --tags` and then `node scripts/image-release.mjs check 1000.0.0` in [projects/](../projects/). It compares the commit with the newest nightly before a tag exists, because a pushed release tag can never be moved or deleted
 4. Create and push an annotated Git tag on that commit using the `v`-prefixed Epoch SemVer tag, such as `v1000.0.0`
 5. Run [Container images](../.github/workflows/images.yml) from `main` with channel `stable`, the version without `v` and target `all`. `main` must still be on the tagged commit. Otherwise the run refuses, and the release needs the next version number
-6. Publish the GitHub release notes summarizing changes since the previous Stable release, calling out any breaking configuration, schema, or environment variable changes
+6. Publish the GitHub release with `gh release create v1000.0.0 --verify-tag --title 1000.0.0 --notes-file NOTES neonflux-release.json`. The notes sum up what changed since the previous Stable and name every breaking change of configuration, schema or environment variables, and the file is the [matched release manifest](#matched-release-manifest) of the run. A nightly gets no GitHub release, because its images go with the next one
 7. Roll out production components in the required [deployment update order](#deployment-update-order)
 
 When only one of the two images was published, use **Re-run failed jobs** on the same run, which keeps the nightly it chose
@@ -73,6 +73,7 @@ Container images published to GitHub Container Registry (GHCR) map tags to relea
 | GHCR tag | Meaning | Moves `:latest` |
 | --- | --- | --- |
 | `:nightly` | Latest Nightly build from `main` | No |
+| `:1000.0.1-nightly.20261205.12` | Exactly this Nightly. It goes when the next one is published | No |
 | `:1000.0.0` | Immutable Stable release matching Git tag `v1000.0.0` | No |
 | `:1000.0` | Rolling minor tag for Stable releases in `1000.0.x` | No |
 | `:latest` | Newest Stable release | Yes |

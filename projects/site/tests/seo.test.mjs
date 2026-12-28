@@ -344,7 +344,7 @@ test("Cloudflare Workers Static Assets headers set strict hashed CSP, HSTS, cach
     assert.ok(allHtmlFiles.length >= listed.length, "Expected built HTML files in dist")
     for (const rel of allHtmlFiles) {
         const html = readFileSync(join(dist, rel), "utf8")
-        for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+        for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {
             const attrs = match[1] ?? "",
                 body = match[2] ?? ""
             if (/\bsrc\s*=/i.test(attrs) || /type\s*=\s*["']?application\/ld\+json/i.test(attrs)) continue
