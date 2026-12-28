@@ -1,8 +1,0 @@
----
-// A painted figure that stands on the ground, with its own shadow under it. Its place sets the size through the class
-import Picture from "./Picture.astro"
-
-const { who, class: className, src, ...rest } = Astro.props
----
-
-<span class:list={["stand", className]} data-who={who}><Picture {src} {...rest} /></span>

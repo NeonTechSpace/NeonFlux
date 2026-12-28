@@ -2,6 +2,7 @@
 /* --bow is how wide the ground curves. A tall footer needs a wider one to stay a horizon and not become a hill */
 .foot {
     --bow: 118%;
+    --ground-shape: ellipse(var(--bow) 100% at 50% 100%);
     container: foot / inline-size;
     position: relative;
     margin-top: clamp(60px, 9vw, 150px);
@@ -13,7 +14,7 @@
     position: absolute;
     inset: 0;
     overflow: hidden;
-    clip-path: ellipse(var(--bow) 100% at 50% 100%);
+    clip-path: var(--ground-shape);
     background:
         radial-gradient(60% 46% at 50% 0, rgb(134 124 255 / 0.55), transparent 74%),
         linear-gradient(180deg, #23265f 0, #191b45 22%, #121433 58%, #0e1028);
@@ -39,60 +40,33 @@
 }
 
 /* ---------- who stands on it ---------- */
+/* Their shadows lie on the ground only, over the current and under everyone */
+.shades {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    clip-path: var(--ground-shape);
+    fill: #05060f;
+    pointer-events: none;
+}
+.shades svg {
+    position: absolute;
+    overflow: visible;
+}
 .foot-scene {
     position: absolute;
     left: 50%;
     top: 0;
     z-index: 1;
     display: flex;
+    width: max-content;
     align-items: flex-end;
     gap: clamp(4px, 1.4cqw, 26px);
     translate: -50% calc(-100% + clamp(48px, 4.4cqw, 78px));
 }
 .foot-box {
     width: clamp(118px, 11.5cqw, 210px);
-}
-/* Everyone stands on the ground with a shadow where they touch it: The box under its floor, which lies on a corner, and the bot under each foot */
-.stand {
-    position: relative;
-    display: block;
-    isolation: isolate;
-}
-.stand img {
-    display: block;
-    width: 100%;
     height: auto;
-}
-.stand::before,
-.stand[data-who="bot"]::after {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    background: rgb(5 6 20 / 0.9);
-    filter: blur(7px);
-}
-.stand[data-who="box"]::before {
-    left: 18%;
-    top: 66%;
-    width: 60%;
-    aspect-ratio: 1;
-    border-radius: 6%;
-    transform: matrix(0.95, 0.39, -0.47, 0.5, 0, 0);
-}
-.stand[data-who="bot"]::before,
-.stand[data-who="bot"]::after {
-    width: 38%;
-    height: 10%;
-    border-radius: 50%;
-    rotate: 7deg;
-}
-.stand[data-who="bot"]::before {
-    left: 13%;
-    bottom: -2%;
-}
-.stand[data-who="bot"]::after {
-    left: 47%;
-    bottom: -6%;
 }
 .conductor {
     display: grid;
@@ -112,18 +86,6 @@
 }
 .fx-face {
     position: absolute;
-}
-/* He sits on the ground like everyone beside him, with his shadow under him */
-.fx-conductor::before {
-    content: "";
-    position: absolute;
-    left: 4%;
-    right: 4%;
-    bottom: -5%;
-    height: 12%;
-    border-radius: 50%;
-    background: rgb(5 6 20 / 0.72);
-    filter: blur(9px);
 }
 .foot-scene .conductor {
     width: clamp(92px, 8.6cqw, 156px);

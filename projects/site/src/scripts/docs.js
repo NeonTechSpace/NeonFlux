@@ -5,6 +5,7 @@ import { copyOnClick } from "./copy.js"
 import { startDocsCurrent } from "./docs-current.js"
 import { isStill, startMotion } from "./motion.js"
 import { keepPlace } from "./place.js"
+import { layShades } from "./shades.js"
 
 const $ = (id) => document.getElementById(id)
 const root = document.documentElement
@@ -12,6 +13,7 @@ const root = document.documentElement
 keepPlace()
 startMotion(startDocsCurrent())
 wakeConductor()
+layShades()
 
 /* ---------- the top bar leaves while reading down and returns on the way back up ---------- */
 const bar = $("bar")

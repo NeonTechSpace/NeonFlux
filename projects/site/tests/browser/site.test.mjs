@@ -279,3 +279,40 @@ test("Every example on a feature page answers to its first button", async (t) =>
         await page.context().close()
     }
 })
+
+test("Everyone who stands on the footer has a shadow under them that ends at the horizon, also after the screen changes", async (t) => {
+    for (const [path, count] of [
+        ["/", 3],
+        ["/docs/", 2],
+    ]) {
+        const page = await open(t, path, DESKTOP)
+        for (const viewport of [DESKTOP, PHONE]) {
+            await page.setViewportSize(viewport)
+            await page.locator("[data-on-ground]").scrollIntoViewIfNeeded()
+            await page.waitForFunction((expected) => {
+                const box = (element) => element.getBoundingClientRect()
+                const figures = [...document.querySelector("[data-on-ground]").children]
+                const shades = [...document.querySelectorAll("[data-shade]")]
+                return (
+                    figures.length === expected &&
+                    shades.length === expected &&
+                    figures.every(
+                        (figure, i) =>
+                            box(figure).width > 40 &&
+                            ["left", "top", "width", "height"].every(
+                                (side) => Math.abs(box(figure)[side] - box(shades[i])[side]) < 1,
+                            ),
+                    )
+                )
+            }, count)
+        }
+        const shapes = await page.evaluate(() =>
+            [".ground", "[data-shades]"].map((part) => {
+                const { clipPath, width, height } = getComputedStyle(document.querySelector(part))
+                return { clipPath, width, height }
+            }),
+        )
+        assert.match(shapes[0].clipPath, /^ellipse/)
+        assert.deepEqual(shapes[1], shapes[0])
+    }
+})

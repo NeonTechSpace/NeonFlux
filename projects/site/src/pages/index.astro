@@ -6,7 +6,6 @@ import Code from "../components/Code.astro"
 import Conductor from "../components/Conductor.astro"
 import Evening from "../components/Evening.astro"
 import Picture from "../components/Picture.astro"
-import Stand from "../components/Stand.astro"
 import Stream from "../components/Stream.astro"
 import { BOX, communityUrl, featureArea, featureOf, featurePath, homeDescription, homeTitle } from "../features.js"
 import Home from "../layouts/Home.astro"
@@ -65,7 +64,7 @@ const things = BOX.map(({ k, size }, i) => {
             </div>
             <div class="field" id="field">
                 <button class="open-it" id="box" type="button" aria-label="Open the box"></button>
-                <Picture class="wide-open" src="/art/box-open.avif" alt="The same box made of glass, open and full of light" />
+                <Picture class="wide-open" src="/art/glass-box.avif" alt="The same box made of glass, open and full of light" />
                 <ul class="things" id="things" aria-label="What is inside">
                     {
                         things.map((thing) => (
@@ -137,9 +136,9 @@ const things = BOX.map(({ k, size }, i) => {
                     <a class="alt" href="/docs/">Read the docs</a>
                 </div>
             </div>
-            <div class="friends">
-                <Stand who="box" class="glass-box" src="/art/box-open.avif" />
-                <Stand who="bot" class="keeper" src="/art/bot.webp" />
+            <div class="friends" data-on-ground>
+                <Picture class="glass-box" src="/art/glass-box.avif" />
+                <Picture class="keeper" src="/art/bot.webp" />
                 <Conductor />
             </div>
         </section>

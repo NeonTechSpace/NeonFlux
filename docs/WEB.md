@@ -39,7 +39,7 @@ One stream of semi-liquid light runs through the whole site, and it is what make
 
 Where no canvas runs, [stream.css](../projects/site/src/styles/stream.css) moves a prerendered piece of the same light (`public/art/flow.webp`). The footer and the page with every feature always use it, and the other pages do while animations are off. The guides draw their own current with [docs-current.js](../projects/site/src/scripts/docs-current.js), only at their head and near the footer, so nothing moves beside the text
 
-The footer is the ground the current runs into, on every page. It has its own surface, a horizon and one strand in the color of each area
+The footer is the ground the current runs into, on every page. It has its own surface, a horizon and one strand in the color of each area. Everyone who stands on it casts a shadow from [Shades.astro](../projects/site/src/components/Shades.astro), in a layer cut to the shape of the ground, so nothing falls on what is behind the horizon. [shades.js](../projects/site/src/scripts/shades.js) lays each shadow under its picture
 
 ### Homepage
 
