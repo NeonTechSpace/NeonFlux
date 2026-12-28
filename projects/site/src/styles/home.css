@@ -163,7 +163,7 @@
     width: min(100%, 420px);
     padding: 14px 18px 16px;
     border-radius: 4px 16px 16px 16px;
-    background: linear-gradient(120deg, rgb(245 138 214 / 0.2), rgb(122 108 255 / 0.16));
+    background: linear-gradient(120deg, rgb(255 102 179 / 0.2), rgb(122 108 255 / 0.16));
 }
 .seats {
     display: grid;
@@ -178,7 +178,7 @@
     transition: background-color 260ms ease;
 }
 .seats .on {
-    background: #f58ad6;
+    background: #ff66b3;
 }
 .say em {
     font-style: normal;

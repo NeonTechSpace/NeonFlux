@@ -3,7 +3,7 @@
 import { areaLight } from "./home-current.js"
 import { levelFor, line, still } from "./examples/kit.js"
 
-const AREA = { welcome: [0.75, 0.58, 1], protect: [0.48, 0.65, 1], talk: [0.26, 0.86, 0.78], play: [0.96, 0.54, 0.84] }
+const AREA = { welcome: [0.75, 0.58, 1], protect: [0.48, 0.65, 1], talk: [0.26, 0.86, 0.78], play: [1, 0.4, 0.7] }
 const GUESTS = [
     { name: "Noor", hue: 24, pick: "#ffb37a", says: "Hello! Orange for me" },
     { name: "Theo", hue: 190, pick: "#7cc8ff", says: "Evening. Blue, always blue" },

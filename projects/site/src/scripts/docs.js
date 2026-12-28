@@ -1,6 +1,7 @@
 import { enableLongCode } from "../docs/long-code.mjs"
 import { directGuide, matchCommands } from "../docs/search.js"
 import { wakeConductor } from "./conductor.js"
+import { startFalls } from "./falls.js"
 import { copyOnClick } from "./copy.js"
 import { startDocsCurrent } from "./docs-current.js"
 import { isStill, startMotion } from "./motion.js"
@@ -14,6 +15,7 @@ keepPlace()
 startMotion(startDocsCurrent())
 wakeConductor()
 layShades()
+startFalls()
 
 /* ---------- the top bar leaves while reading down and returns on the way back up ---------- */
 const bar = $("bar")

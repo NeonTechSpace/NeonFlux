@@ -24,7 +24,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, #7aa5ff 6%, #be94ff 28%, #fff 50%, #f58ad6 72%, #f5b962 94%);
+    background: linear-gradient(90deg, #7aa5ff 6%, #be94ff 28%, #fff 50%, #ff66b3 72%, #f5b962 94%);
     -webkit-mask: radial-gradient(
         ellipse var(--bow) 100% at 50% 100%,
         transparent 98.4%,
@@ -109,6 +109,7 @@
 }
 .foot-areas {
     position: relative;
+    isolation: isolate;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 34px clamp(16px, 2.4cqw, 40px);
@@ -144,9 +145,26 @@
 }
 .strands .stream i {
     background: var(--c);
+    /* The light of the pattern reaches its sides, and must not end there in a line */
+    -webkit-mask-image: url("/art/flow.webp"), linear-gradient(90deg, transparent, #000 16% 84%, transparent);
+    mask-image: url("/art/flow.webp"), linear-gradient(90deg, transparent, #000 16% 84%, transparent);
+    -webkit-mask-size:
+        100cqw 200cqw,
+        auto;
+    mask-size:
+        100cqw 200cqw,
+        auto;
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
 }
 .strands .stream:nth-child(even) {
     scale: -1 1;
+}
+/* The current of the areas that do not stand at the horizon, drawn by scripts/falls.js under the words */
+.falls {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
 }
 /* Where the current of this area arrives */
 .foot h2::before {
@@ -217,6 +235,7 @@
 @container foot (max-width: 1080px) {
     .foot-areas {
         grid-template-columns: repeat(3, minmax(0, 1fr));
+        row-gap: 66px;
     }
     /* Only the first row stands at the horizon */
     .strands .stream:nth-child(n + 4) {
@@ -226,7 +245,7 @@
 @container foot (max-width: 680px) {
     .foot-areas {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 30px 14px;
+        gap: 62px 14px;
     }
     .strands .stream:nth-child(n + 3) {
         display: none;
@@ -253,7 +272,10 @@
     }
     .foot-areas {
         grid-template-columns: var(--half) minmax(0, 1fr);
-        column-gap: var(--fold);
+        gap: 66px var(--fold);
+    }
+    .strands .stream:nth-child(n + 3) {
+        display: none;
     }
     .foot-end {
         grid-template-columns: var(--half) minmax(0, 1fr);

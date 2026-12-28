@@ -124,8 +124,8 @@
 }
 [data-area="play"],
 [data-group="play"] {
-    --area: #f58ad6;
-    --area-rgb: 245 138 214;
+    --area: #ff66b3;
+    --area-rgb: 255 102 179;
 }
 [data-area="run"],
 [data-group="run"] {

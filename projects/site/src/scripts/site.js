@@ -1,5 +1,6 @@
 // The top bar and the features menu, shared by the homepage and the feature pages
 import { wakeConductor } from "./conductor.js"
+import { startFalls } from "./falls.js"
 import { isStill, startMotion } from "./motion.js"
 import { layShades } from "./shades.js"
 
@@ -143,5 +144,6 @@ export function startSite({ covers = (y) => y <= 10, onMotion } = {}) {
     syncBar()
     wakeConductor()
     layShades()
+    startFalls()
     return { showMotion }
 }

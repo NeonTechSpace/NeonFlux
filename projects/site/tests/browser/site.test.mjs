@@ -319,3 +319,67 @@ test("Everyone who stands on the footer has a shadow under them that ends at the
         assert.deepEqual(shapes[1], shapes[0])
     }
 })
+
+/** Runs in the page: Which areas of the footer the light between two pictures of the screen ends at, and whose color it has there */
+async function arrivals(shots) {
+    const [lit, plain] = await Promise.all(
+        shots.map(async (shot) => {
+            const bytes = Uint8Array.from(atob(shot), (letter) => letter.charCodeAt(0)),
+                picture = await createImageBitmap(new Blob([bytes])),
+                brush = new OffscreenCanvas(picture.width, picture.height).getContext("2d")
+            brush.drawImage(picture, 0, 0)
+            return brush
+        }),
+    )
+    const areas = [...document.querySelectorAll(".foot-areas nav")]
+    // Light is added to the dark blue of the ground
+    const tones = areas.map((area) =>
+        getComputedStyle(area)
+            .getPropertyValue("--c-rgb")
+            .split(" ")
+            .map((part, i) => part - [26, 28, 70][i]),
+    )
+    return areas.flatMap((area) => {
+        const { left, top } = area.getBoundingClientRect(),
+            [on, off] = [lit, plain].map((brush) => brush.getImageData(left, top - 26, 60, 16).data),
+            added = [0, 1, 2].map((part) => {
+                let sum = 0
+                for (let i = part; i < on.length; i += 4) sum += on[i] - off[i]
+                return sum / (on.length / 4)
+            })
+        if (Math.hypot(...added) < 3) return []
+        const alike = tones.map((tone) => tone.reduce((sum, part, i) => sum + part * added[i], 0) / Math.hypot(...tone))
+        return [[area, areas[alike.indexOf(Math.max(...alike))]].map((nav) => nav.getAttribute("aria-label"))]
+    })
+}
+
+test("Where the footer has fewer columns than areas, a current in its own color reaches each area below the first row", async (t) => {
+    const page = await open(t, "/docs/", DESKTOP)
+    const falls = page.locator(".falls")
+    await page.locator(".foot-areas").scrollIntoViewIfNeeded()
+    for (const [viewport, below] of [
+        [TABLET, ["Play", "Run"]],
+        [PHONE, ["Talk", "Play", "Run"]],
+    ]) {
+        // Tall enough for the whole footer
+        await page.setViewportSize({ width: viewport.width, height: 1400 })
+        await page.locator(".foot-areas").scrollIntoViewIfNeeded()
+        await page.waitForFunction(
+            () => document.querySelector(".falls").offsetWidth === document.querySelector(".foot").offsetWidth,
+        )
+        await page.waitForTimeout(400)
+        const shots = [await page.screenshot()]
+        await falls.evaluate((canvas) => (canvas.style.visibility = "hidden"))
+        shots.push(await page.screenshot())
+        assert.deepEqual(
+            await page.evaluate(
+                arrivals,
+                shots.map((shot) => shot.toString("base64")),
+            ),
+            below.map((name) => [name, name]),
+            `${viewport.width} px`,
+        )
+    }
+    await page.setViewportSize(DESKTOP)
+    await falls.waitFor({ state: "hidden" })
+})

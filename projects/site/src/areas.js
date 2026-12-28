@@ -67,8 +67,8 @@ export const AREAS = [
     {
         id: "play",
         name: "Play",
-        color: "#f58ad6",
-        rgb: "245 138 214",
+        color: "#ff66b3",
+        rgb: "255 102 179",
         line: "Levels, events, voice rooms and other reasons to come back",
         guides: [
             ["leveling", "Levels", "XP for messages and calls, and roles at levels staff pick"],

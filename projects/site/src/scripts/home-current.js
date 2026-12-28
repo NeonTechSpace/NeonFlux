@@ -2,7 +2,7 @@
 // thread and into the ground of the footer. While the evening plays, the area at work gives it its color
 const BLUE = [0.43, 0.63, 1],
     VIOLET = [0.72, 0.5, 1],
-    PINK = [0.93, 0.52, 0.86]
+    PINK = [1, 0.4, 0.7]
 let places = null,
     toward = VIOLET,
     work = [...VIOLET]
