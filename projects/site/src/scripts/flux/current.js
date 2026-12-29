@@ -9,7 +9,7 @@ export const FOLDS = `float folds(vec2 p,float t){vec2 q=p*1.45;q+=.48*vec2(sin(
 
 const CURRENT = `#version 300 es
 precision highp float;precision highp sampler2D;
-uniform vec2 SIZE;uniform float T,PX,UNIT;uniform vec4 POINTER;uniform vec3 RIPPLE;uniform vec4 DISC;uniform vec4 DISCK;uniform vec3 DISCA,DISCB;uniform vec4 GLOW;uniform vec3 GLOWC;uniform vec2 STARS;uniform sampler2D ROWS;out vec4 o;
+uniform vec2 SIZE;uniform float T,PX,UNIT,TOP;uniform vec4 POINTER;uniform vec3 RIPPLE;uniform vec4 DISC;uniform vec4 DISCK;uniform vec3 DISCA,DISCB;uniform vec4 GLOW;uniform vec3 GLOWC;uniform float STARS;uniform sampler2D ROWS;out vec4 o;
 ${FOLDS}
 const vec3 GROUND=vec3(.0275,.031,.066);
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -41,10 +41,11 @@ void main(){
   vec2 m=(q-POINTER.xy)/(230.*UNIT);float near=exp(-dot(m,m)*1.5)*POINTER.z;q+=m*near*88.*UNIT;
   vec2 e=(q-RIPPLE.xy)/(420.*UNIT);float er=length(e);
   q+=e/max(er,.001)*sin(er*15.-RIPPLE.z*9.)*exp(-RIPPLE.z*1.9)*exp(-er*1.5)*46.*UNIT;
-  vec2 far=raw/(720.*UNIT);
+  // The sky has its place in the page, like everything else here
+  vec2 sky=vec2(raw.x,raw.y+TOP),far=sky/(720.*UNIT);
   float haze=folds(far*.5+vec2(1.9,T*.004),T*.4);
   vec3 c=GROUND+vec3(.010,.012,.036)*smoothstep(-.6,1.6,haze);
-  if(STARS.x>.004){vec2 s=vec2(raw.x,raw.y+STARS.y);c+=mix(vec3(.62,.74,1.),vec3(.95,.78,1.),.5+.5*haze)*(star(s,64.,.30)*.62+star(s*1.0+311.,29.,.20)*.34)*STARS.x;}
+  if(STARS>.004){c+=mix(vec3(.62,.74,1.),vec3(.95,.78,1.),.5+.5*haze)*(star(sky,64.,.30)*.62+star(sky+311.,29.,.20)*.34)*STARS;}
   // The stream
   float ry=clamp(q.y/SIZE.y,0.,1.)*float(${ROWS - 1}),r0=floor(ry),rf=ry-r0;int i0=int(r0),i1=min(i0+1,${ROWS - 1});
   vec4 A=mix(texelFetch(ROWS,ivec2(i0,0),0),texelFetch(ROWS,ivec2(i1,0),0),rf);
@@ -219,8 +220,8 @@ export function createCurrent(gl, { current, scaleUp }) {
             gl.uniform3fv(u.DISCB, disc?.b ?? [0, 0, 0])
             gl.uniform4f(u.GLOW, glow?.x ?? 0, glow?.y ?? 0, glow?.size ?? 1, glow?.strong ?? 0)
             gl.uniform3fv(u.GLOWC, glow?.color ?? [0, 0, 0])
-            // They are far away, so they move slower than the page
-            gl.uniform2f(u.STARS, stars, top * 0.18)
+            gl.uniform1f(u.TOP, top)
+            gl.uniform1f(u.STARS, stars)
             gl.drawArrays(gl.TRIANGLES, 0, 3)
             gl.bindFramebuffer(gl.FRAMEBUFFER, null)
             gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)

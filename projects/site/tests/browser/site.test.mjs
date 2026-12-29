@@ -54,14 +54,16 @@ after(async () => {
     server?.closeAllConnections()
 })
 
-/** Opens a page and fails the test at its end when a script of the page threw. `still` turns the animations off first */
-async function open(t, path, viewport, { still = true, routes = {} } = {}) {
+/** Opens a page and fails the test at its end when a script of the page threw. `still` turns the animations off first, and `ahead` runs in the page
+ *  before its own scripts */
+async function open(t, path, viewport, { still = true, routes = {}, ahead } = {}) {
     const context = await browser.newContext({ viewport, reducedMotion: still ? "reduce" : "no-preference" }),
         page = await context.newPage(),
         errors = []
     page.setDefaultTimeout(15_000)
     page.on("pageerror", (error) => errors.push(error.message))
     for (const [pattern, handler] of Object.entries(routes)) await page.route(pattern, handler)
+    if (ahead) await page.addInitScript(ahead)
     await page.goto(origin + path)
     t.after(async () => {
         await context.close()
@@ -250,6 +252,106 @@ test("A swipe opens the box and the next one leads on to the evening, however sh
     await page.evaluate((y) => scrollTo({ top: y, behavior: "instant" }), down)
     assert.deepEqual([await swipe(-24), await isOpen()], [0, true], "A swipe back leads to the open box")
     assert.deepEqual([await swipe(-24), await isOpen()], [0, false], "And one more closes it")
+})
+
+/** Runs in the page: How many pixels the small lights in a part of the second picture stand above or below those in the first */
+async function apart([shots, { width, height }]) {
+    const [first, second] = await Promise.all(
+        shots.map(async ({ shot, top }) => {
+            const bytes = Uint8Array.from(atob(shot), (letter) => letter.charCodeAt(0)),
+                picture = await createImageBitmap(new Blob([bytes])),
+                brush = new OffscreenCanvas(width, height).getContext("2d")
+            brush.drawImage(picture, 0, -top)
+            const { data } = brush.getImageData(0, 0, width, height)
+            // Only what is brighter than the space around it, so no wide light counts
+            return Float32Array.from({ length: width * height }, (_, i) => {
+                const around = [i - 5, i + 5, i - 5 * width, i + 5 * width].map((at) => data[at * 4] ?? 255)
+                return Math.max(0, data[i * 4] - Math.max(...around) - 4)
+            })
+        }),
+    )
+    const alike = (by) => {
+        let both = 0,
+            one = 0,
+            other = 0
+        for (let y = Math.max(0, -by); y < height - Math.max(0, by); y++)
+            for (let x = 0; x < width; x++) {
+                const a = first[y * width + x],
+                    b = second[(y + by) * width + x]
+                both += a * b
+                one += a * a
+                other += b * b
+            }
+        return both / Math.sqrt(one * other || 1)
+    }
+    const ways = Array.from({ length: 161 }, (_, i) => i - 80)
+    return ways.reduce((best, by) => (alike(by) > alike(best) ? by : best), 0)
+}
+
+test("The stars behind the homepage keep their place in the page wherever it scrolls to", async (t) => {
+    // The closed box leaves the scrolling to the browser
+    const page = await open(t, "/#no-access", PHONE, { still: false })
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    await page.addStyleTag({ content: ".stage > :not(canvas), .top { visibility: hidden !important }" })
+    const shots = []
+    for (const y of [0, 40, 150]) {
+        await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y)
+        await page.waitForTimeout(500)
+        shots.push({ shot: (await page.screenshot()).toString("base64"), top: 160 - y })
+    }
+    const part = { width: PHONE.width, height: 200 }
+    assert.deepEqual(
+        [
+            await page.evaluate(apart, [[shots[0], shots[1]], part]),
+            await page.evaluate(apart, [[shots[1], shots[2]], part]),
+            await page.evaluate(apart, [[shots[0], { ...shots[0], top: shots[0].top - 30 }], part]),
+        ],
+        [0, 0, 30],
+    )
+})
+
+test("The page moves between the box and the evening in the same frame as the drawing behind it", async (t) => {
+    const page = await open(
+        t,
+        "/",
+        { width: 640, height: 420 },
+        {
+            still: false,
+            // Where every frame finds the page before anything else runs in it, and where a script last left it
+            ahead: () => {
+                globalThis.frames = []
+                const scroll = globalThis.scrollTo.bind(globalThis)
+                let left = 0
+                globalThis.scrollTo = (...way) => {
+                    scroll(...way)
+                    left = scrollY
+                }
+                const look = () => {
+                    globalThis.frames.push({ found: scrollY, left })
+                    requestAnimationFrame(look)
+                }
+                requestAnimationFrame(look)
+            },
+        },
+    )
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    await page.mouse.move(320, 400)
+    await page.mouse.wheel(0, 100)
+    await page.locator("#box[data-open]").waitFor({ state: "attached" })
+    await page.waitForTimeout(600)
+    for (const way of [100, -100]) {
+        const past = await page.evaluate(() => globalThis.frames.length)
+        await page.mouse.wheel(0, way)
+        // Until it rests there
+        await page.waitForFunction((down) => {
+            const last = globalThis.frames.slice(-5).map(({ found }) => found)
+            return last.every((y) => y === last[0]) && (down ? last[0] > 100 : last[0] === 0)
+        }, way > 0)
+        const frames = await page.evaluate((from) => globalThis.frames.slice(from), past)
+        assert.ok(new Set(frames.map(({ found }) => found)).size > 3, "It moves in steps and does not jump")
+        for (const { found, left } of frames)
+            assert.ok(Math.abs(found - left) < 1, `The page went to ${found} by itself`)
+    }
 })
 
 test("Whoever writes in the evening's chat gets the level the bot would give", async (t) => {

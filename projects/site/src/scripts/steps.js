@@ -17,18 +17,31 @@ export function settle(y, direction, [top, evening]) {
     return direction > 0 ? evening : top
 }
 
+// How fast the page is drawn to where it goes. Nine tenths of the way take a third of a second
+const PULL = 12
+
+/** Where something is after `seconds` that is `away` from its place and drawn to it, and how fast it moves then. It starts softly, also when it
+ *  still moves the other way, arrives without going too far, and takes as long however many frames there are */
+export function drawnTo(away, speed, seconds) {
+    const push = speed + PULL * away,
+        left = Math.exp(-PULL * seconds)
+    return [(away + push * seconds) * left, (speed - PULL * push * seconds) * left]
+}
+
 const KEYS = { ArrowDown: 40, ArrowUp: -40, PageDown: 800, PageUp: -800, " ": 800 }
 // One turn of a wheel is several clicks, and a touchpad runs on after the fingers left. Both count as one scroll
 const PAUSE = 180,
     HOLD = 420
 
 /** `stops` returns the two places, `box` opens and closes the box and knows whether it is open, and `active` says whether the page moves in steps at
- *  all right now */
+ *  all right now. `move` brings the page further on its way, once per frame. It can run ahead of a drawing, which then shows the page where it is */
 export function startSteps({ stops, box, active }) {
     let target = null,
         late = 0,
         idle = 0,
         touching = false,
+        // Where the page was when a key sent it to one of its ends. It rests nowhere on the way before the browser even starts
+        sent = null,
         lastY = scrollY,
         direction = 1
     const wheel = { at: -1e9, size: 0, way: 0, taken: 0, until: 0 }
@@ -36,12 +49,46 @@ export function startSteps({ stops, box, active }) {
         clearTimeout(late)
         target = null
     }
+
+    /* ---------- the way there. The browser's own smooth scroll does not wait for the page, so a drawing behind it would come after it ---------- */
+    const trip = { on: false, to: 0, at: 0, speed: 0, last: 0, frames: 0 }
+    const halt = () => {
+        trip.on = false
+        arrive()
+    }
+    const move = (now) => {
+        if (!trip.on || now === trip.last) return
+        const moved = Math.abs(scrollY - trip.at)
+        if (moved > 2) {
+            // The last bit of the reader's own scroll may still come in at the start. Whoever else moves the page has it from there on
+            if (trip.frames > 2 || moved > innerHeight / 2) return halt()
+            trip.at = scrollY
+        }
+        trip.frames++
+        const seconds = trip.last ? Math.min(0.064, (now - trip.last) / 1000) : 0.016
+        trip.last = now
+        const [away, speed] = drawnTo(trip.at - trip.to, trip.speed, seconds)
+        trip.on = Math.abs(away) > 0.5
+        trip.speed = trip.on ? speed : 0
+        trip.at = trip.on ? trip.to + away : trip.to
+        scrollTo({ top: trip.at, behavior: "instant" })
+    }
+    const run = (now) => {
+        move(now)
+        if (trip.on) requestAnimationFrame(run)
+    }
+    const glide = (to) => {
+        trip.to = to
+        if (trip.on) return
+        Object.assign(trip, { on: true, at: scrollY, speed: 0, last: 0, frames: 0 })
+        requestAnimationFrame(run)
+    }
     const go = (to) => {
         if (to === "open" || to === "close") return box.set(to === "open")
         target = to
         clearTimeout(late)
         late = setTimeout(arrive, 1600)
-        scrollTo({ top: to, behavior: "smooth" })
+        glide(to)
     }
 
     const onWheel = (event) => {
@@ -72,7 +119,12 @@ export function startSteps({ stops, box, active }) {
     }
     addEventListener("keydown", (event) => {
         if (!active() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
-        if (event.key === "Home" || event.key === "End") return arrive()
+        if (event.key === "Home" || event.key === "End") {
+            halt()
+            clearTimeout(idle)
+            sent = scrollY
+            return
+        }
         const way = event.key === " " && event.shiftKey ? -800 : KEYS[event.key]
         if (!way || event.target.closest?.("input, textarea, select, button, a, [role=tablist], .fmp")) return
         const to = nextStep(target ?? scrollY, way, box.isOpen(), stops())
@@ -160,10 +212,12 @@ export function startSteps({ stops, box, active }) {
             if (scrollY !== lastY) direction = Math.sign(scrollY - lastY)
             lastY = scrollY
             bind()
+            if (scrollY === sent) return
+            sent = null
             rest()
         },
         { passive: true },
     )
     bind()
-    return { go, bind }
+    return { go, bind, move, halt }
 }

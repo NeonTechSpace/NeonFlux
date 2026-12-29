@@ -7,7 +7,7 @@ import { cut, readClaims } from "../src/excerpts.js"
 import { BOX, FE, featureArea, featureDocs, featurePath } from "../src/features.js"
 import { markAt } from "../src/scripts/place.js"
 import { movedTo } from "../src/scripts/moved.js"
-import { nextStep, settle } from "../src/scripts/steps.js"
+import { drawnTo, nextStep, settle } from "../src/scripts/steps.js"
 import { readSize, SHARPNESS } from "../src/pictures.js"
 import { along, fillRows } from "../src/scripts/flux/current.js"
 import { BIRTH, birthAt, doorAt, LEAVES } from "../src/scripts/flux/door.js"
@@ -259,6 +259,24 @@ test("The first scroll opens the box and moves nothing, the next one leads to th
         [1400, 0, null, null, null],
     )
     assert.doesNotMatch(`${page}\n${cssAssets}`, /scroll-snap-type:\s*y\s+mandatory/)
+})
+
+test("The way between the box and the evening takes the same time on every screen, never goes too far and turns back softly", () => {
+    const travel = (away, speed, rate, seconds) => {
+        const way = [[away, speed]]
+        for (let i = 0; i < seconds * rate; i++) way.push(drawnTo(...way.at(-1), 1 / rate))
+        return way
+    }
+    const [slow, fast] = [20, 240].map((rate) => travel(-900, 0, rate, 0.3).at(-1))
+    assert.ok(Math.abs(slow[0] - fast[0]) < 0.01 && Math.abs(slow[1] - fast[1]) < 0.01)
+    const way = travel(-900, 0, 60, 1).map(([away]) => away)
+    assert.ok(Math.abs(way.at(-1)) < 0.5, "It is there within a second")
+    assert.ok(way.every((away, i) => away <= 0 && (i === 0 || away > way[i - 1])))
+    // Somebody turns back while it is at its fastest
+    const [away, speed] = travel(-900, 0, 60, 0.1).at(-1),
+        back = travel(900 + away, speed, 60, 1)
+    assert.ok(speed > 0 && Math.abs(back[1][1] - speed) < speed, "It slows down before it turns")
+    assert.ok(back.every(([left]) => left >= 0) && back.at(-1)[0] < 0.5)
 })
 
 test("The name of a thing stays hidden until someone points at it, taps it or reaches it with the keyboard", () => {

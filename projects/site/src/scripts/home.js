@@ -455,8 +455,8 @@ async function fillBox(gl) {
 async function start() {
     const lite = matchMedia("(pointer: coarse)").matches
     flux = await startFlux($("flux"), {
-        // At the top of the page, where only the box moves
-        stands: () => Math.abs(scrollY - layout.start) < 1,
+        // The way between the box and the evening moves in the same frame as the drawing
+        before: steps.move,
         // In the order the page needs them. The door comes first, and stands open once more further down
         sources: { pane: doorSources.pane, ...boxSources(lite), pull: doorSources.pull(lite), ...thingSources },
         paint,
@@ -493,6 +493,7 @@ function moveOrStand() {
     if (scrollY > layout.start + pinned - 80) scrollBy({ top: grown, behavior: "instant" })
     read()
     if (isStill()) {
+        steps.halt()
         flux?.pause(true)
         root.classList.remove("flows", "boxed")
         for (const thing of things) {

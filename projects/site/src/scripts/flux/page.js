@@ -5,9 +5,10 @@ import { contextOptions, programs } from "./gl.js"
 /**
  * Starts the current behind the page. `paint` runs for every frame with everything it needs to know, and
  * answers false while nothing of it is on the screen. All places in it count from the top of the canvas, which lies at `top` in the page and
- * `above` over the screen. `stands` says when the canvas stays where it is on the screen instead of moving with the page. The current flows as soon as
- * it can, and `sources` get ready meanwhile, the first ones first: `made` holds each of them as soon as it is, because a graphics driver can
- * take seconds over one. `setup` gets the context right away. Resolves to null when
+ * `above` over the screen. Whatever it draws has its place in the page and not on the screen: The browser may scroll before the next picture
+ * is ready, and what follows the screen would jump in that one. `before` runs ahead of every frame, for whoever moves the page.
+ * The current flows as soon as it can, and `sources` get ready meanwhile, the first ones first: `made` holds each of them as soon as it is,
+ * because a graphics driver can take seconds over one. `setup` gets the context right away. Resolves to null when
  * the browser cannot draw the current, and the page keeps its still picture.
  * A phone takes the graphics memory from a page that waits long in the background. `onLost` hears of it, and `onBack` once the
  * browser gave it back and the current flows again
@@ -39,7 +40,7 @@ export async function startFlux(canvas, { onLost, onBack, ...scene }) {
 }
 
 /** One run of the current, from the first shader until the canvas loses its context */
-async function flow(canvas, { sources = {}, setup, paint, stands = () => false }) {
+async function flow(canvas, { sources = {}, setup, paint, before }) {
     const gl = canvas.getContext("webgl2", contextOptions)
     if (!gl) return null
     const get = (group) =>
@@ -61,19 +62,27 @@ async function flow(canvas, { sources = {}, setup, paint, stands = () => false }
     const size = { width: 0, height: 0, density: 1 }
     let detail = 1,
         over = 0,
-        long = 0
+        long = 0,
+        lastY = scrollY
     // Its own height does not count, or a canvas at the end of the page would make the page longer
-    const page = new ResizeObserver(() => (long = document.body.offsetTop + document.body.offsetHeight))
+    const measure = () => {
+        long = document.body.offsetTop + document.body.offsetHeight
+        canvas.style.maxHeight = `${long}px`
+    }
+    const page = new ResizeObserver(measure)
     page.observe(document.body)
     signal.addEventListener("abort", () => page.disconnect())
+    measure()
     /** Brings the canvas to where the page is, and answers where in the page it lies then */
     const follow = () => {
-        const still = stands() || long < size.height
-        canvas.toggleAttribute("data-stands", still)
-        const top = still ? scrollY - over : Math.max(0, Math.min(scrollY - over, long - size.height)),
-            move = still ? "" : `translateY(${top}px)`
+        // While the page moves, the canvas lies ahead by as much as the page moves until the next frame. Steps of four stay whole pixels on
+        // screens with one and a quarter or one and a half of them per point
+        const ahead = Math.max(-over, Math.min(over, Math.round((scrollY - lastY) / 4) * 4))
+        lastY = scrollY
+        const top = Math.max(0, Math.min(scrollY - over + ahead, long - size.height)),
+            move = `translateY(${top}px)`
         if (canvas.style.transform !== move) canvas.style.transform = move
-        return { top, still }
+        return { top, moves: ahead !== 0 }
     }
     const resize = () => {
         const { clientWidth: width, clientHeight: height } = canvas
@@ -108,7 +117,7 @@ async function flow(canvas, { sources = {}, setup, paint, stands = () => false }
         (event) => {
             // A finger that starts a scroll is no click
             if (event.pointerType === "touch") return
-            Object.assign(ripple, { x: event.clientX, y: event.clientY, age: 0 })
+            Object.assign(ripple, { x: event.clientX, y: event.clientY + scrollY, age: 0 })
         },
         { passive: true, signal },
     )
@@ -124,6 +133,7 @@ async function flow(canvas, { sources = {}, setup, paint, stands = () => false }
     const draw = (now) => {
         frame = 0
         if (!running || document.hidden) return
+        before?.(now)
         const passed = last ? now - last : 16
         last = now
         const dt = Math.min(0.05, passed / 1000)
@@ -146,7 +156,7 @@ async function flow(canvas, { sources = {}, setup, paint, stands = () => false }
         pointer.on += ((pointer.here ? 1 : 0) - pointer.on) * (1 - Math.exp(-dt * 3))
         pointer.shiftX = pointer.on * (pointer.x / size.width - 0.5)
         pointer.shiftY = pointer.on * (pointer.y / innerHeight - 0.5)
-        const { top, still } = follow(),
+        const { top, moves } = follow(),
             above = scrollY - top
         ripple.age = Math.min(9, ripple.age + dt)
         const unit = Math.min(1.45, Math.max(0.56, size.width / 1500))
@@ -160,10 +170,10 @@ async function flow(canvas, { sources = {}, setup, paint, stands = () => false }
             passed: Math.min(250, passed) / 1000,
             top,
             above,
-            // What lies past the screen does not have to be drawn while the canvas stands still
-            clip: still ? [above, above + innerHeight] : null,
+            // What lies further past the screen does not have to be drawn while the page stands still
+            clip: moves ? null : [above - over, above + innerHeight + over],
             pointer: { ...pointer, y: pointer.y + above },
-            ripple: { ...ripple, y: ripple.y + above },
+            ripple: { ...ripple, y: ripple.y - top },
             unit,
         })
         if (!shown) {
