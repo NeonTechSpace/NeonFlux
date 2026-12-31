@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { PresetChange, PresetFamily, PresetName, PresetPlan } from "@neonflux/contracts/presets"
 import { ConfigForm } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
@@ -142,6 +142,9 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
     const { data, configRevision: revision, jobs } = props.remote,
         common = { queue: props.queue, connected: props.connected, jobs }
     const confirmedTokenRef = useRef<Partial<Record<PresetName, string>>>({})
+    const cards = useRef<HTMLDivElement>(null)
+    // Keep an open receipt at the size the owner reviewed. Other plans still use their live tokens and changes
+    const [submission, setSubmission] = useState<{ plan: PresetPlan; heights: Map<string, string>; body: string }>()
     const target = useDraftScope()?.target ?? (typeof window === "undefined" ? "" : window.location.hash.slice(1))
     useEffect(() => {
         if (!target?.startsWith("preset-")) return
@@ -160,13 +163,16 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
             </span>
         </li>
     )
-    const renderCard = (plan: PresetPlan, gives: string) => {
+    const renderCard = (live: PresetPlan, gives: string) => {
+        const receipt = submission?.plan.name === live.name && !live.changes.length
+        const plan = receipt ? submission.plan : live
         const meta = presets[plan.name],
             count = plan.changes.length
         return (
             <article
                 className="preset-card living"
                 id={"preset-" + plan.name}
+                style={{ minHeight: submission?.heights.get("preset-" + plan.name) }}
                 tabIndex={-1}
                 aria-labelledby={`preset-${plan.name}-name`}
                 key={plan.name}
@@ -187,9 +193,26 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
                                 ))}
                             </ul>
                         </div>
-                        <details className="preset-changes">
+                        <details
+                            className="preset-changes"
+                            onSubmitCapture={(event) => {
+                                const heights = new Map<string, string>()
+                                cards.current?.querySelectorAll<HTMLElement>(".preset-card").forEach((card) => {
+                                    heights.set(card.id, window.getComputedStyle(card).height)
+                                })
+                                const body = window.getComputedStyle(event.currentTarget.lastElementChild!).height
+                                setSubmission({ plan, heights, body })
+                            }}
+                            onToggle={(event) => {
+                                if (!event.currentTarget.open && submission?.plan.name === plan.name)
+                                    setSubmission(undefined)
+                            }}
+                        >
                             <summary>{count === 1 ? "See the 1 change" : `See all ${count} changes`}</summary>
-                            <div>
+                            <div
+                                className={submission?.plan.name === plan.name ? "preset-receipt" : undefined}
+                                style={{ height: submission?.plan.name === plan.name ? submission.body : undefined }}
+                            >
                                 <div
                                     className="preset-list"
                                     role="group"
@@ -205,36 +228,42 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
                                         </div>
                                     ))}
                                 </div>
-                                <ConfigForm<"presets">
-                                    key={plan.name}
-                                    {...common}
-                                    embedded
-                                    draftKey={`preset:${plan.name}`}
-                                    title={`Apply ${plan.name}`}
-                                    description=""
-                                    submitLabel="Apply preset"
-                                    snapshot={{ revision, values: { confirm: false } }}
-                                    operation={(values) => {
-                                        if (!values.confirm || confirmedTokenRef.current[plan.name] !== plan.token)
-                                            throw new FormInputError(
-                                                "A setting changed in the meantime. Look at the list again and confirm it once more",
-                                            )
-                                        return { type: "apply", name: plan.name, token: plan.token }
-                                    }}
-                                    fields={(values, edit, disabled) => (
-                                        <PresetConfirmField
-                                            token={plan.token}
-                                            changeCount={count}
-                                            confirmed={Boolean(values.confirm)}
-                                            disabled={disabled}
-                                            onConfirm={(checked) => {
-                                                if (checked) confirmedTokenRef.current[plan.name] = plan.token
-                                                else delete confirmedTokenRef.current[plan.name]
-                                                edit("confirm", checked)
-                                            }}
-                                        />
-                                    )}
-                                />
+                                {receipt ? (
+                                    <p role="status" className="preset-matched">
+                                        Already set up
+                                    </p>
+                                ) : (
+                                    <ConfigForm<"presets">
+                                        key={plan.name}
+                                        {...common}
+                                        embedded
+                                        draftKey={`preset:${plan.name}`}
+                                        title={`Apply ${plan.name}`}
+                                        description=""
+                                        submitLabel="Apply preset"
+                                        snapshot={{ revision, values: { confirm: false } }}
+                                        operation={(values) => {
+                                            if (!values.confirm || confirmedTokenRef.current[plan.name] !== plan.token)
+                                                throw new FormInputError(
+                                                    "A setting changed in the meantime. Look at the list again and confirm it once more",
+                                                )
+                                            return { type: "apply", name: plan.name, token: plan.token }
+                                        }}
+                                        fields={(values, edit, disabled) => (
+                                            <PresetConfirmField
+                                                token={plan.token}
+                                                changeCount={count}
+                                                confirmed={Boolean(values.confirm)}
+                                                disabled={disabled}
+                                                onConfirm={(checked) => {
+                                                    if (checked) confirmedTokenRef.current[plan.name] = plan.token
+                                                    else delete confirmedTokenRef.current[plan.name]
+                                                    edit("confirm", checked)
+                                                }}
+                                            />
+                                        )}
+                                    />
+                                )}
                             </div>
                         </details>
                     </>
@@ -243,7 +272,7 @@ export function PresetSettings(props: ConfigSectionProps<"presets">) {
         )
     }
     return (
-        <div className="role-section">
+        <div className="role-section" ref={cards}>
             <OwnerNote section={props}>Only the server owner and Administrators can apply a preset</OwnerNote>
             {presetGroups.map((group) => {
                 const plans = data.presets.filter((plan) => plan.kind === group.kind)

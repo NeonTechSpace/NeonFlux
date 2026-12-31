@@ -448,7 +448,7 @@ export function Amount({
                     else onChange(next)
                 }}
             />
-            {(picked || !known) && children}
+            {picked || !known ? children : <div className="amount-slot" aria-hidden="true" />}
         </div>
     )
 }
@@ -719,9 +719,9 @@ export function SavedPicker({
     if (chosen && !latest) options.unshift({ id: value, name: named(chosen) })
     const { openSection } = section,
         write = onWrite ?? (openSection && (() => openSection("publishing")))
-    if (!options.length && !section.templatesLoading && !section.templatesError && !section.templatesHasMore)
+    if (!options.length && !section.templatesError && !section.templatesHasMore)
         return (
-            <div className="notice">
+            <div className="notice" aria-busy={section.templatesLoading || undefined} inert={section.templatesLoading}>
                 <p>There is no saved message yet</p>
                 {write && (
                     <button type="button" className="secondary" disabled={disabled} onClick={write}>
@@ -787,6 +787,7 @@ export function AskFirst({
     onConfirm,
     disabled = false,
     className = "secondary",
+    modal = false,
     label,
 }: {
     children: ReactNode
@@ -796,33 +797,37 @@ export function AskFirst({
     onConfirm: () => void
     disabled?: boolean | undefined
     className?: string
+    modal?: boolean
     /** Names the button where its words alone could mean several things */
     label?: string | undefined
 }) {
     const [asking, setAsking] = useState(false),
+        dialog = useRef<HTMLDialogElement>(null),
         root = useRef<HTMLDivElement>(null),
         opener = useRef<HTMLButtonElement>(null),
         asked = useRef(false)
-    // The pressed button is gone once the question stands there, so the focus goes along, first to the way back
+    // Move focus to the way back when asking, then return it to the opener
     useEffect(() => {
-        if (asking) root.current?.querySelector<HTMLElement>("[data-back]")?.focus()
-        else if (asked.current) opener.current?.focus()
+        if (asking) {
+            dialog.current?.showModal?.()
+            root.current?.querySelector<HTMLElement>("[data-back]")?.focus()
+        } else if (asked.current) opener.current?.focus()
         asked.current = asking
     }, [asking])
-    if (!asking)
-        return (
-            <button
-                ref={opener}
-                type="button"
-                className={className}
-                aria-label={label}
-                disabled={disabled}
-                onClick={() => setAsking(true)}
-            >
-                {children}
-            </button>
-        )
-    return (
+    const trigger = (
+        <button
+            ref={opener}
+            type="button"
+            className={className}
+            aria-label={label}
+            disabled={disabled}
+            onClick={() => setAsking(true)}
+        >
+            {children}
+        </button>
+    )
+    if (!asking) return trigger
+    const prompt = (
         <div
             ref={root}
             className="notice ask-first"
@@ -852,6 +857,15 @@ export function AskFirst({
                 </button>
             </div>
         </div>
+    )
+    if (!modal || typeof HTMLDialogElement === "undefined" || !HTMLDialogElement.prototype.showModal) return prompt
+    return (
+        <>
+            {trigger}
+            <dialog ref={dialog} className="member-confirm" aria-label={question} onCancel={() => setAsking(false)}>
+                {prompt}
+            </dialog>
+        </>
     )
 }
 

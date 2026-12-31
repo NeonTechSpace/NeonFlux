@@ -796,6 +796,24 @@ button.event-row[aria-expanded="true"] time::after {
     font-size: 22px;
     text-align: center;
 }
+/* The key form sets its own loading height, including wrapped modes and field labels */
+.new-item:has(.key-form[aria-busy]),
+.field-skeleton {
+    visibility: hidden;
+}
+.key-form[aria-busy] > :is(label, .modes, .actions)::before,
+.field-skeleton .with-preview > *::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 14px;
+    background: var(--sheet-2);
+    visibility: visible;
+}
+.key-form[aria-busy] > :is(label, .modes, .actions),
+.field-skeleton .with-preview > * {
+    position: relative;
+}
 .command-preview {
     display: grid;
     gap: 14px;
@@ -804,7 +822,12 @@ button.event-row[aria-expanded="true"] time::after {
     background: #0d0f19;
 }
 .command-preview > * {
+    grid-area: 1 / 1;
+    min-width: 0;
     margin: 0;
+}
+.command-preview > [aria-hidden] {
+    visibility: hidden;
 }
 
 /* Presets */
@@ -886,6 +909,31 @@ button.event-row[aria-expanded="true"] time::after {
     display: grid;
     gap: 14px;
     padding-bottom: 14px;
+}
+.preset-changes .actions > button[type="submit"] {
+    min-width: min(100%, 12em);
+}
+.preset-card:has(.preset-gains) {
+    grid-template-rows: auto auto minmax(min-content, 1fr) auto;
+}
+.preset-gains {
+    align-content: start;
+}
+.preset-receipt .panel-body > form {
+    order: 1;
+}
+.preset-receipt {
+    grid-template-rows: minmax(3lh, 1fr) auto;
+    overflow-y: auto;
+}
+.preset-receipt .preset-list {
+    max-height: none;
+    align-content: start;
+}
+.preset-receipt > .preset-matched {
+    display: grid;
+    align-content: center;
+    min-height: calc(46px + 20px + 44px);
 }
 .preset-list {
     display: grid;

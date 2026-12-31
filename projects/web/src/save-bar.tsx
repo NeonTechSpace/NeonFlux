@@ -26,6 +26,7 @@ export interface SaveEntry {
     busy: boolean
     /** The last save failed or the settings changed elsewhere, so the form itself needs a look */
     stuck: boolean
+    problem?: string | undefined
     /** Submits the form. Returns false when a field is missing or wrong, and shows which */
     submit: () => boolean
     discard: () => void
@@ -396,6 +397,31 @@ export function SaveBar({
 
     const show = list.length > 0 || away.length > 0 || saved
     const presence = useAnimatedMount(show, 220)
+    // At large text sizes the fixed bar can cover the focused field or the end of its picker
+    useEffect(() => {
+        const element = bar.current
+        const shell = element?.closest<HTMLElement>(".shell")
+        if (!element || !shell || typeof ResizeObserver === "undefined") return
+        const keepInView = () => {
+            shell.style.setProperty("--save-height", element.offsetHeight + "px")
+            const field = document.activeElement
+            if (!field?.matches("main input, main textarea, main select") || !shell.contains(field)) return
+            const top = shell.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0
+            const menu = field.closest(".search-picker")?.querySelector(".picker-results-inner")
+            const bottom = (menu ?? field).getBoundingClientRect().bottom
+            const room = field.getBoundingClientRect().top - top - 8
+            const covered = bottom - element.offsetTop + 12
+            if (room > 0 && covered > 0) window.scrollBy(0, Math.min(room, covered))
+        }
+        const observer = new ResizeObserver(keepInView)
+        observer.observe(element)
+        shell.addEventListener("focusin", keepInView)
+        return () => {
+            observer.disconnect()
+            shell.removeEventListener("focusin", keepInView)
+            shell.style.removeProperty("--save-height")
+        }
+    }, [presence.mounted])
     // The list names every changed field, so the headline counts them too. A form that only conflicts still counts
     const count = open.reduce((sum, [, entry]) => sum + Math.max(1, entry.changes.length), 0),
         pages = new Set(elsewhere.map((draft) => draft.section)).size
@@ -487,7 +513,20 @@ export function SaveBar({
                     )}
                 </div>
             )}
-            <div className="save-bar-row">
+            {list.some(([, entry]) => entry.problem) && (
+                <div className="save-problems" role="alert">
+                    {list.map(
+                        ([key, entry]) =>
+                            entry.problem && (
+                                <p key={key} className="notice error">
+                                    {entry.problem}
+                                </p>
+                            ),
+                    )}
+                </div>
+            )}
+            {/* With changes on other pages only, there is nothing here to save or discard */}
+            <div className="save-bar-row" data-elsewhere={(!list.length && !stuck && !saved) || undefined}>
                 <button
                     type="button"
                     className="save-bar-text"
@@ -511,31 +550,35 @@ export function SaveBar({
                         </small>
                     </span>
                 </button>
-                {list.length > 0 && (
-                    <>
-                        <button
-                            type="button"
-                            className={asking === "page" ? "danger-button" : "quiet"}
-                            disabled={!count}
-                            onClick={() => {
-                                if (asking !== "page") return setAsking("page")
-                                setAsking(undefined)
-                                for (const [, entry] of open) entry.discard()
-                            }}
-                        >
-                            {asking === "page" ? "Really discard?" : "Discard"}
-                        </button>
-                        <button
-                            type="button"
-                            className="save-bar-save"
-                            data-saving={saving ? "true" : undefined}
-                            disabled={!savable.length}
-                            onClick={save}
-                        >
-                            {count > 1 ? `Save ${count}` : "Save"}
-                        </button>
-                    </>
-                )}
+                <button
+                    type="button"
+                    aria-hidden={!list.length || undefined}
+                    className={asking === "page" ? "danger-button" : "quiet"}
+                    disabled={!count}
+                    onClick={() => {
+                        if (asking !== "page") return setAsking("page")
+                        setAsking(undefined)
+                        for (const [, entry] of open) entry.discard()
+                    }}
+                >
+                    <span className="action-size" aria-hidden="true">
+                        Really discard?
+                    </span>
+                    <span className="action-label">{asking === "page" ? "Really discard?" : "Discard"}</span>
+                </button>
+                <button
+                    type="button"
+                    aria-hidden={!list.length || undefined}
+                    className="save-bar-save"
+                    data-saving={saving ? "true" : undefined}
+                    disabled={!savable.length}
+                    onClick={save}
+                >
+                    <span className="action-size" aria-hidden="true">
+                        Save 99
+                    </span>
+                    <span className="action-label">{count > 1 ? `Save ${count}` : "Save"}</span>
+                </button>
             </div>
         </aside>
     )

@@ -63,6 +63,16 @@ Every picture goes through [Picture.astro](../projects/site/src/components/Pictu
 
 A shared feature page and its guides show a preview of their own from `public/previews/`, and every other page shows `public/og-image.png` with the robot. `node scripts/previews.mjs` draws them all, a feature's from its object, headline and short line in `src/features.js`, with the Chromium of the dashboard's browser tests, so it runs again after one of those changed
 
+### Nothing jumps
+
+On the website and in the dashboard, whatever a visitor did not ask to move keeps its place, while a page loads and after every press. What opens where it was pressed may push what is below it, and nothing above or beside it:
+
+- **Labels that change** share one cell with the longest one, which only takes up its room. On the website, `data-fit` holds it
+- **Chats, logs, search results and choices** have one height and scroll inside
+- **What loads later** has its size from the first paint: pictures, states, switches, notes and forms
+- **Choices from an earlier visit** apply before the first paint
+- **Browser tests** in `projects/site/tests/browser` and `projects/web/tests/browser` press through both and fail when a neighbor moves by more than a pixel
+
 ### Folding and dual-screen phones
 
 Square inner screens keep everything in one view. When the browser reports a hinge through the `horizontal-viewport-segments` or `vertical-viewport-segments` media features, words and the box take different halves of the screen, and in the docs the guides take one half and the page the other. [place.js](../projects/site/src/scripts/place.js) keeps the line being read in place when the phone opens or closes

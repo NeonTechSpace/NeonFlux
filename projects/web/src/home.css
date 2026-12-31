@@ -18,6 +18,17 @@
     letter-spacing: -0.04em;
     line-height: 0.98;
 }
+.home-head h1 {
+    display: grid;
+}
+.home-head h1::after {
+    content: attr(data-measure);
+    visibility: hidden;
+    grid-area: 1 / 1;
+}
+.home-head h1 > span {
+    grid-area: 1 / 1;
+}
 .home-search {
     display: flex;
     align-items: center;
@@ -75,6 +86,7 @@
 }
 
 .attention {
+    container: attention / inline-size;
     display: grid;
     gap: 14px;
 }
@@ -85,10 +97,41 @@
     gap: 6px 14px;
     color: var(--muted);
 }
+.attention-check .running-count {
+    min-width: min(100%, 13ch);
+    min-height: 1lh;
+    font-variant-numeric: tabular-nums;
+}
+.attention-check > p[role="status"] {
+    min-width: min(100%, 30ch);
+    min-height: 1lh;
+}
+.attention-check > button.quiet {
+    min-width: min(100%, 9em);
+    justify-content: flex-start;
+    text-align: left;
+}
+@container attention (max-width: 480px) {
+    .attention-check > p[role="status"] {
+        width: 100%;
+    }
+    .attention-check {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+@container attention (max-width: 310px) {
+    .attention-check > p[role="status"] {
+        min-height: 2lh;
+    }
+}
 .attention-check p[data-tone="error"] {
     color: var(--danger);
 }
-.attention-check p[data-tone="ok"]::before {
+.attention-check p[role="status"]:not([data-tone="ok"])::before {
+    visibility: hidden;
+}
+.attention-check p[role="status"]::before {
     content: "";
     display: inline-block;
     width: 10px;
@@ -143,6 +186,7 @@
     background: linear-gradient(180deg, rgb(var(--area-rgb) / 27%), rgb(var(--area-rgb) / 6%) 56%), var(--sheet);
 }
 .door-tile h2 {
+    overflow-wrap: anywhere;
     font-size: 28px;
     letter-spacing: -0.025em;
 }
@@ -180,7 +224,7 @@
 }
 /* A full dot runs, a half one waits for setup, a ring is off */
 .door-tile li a[data-state]::before,
-.feature-parts a:is([data-state="on"], [data-state="setup"])::before,
+.feature-parts a::before,
 .state-mark::before {
     content: "";
     width: 11px;
@@ -243,6 +287,7 @@
     border-top: 0;
 }
 .feature-row h2 {
+    overflow-wrap: anywhere;
     font-size: 27px;
     letter-spacing: -0.022em;
 }
@@ -272,14 +317,20 @@
     font-size: 17px;
     font-weight: 600;
 }
+.feature-parts a:not([data-state="on"], [data-state="setup"])::before,
+.state-mark[aria-hidden] {
+    visibility: hidden;
+}
 .feature-parts a:is([data-state="on"], [data-state="setup"]) {
     color: var(--bright);
 }
 .feature-row-note {
     grid-column: 3;
+    min-height: 2lh;
     color: var(--amber);
 }
 .feature-row > .state-mark {
+    min-width: calc(3ch + 21px);
     grid-row: 1;
     grid-column: 4;
 }
@@ -364,6 +415,8 @@
         content: ",";
     }
     .door-tile li {
+        min-width: 0;
+        overflow-wrap: anywhere;
         display: inline;
     }
     .door-tile li a,

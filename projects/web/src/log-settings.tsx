@@ -643,10 +643,10 @@ function PlaceFields({
             ]}
         />
     )
-    if (!single)
-        return (
-            <>
-                {way}
+    return (
+        <>
+            {way}
+            {!single ? (
                 <ul className="log-topics">
                     {topicOrder.map((category) => (
                         <li key={category} style={{ borderColor: topics[category].color }}>
@@ -654,39 +654,40 @@ function PlaceFields({
                         </li>
                     ))}
                 </ul>
-            </>
-        )
-    return (
-        <div className="with-preview">
-            <div>
-                {way}
-                {picker("Channel", "channelId")}
-                {!values.channelId && (
-                    <p className="field-help">Pick one only staff can see. Logs repeat deleted messages</p>
-                )}
-                <Check
-                    label="Voice channels too"
-                    checked={Boolean(values.voice)}
-                    disabled={disabled}
-                    onChange={(checked) => edit("voice", checked)}
-                />
-            </div>
-            <div>
-                <FluxerMessagePreview
-                    heading="Example"
-                    showDisclaimer={false}
-                    channelLabel={values.channelId ? channelName(String(values.channelId), catalog) : "staff-logs"}
-                    message={{
-                        content: "",
-                        embed: {
-                            title: "Message deleted",
-                            description:
-                                "Author: @Robin\nChannel: #general\nText:\n```\nIs anyone up for a game tonight?\n```\nWhen: 6:42 PM · Record #1042",
-                            color: 0x0e7490,
-                        },
-                    }}
-                />
-            </div>
-        </div>
+            ) : (
+                <div className="with-preview">
+                    <div>
+                        {picker("Channel", "channelId")}
+                        {!values.channelId && (
+                            <p className="field-help">Pick one only staff can see. Logs repeat deleted messages</p>
+                        )}
+                        <Check
+                            label="Voice channels too"
+                            checked={Boolean(values.voice)}
+                            disabled={disabled}
+                            onChange={(checked) => edit("voice", checked)}
+                        />
+                    </div>
+                    <div>
+                        <FluxerMessagePreview
+                            heading="Example"
+                            showDisclaimer={false}
+                            channelLabel={
+                                values.channelId ? channelName(String(values.channelId), catalog) : "staff-logs"
+                            }
+                            message={{
+                                content: "",
+                                embed: {
+                                    title: "Message deleted",
+                                    description:
+                                        "Author: @Robin\nChannel: #general\nText:\n```\nIs anyone up for a game tonight?\n```\nWhen: 6:42 PM · Record #1042",
+                                    color: 0x0e7490,
+                                },
+                            }}
+                        />
+                    </div>
+                </div>
+            )}
+        </>
     )
 }

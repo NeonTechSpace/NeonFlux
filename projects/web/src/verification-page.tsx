@@ -499,26 +499,41 @@ export function VerificationChallenge({
         </>
     )
     // Who wants no motion reads what moves here before the clock starts, with the way around it right beside Start
-    const calm = Boolean(reducedMotion) && view?.status === "issued"
-    const help = view && !solved && !view.deliveryExpired && (
-        <details
-            className="gate-help"
-            data-beside={calm || undefined}
-            onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
-        >
-            <summary>Let the staff decide instead</summary>
-            <p>Send this to an administrator of the server</p>
-            <p className="copy-row">
-                <code>
-                    {review} {view.challengeId}
-                </code>
-                <CopyButton value={`${review} ${view.challengeId}`} label="review command" />
-            </p>
-            <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
-                Check again
-            </button>
-        </details>
-    )
+    const calm = Boolean(reducedMotion) && (!view || view.status === "issued")
+    const help =
+        !view && !error ? (
+            <details
+                className="gate-help"
+                data-beside={calm || undefined}
+                inert
+                aria-hidden="true"
+                style={{ visibility: "hidden" }}
+            >
+                <summary>Let the staff decide instead</summary>
+            </details>
+        ) : (
+            view &&
+            !solved &&
+            !view.deliveryExpired && (
+                <details
+                    className="gate-help"
+                    data-beside={calm || undefined}
+                    onToggle={(event) => setAssistanceOpen(event.currentTarget.open)}
+                >
+                    <summary>Let the staff decide instead</summary>
+                    <p>Send this to an administrator of the server</p>
+                    <p className="copy-row">
+                        <code>
+                            {review} {view.challengeId}
+                        </code>
+                        <CopyButton value={`${review} ${view.challengeId}`} label="review command" />
+                    </p>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => request("inspect")}>
+                        Check again
+                    </button>
+                </details>
+            )
+        )
     const who = (
         <p className="gate-who">
             <span>Signed in as {userName}</span>
@@ -654,9 +669,11 @@ export function VerificationChallenge({
                     <p role="status" className="visually-hidden">
                         Loading your check…
                     </p>
+                    <MotionNote source={reducedMotion} />
                     <button type="button" className="button" disabled>
                         Start
                     </button>
+                    {calm && help}
                 </>
             )}
             {view?.status === "issued" && (
@@ -686,19 +703,21 @@ export function VerificationChallenge({
                     </button>
                     {calm && help}
                     {error && failure(failedOperation)}
-                    <aside className="gate-privacy" aria-label="Verification privacy notice">
-                        {view.turnstile && (
-                            <>
-                                <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noreferrer">
-                                    Cloudflare Turnstile
-                                </a>{" "}
-                                checks the browser.{" "}
-                            </>
-                        )}
-                        NeonFlux does not save your IP or track you across servers. Send it <code>!mydata</code> to get
-                        or delete your data
-                    </aside>
                 </>
+            )}
+            {((!view && !error) || view?.status === "issued") && (
+                <aside className="gate-privacy" aria-label="Verification privacy notice">
+                    {view?.turnstile && (
+                        <>
+                            <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noreferrer">
+                                Cloudflare Turnstile
+                            </a>{" "}
+                            checks the browser.{" "}
+                        </>
+                    )}
+                    NeonFlux does not save your IP or track you across servers. Send it <code>!mydata</code> to get or
+                    delete your data
+                </aside>
             )}
             {active && (
                 <>

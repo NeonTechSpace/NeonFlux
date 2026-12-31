@@ -1085,6 +1085,7 @@ export function ServerDashboard({
                             )}
                             {opened && <FeatureArt name={memberFeatureNames[opened]} size={72} />}
                             <h1>{shown || serverId ? named : "Member features"}</h1>
+                            {!ownFeatures && <div className="feature-tabs member-tabs-loading" aria-hidden="true" />}
                             {(pages.length > 1 || (!shown && pages.length > 0)) && (
                                 <TabStrip label="Your pages" open={shown}>
                                     {pages.map(({ id }) => (

@@ -279,9 +279,9 @@ export function OnboardingSettings(props: Props) {
     const greeting = (delivery: string): ReactNode => {
         const route = delivery === "dm" ? "dm" : "welcome",
             current = props.checklist?.routes?.[route]
-        if (!current || current.enabled) return null
+        if (current?.enabled || (!current && props.checklist)) return null
         return (
-            <div className="notice" role="status">
+            <div className="notice" role="status" aria-busy={!current || undefined} inert={!current}>
                 <span>
                     {route === "dm" ? "The direct message to newcomers" : "The welcome in a channel"} is off, so nobody
                     gets this

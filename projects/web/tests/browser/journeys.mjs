@@ -234,3 +234,86 @@ test(
         }
     },
 )
+
+test(
+    "Loading keys, editing General and filtering search keep neighboring controls in place",
+    { timeout: 40000 },
+    async (t) => {
+        const route = await browserAssets()
+        const browser = await chromium.launch()
+        t.after(() => browser.close())
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" })
+        page.setDefaultTimeout(5000)
+        await page.route("**/*", route)
+        const keys = Promise.withResolvers()
+        const serverId = "1500000000000000001"
+        await page.addInitScript((id) => {
+            window.scenario = {
+                serverId: id,
+                channelId: "1500000000000000003",
+                session: {
+                    sessionToken: "test",
+                    user: { id: "1500000000000000002", name: "Manager" },
+                    mode: "multi",
+                    servers: [{ id, name: "Sample", icon: null }],
+                },
+            }
+        }, serverId)
+        await page.exposeFunction("callBackend", async (_kind, name) => {
+            if (name === "dashboardMcp:list") return keys.promise
+            if (name === "dashboardViews:messages") return { serverId, jobs: [] }
+            if (name === "dashboardViews:general") return { serverId, prefix: "!", replyStyle: "embed", revision: 0 }
+            if (name === "dashboardConfiguration:snapshot")
+                return {
+                    family: "nickname",
+                    serverId,
+                    configRevision: 0,
+                    jobs: [],
+                    data: { settings: { nickname: null, revision: 0, result: null } },
+                }
+            throw new Error(name)
+        })
+        await page.goto("https://fixture.invalid/")
+        const steady = async (target, action) => {
+            await target.waitFor()
+            await page.evaluate(() => document.fonts.ready)
+            const box = () =>
+                target.evaluate((node) => {
+                    const rect = node.getBoundingClientRect()
+                    return [rect.x + scrollX, rect.y + scrollY, rect.width, rect.height]
+                })
+            const before = await box()
+            await action()
+            const after = await box()
+            assert.ok(
+                after.every((value, i) => Math.abs(value - before[i]) <= 1),
+                JSON.stringify({ target: String(target), before, after }),
+            )
+        }
+        await steady(page.locator("summary").filter({ hasText: "MCP address" }), async () => {
+            keys.resolve({ tokens: [] })
+            await page.getByRole("form", { name: "Create a key" }).waitFor()
+        })
+        await page.evaluate(() => window.openView("general"))
+        const save = page.getByRole("button", { name: "Save", exact: true })
+        await steady(page.getByRole("link", { name: "Dashboard link" }), async () => {
+            await page.getByLabel("Prefix", { exact: true }).fill("??")
+            await save.waitFor()
+        })
+        await steady(save, () => page.getByRole("button", { name: "Discard", exact: true }).click())
+        await page.getByRole("button", { name: "Really discard?" }).click()
+        await steady(page.getByLabel("Nickname", { exact: true }), () =>
+            page.getByLabel("Reply style").selectOption("text"),
+        )
+        await page.keyboard.press("Control+k")
+        await steady(page.getByRole("dialog"), () => page.getByRole("dialog").locator("input").fill("zzzzzzz"))
+        await page.keyboard.press("Escape")
+        await page.evaluate(() => window.openView("messages"))
+        const channel = page.getByRole("combobox", { name: "Channel" })
+        await steady(page.getByRole("button", { name: "Add embed" }), async () => {
+            await channel.click()
+            await page.getByRole("option", { name: "announcements" }).waitFor()
+        })
+        await steady(page.getByRole("listbox"), () => channel.fill("zzzzz"))
+    },
+)

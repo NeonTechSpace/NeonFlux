@@ -7,6 +7,7 @@ export function carryLight(): void {
 
 /** The website's ticket leads to the settings of tickets with this mark, which goes once it was seen */
 export function lightArrival(): void {
+    const { location, history } = window
     if (location.hash !== "#ticket") return
     history.replaceState(history.state, "", location.pathname + location.search)
     carryLight()

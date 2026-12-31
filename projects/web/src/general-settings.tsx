@@ -15,17 +15,87 @@ import { useLiveQuery } from "./live-query"
 import { LoadProblem } from "./load-problem"
 import { requestError } from "./request-error"
 import { SectionSkeleton } from "./section-skeleton"
-import { FormInputError, SettingsForm } from "./settings-form"
+import { FormInputError, SettingsForm, type SettingsFormProps } from "./settings-form"
 
 /** The General section: The command prefix, the reply style and the bot nickname */
 const replyStyles = { embed: "In a box", text: "Plain text" }
+// Both replies share one grid cell. Changing the style leaves the nickname field in place
+const generalFields: SettingsFormProps["fields"] = (values, edit, disabled) => (
+    <div className="with-preview">
+        <div>
+            <label>
+                Prefix
+                <input
+                    className="short-input"
+                    required
+                    minLength={1}
+                    maxLength={5}
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={String(values.prefix)}
+                    disabled={disabled}
+                    onChange={(event) => edit("prefix", event.target.value)}
+                />
+            </label>
+            <label>
+                Reply style
+                <select
+                    value={String(values.replyStyle)}
+                    disabled={disabled}
+                    onChange={(event) => edit("replyStyle", event.target.value)}
+                >
+                    {Object.entries(replyStyles).map(([style, name]) => (
+                        <option key={style} value={style}>
+                            {name}
+                        </option>
+                    ))}
+                </select>
+            </label>
+        </div>
+        <div className="command-preview">
+            {Object.keys(replyStyles).map((style) => (
+                <div key={style} aria-hidden={values.replyStyle !== style || undefined}>
+                    <FluxerMessagePreview
+                        hideChrome
+                        showDisclaimer={false}
+                        prompt={{ name: "You", text: String(values.prefix) + "help" }}
+                        message={
+                            style === "text"
+                                ? {
+                                      content: "**Commands you can use**\nTry " + String(values.prefix) + "help basics",
+                                  }
+                                : {
+                                      content: "",
+                                      embed: {
+                                          title: "Commands you can use",
+                                          description: "Try " + String(values.prefix) + "help basics",
+                                      },
+                                  }
+                        }
+                    />
+                </div>
+            ))}
+        </div>
+    </div>
+)
+
 export function GeneralSection({ client, sessionToken, serverId, connected }: SectionProps) {
     const { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.general, { sessionToken, serverId })
     return (
         <>
             {error && <LoadProblem>The settings could not be loaded. Unsaved changes are kept</LoadProblem>}
             {!remote ? (
-                !error && <SectionSkeleton label="Loading live settings…" />
+                !error && (
+                    <section className="panel panel-plain" aria-busy="true">
+                        <p className="visually-hidden" role="status">
+                            Loading live settings…
+                        </p>
+                        <div className="field-skeleton" inert aria-hidden="true">
+                            {generalFields({ prefix: "", replyStyle: "" }, () => {}, true)}
+                        </div>
+                    </section>
+                )
             ) : (
                 <SettingsForm
                     title="General"
@@ -66,64 +136,7 @@ export function GeneralSection({ client, sessionToken, serverId, connected }: Se
                             ...(Object.keys(expectedFieldRevs).length ? { expectedFieldRevs } : {}),
                         })
                     }}
-                    fields={(values, edit, disabled) => (
-                        <div className="with-preview">
-                            <div>
-                                <label>
-                                    Prefix
-                                    <input
-                                        className="short-input"
-                                        required
-                                        minLength={1}
-                                        maxLength={5}
-                                        autoCapitalize="off"
-                                        autoComplete="off"
-                                        spellCheck={false}
-                                        value={String(values.prefix)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("prefix", event.target.value)}
-                                    />
-                                </label>
-                                <label>
-                                    Reply style
-                                    <select
-                                        value={String(values.replyStyle)}
-                                        disabled={disabled}
-                                        onChange={(event) => edit("replyStyle", event.target.value)}
-                                    >
-                                        {Object.entries(replyStyles).map(([style, name]) => (
-                                            <option key={style} value={style}>
-                                                {name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                            </div>
-                            <div className="command-preview">
-                                <FluxerMessagePreview
-                                    hideChrome
-                                    showDisclaimer={false}
-                                    prompt={{ name: "You", text: String(values.prefix) + "help" }}
-                                    message={
-                                        values.replyStyle === "text"
-                                            ? {
-                                                  content:
-                                                      "**Commands you can use**\nTry " +
-                                                      String(values.prefix) +
-                                                      "help basics",
-                                              }
-                                            : {
-                                                  content: "",
-                                                  embed: {
-                                                      title: "Commands you can use",
-                                                      description: "Try " + String(values.prefix) + "help basics",
-                                                  },
-                                              }
-                                    }
-                                />
-                            </div>
-                        </div>
-                    )}
+                    fields={generalFields}
                 />
             )}
             <NicknameSection client={client} sessionToken={sessionToken} serverId={serverId} connected={connected} />

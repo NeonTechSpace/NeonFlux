@@ -1286,7 +1286,7 @@ export function SettingsForm({
               ),
           }))
         : []
-    const barEntryKey = JSON.stringify([inBarNow, title, changes, ready, busy, Boolean(error), changed, auto])
+    const barEntryKey = JSON.stringify([inBarNow, title, changes, ready, busy, error, errorTick, changed, auto])
     useEffect(() => {
         if (!bar || !inBarNow) return
         bar.set(key, {
@@ -1296,6 +1296,7 @@ export function SettingsForm({
             ready,
             busy,
             stuck: Boolean(error) || changed,
+            problem: error ? named(error) : undefined,
             submit: submitForm,
             discard: () => discard(""),
             reveal: () => {
@@ -1607,7 +1608,7 @@ export function SettingsForm({
                         {!effectiveFresh && <span className="muted">Syncing latest settings…</span>}
                     </div>
                 </form>
-                {error && (
+                {error && !inBarNow && (
                     <p key={errorTick} className="notice error" role="alert" data-error-tick={errorTick || undefined}>
                         {named(error)}
                     </p>

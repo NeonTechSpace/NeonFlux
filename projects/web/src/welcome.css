@@ -15,11 +15,23 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px 24px;
+    flex-wrap: wrap;
 }
-.switch-head > label {
+.switch-head > label:has(> input) {
     flex: none;
+    max-width: 100%;
     color: var(--muted);
     font-weight: 700;
+}
+.switch-head h2 {
+    flex: 1 1 6em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.switch-head > label span {
+    width: 7.5em;
+    min-width: 0;
+    text-align: right;
 }
 .switch-head > label:has(:checked) {
     color: var(--bright);
@@ -919,6 +931,28 @@ button.secondary.copy-button.is-failed {
     flex: 1 1 240px;
     min-width: 0;
 }
+.members-results {
+    block-size: min(12lh, 38dvh);
+    overflow: auto;
+    scrollbar-gutter: stable;
+    scroll-padding-block: 8px;
+}
+.member-confirm {
+    padding: 0;
+    margin: auto;
+    max-width: min(420px, 90vw);
+    border: 0;
+    border-radius: 18px;
+    background: var(--sheet);
+    overflow-wrap: anywhere;
+}
+.member-confirm::backdrop {
+    background: rgb(5 6 16 / 74%);
+}
+.member-rows > li > :is(button, .member-action) {
+    flex: 0 1 11rem;
+    min-height: 46px;
+}
 .member-rows {
     display: grid;
     margin: 10px 0 0;
@@ -935,6 +969,13 @@ button.secondary.copy-button.is-failed {
     gap: 8px 18px;
     min-height: 68px;
     padding: 10px 0;
+}
+@container panel (max-width: 360px) {
+    .member-rows > li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: start;
+    }
 }
 .member-rows > li + li {
     border-top: 1px solid var(--line);

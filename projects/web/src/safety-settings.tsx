@@ -417,11 +417,20 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                         disabled={disabled}
                                         onChange={(value) => edit("defcon", value)}
                                     />
-                                    {values.defcon !== String(settings.defcon) && (
-                                        <p className="field-help" role="status">
-                                            {levels.find((entry) => entry.value === values.defcon)?.effect}
-                                        </p>
-                                    )}
+                                    <p className="field-help level-effect" role="status">
+                                        {levels.map((entry) => (
+                                            <span
+                                                key={entry.value}
+                                                aria-hidden={
+                                                    entry.value !== values.defcon ||
+                                                    values.defcon === String(settings.defcon) ||
+                                                    undefined
+                                                }
+                                            >
+                                                {entry.effect}
+                                            </span>
+                                        ))}
+                                    </p>
                                 </>
                             ),
                         })}

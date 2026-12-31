@@ -484,7 +484,9 @@ function Attention({
                         {all ? "Show fewer" : `Show all ${tasks.length}`}
                     </button>
                 )}
-                {running && <p>{running}</p>}
+                <p className="running-count" aria-hidden={!running || undefined}>
+                    {running}
+                </p>
                 <p role={line.tone ? "alert" : "status"} data-tone={line.tone ?? (model.isOk ? "ok" : undefined)}>
                     {line.text}
                     {model.cooldownNote && <span> · {model.cooldownNote}</span>}
@@ -589,7 +591,9 @@ export function OverviewSection({
             {error && <LoadProblem>What is set up could not be loaded</LoadProblem>}
             <header className="home-head">
                 <div>
-                    <h1>{headline}</h1>
+                    <h1 data-measure={"All good in " + name}>
+                        <span>{headline}</span>
+                    </h1>
                     {openSearch && (
                         <button type="button" className="home-search" onClick={openSearch}>
                             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">

@@ -60,6 +60,7 @@ export function AreaPage({
             <ul className="feature-list">
                 {area.features.map((feature) => {
                     const first = openingPart(feature, states)
+                    const status = featureState(feature, states)
                     return (
                         <li key={feature.name} className="feature-row">
                             <FeatureArt name={feature.name} size={64} />
@@ -90,13 +91,19 @@ export function AreaPage({
                                     })}
                                 </ul>
                             )}
-                            {feature.name === "Feeds" && missing.length > 0 && (
-                                <p className="feature-row-note">
-                                    {missing.map((id) => (id === "youtube" ? "YouTube" : "Twitch")).join(" and ")}{" "}
-                                    {missing.length === 1 ? "needs" : "need"} a key from whoever hosts this bot
+                            {feature.name === "Feeds" && (
+                                <p className="feature-row-note" aria-hidden={!missing.length || undefined}>
+                                    {missing.length > 0 && (
+                                        <>
+                                            {missing
+                                                .map((id) => (id === "youtube" ? "YouTube" : "Twitch"))
+                                                .join(" and ")}{" "}
+                                            {missing.length === 1 ? "needs" : "need"} a key from whoever hosts this bot
+                                        </>
+                                    )}
                                 </p>
                             )}
-                            <StateMark state={featureState(feature, states)} />
+                            {status ? <StateMark state={status} /> : <span className="state-mark" aria-hidden="true" />}
                         </li>
                     )
                 })}

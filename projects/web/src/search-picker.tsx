@@ -105,6 +105,17 @@ export function SearchPicker({
         keyboardNavRef.current = false
         optionRefs.current[clampedActive]?.scrollIntoView?.({ block: "nearest" })
     }, [open, clampedActive])
+    // The chosen ones stand in one row, which slides to the one that came last
+    const strip = useRef<HTMLDivElement>(null)
+    const chosenBefore = useRef(value.length)
+    useEffect(() => {
+        const row = strip.current
+        if (row) {
+            row.toggleAttribute("data-more", row.scrollWidth > row.clientWidth + 1)
+            if (value.length > chosenBefore.current) row.scrollLeft = row.scrollWidth
+        }
+        chosenBefore.current = value.length
+    }, [value.length, open])
     const nameOf = (item: string) => names.get(item) ?? `Unavailable (${item})`
     const chosen = !multiple && value[0] !== undefined ? nameOf(value[0]) : ""
     const remove = (item: string) => (
@@ -162,13 +173,16 @@ export function SearchPicker({
                     setOpen(true)
                 }}
             >
-                {multiple &&
-                    value.map((selected) => (
-                        <span className="selected-option" key={selected}>
-                            {nameOf(selected)}
-                            {remove(selected)}
-                        </span>
-                    ))}
+                {multiple && value.length > 0 && (
+                    <div ref={strip} className="picker-selections">
+                        {value.map((selected) => (
+                            <span className="selected-option" key={selected}>
+                                {nameOf(selected)}
+                                {remove(selected)}
+                            </span>
+                        ))}
+                    </div>
+                )}
                 <input
                     ref={inputRef}
                     id={`${id}-input`}
@@ -263,7 +277,7 @@ export function SearchPicker({
                             inputRef.current?.focus({ preventScroll: true })
                         }}
                     >
-                        Clear
+                        Clear {value.length}
                     </button>
                 )}
             </div>

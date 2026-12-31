@@ -213,6 +213,7 @@ kbd {
 }
 .server-icon {
     display: inline-grid;
+    min-width: 1.8em;
     place-items: center;
     width: 38px;
     height: 38px;
@@ -410,7 +411,7 @@ kbd {
     gap: 14px 20px;
 }
 .feature-head h1 {
-    flex: 1;
+    flex: 1 1 min(100%, 4em);
     min-width: 0;
     overflow-wrap: anywhere;
     font-size: clamp(32px, 4.2cqi, 46px);
@@ -441,6 +442,29 @@ kbd {
     .feature-back {
         display: grid;
     }
+}
+.feature-power {
+    display: grid;
+    max-width: 100%;
+    min-width: 0;
+}
+.feature-power > .power {
+    grid-area: 1 / 1;
+    justify-content: flex-end;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.power-size {
+    visibility: hidden;
+    min-height: 44px;
+}
+.power-size i {
+    flex: none;
+    width: 60px;
+    height: 36px;
+}
+.member-tabs-loading {
+    min-height: 48px;
 }
 .feature-power:empty {
     display: none;
@@ -516,6 +540,13 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
     font-weight: 650;
     text-decoration: none;
     white-space: nowrap;
+}
+.feature-tabs .draft-dot {
+    position: absolute;
+    left: calc(100% + 6px);
+}
+.feature-tabs a:last-child {
+    margin-right: 16px;
 }
 .feature-tabs a::after {
     content: "";
@@ -653,15 +684,22 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
 }
 
 /* Unsaved changes */
+.shell:has(.save-bar) .workspace {
+    padding-bottom: max(150px, calc(var(--save-height, 0px) + 40px));
+}
+.shell:has(.picker-results-inner) .workspace {
+    padding-bottom: calc(var(--save-height, 0px) + 29dvh + 96px);
+}
 .save-bar {
     position: fixed;
     right: 16px;
     bottom: 22px;
     left: calc(var(--nav-w) + 16px);
     z-index: 25;
-    width: fit-content;
-    min-width: min(100%, 520px);
-    max-width: 760px;
+    width: min(calc(100% - var(--nav-w) - 32px), 580px);
+    max-height: calc(100dvh - var(--tab-h, 0px) - var(--bar-h) - 32px);
+    overflow-y: auto;
+    container: save / inline-size;
     margin-inline: auto;
     padding: 9px;
     border: 1px solid var(--line-strong);
@@ -680,10 +718,65 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
     translate: 0 40px;
     opacity: 0;
 }
+.save-problems {
+    max-height: 26dvh;
+    overflow-y: auto;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+}
+.save-bar-row > [aria-hidden] {
+    visibility: hidden;
+}
+.save-bar-row[data-elsewhere] > [aria-hidden] {
+    display: none;
+}
+.save-bar-row .save-bar-save[data-saving]::before {
+    grid-area: 1 / 1;
+    justify-self: start;
+}
+.save-bar-row .save-bar-save[data-saving] .action-label {
+    padding-left: 22px;
+}
+@container save (max-width: 320px) {
+    .save-bar-row .save-bar-save[data-saving]::before {
+        display: none;
+    }
+    .save-bar-row .save-bar-save[data-saving] .action-label {
+        padding-left: 0;
+    }
+}
 .save-bar-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 9.5em) minmax(0, 6em);
     align-items: center;
     gap: 8px;
+}
+.save-bar-row[data-elsewhere] {
+    grid-template-columns: minmax(0, 1fr);
+}
+.save-bar-row > button:not(.save-bar-text) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    padding-inline: 12px;
+    overflow-wrap: anywhere;
+}
+.save-bar-row > button > .action-label,
+.save-bar-row > button > .action-size {
+    grid-area: 1 / 1;
+    min-width: 0;
+    width: 100%;
+}
+.action-size {
+    visibility: hidden;
+}
+@container save (max-width: 480px) {
+    .save-bar-row:not([data-elsewhere]) {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    }
+    .save-bar-text {
+        grid-column: 1 / -1;
+    }
 }
 .save-bar-text {
     display: flex;
@@ -703,6 +796,10 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
 }
 .save-bar-lines {
     display: grid;
+    flex: 1;
+    min-width: 0;
+    align-content: start;
+    overflow-wrap: anywhere;
     line-height: 1.3;
 }
 .save-bar-lines small {
@@ -710,7 +807,7 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
     font-size: 14px;
 }
 .save-bar-lines small:empty {
-    display: none;
+    min-height: 1lh;
 }
 .save-bar-dot {
     width: 11px;
@@ -801,7 +898,7 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     width: min(100%, 660px);
-    max-height: min(660px, 74dvh);
+    height: min(660px, 74dvh);
     overflow: hidden;
     border: 1px solid var(--line-strong);
     border-radius: 26px;
@@ -1009,17 +1106,18 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
         gap: 0;
         width: auto;
         padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
-        overflow: visible;
+        overflow-x: auto;
+        overflow-y: hidden;
         background: #0f1126;
         box-shadow: 0 -1px 0 var(--line);
     }
     .area-link {
-        flex: 1 1 0;
+        flex: 1 0 0;
         align-content: center;
         gap: 2px;
-        min-width: 0;
+        min-width: max-content;
         min-height: 60px;
-        padding: 5px 0;
+        padding: 5px 3px;
         border-radius: 16px;
         font-size: 13px;
     }
@@ -1088,7 +1186,7 @@ html[data-arrived]:not([data-still]) .feature-head > :is(.art-emblem, .live-obje
         padding: 10px;
     }
     .palette-dialog {
-        max-height: calc(100dvh - 20px);
+        height: min(660px, 100dvh - 20px);
     }
 }
 

@@ -145,114 +145,119 @@ export function VerificationMembers({
                     onChange={(event) => setTyped(event.target.value)}
                 />
             </div>
-            {(problem || error) && (
-                <p className={failure === "indexing" ? "notice" : "notice error"} role="alert">
-                    <span>{problem || "The members could not be loaded"}</span>
-                    {failure !== "indexing" && (
-                        <button type="button" className="secondary" onClick={() => setAgain((count) => count + 1)}>
-                            Try again
-                        </button>
-                    )}
-                </p>
-            )}
-            {!shown && !problem && !error && (
-                <p className="muted" role="status">
-                    Loading the members…
-                </p>
-            )}
-            {shown && !members.length && !waiting && (
-                <p className="muted" role="status">
-                    {shown.text
-                        ? "Nobody has this name"
-                        : shown.filter === "waiting"
-                          ? "Everyone here is verified"
-                          : "Nobody is verified yet"}
-                </p>
-            )}
-            <ul className="member-rows" aria-busy={waiting || undefined}>
-                {members.map((member) => {
-                    const last = changes.get(member.id),
-                        busy = sending.has(member.id) || last?.state === "queued",
-                        verified = member.standing === "verified"
-                    return (
-                        <li key={member.id}>
-                            <span className="member-name">
-                                <strong>{member.name}</strong>
-                                {member.username !== member.name && <span className="muted">{member.username}</span>}
-                            </span>
-                            {(notes[member.standing] || (shown?.text && verified)) && (
-                                <span className="muted">{notes[member.standing] ?? "Verified"}</span>
-                            )}
-                            {busy ? (
-                                <span className="muted" role="status">
-                                    {last?.kind === "revoke" ? "Taking it back…" : "Letting them in…"}
+            <div className="members-results">
+                {(problem || error) && (
+                    <p className={failure === "indexing" ? "notice" : "notice error"} role="alert">
+                        <span>{problem || "The members could not be loaded"}</span>
+                        {failure !== "indexing" && (
+                            <button type="button" className="secondary" onClick={() => setAgain((count) => count + 1)}>
+                                Try again
+                            </button>
+                        )}
+                    </p>
+                )}
+                {!shown && !problem && !error && (
+                    <p className="muted" role="status">
+                        Loading the members…
+                    </p>
+                )}
+                {shown && !members.length && !waiting && (
+                    <p className="muted" role="status">
+                        {shown.text
+                            ? "Nobody has this name"
+                            : shown.filter === "waiting"
+                              ? "Everyone here is verified"
+                              : "Nobody is verified yet"}
+                    </p>
+                )}
+                <ul className="member-rows" aria-busy={waiting || undefined}>
+                    {members.map((member) => {
+                        const last = changes.get(member.id),
+                            busy = sending.has(member.id) || last?.state === "queued",
+                            verified = member.standing === "verified"
+                        return (
+                            <li key={member.id}>
+                                <span className="member-name">
+                                    <strong>{member.name}</strong>
+                                    {member.username !== member.name && (
+                                        <span className="muted">{member.username}</span>
+                                    )}
                                 </span>
-                            ) : verified ? (
-                                <AskFirst
-                                    question={`${member.name} loses access until they verify again`}
-                                    confirm="Revoke"
-                                    label={`Revoke ${member.name}`}
-                                    disabled={!connected}
-                                    onConfirm={() => void change(member, "revoke")}
-                                >
-                                    Revoke
-                                </AskFirst>
-                            ) : (
-                                member.standing !== "staff" && (
-                                    <button
-                                        type="button"
-                                        className="secondary"
-                                        aria-label={`Mark ${member.name} as verified`}
+                                {(notes[member.standing] || (shown?.text && verified)) && (
+                                    <span className="muted">{notes[member.standing] ?? "Verified"}</span>
+                                )}
+                                {busy ? (
+                                    <span className="muted member-action" role="status">
+                                        {last?.kind === "revoke" ? "Taking it back…" : "Letting them in…"}
+                                    </span>
+                                ) : verified ? (
+                                    <AskFirst
+                                        modal
+                                        question={`${member.name} loses access until they verify again`}
+                                        confirm="Revoke"
+                                        label={`Revoke ${member.name}`}
                                         disabled={!connected}
-                                        onClick={() => void change(member, "grant")}
+                                        onConfirm={() => void change(member, "revoke")}
                                     >
-                                        Mark as verified
-                                    </button>
-                                )
-                            )}
-                            {!busy && last?.state === "failed" && (
-                                <p className="notice error" role="alert">
-                                    {last.error ?? "This did not work. Try again"}
-                                </p>
-                            )}
-                        </li>
-                    )
-                })}
-            </ul>
-            {(wanted.from.length > 0 || shown?.next !== undefined) && (
-                <div className="actions">
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={!wanted.from.length || waiting}
-                        onClick={() =>
-                            setWanted((current) => ({
-                                ...current,
-                                offset: current.from.at(-1) ?? 0,
-                                from: current.from.slice(0, -1),
-                            }))
-                        }
-                    >
-                        Back
-                    </button>
-                    <button
-                        type="button"
-                        className="secondary"
-                        disabled={shown?.next === undefined || waiting}
-                        onClick={() => {
-                            const next = shown?.next
-                            if (next === undefined) return
-                            setWanted((current) => ({
-                                ...current,
-                                offset: next,
-                                from: [...current.from, current.offset],
-                            }))
-                        }}
-                    >
-                        More
-                    </button>
-                </div>
-            )}
+                                        Revoke
+                                    </AskFirst>
+                                ) : (
+                                    member.standing !== "staff" && (
+                                        <button
+                                            type="button"
+                                            className="secondary"
+                                            aria-label={`Mark ${member.name} as verified`}
+                                            disabled={!connected}
+                                            onClick={() => void change(member, "grant")}
+                                        >
+                                            Mark as verified
+                                        </button>
+                                    )
+                                )}
+                                {!busy && last?.state === "failed" && (
+                                    <p className="notice error" role="alert">
+                                        {last.error ?? "This did not work. Try again"}
+                                    </p>
+                                )}
+                            </li>
+                        )
+                    })}
+                </ul>
+                {(wanted.from.length > 0 || shown?.next !== undefined) && (
+                    <div className="actions">
+                        <button
+                            type="button"
+                            className="secondary"
+                            disabled={!wanted.from.length || waiting}
+                            onClick={() =>
+                                setWanted((current) => ({
+                                    ...current,
+                                    offset: current.from.at(-1) ?? 0,
+                                    from: current.from.slice(0, -1),
+                                }))
+                            }
+                        >
+                            Back
+                        </button>
+                        <button
+                            type="button"
+                            className="secondary"
+                            disabled={shown?.next === undefined || waiting}
+                            onClick={() => {
+                                const next = shown?.next
+                                if (next === undefined) return
+                                setWanted((current) => ({
+                                    ...current,
+                                    offset: next,
+                                    from: [...current.from, current.offset],
+                                }))
+                            }}
+                        >
+                            More
+                        </button>
+                    </div>
+                )}
+            </div>
         </section>
     )
 }

@@ -451,6 +451,37 @@ export function TabStrip({ label, open, children }: { label: string; open: strin
         </nav>
     )
 }
+// A section's switch arrives through a portal after its settings. Reserve the same row while either is loading
+const switched = new Set<SectionId>([
+    "rights",
+    "antinuke",
+    "jail",
+    "logs",
+    "cleanup",
+    "verification",
+    "autorole",
+    "reaction",
+    "rolepicker",
+    "onboarding",
+    "schedules",
+    "custom",
+    "auto",
+    "links",
+    "tickets",
+    "suggestions",
+    "leveling",
+    "events",
+    "giveaways",
+    "lfg",
+    "profile",
+    "milestones",
+    "boards",
+    "showcase",
+    "counters",
+    "reminders",
+    "analytics",
+])
+
 /** The head of a feature: Its picture, name, on and off switch, and tabs when it has several parts */
 export function FeatureHead({
     section,
@@ -494,7 +525,14 @@ export function FeatureHead({
                               "--part": JSON.stringify(feature.tabs.find(([id]) => id === section)![1]),
                           } as CSSProperties)
                 }
-            />
+            >
+                {switched.has(section) && (
+                    <span className="power power-size" aria-hidden="true">
+                        <span>Turning off…</span>
+                        <i />
+                    </span>
+                )}
+            </div>
             {!single && (
                 <TabStrip label={`${feature.name} pages`} open={section}>
                     {feature.tabs.map(([id, name]) => (

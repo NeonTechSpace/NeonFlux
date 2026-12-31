@@ -15,6 +15,15 @@
     size-adjust: 102%;
 }
 @font-face {
+    font-family: "Bricolage Fallback";
+    src: local("Arial Bold"), local("Liberation Sans Bold"), local("DejaVu Sans Bold");
+    font-weight: 600 800;
+    ascent-override: 94%;
+    descent-override: 26%;
+    line-gap-override: 0%;
+    size-adjust: 102%;
+}
+@font-face {
     font-family: "Atkinson";
     src: url("/fonts/atkinson.woff2") format("woff2");
     font-weight: 200 800;
@@ -27,6 +36,14 @@
     descent-override: 24%;
     line-gap-override: 0%;
     size-adjust: 100%;
+}
+@font-face {
+    font-family: "Atkinson Fallback";
+    src: local("Arial Bold"), local("Liberation Sans Bold"), local("DejaVu Sans Bold");
+    font-weight: 550 800;
+    ascent-override: 92%;
+    descent-override: 24%;
+    line-gap-override: 0%;
 }
 @font-face {
     font-family: "JetBrains Mono";
@@ -332,6 +349,8 @@ button:disabled {
 /* Fields */
 label {
     display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
     gap: 8px;
     max-width: 560px;
     color: var(--text);
@@ -349,6 +368,7 @@ label:has(> input:is([type="checkbox"], [type="radio"])) {
 input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
 select,
 textarea {
+    min-width: 0;
     width: 100%;
     min-height: 48px;
     padding: 11px 15px;
@@ -500,6 +520,7 @@ label + .field-help,
 .panel-body,
 .panel-body > form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 20px;
     min-width: 0;
@@ -829,6 +850,8 @@ summary:hover::after {
 
 /* Notices and changes made elsewhere */
 .notice {
+    overflow-wrap: anywhere;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -839,6 +862,12 @@ summary:hover::after {
     background: rgb(245 194 94 / 11%);
     color: #ffe2a8;
     font-size: 16px;
+}
+.notice[aria-busy] {
+    background: var(--sheet-2);
+}
+.notice[aria-busy] > * {
+    visibility: hidden;
 }
 .notice.error {
     background: rgb(255 143 156 / 12%);
@@ -897,7 +926,7 @@ div.notice > :is(button, .button) {
 }
 .picker-field {
     display: flex;
-    flex-wrap: wrap;
+    min-width: 0;
     align-items: center;
     gap: 6px;
     min-height: 48px;
@@ -920,7 +949,8 @@ div.notice > :is(button, .button) {
     cursor: not-allowed;
 }
 .picker-field > input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]) {
-    flex: 1 1 110px;
+    flex: 1 0 min(110px, 32%);
+    align-self: center;
     width: 0;
     min-width: 0;
     min-height: 36px;
@@ -931,10 +961,26 @@ div.notice > :is(button, .button) {
     opacity: 1;
     text-overflow: ellipsis;
 }
+.picker-selections {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.picker-selections[data-more] {
+    mask-image: linear-gradient(90deg, transparent, #000 14px calc(100% - 14px), transparent);
+}
+/* While nobody types, the room belongs to what is chosen */
+.picker-field:has(> .picker-selections):not(:focus-within) > input[role="combobox"] {
+    flex: 0 0 64px;
+    margin-right: auto;
+}
 .selected-option {
     display: inline-flex;
+    flex: none;
     align-items: center;
-    max-width: 100%;
+    white-space: nowrap;
     padding-left: 12px;
     border-radius: 8px;
     background: rgb(var(--area-rgb) / 16%);
@@ -959,7 +1005,9 @@ div.notice > :is(button, .button) {
     line-height: 1;
 }
 .picker-clear {
+    min-width: 5.2em;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 :is(.picker-remove, .picker-clear):hover:not(:disabled) {
     color: var(--bright);
@@ -971,7 +1019,8 @@ div.notice > :is(button, .button) {
     inset: -5px 0;
 }
 .picker-results-collapse {
-    position: relative;
+    position: absolute;
+    inset: calc(100% + 8px) 0 auto;
     z-index: 5;
 }
 .picker-results-inner {
@@ -986,7 +1035,7 @@ div.notice > :is(button, .button) {
 }
 .picker-results {
     display: grid;
-    max-height: 320px;
+    height: min(320px, 27dvh);
     padding: 7px;
     overflow-y: auto;
 }
@@ -1097,6 +1146,9 @@ div.notice > :is(button, .button) {
     margin-left: 0;
 }
 .new-item.new-item {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     border: 0;
     border-radius: 20px;
     background: var(--sheet);

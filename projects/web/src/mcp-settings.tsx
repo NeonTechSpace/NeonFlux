@@ -22,7 +22,6 @@ import { useAnimatedMount } from "./neonflux-art"
 import { NewItem } from "./page-parts"
 import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
-import { SectionSkeleton } from "./section-skeleton"
 
 /** How many days a key works, or null for one without an expiry */
 type Lifetime = number | null
@@ -431,6 +430,7 @@ function ServerTokens({
     const filterOptions = useMemo(() => channelFilterOptions(catalog), [catalog])
     const endpoint = mcpEndpointUrl()
     const now = Date.now()
+    const loading = !view && !error
     const tokens = view?.tokens ?? []
     const active = tokens.filter((row) => tokenStatus(row, now) === "active")
     const inactive = tokens.filter((row) => tokenStatus(row, now) !== "active")
@@ -625,7 +625,6 @@ function ServerTokens({
                 </div>
             )}
 
-            {!view && !error && <SectionSkeleton inline label="Loading keys…" />}
             {view && tokens.length > 0 && (
                 <section
                     className="panel sheet-stack"
@@ -648,15 +647,22 @@ function ServerTokens({
                 </section>
             )}
 
-            {(view || error) && !full && (
+            {loading && (
+                <p className="visually-hidden" role="status">
+                    Loading keys…
+                </p>
+            )}
+            {!full && (
                 <NewItem
-                    key={revealedToken?.id ?? "new"}
+                    key={loading ? "loading" : (revealedToken?.id ?? "new")}
                     label="Create a key"
                     open={!revealedToken && activeCount === 0}
                     draftKey="mcp-key"
                 >
                     <form
                         className="key-form"
+                        inert={loading}
+                        aria-busy={loading || undefined}
                         aria-label="Create a key"
                         data-connecting={isConnecting ? "true" : undefined}
                         onSubmit={(event) => void handleCreate(event)}

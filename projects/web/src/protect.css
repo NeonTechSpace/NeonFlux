@@ -27,6 +27,16 @@
     gap: 12px;
 }
 /* What reaches further than the choice above it stands apart from it */
+.guards-level .level-effect {
+    display: grid;
+    min-width: 0;
+}
+.level-effect > span {
+    grid-area: 1 / 1;
+}
+.level-effect [aria-hidden] {
+    visibility: hidden;
+}
 .guards-away {
     display: flex;
     flex-wrap: wrap;
@@ -42,6 +52,17 @@
     .guards-head {
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
+    }
+    /* The words under the level have room of their own, so the title stays beside the choices */
+    .guards-head:has(.guards-level) {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        align-items: start;
+        overflow-wrap: anywhere;
+    }
+    .guards-head:has(.guards-level) > h2 {
+        display: grid;
+        align-content: center;
+        min-height: 48px;
     }
 }
 .guards > :is(.secondary, .new-item) {
@@ -334,6 +355,10 @@
     gap: 10px;
     max-width: 560px;
 }
+.guard-length:not(:has(.guard-length-other))::after {
+    content: "";
+    min-height: 48px;
+}
 .guard-length-other {
     display: grid;
     grid-template-columns: minmax(70px, 0.8fr) minmax(110px, 1fr);
@@ -535,6 +560,14 @@
 }
 .cases-bar.cases-bar {
     margin: 0;
+}
+.cases-bar > .panel-heading-status,
+.cases-bar:not(:has(.panel-heading-status))::after {
+    flex-basis: 100%;
+    min-height: 1lh;
+}
+.cases-bar:not(:has(.panel-heading-status))::after {
+    content: "";
 }
 .cases-find {
     display: flex;

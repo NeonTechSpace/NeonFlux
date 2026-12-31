@@ -38,10 +38,16 @@
 /* The list */
 .panel.fx-sidebar {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     padding: 18px;
 }
+.fx-sidebar-body {
+    min-width: 0;
+    overflow-x: auto;
+}
 .fx-sidebar-head {
+    min-width: 0;
     position: relative;
     display: grid;
     gap: 6px;
@@ -81,6 +87,8 @@
     color: var(--bright);
 }
 .fx-sidebar-controls {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -88,6 +96,7 @@
     gap: 4px 16px;
 }
 .fx-sidebar-toggles {
+    min-width: 0;
     display: flex;
     flex: 1;
     flex-wrap: wrap;
@@ -97,6 +106,23 @@
 }
 .fx-sidebar-toggles .quiet {
     padding-inline: 8px;
+}
+@container panel (max-width: 440px) {
+    .fx-sidebar-controls {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 1lh;
+    }
+    .fx-sidebar-controls > [role="status"] {
+        grid-row: 2;
+    }
+    .fx-sidebar-toggles {
+        grid-row: 1;
+    }
+    .fx-sidebar-toggles > [role="status"] {
+        order: 1;
+        flex-basis: 100%;
+    }
 }
 .fx-top-dropzone {
     position: absolute;
