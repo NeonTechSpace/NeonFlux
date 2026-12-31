@@ -8,10 +8,11 @@ import { contextOptions, programs } from "./gl.js"
  * `above` over the screen. Whatever it draws has its place in the page and not on the screen: The browser may scroll before the next picture
  * is ready, and what follows the screen would jump in that one. `before` runs ahead of every frame, for whoever moves the page.
  * The current flows as soon as it can, and `sources` get ready meanwhile, the first ones first: `made` holds each of them as soon as it is,
- * because a graphics driver can take seconds over one. `setup` gets the context right away. Resolves to null when
+ * because a graphics driver can take seconds over one. Those in `later` start when the first ones are done. `setup` gets the context right away. Resolves to null when
  * the browser cannot draw the current, and the page keeps its still picture.
  * A phone takes the graphics memory from a page that waits long in the background. `onLost` hears of it, and `onBack` once the
- * browser gave it back and the current flows again
+ * browser gave it back and the current flows again. While `busy` says so, a program that is ready waits with its last steps, which would hold up
+ * a frame, and before the page has `settled`, late frames are those of its start and say nothing about the machine
  */
 export async function startFlux(canvas, { onLost, onBack, ...scene }) {
     let flux = await flow(canvas, scene),
@@ -40,16 +41,16 @@ export async function startFlux(canvas, { onLost, onBack, ...scene }) {
 }
 
 /** One run of the current, from the first shader until the canvas loses its context */
-async function flow(canvas, { sources = {}, setup, paint, before }) {
+async function flow(canvas, { sources = {}, later = {}, setup, paint, before, busy, settled }) {
     const gl = canvas.getContext("webgl2", contextOptions)
     if (!gl) return null
-    const get = (group) =>
-        programs(gl, group).catch((error) => {
+    const get = (group, wait) =>
+        programs(gl, group, wait).catch((error) => {
             console.warn("The current could not start", error)
             return null
         })
     const first = get(currentSources),
-        more = Object.entries(sources).map(([name, source]) => get({ [name]: source }))
+        more = Object.entries(sources).map(([name, source]) => get({ [name]: source }, busy))
     const made = await first
     if (!made) return null
     let running = true
@@ -58,6 +59,11 @@ async function flow(canvas, { sources = {}, setup, paint, before }) {
     const current = createCurrent(gl, made)
     void setup?.(gl)
     for (const one of more) void one.then((extra) => Object.assign(made, extra))
+    // Those that are needed later start later, so they do not take the graphics driver from the first ones
+    void Promise.all(more).then(() => {
+        for (const [name, source] of Object.entries(later))
+            void get({ [name]: source }, busy).then((extra) => Object.assign(made, extra))
+    })
 
     const size = { width: 0, height: 0, density: 1 }
     let detail = 1,
@@ -139,7 +145,7 @@ async function flow(canvas, { sources = {}, setup, paint, before }) {
         const dt = Math.min(0.05, passed / 1000)
         time += dt
         // Half a second of late frames in a row is a slow machine and not a hiccup
-        late = passed > 24 && passed < 200 ? late + 1 : Math.max(0, late - 0.5)
+        late = passed > 24 && passed < 200 && settled?.() !== false ? late + 1 : Math.max(0, late - 0.5)
         // Nor is a second frame in a row that took a fifth of a second. A machine without a graphics chip would stay that slow for good
         crawl = passed >= 200 ? crawl + 1 : 0
         if (late > 24 && detail > 0.55) {

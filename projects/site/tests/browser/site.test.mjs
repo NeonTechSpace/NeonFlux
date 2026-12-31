@@ -378,14 +378,14 @@ test("The stars behind the homepage keep their place in the page wherever it scr
         shots.push({ shot: (await page.screenshot()).toString("base64"), top: 160 - y })
     }
     const part = { width: PHONE.width, height: 200 }
-    assert.deepEqual(
-        [
-            await page.evaluate(apart, [[shots[0], shots[1]], part]),
-            await page.evaluate(apart, [[shots[1], shots[2]], part]),
-            await page.evaluate(apart, [[shots[0], { ...shots[0], top: shots[0].top - 30 }], part]),
-        ],
-        [0, 0, 30],
-    )
+    const away = [
+        await page.evaluate(apart, [[shots[0], shots[1]], part]),
+        await page.evaluate(apart, [[shots[1], shots[2]], part]),
+        await page.evaluate(apart, [[shots[0], { ...shots[0], top: shots[0].top - 30 }], part]),
+    ]
+    // On a busy machine the drawing gives up some of its detail in between, and the stars land up to a pixel beside where they were
+    assert.ok(away[0] <= 1 && away[1] <= 1, `The stars moved: ${away.join(", ")}`)
+    assert.equal(away[2], 30, "The comparison sees stars that moved")
 })
 
 test("The page moves between the box and the evening in the same frame as the drawing behind it", async (t) => {

@@ -44,6 +44,13 @@ const speculation = {
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <Fonts />
         {hero && <script src="../scripts/home.js"></script>}
+        {
+            // What the opening of the homepage is painted on, asked for before its script has arrived
+            hero &&
+                ["conductor.webp", "box/water.avif", "box/surface.avif", "box/sky.avif", "box/void.avif"].map((file) => (
+                    <link rel="preload" href={`/art/${file}`} as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)" />
+                ))
+        }
         {index && <script src="../scripts/features.js"></script>}
         {!hero && !index && <script src="../scripts/feature.js"></script>}
         <style is:inline set:html={fontCss + siteCss + streamCss + footCss + travelCss + (hero ? heroCss : "")} />

@@ -21,9 +21,10 @@ const shader = (gl, type, source) => {
 
 /**
  * Starts the programs and resolves when every one is linked, without blocking the page where the browser can say so. Resolves to
- * null when the canvas is lost before that. Each result is `{ use, u }`, with the uniform locations by name
+ * null when the canvas is lost before that. Each result is `{ use, u }`, with the uniform locations by name. Reading those waits for the graphics
+ * driver, so it is put off while `busy` says so
  */
-export async function programs(gl, sources) {
+export async function programs(gl, sources, busy) {
     const parallel = gl.getExtension("KHR_parallel_shader_compile")
     const jobs = Object.entries(sources).map(([name, [vs, fs]]) => {
         const program = gl.createProgram(),
@@ -36,6 +37,7 @@ export async function programs(gl, sources) {
         await new Promise((next) => setTimeout(next, 16))
         if (gl.isContextLost()) return null
     }
+    while (busy?.()) await new Promise((next) => setTimeout(next, 50))
     if (gl.isContextLost()) return null
     const made = {}
     for (const { name, program, parts } of jobs) {

@@ -2,7 +2,7 @@
 // hinged lid lets the light out, the sides turn to glass and a small quasar spins on its floor.
 // It is drawn in two layers, so the things inside and around it can pass between its back and its front
 import { FOLDS } from "./current.js"
-import { mix, NOISE, smooth, useNoise } from "./gl.js"
+import { mix, NOISE, pictureTexture, smooth, useNoise } from "./gl.js"
 import { EYE, GATE, rotX, setDoor, times, turn, upright } from "./space.js"
 
 // The centers of the lower part and of the lid, in a cube that reaches from -1 to 1
@@ -33,10 +33,10 @@ void main(){vec4 c=shade(vec2(px.x-VIEW.x,VIEW.y-px.y)/VIEW.z)*FADE;o=vec4(min(c
 const boxShader = (front, lite, shut = false) => `#version 300 es
 #define FRONT ${front}
 #define LITE ${lite ? 1 : 0}
-#define WAVES ${lite ? 1 : 2}
+#define WAVES ${lite ? 1 : 4}
 #define DEPTH ${lite ? 5 : 8}
 precision highp float;in vec2 px;
-uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform sampler2D WORDS;out vec4 o;
+uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform float EAT;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
 const float D=${EYE}.;const vec3 BH=vec3(1.,.725,1.),LH=vec3(1.,.275,1.);
 ${FOLDS}
 ${NOISE}
@@ -53,19 +53,18 @@ float stars(vec2 p,float cells,float lit){
   float d=length(f-(vec2(j,h2(i+41.7))-.5)*.7);
   return step(1.-lit,k)*(.62+.38*sin(T*(.7+j*2.2)+k*50.))*(exp(-d*d/(r*r))+.05*exp(-d*8.));
 }
+// How small a picture shows that has this many pixels to one unit
+float near(float px){return clamp(log2(px/(VIEW.z*VIEW.w)),0.,3.);}
+// The painted space all around, whose lower edge is where the water begins
+vec3 space(vec3 d){float down=.46-(asin(clamp(d.y,-1.,1.))+.26)/1.60;vec3 v=textureLod(SKY,vec2(atan(d.z,d.x)/3.1415927+.12+T*.0010,clamp(down,0.,.995)),near(420.)).rgb;return mix(vec3(.018,.026,.11),v*v*.62+v*.17,smoothstep(-.06,.14,down));}
 // Space behind a face. The look goes on through it, so near stars pass far ones while the box turns
 vec3 cosmos(vec3 at,vec3 d,vec3 n){
   vec3 ab=abs(n),s=d/max(abs(dot(d,n)),.4),p1=at+s*.3,p2=at+s*.85,p3=at+s*1.7;
   vec2 a=ab.z>.5?p1.xy:ab.x>.5?p1.zy:p1.xz,b=ab.z>.5?p2.xy:ab.x>.5?p2.zy:p2.xz,c=ab.z>.5?p3.xy:ab.x>.5?p3.zy:p3.xz;
   float side=dot(n,vec3(3.1,7.7,1.3)),far=folds(c*.62+side,T*.4),near=folds(b*.95-side+far*.3,T*.6);
-  // A cloud with fine threads in it, blue where it is thin and pink where it is dense, and dark dust in front
-  float thread=pow(clamp(1.-abs(sin(folds(b*2.1+near*.45,T*.5)*1.9+far)),0.,1.),2.2);
-  float cloud=smoothstep(-.9,1.8,far)*smoothstep(-1.4,1.4,near);
-  vec3 v=mix(vec3(.05,.17,.62),vec3(.40,.13,.78),smoothstep(-.9,1.1,near))*cloud*(.34+.52*thread);
-  v+=mix(vec3(.30,.62,1.),vec3(1.,.44,.80),smoothstep(-.3,1.3,near))*cloud*cloud*thread*.34;
-  v*=1.-.62*exp(-pow((far-.2)*3.,2.))*(.6+.4*thread);
-  float glint=stars(a,4.2,.30)+stars(b+3.7,7.5,.34)*.75+stars(c+9.1,13.,.40)*.5;
-  return v+mix(vec3(.74,.86,1.),vec3(1.,.86,.96),smoothstep(-.4,.8,near))*glint;
+  vec3 v=space(normalize(at*.55+d+vec3(0.,.10,0.)))*(.95+.12*sin(far+near));
+  float glint=stars(a,4.2,.20)*.9+stars(b+3.7,7.5,.22)*.75+stars(c+9.1,13.,.22)*.5;
+  return v+mix(vec3(.80,.96,1.),vec3(1.,.88,.96),smoothstep(-.4,.8,near))*glint;
 }
 // One star per cell on a sphere around the middle, seen from inside. Spheres of several sizes pass each other as the box turns
 float shell(vec3 p,vec3 d,float r,float cells,float lit){
@@ -81,13 +80,37 @@ const float ORBIT=9.6;float around(){return T*.24+2.2;}
 const vec3 CYAN=vec3(.36,.92,1.),VIOLET=vec3(.62,.42,1.);
 // Every ten seconds it swallows something: how far the disk flares, how far its ring of light has gone out, how bright that is
 vec3 gulp(){float s=mod(T+7.,10.)-1.3;return vec3(smoothstep(-.12,.05,s)*exp(-max(s,0.)/.6),3.+10.*(1.-pow(1.-clamp(s/1.1,0.,1.),1.7)),smoothstep(0.,.08,s)*smoothstep(1.1,.3,s));}
-// The water: its height in x, its slope in y and z. The hole draws it up to a peak, rings run in toward it, and each gulp sends one out
+// The water: its height in x, its slope in y and z. The hole draws it up to a peak, rings run in toward it, and each gulp sends one out. SWAY is
+// how far it leans as the box moves, and how rough that makes it, and the peak stands where the foot of the rope of water is
 vec3 sea(vec2 p){
-  vec2 q=p-HOLE.xz;float r=length(q)+1e-4,s=mod(T+7.,10.)-1.5;vec2 to=q/r;
-  float a=p.x*6.3+T*1.2,b=p.y*8.7-T*1.05+p.x*2.6,c=(p.x+p.y)*15.+T*2.2,rise=.075*exp(-r*r*16.),peak=.15*exp(-r*10.),run=.011*exp(-r*1.9),turn=r*27.+T*3.2;
-  vec3 h=vec3(LEVEL+.014*sin(a)+.010*sin(b)+.006*sin(c)+rise+peak+run*sin(turn),.088*cos(a)+.026*cos(b)+.09*cos(c),.087*cos(b)+.09*cos(c));
-  float slope=-32.*r*rise-10.*peak+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.050*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
-  h.yz+=to*slope;return h;
+  vec2 q=p-HOLE.xz-ROPE[0];float r=length(q)+1e-4,s=mod(T+7.,10.)-1.5,rough=1.+2.6*SWAY.z;vec2 to=q/r;
+  float a=p.x*6.3+T*1.2,b=p.y*8.7-T*1.05+p.x*2.6,c=(p.x+p.y)*15.+T*2.2,rise=.055*exp(-r*r*12.),peak=.045*exp(-r*7.),lift=PULL.x*exp(-r*r*2.6),run=.011*exp(-r*1.9),turn=r*27.+T*3.2;
+  vec3 h=vec3(LEVEL+(.014*sin(a)+.010*sin(b)+.006*sin(c))*rough+rise+peak+lift+run*sin(turn),vec2(.088*cos(a)+.026*cos(b)+.09*cos(c),.087*cos(b)+.09*cos(c))*rough);
+  float slope=-24.*r*rise-7.*peak-5.2*r*lift+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.050*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
+  h.x+=dot(SWAY.xy,p);h.yz+=to*slope+SWAY.xy;return h;
+}
+// The conductor's water is cut from paper: flat bodies, each with a crisp crest of mint and a few light lines in it
+const vec3 MINT=vec3(.80,1.,.97),GOLD=vec3(1.,.77,.42);
+// The bodies are painted strips, one under the other in the sheet with the disk of the hole, each with its crest laid flat at its top. ALONG runs
+// round the box, whose four sides are two of their repeats, and DOWN from the crest that the waves give them
+const float PX=512.,HIGH=1360.,ROW=368.;
+vec3 strip(float n,float along,float down){return textureLod(SHEET,vec2(along*PX/2048.,(n*ROW+clamp(8.5+down*PX,1.,349.))/HIGH),near(PX)).rgb;}
+// Where a place lies on the way round the box, and which way that goes there
+float round_(vec3 pane,vec3 p,out vec2 way){
+  if(abs(pane.z)>.999){way=vec2(sign(pane.z),0.);return pane.z>0.?p.x:4.-p.x;}
+  way=vec2(0.,-sign(pane.x));return pane.x>0.?2.-p.z:6.+p.z;
+}
+// Seen from above it is layers of paper, one on the other up to the peak, each with its crest and the shadow it throws on the one below
+vec3 leaves(vec3 h,vec2 p){
+  float up=(h.x-LEVEL-dot(SWAY.xy,p)+.032)*27.,k=floor(up),f=up-k,steep=max(length(h.yz-SWAY.xy)*27.,2.),wide=clamp(steep*.0085,.05,.55),soft=clamp(steep*1.6/(VIEW.z*VIEW.w),.02,.4);
+  float s=clamp(k*.17+.10,0.,1.);
+  vec3 c=mix(mix(vec3(.16,.17,.66),vec3(.10,.36,.88),smoothstep(0.,.3,s)),mix(vec3(.13,.66,.93),vec3(.52,.95,.96),smoothstep(.55,1.,s)),smoothstep(.2,.6,s));
+  c*=1.-.42*smoothstep(.62,1.,f)*(1.-smoothstep(1.-soft,1.,f)*.5);
+  // Away from the peak it is the painted water, which the waves bend and the box pushes about
+  vec2 q=p-HOLE.xz-ROPE[0];float r=length(q),turned=1.5*exp(-r*2.6);q=mat2(cos(turned),sin(turned),-sin(turned),cos(turned))*q;
+  vec3 art=textureLod(TOP,q*.42+h.yz*.055-SWAY.xy*.35+vec2(T*.007,-T*.004),near(430.)+.35).rgb*(1.+clamp(dot(h.yz-SWAY.xy,vec2(-.9,.7)),-.28,.30));
+  c=mix(c,MINT,max(smoothstep(wide+soft,wide,f)*step(.5,k),smoothstep(1.-soft*.7,1.,f)));
+  return mix(art,c,smoothstep(.40,.24,r));
 }
 // Where the eye is, in the box's own space. The mirror in the water looks from below it. Which side of the disk shows depends on that alone,
 // never on a single look, or the light over the hole would break off along a line
@@ -95,43 +118,39 @@ vec3 eye,N;
 // The disk is always seen a little from above. Where the box turns too far for that, it leans along
 void lookIn(vec3 from){eye=from;vec3 d=normalize(HOLE-eye);float g=dot(AXIS,d);N=normalize(AXIS+d*(min(g,-.15)-g));}
 void facing(out vec3 d,out vec3 x,out vec3 y,out float g){d=normalize(HOLE-eye);g=dot(N,d);y=normalize(N-d*g);x=cross(y,d);}
-// The matter of the disk, drawn out into threads along its way round. The inner ones overtake the outer ones
-vec3 threads(float orbit,float angle){
-  float l=log(orbit),w=angle-2.7*l,a=w-T*.55,c=w-T*1.05;
-  float broad=vn(vec3(cos(a)*1.5,sin(a)*1.5,l*8.)),fine=vn(vec3(cos(c)*2.6+7.,sin(c)*2.6,l*27.));
-#if LITE
-  return vec3(broad,fine,.5+.5*sin(l*150.+broad*9.));
-#else
-  return vec3(broad,fine,vn(vec3(cos(c)*3.4+3.,sin(c)*3.4,l*74.)));
-#endif
+// The disk is a painted strip as well, laid round the hole. It swings in and out a little on its way round and turns, the inner lanes ahead
+vec4 lanes(float orbit,float angle){
+  float w=angle-1.15*log(orbit)-T*.55,at=orbit+.16*sin(w*2.)+.08*sin(w*3.+1.7+T*.13);
+  return textureLod(SHEET,vec2(w/6.2831853,(1104.5+clamp(.075+(at-2.75)/6.9*.56,0.,.995)*255.)/HIGH),clamp(near(2048./(6.2831853*orbit*UNIT))-.6,.4,2.4));
 }
 // The hole and its disk along a look that passes it at B. The far side's light is bent up and over the hole, after Beloborodov, as on the conductor's face
 vec4 hole(vec3 O,vec3 d,float most){
   float m=-dot(O,d);if(m<0.)return vec4(0);vec3 B=O+d*m;float b=length(B)+1e-4,g;
   if(b>UNIT*14.)return vec4(0);
-  vec3 D0,x,y,G=gulp();facing(D0,x,y,g);float flat_=max(abs(g),.13),tall=sqrt(1.-flat_*flat_);
+  vec3 D0,x,y,G=gulp();G.x=min(G.x+.7*EAT,1.3);facing(D0,x,y,g);float flat_=max(abs(g),.13),tall=sqrt(1.-flat_*flat_);
   float up=dot(B,y)/b*sign(-g),side=dot(B,x)/b,under=max(-up,0.);
   float light=(b+max(b-H,0.)*.20*smoothstep(0.,.6,up))/UNIT,lean=tall/flat_*up,across=1./sqrt(1.+lean*lean),behind=lean*across;
   float bent=.5*(1.+behind)/max(1.-behind,.001),orbit=sqrt(bent*bent+light*light/(across*across))-bent;
   vec2 facing=across*vec2(side,up/flat_);float angle=atan(facing.y,facing.x);
   // What comes towards the eye is brighter and bluer, what leaves is dimmer and redder
   float toward=.5-.5*facing.x,beam=.30+1.60*toward*toward*toward+.35*toward;
-  vec3 s=orbit<13.?threads(max(orbit,1.),angle):vec3(0);
-  float body=smoothstep(2.7,3.05,orbit)*smoothstep(11.6,5.,orbit),glow=pow(3./max(orbit,3.),1.55);
-  float silk=pow(s.x,2.)*.9+pow(s.y,3.)*2.6+pow(s.z,3.)*1.5*smoothstep(9.,3.5,orbit);
+  float fine_=1.4/(VIEW.z*VIEW.w),toward3=smoothstep(.10,.80,toward);vec4 s=orbit<13.?lanes(max(orbit,1.),angle):vec4(0);
+  float body=smoothstep(2.72,2.85,orbit)*smoothstep(9.6,7.6,orbit),far=clamp((orbit-2.8)/6.4,0.,1.);
   // The star's matter winds in behind it and lights the disk where it falls onto it
-  float late=mod(around()-angle,6.2831853),lane=ORBIT*exp(-late*.20),off=(orbit-lane)/(.20+.16*late),stream=exp(-off*off)*smoothstep(5.2,.2,late)*smoothstep(0.,.10,late);
-  float disk=(body*silk*glow*beam*1.55+stream*(1.1-.10*late)*(.45+.8*s.y)*(.5+.6*beam))*(1.+.8*G.x);
-  float heat=clamp(glow*(.42+.75*toward)+.25*G.x+.28*stream,0.,1.3);
-  vec3 tone=mix(vec3(.62,.12,.95),vec3(.30,.38,1.),smoothstep(.10,.34,heat));tone=mix(tone,CYAN,smoothstep(.30,.62,heat));tone=mix(tone,vec3(1.,.97,.93),smoothstep(.58,1.05,heat));
-  vec3 shine=tone*disk*(1.6+.5*under);float ripple=(orbit-G.y)/.6;shine+=vec3(.75,.94,1.)*exp(-ripple*ripple)*G.z*.9;
+  float late=mod(around()-angle,6.2831853),lane=ORBIT*exp(-late*.20),off=(orbit-lane)/(.20+.16*late),stream=smoothstep(1.1,.7,abs(off))*smoothstep(5.2,.2,late)*smoothstep(0.,.10,late);
+  // Teal where it comes towards the eye, violet where it leaves
+  vec3 tone=s.rgb/max(s.a,.01);float lum=dot(tone,vec3(.25,.6,.15));tone=mix(mix(tone,vec3(.62,.42,1.)*(lum*1.25+.06),.62),tone,toward3);
+  float disk=max(body*s.a,stream*.9);tone=mix(tone,mix(MINT,GOLD,.25),stream*.55)+.30*G.x;
+  vec3 shine=mix(vec3(.045,.055,.24)*body,tone*(.80+.40*beam*.5),disk);float ripple=(orbit-G.y)/.6;shine+=vec3(.75,.94,1.)*exp(-ripple*ripple)*G.z*.8;
   // Light that went round the hole before it got here: a thin bright line at its edge, and the far side once more below it
-  float fine_=1.4/(VIEW.z*VIEW.w),ring=exp(-pow((b-H*1.035)/max(H*.016,fine_),2.)),second=exp(-pow((b-H*1.13)/(H*.045),2.))*smoothstep(-.1,.7,-up);
-  shine+=mix(vec3(.72,.60,1.),vec3(.92,1.,1.),toward)*(ring*(.55+1.5*toward+.6*G.x)+second*(.25+.9*toward)*(.4+s.y));
-  shine+=mix(VIOLET,CYAN,toward)*exp(-max(b-H,0.)/(H*.30))*step(H,b)*(.10+.25*G.x);
-  float shadow=1.-smoothstep(H*.985,H*1.01,b),front=min(1.,1.5*disk)*step(orbit,12.);
-  float most_=max(max(shine.r,shine.g),shine.b)+1e-4;shine*=(1.-exp(-most_*1.35))/most_;
-  return vec4(shine,max(shadow*(1.-front),.92*front))*smoothstep(most+.02,most-.10,m-.30);
+  float evening=smoothstep(-.45,.35,up),ring=smoothstep(.040+fine_/H,.030,abs(b/H-1.035));
+  float shadow=1.-smoothstep(H*.985,H*1.01,b),front=max(disk,body*.62*smoothstep(9.,5.,orbit))*step(orbit,12.);
+  // Nothing comes out of it but the depth of a night, with the blue line the conductor's has in it, and gold on its rim
+  vec2 in_=vec2(dot(B,x),-dot(B,y))/H;float rock=.22*sin(T*.21);in_=mat2(cos(rock),sin(rock),-sin(rock),cos(rock))*in_;
+  vec3 night=textureLod(VOID,in_*.488+.5,near(256./(2.*H))).rgb;
+  shine=mix(shine,night,shadow*(1.-front));shine=mix(shine,mix(mix(VIOLET,CYAN,toward),GOLD*1.04,evening),ring*(1.-front*step(up,0.)));
+  shine+=mix(mix(VIOLET,CYAN,toward),GOLD,.6*evening)*exp(-max(b-H,0.)/(H*.34))*step(H,b)*(.16+.25*G.x)*(1.-front);
+  return vec4(shine,max(max(shadow,ring),front))*smoothstep(most+.02,most-.10,m-.30);
 }
 // The star itself, a point too bright to look at, with the rays an eye gives it. Light from behind the hole comes over it, so it is seen there
 vec4 sun(vec3 O,vec3 d,float most,out float t){
@@ -144,69 +163,86 @@ vec4 sun(vec3 O,vec3 d,float most,out float t){
   return vec4(c,clamp(core+halo*.5,0.,1.));
 }
 vec4 put(vec4 top,vec4 under){return top+under*(1.-top.a);}
+// Where the rope of water is on its way from the peak up to the hole: four places the site moves by their weight, and one smooth line through them
+vec2 rope(float up){
+  float x=up*3.,a=x-1.,b=x-2.,c=x-3.;float turn=T*.35;
+  return ROPE[0]*(-a*b*c/6.)+ROPE[1]*(x*b*c*.5)+ROPE[2]*(-x*a*c*.5)+ROPE[3]*(x*a*b/6.)+vec2(cos(turn),sin(turn))*.09*up*up*up*(1.-up)*2.;
+}
 // All that hangs in the air, up to where the look ends: the hole, its star and the water it draws up
 vec4 air(vec3 p,vec3 d,float most){
   vec3 O=p-HOLE;float m=-dot(O,d),t1;vec4 c=hole(O,d,most),star=sun(O,d,most,t1);
   c=t1<m?put(star,c):put(c,star);
-  // The stream it draws off the peak: clear water, thinner the faster it rises. It leans over into the way the disk turns, wavers, and
-  // breaks into drops near the end
-  float q=dot(d.xz,d.xz),t=-dot(O.xz,d.xz)/max(q,.02);vec3 at=O+d*t;const float FOOT=LEVEL+.13;float y=(at.y+HOLE.y-FOOT)/(HOLE.y-FOOT-H*.55);
-  if(t>0.&&t<most+.05&&y>-.12&&y<1.){
-    float up=max(y,0.),turn=T*.35,waver=vn(vec3(y*3.2-T*1.9,T*.5,1.))-.5,beads=vn(vec3(y*(9.+6.*up)-T*4.6,3.,T*.3));
-    vec2 lean=vec2(cos(turn),sin(turn))*.17*up*up*up+vec2(waver,-waver)*.045*up;
-    float r=(dot(at.xz-lean,vec2(d.z,-d.x)))/sqrt(max(q,.02)),wide=.0065+.032*pow(1.-min(up,1.),5.)+.075*exp(-max(y+.10,0.)*20.)+.012*beads*beads*(.25+up),x=r/wide,fine=1.3/(VIEW.z*VIEW.w*wide);
-    float whole=mix(1.,smoothstep(.40,.56,beads),smoothstep(.45,.85,up)),in_=smoothstep(1.+fine,1.-fine,abs(x))*whole*smoothstep(1.,.93,y)*smoothstep(-.12,.02,y);
-    // Glass-clear in the middle and bright along its sides, with one lamp running down it
-    float side=min(abs(x),1.);side*=side;float lamp=exp(-pow((x+.38)/.20,2.));
-    c=put(c,vec4(mix(vec3(.03,.13,.24),mix(CYAN,vec3(.86,.97,1.),up*.6),side*side*.85)+vec3(.92,.98,1.)*lamp*.75,.42+.50*max(side*side,lamp))*in_);
-    c.rgb+=CYAN*exp(-r*r/.0016)*.10*(1.-up)*smoothstep(-.1,.1,y)*(1.-c.a);
+  // The rope of water it draws off the peak. It is heavy: Thick and slow at its foot, it climbs in lumps that get faster and thinner the nearer the
+  // hole is, and it hangs behind when the box moves
+  const float TOP_=H*.60;float foot=LEVEL+PULL.x+.075+dot(SWAY.xy,ROPE[0])-HOLE.y,high=max(-TOP_-foot,.10),fat=clamp(sqrt(PULL.z),.8,2.3),q=max(dot(d.xz,d.xz),.02),run=sqrt(q),t=0.,y=0.;vec2 c0=(ROPE[1]+ROPE[2])*.5;
+  for(int i=0;i<${lite ? 2 : 3};i++){t=dot(c0-O.xz,d.xz)/q;y=(O.y+d.y*t-foot)/high;c0=rope(clamp(y,0.,1.));}
+  if(t>0.&&t<most+.16&&y>-.5&&y<1.){
+    float r=dot(O.xz+d.xz*t-c0,vec2(d.z,-d.x))/run,up=clamp(y,0.,1.),climb=3.4*pow(up,.55)-PULL.w,l=fract(climb),lump=smoothstep(0.,.62,l)*smoothstep(1.,.74,l)*(.65+.35*sin(floor(climb)*2.4))*smoothstep(0.,.12,up);
+    float wide=((.014+.052*pow(1.-up,1.7))*(1.+.70*lump*(1.-.45*up))*fat+(.075+.30*PULL.y)*exp(-up*high/(.63*PULL.y))),x=r/wide;
+    // It is round: One looks at its near side, which lies higher than its middle the further down one looks
+    float Y=y+sqrt(max(1.-x*x,0.))*wide*max(-d.y,0.)/run/high;up=clamp(Y,0.,1.);
+    float fine=1.4/(VIEW.z*VIEW.w*wide),in_=smoothstep(1.+fine,1.-fine,abs(x))*smoothstep(1.,.95,y)*smoothstep(-.012,.012,Y),round_=asin(clamp(x,-1.,1.));
+    // Cut from paper as the rest of the water: two tones, threads that wind up it as it is pulled, and a crest along both sides
+    float wind=sin(round_*2.+pow(up,.6)*9.-PULL.w*3.2),line=1.5*fine+.10;
+    vec3 body=mix(mix(vec3(.09,.36,.84),vec3(.15,.62,.93),smoothstep(0.,.8,up)),vec3(.36,.88,.97),smoothstep(.55-line,.55+line,wind));body*=1.-.34*smoothstep(-.35+line,-.35-line,x);
+    body=mix(body,MINT,smoothstep(.90-line*.4,.90+line*.4,wind)*.8);
+    float rim=min(.30,.0060/wide+.05);body=mix(body,MINT,smoothstep(1.-rim-fine,1.-rim,abs(x))*.92);
+    c=put(c,vec4(body,1.)*in_);
   }
+#if !LITE
+  // Some of it is too heavy and falls back. The rougher the ride, the more
+  for(int i=0;i<5;i++){
+    float k=float(i),life=T*.62+k*.37,n=floor(life),a=fract(life)*1.35,from=.30+.38*h2(vec2(n,k)),turn=6.28*h2(vec2(k+3.,n));if(h2(vec2(n+7.,k))>.40+.35*SWAY.z+.35*EAT)continue;
+    vec3 D_=vec3(rope(from)+vec2(cos(turn),sin(turn))*(.03+.17*a),foot+high*from+.16*a-.62*a*a).xzy;if(D_.y<LEVEL-HOLE.y+.02)continue;
+    float s=dot(D_-O,d);if(s<0.||s>most+.05)continue;float size=.013+.010*h2(vec2(k,n+4.)),r=length(O+d*s-D_),fine=1.4/(VIEW.z*VIEW.w);
+    c=put(c,vec4(mix(vec3(.14,.58,.92),MINT,smoothstep(size*.55,size*.55+fine,r)),1.)*smoothstep(size+fine,size,r));
+  }
+#endif
   return c;
 }
 // Far space. Every look is turned towards the hole, the more the closer it passes, so the stars and the bright band stretch into arcs around it
 vec3 heaven(vec3 p,vec3 d){
   vec3 O=p-HOLE;float m=-dot(O,d),b=0.;
   if(m>0.){vec3 B=O+d*m;b=length(B)+1e-4;float turn=2.6*UNIT/max(b,H*1.02)*pow(1.-.90*H*H/max(b*b,H*H*1.04),-.60)*smoothstep(0.,.45,m);turn=min(turn,2.8);d=normalize(d*cos(turn)-B/b*sin(turn));p=mix(p,HOLE+B,smoothstep(0.,.6,m));}
-  // The band leans across the sky, with threads of gas and dark dust along it
-  float lat=dot(d,normalize(vec3(.42,.86,-.30))),n=vn(d*3.1+2.),k=vn(d*7.3+n*2.),band=exp(-lat*lat*9.),dust=0.;
-#if !LITE
-  dust=smoothstep(.42,.70,vn(d*vec3(5.,9.,5.)+n*2.6+11.));
-#endif
-  vec3 gas=mix(mix(vec3(.05,.22,.70),vec3(.44,.12,.86),smoothstep(.3,.7,n)),vec3(1.,.42,.74),smoothstep(.52,.86,k)*n);
-  vec3 v=mix(vec3(.007,.011,.046),vec3(.030,.016,.090),.5+.5*d.y)+gas*(band*(.18+1.05*k*k)*(1.-.75*dust)+.10*n*n*k);
+  // Painted space: clouds of gas cut from paper, galaxies, planets and moons, and the last light of an evening low down
+  float n=vn(d*2.3+2.);vec3 v=space(d);
+  // The hole lights the evening around it
+  if(b>0.)v+=vec3(.95,.42,.50)*exp(-b*b*5.)*.30+GOLD*exp(-b*b*17.)*.26;
 #if LITE
   float glint=shell(p,d,2.6,15.,.34)*1.1;
 #else
-  float glint=shell(p,d,1.9,9.,.20)*1.25+shell(p,d,4.,24.,.24+.36*band)*.85;
+  float glint=shell(p,d,1.9,9.,.20)*1.25+shell(p,d,4.,24.,.34)*.85;
 #endif
-  return v+mix(vec3(.70,.86,1.),vec3(1.,.88,.94),n)*glint;
+  return v+mix(vec3(.80,.92,1.),vec3(1.,.88,.94),n)*glint;
 }
-// Down in the water: darker the deeper, with the disk's light falling through the waves
+// Down in the water stand three sheets of it, one behind the other, cyan, blue and violet as in the conductor's eyes. They pass each other as the box
+// turns, each with waves of its own, and light of the disk falls through them
 vec3 below(vec3 p,vec3 d){
-  vec3 far=(sign(d)-p)/d;float t=min(min(far.x,far.y),far.z);vec3 X=p+d*t,M=p+d*t*.5;float deep_=clamp((LEVEL-X.y)/.58,0.,1.);
-  vec2 w=X.xz*4.6+X.y*2.4;w+=.8*vec2(sin(w.y*1.1+T*1.1),cos(w.x*1.3-T*.9));float net=pow(1.-abs(sin(w.x+sin(w.y+T*.5))),6.),shaft=.5+.5*sin((M.x-M.z*.6)*13.+sin(M.y*3.+T)*1.5);
-  float glow=exp(-dot(M.xz-HOLE.xz,M.xz-HOLE.xz)*1.5);
-  vec3 c=mix(vec3(.020,.190,.360),vec3(.012,.034,.135),deep_)*(1.15-.30*min(t,1.6));
-  c+=vec3(.16,.62,.86)*glow*(shaft*shaft*.34+.12)*(1.-.55*deep_)+vec3(.35,.90,1.)*net*(.10+.42*glow)*smoothstep(.55,1.,deep_);
-  return c+VIOLET*.05*(.5+.5*X.x);
+  vec3 far=(sign(d)-p)/d,X=p+d*min(min(far.x,far.y),far.z);vec2 way;
+  float glow=exp(-dot(X.xz*.5+p.xz*.5-HOLE.xz,X.xz*.5+p.xz*.5-HOLE.xz)*1.7),wild=1.+2.*SWAY.z,at=round_(p,p,way),push=dot(SWAY.xy,way);
+  // How deep it is under the crest. Further down the painted lines are calmer than the waves over them
+  float one=sea(p.xz).x-p.y;one=mix(one,LEVEL-p.y,smoothstep(.05,.45,one)*.6);
+  vec3 c=strip(0.,at-push*.4+T*.012,one),a=p+d*.12,b=p+d*.03;
+  float two=LEVEL-.150+dot(SWAY.xy,a.xz)*.74+(.024*sin((a.x-a.z)*5.2-T*.8)+.012*sin((a.x+a.z)*9.+T*1.1))*wild-a.y,three=LEVEL-.325+dot(SWAY.xy,b.xz)*.48+(.022*sin((b.x-b.z)*6.1+T*.65+1.)+.010*sin((b.x+b.z)*10.-T*.9))*wild-b.y,soft=1.4/(VIEW.z*VIEW.w);
+  // The shadow of a sheet on the one behind it
+  c*=1.-.36*smoothstep(-.09,0.,two);c=mix(c,strip(1.,round_(p,a,way)-push*.7-T*.018+1.3,mix(two,LEVEL-.150-a.y,smoothstep(.05,.4,two)*.6)),smoothstep(-soft,soft,two));
+  c*=1.-.36*smoothstep(-.09,0.,three);c=mix(c,strip(2.,round_(p,b,way)-push*1.1+T*.026+2.7,mix(three,LEVEL-.325-b.y,smoothstep(.05,.3,three)*.6)),smoothstep(-soft,soft,three));
+  return c*(.86+.30*glow);
 }
 // What a look into the closed box meets. Every side is a window into this one place, so the picture runs on across the edges
 vec3 inside(vec3 p,vec3 d,float water){
   if(p.y<water)return below(p,d);
-  float t=1e3;if(d.y<-.02){t=(LEVEL-p.y)/d.y;for(int i=0;i<WAVES;i++){vec3 q=p+d*t;t+=(sea(q.xz).x-q.y)/d.y*.8;}}
+  float t=1e3;if(d.y<-.02){t=(LEVEL+PULL.x*.5-p.y)/d.y;for(int i=0;i<WAVES;i++){vec3 q=p+d*t;t+=(sea(q.xz).x-q.y)/d.y*.72;}}
   vec3 q=p+d*t;bool wet=t<9.&&max(abs(q.x),abs(q.z))<1.;vec4 a=air(p,d,wet?t:1e3);if(a.a>.995)return a.rgb;vec3 back;
   if(wet){
     vec3 h=sea(q.xz),n=normalize(vec3(-h.y,1.,-h.z)),r=reflect(d,n);r.y=abs(r.y)+.02;r=normalize(r);
-    float f=.14+.80*pow(1.-max(-dot(n,d),0.),2.2);vec3 up;
-#if LITE
-    // A phone mirrors only the glow of the disk and the dark of the hole in it
-    vec3 O=q-HOLE,B=O-r*dot(O,r);float b=length(B);up=mix(vec3(.02,.03,.10),mix(VIOLET,CYAN,.5+B.x*1.5)*1.3,exp(-b*b*7.)*smoothstep(H*.8,H*1.3,b))+vec3(.03,.05,.14)*r.y;
-#else
-    vec3 over_=eye;eye.y=2.*LEVEL-eye.y;vec4 m=air(q+vec3(0.,.004,0.),r,1e3);eye=over_;up=heaven(q,r)*(1.-m.a)+m.rgb*1.2;
-#endif
-    back=mix(below(q,normalize(d+vec3(0.,-.35,0.))),up,f);
-    // Light on the slopes that face the disk
-    vec3 L=normalize(HOLE-q);float s=max(dot(n,normalize(L-d)),0.);s*=s;s*=s;s*=s;s*=s;back+=vec3(.50,.90,1.)*s*s*.55;
+    // It mirrors the evening the flatter one looks, and the disk and the dark of the hole over it
+    float f=.05+.34*pow(1.-max(-dot(n,d),0.),2.6);vec3 O=q-HOLE,B=O-r*dot(O,r);float b=length(B);
+    vec3 up=mix(vec3(.34,.16,.46),mix(VIOLET,CYAN,.5+B.x*1.5),exp(-b*b*7.)*smoothstep(H*.8,H*1.3,b));
+    back=mix(leaves(h,q.xz),up,f);
+    // The low light of its rim glitters on the way to the eye, as a sun's does
+    vec2 to=normalize(eye.xz-HOLE.xz),w=q.xz-HOLE.xz;float path=exp(-pow(dot(w,vec2(-to.y,to.x))/(.07+.16*max(dot(w,to),0.)),2.))*smoothstep(.05,.2,dot(w,to));
+    back+=GOLD*path*smoothstep(.62,.80,sin(dot(w,to)*46.-T*1.8+2.*sin(q.x*7.+T))*sin(dot(w,vec2(-to.y,to.x))*15.+T*1.1+2.*sin(dot(w,to)*9.)))*.62;
   }else back=heaven(p,d);
   return back*(1.-a.a)+a.rgb;
 }
@@ -215,7 +251,7 @@ vec3 sealed(vec3 cube,vec3 n,vec3 nw,vec3 rd,vec3 look,float e,float line){
   lookIn((vec3(0,0,D)-BC)*Q+vec3(0,-.275,0));
   float nd=max(-dot(rd,nw),0.);vec3 rf=reflect(rd,nw),ab=abs(n);
   // The rim of the pane is cut at an angle, so it catches the light
-  float cut=1.-smoothstep(.040-line*.5,.040+line*.5,e);float water=ab.y<.5?sea(cube.xz).x:LEVEL;vec3 m=inside(cube,look,water)*(1.-cut*.45);
+  float cut=1.-smoothstep(.040-line*.5,.040+line*.5,e);float water=ab.y<.5?sea(cube.xz).x:LEVEL;vec3 m=inside(cube,look,water);m*=(.70+.10*dot(m,vec3(.33)))*(1.-cut*.45);
   vec3 far=(sign(look)-cube)/look,X=cube+look*min(min(far.x,far.y),far.z);
   float back=edge(X,vec3(1.));m+=neon(X.y*.5+.5)*(exp(-back*60.)*.20+exp(-back*9.)*.045);
   vec2 fu=ab.z>.5?vec2(cube.x*sign(n.z),cube.y):ab.x>.5?vec2(-cube.z*sign(n.x),cube.y):vec2(cube.x,-cube.z*sign(n.y));
@@ -231,8 +267,8 @@ vec3 sealed(vec3 cube,vec3 n,vec3 nw,vec3 rd,vec3 look,float e,float line){
     vec2 px=vec2(1.6/1024.);float lit=textureGrad(WORDS,uv+px,gx,gy).a-textureGrad(WORDS,uv-px,gx,gy).a;
     m=mix(m,vec3(.86,.91,1.)+lit*.25,w);
   }
-  // The water stands against the panes with a bright line
-  if(ab.y<.5){float at=cube.y-water;m+=vec3(.45,.92,1.)*(exp(-abs(at)*110.)*.75+exp(-abs(at)*16.)*.12); }
+  // The water stands against the panes with a crest
+  if(ab.y<.5){float at=cube.y-water,fine=1.3/(VIEW.z*VIEW.w);m=mix(m,MINT,smoothstep(.013+fine,.013,abs(at))*(1.-cut*.6));m+=vec3(.45,.92,1.)*exp(-abs(at)*18.)*.12;}
   // Polish: a soft window of light and the sky, stronger the flatter the look
   float sheen=smoothstep(.20,.0,abs(rf.x*.62-rf.y*.55+.30))*.5+smoothstep(.06,.0,abs(rf.x*.62-rf.y*.55-.02))*.4;
   m+=(sky(rf)*.38+vec3(.42,.46,.95)*sheen*.20)*(.25+.95*pow(1.-nd,2.));
@@ -266,7 +302,7 @@ vec4 lidLayer(vec3 ro,vec3 rd,float a,float b,vec3 na,vec3 nb,float cov){
   // The underside catches what shines out of the box
   float under=max(-na.y,0.);g3+=LAMP*under*LIGHT*.34;
   vec4 glass=vec4(g3,F*.6+.06);
-  vec4 r=glass;if(solid>0.)r=mix(glass,vec4(sealed(cube,n,na,rd,rd*QL,e,line)+LAMP*LIGHT*under*1.3*exp(-dot(l.xz,l.xz)*.7),1.),solid);r.rgb+=neon(cube.y)*burn*1.1;
+  vec4 r=glass;if(solid>0.)r=mix(glass,vec4(sealed(cube,n,na,rd,rd*QL,e,line)+LAMP*LIGHT*under*.62*exp(-dot(l.xz,l.xz)*.7),1.),solid);r.rgb+=neon(cube.y)*burn*1.1;
   return r*cov;
 }
 void main(){
@@ -290,24 +326,28 @@ void main(){
       vec3 X=ro+rd*b,lx=(X-BC)*Q,cx=lx+vec3(0,-.275,0),nl=nb*Q;float e2=edge(lx,BH);
       vec3 wall=mix(vec3(.016,.020,.066),vec3(.052,.046,.14),clamp(cx.y*.5+.5,0.,1.));float keep=.30;
       if(nl.y<-.5){
-        // A quasar lies on the floor: Two arms of the current wind into a core that is too bright to look at, and rings run out from it
-        vec2 f=lx.xz;float r=length(f),wind=atan(f.y,f.x)+2.1*log(r+.10)-T*.42,ep=.05;
-        vec2 bent=f*1.45+.34*vec2(cos(wind),sin(wind));
-        float h0=folds(bent,T*1.1),hx=folds(bent+vec2(ep,0.),T*1.1),hy=folds(bent+vec2(0.,ep),T*1.1);
-        vec3 N=normalize(vec3((h0-hx)*3.,(h0-hy)*3.,1.));float s=pow(max(dot(reflect(vec3(0,0,-1),N),normalize(vec3(-.42,.62,.68))),0.),20.);
-        float arm=pow(.5+.5*cos(2.*wind+h0*.75),2.)*smoothstep(1.5,.2,r),fil=pow(clamp(1.-abs(sin(h0*1.7+wind)),0.,1.),4.);
-        float core=exp(-r*r*75.),halo=exp(-r*r*4.2),ring=pow(.5+.5*cos(r*21.-T*2.6+h0*.5),10.)*exp(-r*1.9)*smoothstep(.12,.34,r);
-        float k=.5+.5*sin(wind+r*3.4+h0*.6);
-        vec3 tint=mix(vec3(.30,.62,1.),vec3(.86,.38,1.),k);
-        wall=mix(vec3(.018,.030,.13),vec3(.085,.030,.21),k)+tint*(arm*.52+fil*.42*(.25+.75*arm)+halo*.26+ring*.24);
-        wall+=vec3(1.,.55,.86)*arm*arm*halo*.34+vec3(1.,.95,.98)*(core*.95+s*.34*(.25+arm));
-        wall+=vec3(.82,.90,1.)*(stars(f+2.3,7.,.42)+stars(f+7.9,13.,.45)*.6)*(1.-halo*.8);
-        wall*=.8+.42*LIGHT;keep=.02;
+        // A galaxy lies on the floor, cut from paper as the conductor's hole is: Two arms of crisp lanes wind into a core of mint and gold, and
+        // rings run out from it over the night below
+        vec2 f=lx.xz;float r=length(f)+1e-4,wind=atan(f.y,f.x)+2.1*log(r+.10)-T*.42,fine=1.6/(VIEW.z*VIEW.w);
+        float h0=folds(f*1.45+.34*vec2(cos(wind),sin(wind)),T*1.1),way=cos(2.*wind+h0*.55),thick=way-mix(-.10,.80,smoothstep(.10,1.2,r)),soft=clamp(fine*6./r,.03,.5),here=smoothstep(1.42,1.30,r);
+        vec3 teal=mix(vec3(.12,.46,.96),vec3(.20,.84,.98),smoothstep(.9,.25,r)),plum=mix(vec3(.36,.22,.86),vec3(.66,.42,1.),smoothstep(.9,.25,r)),arm=mix(plum,teal,smoothstep(-.15,.15,sin(wind)));
+        wall=mix(vec3(.030,.040,.17),vec3(.075,.045,.24),.5+.5*sin(wind+r*3.4))+arm*exp(-r*r*3.2)*.30;
+        // Every lane throws a shadow on the one below it, and has a lit edge
+        wall*=1.-.5*here*smoothstep(-.30,0.,thick);
+        wall=mix(wall,arm*.62,here*smoothstep(0.,soft,thick));wall=mix(wall,mix(arm,vec3(1.),.12),here*smoothstep(.17,.17+soft,thick)*smoothstep(1.2,1.05,r));
+        // A thinner lane runs along behind each arm
+        float thin=abs(cos(2.*wind+h0*.55+1.75)-.80-.10*r)-.05*smoothstep(1.35,.4,r);wall=mix(wall,mix(plum,teal,smoothstep(.15,-.15,sin(wind)))*.9,smoothstep(soft*.5,0.,thin)*smoothstep(.22,.34,r)*here*.75);
+        wall=mix(wall,vec3(.80,1.,.97),here*smoothstep(.055+soft*.4,.055,abs(thick-.03))*.80);
+        float ring=abs(fract(r*3.2-T*.42+h0*.06)-.5)/3.2;wall=mix(wall,vec3(.55,.80,1.),smoothstep(.007+fine,.007,ring)*smoothstep(.30,.5,r)*smoothstep(1.5,.6,r)*.42);
+        // In the middle they fall into a small hole like the one of the closed box, with night in it and gold on its rim
+        float core=r/.17,sharp=fine/.17;wall+=vec3(.75,.38,.42)*exp(-max(core-1.,0.)*2.6)*.26;wall=mix(wall,textureLod(VOID,f/.17*.488+.5,near(256./.34)).rgb,smoothstep(1.+sharp,1.,core));wall=mix(wall,vec3(1.,.77,.42),smoothstep(.085+sharp,.075,abs(core-1.07)));
+        wall+=vec3(.86,.95,1.)*(stars(f+2.3,7.,.26)+stars(f+7.9,13.,.24)*.6)*(1.-here*smoothstep(-.1,.1,thick)*.8);
+        wall*=.64+.30*LIGHT;keep=.02;
       }else{
         // The far sides are space too. Where the quasar's rings meet them, waves run up, and two of them make a pattern
         float up=exp(-(cx.y+1.)*2.2);vec2 side=vec2(cx.x+cx.z,cx.y);
         float d1=length(side-vec2(-.55,-1.05)),d2=length(side-vec2(.62,-1.05)),meet=.5+.25*(cos(d1*17.-T*2.6)+cos(d2*17.-T*2.6));
-        wall=vec3(.012,.015,.055)+cosmos(cx,rd*Q,nl)*.95;
+        wall=vec3(.012,.015,.055)+cosmos(cx,rd*Q,nl)*.70;
         wall*=mix(.5,1.,smoothstep(0.,.3,e2));
         wall+=mix(vec3(.24,.46,1.),vec3(.70,.32,.98),.5+.5*sin(cx.x*2.2+T*.4))*(up*.34+pow(meet,5.)*(.10+up)*.62);
         wall+=LAMP*LIGHT*.07*(1.-.6*cx.y);
@@ -375,6 +415,123 @@ export function boxPose({ open, yaw, pitch }) {
     }
 }
 
+/**
+ * The water in the box answers every move of it, as in a glass that is carried: It piles up on the side it is thrown to, swings past level and
+ * settles, and waves thrown back by the walls meet in the middle and rise there.
+ * The hole pulls at it, with a force that grows with the square of how near the water is. So whatever brings the water up to it, it pulls all the
+ * harder: The peak climbs, more water goes up, and faster. The rope of water has weight as well. Its foot stands where the water is nearest to the
+ * hole and gets there slowly, and the rest is pulled along behind it, up to the hole that holds its end.
+ * Hands the box how far the water leans to both sides and how rough it is, the four places of the rope, how high the water stands in the middle
+ * and how high its peak, how much goes up it and how far that has come, and how well fed the hole is
+ */
+export function createSway() {
+    const pull = (Math.PI * 2) / 1.25,
+        most = 0.3,
+        // How far the lower end of the hole hangs over level water, and how high the peak stands under it when all is calm
+        gap = 0.62,
+        calm = 0.1,
+        // For each place of the rope from its foot up: how fast it swings, how soon it rests and how hard a push throws it
+        knots = [
+            { swing: 3.4, rest: 1, thrown: 6 },
+            { swing: 6.4, rest: 1.5, thrown: 15 },
+            { swing: 8.2, rest: 2, thrown: 10 },
+        ].map((knot) => ({ ...knot, at: [0, 0], speed: [0, 0] })),
+        rise = { at: 0, speed: 0 },
+        peak = { at: calm, speed: 0 }
+    let last = null,
+        lean = [0, 0],
+        speed = [0, 0],
+        flow = 1,
+        climbed = 0,
+        fed = 0
+    const held = (x, end = most) => Math.min(end, Math.max(-end, x))
+    /** Something that swings to where it belongs, so many times a second, and loses this share of it on the way */
+    const swing = (it, to, often, loss, step) => {
+        const pace = Math.PI * 2 * often
+        it.speed += ((to - it.at) * pace ** 2 - 2 * loss * pace * it.speed) * step
+        it.at += it.speed * step
+    }
+    return (dt, { at, yaw, tip, q }) => {
+        let to = [0, 0],
+            up = 0
+        if (dt) {
+            const now = { at, yaw, move: [0, 0, 0] }
+            if (last) {
+                now.move = at.map((side, i) => (side - last.at[i]) / dt)
+                const push = now.move.map((side, i) => Math.min(30, Math.max(-30, (side - last.move[i]) / dt))),
+                    along = (from) => push.reduce((sum, side, i) => sum + side * q[from + i], 0)
+                // Thrown back by a push, dragged along by a turn, and level when the box tips
+                to = [held(-along(0) / 16 - ((yaw - last.yaw) / dt) * 0.2), held(-along(6) / 16 + Math.tan(tip) * 1.9)]
+                // A box that is pulled down leaves its water behind, further up
+                up = held(-along(3) / 90, 0.12)
+            }
+            last = now
+        }
+        // In short steps, so a slow frame can't throw the water out of the box
+        const parts = Math.ceil(dt * 120),
+            step = dt / parts
+        for (let i = 0; i < parts; i++) {
+            for (const k of [0, 1]) {
+                speed[k] += ((to[k] - lean[k]) * pull ** 2 - 0.3 * pull * speed[k]) * step
+                lean[k] = held(lean[k] + speed[k] * step)
+            }
+            swing(rise, Math.min(0.24, up + Math.hypot(...speed) ** 2 * 0.09), 1.1, 0.24, step)
+            // A slope brings the nearest water closer as well
+            const near = (gap - rise.at) / Math.hypot(1, ...lean),
+                force = ((gap - calm) / Math.max(0.16, near - peak.at)) ** 2
+            // The higher the peak, the more of its own weight pulls it down again, or the hole would never let go of it
+            swing(peak, Math.min((calm * force) / (0.9 + 10 * peak.at ** 2), near - 0.17), 1.2, 0.3, step)
+            peak.at = Math.min(near - 0.15, Math.max(0.03, peak.at))
+            flow += (force - flow) * Math.min(1, step * 5)
+            climbed += 0.8 * Math.sqrt(flow) * step
+            fed += (Math.min(1, Math.max(0, (flow - 1.15) / 3)) - fed) * Math.min(1, step * (flow > 2 ? 4 : 0.9))
+            for (const k of [0, 1])
+                for (const [n, knot] of knots.entries()) {
+                    // Every place above the foot belongs in the middle between its neighbors
+                    const home = n ? (knots[n - 1].at[k] + (knots[n + 1]?.at[k] ?? 0)) / 2 : near * lean[k] * 1.3
+                    knot.speed[k] +=
+                        ((home - knot.at[k]) * knot.swing ** 2 - knot.rest * knot.speed[k] + to[k] * knot.thrown) * step
+                    knot.at[k] = held(knot.at[k] + knot.speed[k] * step, 0.42)
+                }
+        }
+        return {
+            lean: [...lean, Math.min(1, Math.hypot(...speed) * 0.9)],
+            rope: [...knots.flatMap((knot) => knot.at), 0, 0],
+            pull: [rise.at, peak.at, flow, climbed],
+            fed,
+        }
+    }
+}
+
+/** What its world is painted on: the sheet with its water and the disk of its hole, the water from above, the space around and the inside of
+ *  the hole */
+const ART = { SHEET: "water", TOP: "surface", SKY: "sky", VOID: "void" }
+/** Asks for the pictures and unpacks them, which can start before there is a canvas. A phone gets them at half their size, which its box is not
+ *  larger than */
+export const boxPictures = (small) =>
+    Promise.all(
+        Object.values(ART).map(async (file) => {
+            const answer = await fetch(`/art/box/${file}.avif`, { signal: AbortSignal.timeout(8000) })
+            if (!answer.ok) throw new Error(`The picture ${file} of the box is missing`)
+            const whole = await createImageBitmap(await answer.blob())
+            return small && whole.width > 256
+                ? createImageBitmap(whole, { resizeWidth: whole.width / 2, resizeQuality: "high" })
+                : whole
+        }),
+    )
+/** Hands them to the graphics chip */
+export function boxArt(gl, pictures) {
+    const made = {}
+    for (const [i, name] of Object.keys(ART).entries()) {
+        made[name] = pictureTexture(gl, pictures[i])
+        // The strips and the space go on sideways, and the water in both directions
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
+        if (name === "TOP") gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
+        pictures[i].close()
+    }
+    return made
+}
+
 /** The words on the box, drawn once. The mouth of the shader reads only how much ink there is */
 export function wordsPicture() {
     const canvas = document.createElement("canvas")
@@ -404,12 +561,29 @@ const outline = (view, q, from) => {
     return [Math.min(...xs) - 3, Math.min(...ys) - 3, Math.max(...xs) + 3, Math.max(...ys) + 3]
 }
 
+const LEVEL = { lean: [0, 0, 0], rope: [0, 0, 0, 0, 0, 0, 0, 0], pull: [0, 0.1, 1, 0], fed: 0 }
 /** Draws one layer of the box with its own program: what lies under a closed one, a closed one, the back or the front. `tight` draws no more than the closed
  *  box covers. On its way through a `door`, it is still `from` away from its place */
 export function drawBox(
     gl,
     { u, use },
-    { view, size, pose, time, seal, open, light, lamp, fade = 1, words, tight = false, from = [0, 0, 0], door },
+    {
+        view,
+        size,
+        pose,
+        time,
+        seal,
+        open,
+        light,
+        lamp,
+        fade = 1,
+        words,
+        tight = false,
+        from = [0, 0, 0],
+        door,
+        sway = LEVEL,
+        art,
+    },
 ) {
     use()
     const moved = (at) => at.map((side, i) => side + from[i])
@@ -421,6 +595,12 @@ export function drawBox(
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, words)
     gl.uniform1i(u.WORDS, 0)
+    for (const [i, [name, texture]] of Object.entries(art ?? {}).entries()) {
+        gl.activeTexture(gl.TEXTURE4 + i)
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+        gl.uniform1i(u[name], 4 + i)
+    }
+    gl.activeTexture(gl.TEXTURE0)
     gl.uniform4f(u.RECT, ...rect)
     gl.uniform2f(u.VIEWPORT, size.width, size.height)
     gl.uniform4f(u.VIEW, view.x, view.y, view.scale, size.density ?? 1)
@@ -430,6 +610,10 @@ export function drawBox(
     gl.uniform3fv(u.LC, moved(pose.lidAt))
     gl.uniform3fv(u.LAMP, lamp)
     gl.uniform1f(u.T, time)
+    gl.uniform3fv(u.SWAY, sway.lean)
+    gl.uniform2fv(u.ROPE, sway.rope)
+    gl.uniform4fv(u.PULL, sway.pull)
+    gl.uniform1f(u.EAT, sway.fed)
     gl.uniform1f(u.SEAL, seal)
     gl.uniform1f(u.OPEN, open)
     gl.uniform1f(u.LIGHT, light)

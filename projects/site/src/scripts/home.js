@@ -1,7 +1,7 @@
 // The homepage's stage: One scroll opens the sealed box, and what is in it comes out and drifts around it on the current.
 // From there down to the evening the page moves in steps, see steps.js
 import { areaLight, doorway, followPage, measure } from "./home-current.js"
-import { boxPose, boxSources, drawBox, wordsPicture } from "./flux/box.js"
+import { boxArt, boxPictures, boxPose, boxSources, createSway, drawBox, wordsPicture } from "./flux/box.js"
 import { BIRTH, birthAt, createShape, doorAt, doorSources, drawDoor, LEAVES, openDoorAt } from "./flux/door.js"
 import { mix, pictureTexture, smooth } from "./flux/gl.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
@@ -156,9 +156,20 @@ let come = -1,
     shown = 0,
     cameThrough = false,
     words = null,
+    // What the world in the box is painted on
+    art = null,
     // The conductor and his companions, and the picture of the box behind the pane, which is only there for the opening
     crew = null,
-    shape = null
+    shape = null,
+    // How many of its programs have drawn once, how long the liquid is still waited for, and how long a frame usually takes
+    warm = 0,
+    patience = 0.4,
+    // For how long he has been waiting with the box in his mouth
+    waited = 0,
+    usual = 1 / 60
+// Pictures of the things that wait for their turn on the graphics chip
+const arrived = []
+const swing = createSway()
 // How many units the place for a standing door is high. The still picture of it is made for the same
 const DOOR_HIGH = 5.1
 // One scroll opens the box all the way, in this many seconds, and the way back to the top closes it
@@ -167,6 +178,59 @@ const OPENS = 3.4,
 const place = (box, [x, y, z]) => {
     const k = EYE / (EYE - z)
     return { x: box.x + x * k * box.scale, y: box.y - y * k * box.scale }
+}
+
+/**
+ * The line of light the door opens from. It stands on the page before anything is drawn, exactly where the first picture of the door will be, so
+ * whoever comes here for the first time sees at once that something is coming
+ */
+let lined = false
+const doorLine = $("door-line")
+function showLine() {
+    if (isStill() || scrollY > layout.start + 24 || locked) return
+    const field = fieldFor(layout),
+        view = { x: layout.width / 2, y: layout.height * 0.53, scale: field.near },
+        room = {
+            side: (layout.width / 2 - 12) / view.scale,
+            high: (layout.top + view.y - layout.words) / view.scale - 0.14,
+        },
+        { door } = doorAt({ birth: birthAt(0, { lined: true }), pitch: 0.4, tall: field.tall, room }),
+        [head, foot] = [1, -1].map((end) =>
+            place(
+                view,
+                door.middle.map((side, i) => side + door.frame[3 + i] * door.pane[1] * end),
+            ),
+        ),
+        long = Math.hypot(foot.x - head.x, foot.y - head.y)
+    doorLine.style.cssText = `left:${(head.x + foot.x) / 2}px;top:${(head.y + foot.y) / 2}px;height:${long}px;rotate:${Math.atan2(head.x - foot.x, foot.y - head.y)}rad`
+    doorLine.hidden = false
+    lined = true
+}
+function hideLine() {
+    if (doorLine.hidden || doorLine.dataset.gone !== undefined) return
+    doorLine.dataset.gone = ""
+    doorLine.addEventListener("transitionend", () => (doorLine.hidden = true), { once: true })
+}
+
+/** Draws the programs of the opening once where they will be, without any light, one with every frame. The first picture of a program is the
+ *  slow one, because only then the graphics driver finishes it */
+const WARM = 2
+function warmUp({ gl, made, frame, body, box, tall, room, pitch }) {
+    const birth = birthAt(BIRTH * 0.55),
+        { door, echo, from, grown } = doorAt({ birth, pitch, tall, room }),
+        unseen = { ...frame, ...birth, door, echo, light: 0, box: { q: body.pose.q, middle: from } }
+    if (warm === 0)
+        shape.take({
+            view: box,
+            from,
+            grown,
+            draw: (view, small) => drawBox(gl, made.shut, { ...body, from, view, size: small, tight: true }),
+        })
+    else {
+        drawBox(gl, made.under, { ...body, view: box, from: undefined, fade: 0 })
+        if (made.pull) drawDoor(gl, made.pull, unseen)
+    }
+    warm++
 }
 
 const throughDoor = document.querySelector("#fluxerly .doorway")
@@ -201,21 +265,40 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     // Whoever gets past it in another way, with the scrollbar or a link, finds it open when they come back
     if (gone > 24 && gone > was && !locked) unlocked = true
     was = gone
-    const ready = Boolean(made.shut && made.under && words),
+    const ready = Boolean(made.shut && made.under && words && art),
         // The lid needs a few more programs, which are ready a little later
         opens = ready && made.back && made.front && made.thing && made.dust,
         wanted = unlocked && !locked ? 1 : 0
     $("box").toggleAttribute("data-open", wanted > 0)
     if (come < 0) come = wanted
-    // The door opens and the box comes through it once, for whoever sees the top of the page as it opens. The door is ready first and waits
-    // for the box. A scroll hurries both, and a slow machine does not draw it out
+    // The door opens and the box comes through it once, for whoever sees the top of the page as it opens. A line of light stands there from the
+    // start, see showLine, and the door opens as soon as it can be drawn. Until the box is ready and has drawn once unseen, so it never waits
+    // for the graphics driver on its way, the conductor charges himself up for it. A scroll hurries it, a slow machine does not draw it out,
+    // and a single late frame does not make it jump
+    usual += (passed - usual) * (passed > usual ? 0.06 : 0.4)
+    const doorThere = Boolean(made.pane && shape && crew),
+        set = ready && warm >= WARM
+    let warming = false
     if (born < 0) born = come > 0 || locked ? BIRTH : 0
     // Whoever scrolls before the box is even there wants to get on
     else if (wanted && !ready) born = BIRTH
-    else if (made.pane && shape && crew && born < BIRTH)
-        born = Math.min(ready ? BIRTH : LEAVES, born + passed * (wanted ? 3 : 1))
-    const birth = birthAt(born),
-        whole = born >= BIRTH
+    else if (doorThere && born < BIRTH) {
+        const to = born + Math.min(passed, Math.max(0.02, usual * 1.6)) * (wanted ? 3 : 1)
+        born = Math.min(set || wanted || !onStage ? BIRTH : Math.max(born, LEAVES), to)
+        if (born === LEAVES) waited += passed
+        // The first program of the box draws while the door is still a line, if it is there that early
+        if (ready && !set) {
+            patience -= passed
+            warming = warm < 1 || Boolean(made.pull) || patience < 0
+        }
+    }
+    // The things get onto the graphics chip one at a time, and never while the box comes in
+    if (arrived.length && (born >= BIRTH || wanted)) {
+        const [thing, picture] = arrived.shift()
+        thing.texture = pictureTexture(gl, picture)
+    }
+    const whole = born >= BIRTH,
+        birth = birthAt(born, { lined, charge: 1 - Math.exp(-waited / 0.3) })
     if (opens && whole && come !== wanted) {
         // Whoever is already on the way down gets to see it open too
         const hurry = 1 + 1.4 * smooth(100, 700, gone)
@@ -257,8 +340,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         back = smooth(0.16, 0.74, come)
     shake = Math.max(0, shake - dt * 1.6)
     const jolt = shake * shake * Math.sin(shake * 38) * 0.14
-    const sway = alive,
-        awake = smooth(0, 1.4, sway),
+    const awake = smooth(0, 1.4, alive),
         shiftX = pointer.shiftX * awake,
         shiftY = pointer.shiftY * awake
     const box = {
@@ -266,10 +348,12 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         y: mix(rect.top + rect.height * 0.53, field.y, back),
         scale: mix(field.near, field.far, back),
     }
+    const yaw = -0.52 + Math.sin(alive * 0.24) * 0.16 + shiftX * 0.34 + jolt - birth.turn * 1.1,
+        tip = jolt * 0.4 - shiftY * 0.2
     const pose = boxPose({
         open,
-        yaw: -0.52 + Math.sin(sway * 0.24) * 0.16 + shiftX * 0.34 + jolt - birth.turn * 1.1,
-        pitch: mix(0.4, 0.44, back) - shiftY * 0.2 + jolt * 0.4,
+        yaw,
+        pitch: mix(0.4, 0.44, back) + tip,
     })
     const at = place(box, pose.mouth),
         mouth = { ...at, wide: box.scale * 1.7 }
@@ -348,14 +432,22 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
             arrives,
             grown,
         } = doorAt({ birth, pitch: 0.4 - shiftY * 0.2, tall: field.tall, room })
-    const passing = !whole && made.pane && shape && crew,
-        body = { size, pose, time: alive, seal, open, light, lamp: LAMP, words, from: away },
+    // Its water knows only where it is and how it turns
+    const sway = swing(dt, {
+        at: [box.x / box.scale + away[0], (top - box.y) / box.scale + away[1], away[2]],
+        yaw,
+        tip,
+        q: pose.q,
+    })
+    const passing = !whole && born > 0 && made.pane && shape && crew,
+        body = { size, pose, time: alive, seal, open, light, lamp: LAMP, words, art, from: away, sway },
         frame = { view: box, size, door, echo, box: { q: pose.q, middle: away }, time: alive, ...birth }
     if (passing) {
         // The pane blurs a small picture of the box, which leaves out nothing yet
         const draw = (view, small) =>
             ready && born > LEAVES && drawBox(gl, made.shut, { ...body, view, size: small, tight: true })
         cameThrough = true
+        hideLine()
         drawDoor(gl, made.pane, {
             ...frame,
             crew,
@@ -365,6 +457,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         shape.end()
         shape = null
     }
+    if (warming) warmUp({ gl, made, frame, body, box, tall: field.tall, room, pitch: 0.4 - shiftY * 0.2 })
     if (!ready) return
     root.classList.add("boxed")
     const closed = seal === 1 && open === 0
@@ -431,12 +524,19 @@ function stand(still) {
     moveOrStand()
     showMotion()
 }
+const lite = matchMedia("(pointer: coarse)").matches
+/** The pictures of the opening. They are on their way while the first graphics program is still being made */
+let pictures = null
+const askForPictures = () =>
+    (pictures ??= {
+        crew: fetch("/art/conductor.webp", { signal: AbortSignal.timeout(6000) })
+            .then((answer) => answer.blob())
+            .then((blob) => createImageBitmap(blob)),
+        box: boxPictures(lite),
+    })
 /** What stands behind the door. Without its picture there is no door, and the box is simply there */
 async function fillDoor(gl) {
-    const picture = await fetch("/art/conductor.webp", { signal: AbortSignal.timeout(4000) })
-        .then((answer) => answer.blob())
-        .then((blob) => createImageBitmap(blob))
-        .catch(() => null)
+    const picture = await askForPictures().crew.catch(() => null)
     if (picture) crew = pictureTexture(gl, picture)
     if (picture && born < BIRTH) shape = createShape(gl)
     else born = BIRTH
@@ -445,27 +545,50 @@ async function fillDoor(gl) {
 async function fillBox(gl) {
     await document.fonts.load('700 104px "Bricolage"').catch(() => {})
     words = pictureTexture(gl, wordsPicture(), true)
+    try {
+        art = boxArt(gl, await askForPictures().box)
+    } catch (error) {
+        // Without its world there is no box to show, and the page stands as it does without a canvas
+        if (!gl.isContextLost()) {
+            console.warn("The box could not get its pictures", error)
+            stand(true)
+        }
+        return
+    }
     for (const thing of things)
         void fetch(thing.link.dataset.art)
             .then((answer) => answer.blob())
             .then((blob) => createImageBitmap(blob))
-            .then((picture) => (thing.texture = pictureTexture(gl, picture)))
+            .then((picture) => arrived.push([thing, picture]))
             .catch(() => {})
 }
 async function start() {
-    const lite = matchMedia("(pointer: coarse)").matches
+    showLine()
+    // It gets onto the screen before the graphics programs take all the time there is
+    if (lined && !document.hidden) await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)))
+    const asked = askForPictures(),
+        box = boxSources(lite)
+    // Whoever needs them hears of a failure, and nobody else has to
+    for (const one of [asked.crew, asked.box]) one.catch(() => {})
     flux = await startFlux($("flux"), {
         // The way between the box and the evening moves in the same frame as the drawing
         before: steps.move,
+        busy: () => born > 0 && born < BIRTH,
+        settled: () => born !== 0,
         // In the order the page needs them. The door comes first, and stands open once more further down
-        sources: { pane: doorSources.pane, ...boxSources(lite), pull: doorSources.pull(lite), ...thingSources },
+        sources: { pane: doorSources.pane, shut: box.shut, under: box.under, pull: doorSources.pull(lite) },
+        later: { back: box.back, front: box.front, ...thingSources },
         paint,
         // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
         onLost() {
             lost = true
             moves = !isStill()
             for (const thing of things) thing.texture = null
-            crew = shape = words = null
+            crew = shape = words = art = null
+            arrived.length = 0
+            // They are gone with the graphics chip, and asked for again when it is back
+            pictures = null
+            warm = 0
             root.classList.remove("doored")
             born = BIRTH
             if (moves) stand(true)

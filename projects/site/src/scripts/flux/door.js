@@ -24,14 +24,14 @@ float cube(vec3 at){vec3 a=abs((at-BC)*Q)-.94;return length(max(a,0.))+min(max(a
 // leaves him out, because he stands before the door himself, and only the water still shows him. AIM
 // moves the place behind the door so that he stands in the middle of it
 const PANE = `${common}
-uniform vec2 ECHO;uniform float FLASH;uniform vec4 SPOT;uniform vec2 AIM;uniform float SPIT,ALONE;uniform sampler2D SHAPE,CREW;
+uniform vec2 ECHO;uniform float FLASH;uniform vec4 SPOT;uniform vec2 AIM;uniform float SPIT,ALONE,CHARGE;uniform sampler2D SHAPE,CREW;
 ${FOLDS}
 float frame(vec2 p,vec2 h){vec2 q=abs(p)-h+.05;return length(max(q,0.))+min(max(q.x,q.y),0.)-.05;}
 // Where the look meets the pane that stands this far behind the first one
 vec2 onto(vec3 rd,float back,out float t){vec3 at=GATEC-GATE[2]*back-vec3(0,0,D);t=dot(at,GATE[2])/dot(rd,GATE[2]);return ((rd*t-at)*GATE).xy;}
 vec4 shape(vec2 at,float lod){vec2 uv=(at-SPOT.xy)/SPOT.zw;uv.y=1.-uv.y;return textureLod(SHAPE,uv,lod);}
 // Where the box comes from: the conductor of Fluxerly over his water, as on the homepage of the SDK. He floats and blinks, the current runs behind
-// him and the water mirrors it all. SPIT is how long ago he spat out the box, and P a place in this scene with its middle in the middle of the door
+// him and the water mirrors it all. SPIT is how long ago he spat out the box, CHARGE how far he has charged himself up for it, and P a place in this scene with its middle in the middle of the door
 const float WATER=-1.55;
 float hash(float n){return fract(sin(n*127.1)*43758.5453);}
 vec4 sprite(vec2 at,vec2 middle,vec2 size,vec4 spot,float lean){
@@ -45,6 +45,8 @@ vec3 night(vec2 p,vec3 d){
     float ring=length(vec2(P.x,deep_*3.4)),beat=max(SPIT,0.);glint=sin(ring*4.2-T*3.4)*exp(-ring*.28)+1.6*exp(-pow((ring-beat*7.)*1.6,2.))*step(.01,SPIT);
     P.x+=(sin(P.y*8.+T*2.6)*.055+sin(P.y*19.-T*3.7)*.028)*(.5+deep_)+glint*.05;P.y=WATER+deep_*1.12;
   }
+  // His companions are far up, and what the door shows of the water is low. Their mirror image is pressed together, so it still lies in there
+  vec2 C=vec2(P.x,mix(P.y,WATER+deep_*mix(1.7,2.35,ALONE),wet));
   vec3 c=mix(vec3(.010,.017,.060),vec3(.050,.028,.130),smoothstep(-4.,4.5,P.x))+vec3(.03,.13,.30)*exp(-(P.y-WATER)*1.6);
   // The current rises from the water on the left to the sky on the right, and light runs along its upper edge
   float u=clamp((P.x+5.2)/10.4,0.,1.2),edge=WATER+.18+.45*u+4.6*pow(u,2.3)+.12*sin(u*5.-T*.7),low=edge-(.35+1.35*u),flow=folds(vec2(u*3.6-T*.32,(P.y-edge)*.85),T*1.4);
@@ -53,14 +55,22 @@ vec3 night(vec2 p,vec3 d){
   // His companions, each on a slow path of its own. Where the door stands open for long, the plane flies through, and the balloon drifts in from
   // the left and goes up. Both start and end further out than the pane shows from any side, which is 5.6 to the sides and 4.8 up
   float fly=ALONE*(mod(T*.95+1.7,12.4)-6.2),way=mod(T*.5+3.,10.)/10.;vec2 rise=vec2(-2.3-3.8*pow(max(1.-way*2.,0.),2.),-.9+6.5*pow(way,1.35));
-  vec4 s=sprite(P,mix(vec2(-2.55+.16*sin(T*.9),.30+.12*sin(T*1.3+1.)),vec2(fly,1.75+.045*fly*fly*-1.+.22*sin(fly*1.7)),ALONE),vec2(1.15,.92),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7));c=c*(1.-s.a*.9)+s.rgb*.95;
-  s=sprite(P,vec2(2.75+.10*sin(T*.7+2.),1.75+.16*sin(T*1.1)),vec2(1.2,1.53),vec4(192,14,48,61),.12*sin(T*.9+1.));c=c*(1.-s.a*.9)+s.rgb;
-  s=sprite(P,mix(vec2(-1.95+.12*sin(T*.6),-.82+.10*sin(T*1.2+3.)),rise+vec2(.10*sin(T*.9),.05*sin(T*1.3)),ALONE),vec2(.62,.95)*(1.+.25*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7));c=c*(1.-s.a*.9)+s.rgb*.95;
+  vec4 K=vec4(0),s=sprite(C,mix(vec2(-2.55+.16*sin(T*.9),.30+.12*sin(T*1.3+1.)),vec2(fly,1.45+.040*fly*fly*-1.+.20*sin(fly*1.7)),ALONE),vec2(1.15,.92),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7));K=K*(1.-s.a*.9)+vec4(s.rgb*(.95+.75*wet),s.a*.9);
+  s=sprite(C,vec2(2.75+.10*sin(T*.7+2.),1.75+.16*sin(T*1.1)),vec2(1.2,1.53),vec4(192,14,48,61),.12*sin(T*.9+1.));K=K*(1.-s.a*.9)+vec4(s.rgb*(1.+.60*wet),s.a*.9);
+  s=sprite(C,mix(vec2(-1.95+.12*sin(T*.6),-.82+.10*sin(T*1.2+3.)),rise+vec2(.10*sin(T*.9),.05*sin(T*1.3)),ALONE),vec2(.62,.95)*(1.+.25*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7));K=K*(1.-s.a*.9)+vec4(s.rgb*(.95+.75*wet),s.a*.9);
+  if(wet<.5)c=c*(1.-K.a)+K.rgb;
   // He leans back a little as he spits
-  float kick=SPIT>0.?exp(-SPIT*4.5)*sin(min(SPIT*9.,3.1416)):0.,blink=fract(T*.21+.35);vec2 me=vec2(.05*sin(T*.8),.95+.10*sin(T*1.5)+.10*kick),q=(P-me)/vec2(2.95,4.27*(1.+.05*kick));
+  float kick=SPIT>0.?exp(-SPIT*4.5)*sin(min(SPIT*9.,3.1416)):0.;kick-=CHARGE*(.42+.05*sin(T*31.));float blink=fract(T*.21+.35);vec2 me=vec2(.05*sin(T*.8),.95+.10*sin(T*1.5)+.10*kick),q=(P-me)/vec2(2.95,4.27*(1.+.05*kick));
   // An eye that shuts goes dark, down to a line
   float shut=smoothstep(.030,.012,abs(blink-.5));vec2 eye=vec2(q.x<-.01?-.235:.21,-.075),e=q-eye;
   s=ALONE*(1.-wet)>.5?vec4(0):sprite(q,vec2(0),vec2(1),vec4(12,12,159,230),.035*sin(T*.9)-.05*kick);s.rgb=mix(s.rgb,vec3(.012,.018,.060),shut*smoothstep(1.4,.95,length(e/vec2(.085,.075)))*smoothstep(.004,.020,abs(e.y)));c=c*(1.-s.a)+s.rgb*1.05;
+  // In the water they lie over his mirror image, which is so large that it would hide them
+  if(wet>.5)c=c*(1.-K.a)+K.rgb;
+  // Before that he draws light into the black hole of his mouth, which glows the more he has
+  if(CHARGE>.01){
+    vec2 m=P-me-vec2(0.,-1.28);float m2=dot(m,m);c+=(vec3(.50,.85,1.)*exp(-m2*(16.-9.*CHARGE))*1.1+vec3(.62,.36,1.)*exp(-m2*2.4)*.5)*CHARGE*(.82+.18*sin(T*27.));
+    for(int i=0;i<9;i++){float k=float(i),a=fract(T*(1.1+.5*hash(k))+hash(k+5.)),w=k*2.4+a*2.6;vec2 to=m-vec2(cos(w),sin(w)*.8)*1.9*(1.-a)*(1.-a);c+=mix(vec3(.45,.9,1.),vec3(1.,.72,.45),hash(k+4.))*exp(-dot(to,to)*(120.+160.*a))*smoothstep(0.,.35,a)*CHARGE*1.3;}
+  }
   // Sparks from the black hole of his mouth
   if(SPIT>0.&&SPIT<1.4){
     vec2 m=P-me-vec2(0.,-1.28);c+=(vec3(.5,.8,1.)*exp(-dot(m,m)*14.)*.9+vec3(.6,.3,1.)*exp(-dot(m,m)*2.2)*.4)*exp(-SPIT*5.);
@@ -88,7 +98,7 @@ void main(){
     for(int i=0;i<6;i++){float a=float(i)*1.0472+.4;b+=shape(px+vec2(cos(a),sin(a))*blur*1.25,lod)*.12;}
     // It stands out against the place it comes from, and its light goes before it
     vec4 halo=shape(px,lod+2.6);c*=1.-.5*halo.a;
-    c=c*(1.-.97*b.a)+(b.rgb*1.9+halo.rgb*.55+tone*b.a*.10);
+    c=c*(1.-.97*b.a)+(b.rgb*1.2+halo.rgb*.34+tone*b.a*.08);
     // The box and its liquid keep the light from the glass around them
     c*=1.-.55*exp(-max(near,0.)*7.);
     c+=mix(tone,vec3(.8,.94,1.),.6)*max(wave,0.)*.34;
@@ -151,7 +161,7 @@ export const doorSources = { pane: [DOOR_VS, PANE], pull: (lite) => [DOOR_VS, PU
 export const BIRTH = 2.1,
     /** Here the conductor spits out the box. The door waits open for it */
     LEAVES = 0.34
-export function birthAt(seconds) {
+export function birthAt(seconds, { lined = false, charge = 0 } = {}) {
     const wide = (late) => {
         const open = smooth(0.08 + late, 0.32 + late, seconds),
             shut = smooth(1.68 + late, 1.9 + late, seconds)
@@ -163,11 +173,14 @@ export function birthAt(seconds) {
     return {
         /** The shares of its width the door and the two panes behind it have, and of its height */
         wide: [wide(0), wide(0.04), wide(0.08)],
-        high: smooth(0, 0.14, seconds) * (1 - smooth(1.86, 2, seconds)),
+        // Where a line of light already stands on the page, it starts as high as that
+        high: (lined ? 1 : smooth(0, 0.14, seconds)) * (1 - smooth(1.86, 2, seconds)),
         light: 1 - smooth(1.92, 2.04, seconds),
         flash: Math.exp(-(((seconds - 0.3) / 0.07) ** 2)) * 0.35 + Math.exp(-(((seconds - 1.88) / 0.07) ** 2)),
         /** Seconds since he spat, which share of its way the box still has before it, and how far it still has to turn */
         spit: seconds - LEAVES,
+        /** How far he has charged himself up for it, which goes with the box */
+        charge: charge * (1 - smooth(LEAVES, LEAVES + 0.18, seconds)),
         left,
         turn: 3.6 * left ** 1.85,
         /** How far the liquid reaches up the box, how much it swells where the two meet and how far its threads are stretched */
@@ -327,7 +340,7 @@ const inside = ({ frame, middle }, at) =>
 export function drawDoor(
     gl,
     { u, use },
-    { view, size, door, echo, box, shape, crew, time, light, flash, hold, spit, alone = false },
+    { view, size, door, echo, box, shape, crew, time, light, flash, hold, spit, charge = 0, alone = false },
 ) {
     use()
     const near = (view.scale * EYE) / (EYE - door.middle[2]),
@@ -357,6 +370,7 @@ export function drawDoor(
     gl.uniform1f(u.LIGHT, light)
     gl.uniform1f(u.FLASH, flash)
     gl.uniform1f(u.SPIT, spit)
+    gl.uniform1f(u.CHARGE, charge)
     gl.uniform1f(u.ALONE, alone ? 1 : 0)
     if (crew) {
         gl.activeTexture(gl.TEXTURE0)

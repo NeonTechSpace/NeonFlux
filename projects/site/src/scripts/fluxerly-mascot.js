@@ -1,6 +1,7 @@
 // The Fluxerly conductor with the living face of Fluxerly's own site. One small WebGL2 picture stands in for the painted glass: the
-// eyes look around and blink, the mouth lights up, and a black hole bends the light behind it. Now and then a spark in the color of
-// one of the five areas leaves the mouth, spirals in and is gone, and a tap drops one in from where it landed. The cap and the bow
+// eyes look around and blink, the mouth lights up, and a black hole bends the light behind it over water that sways low in the glass.
+// Now and then a spark in the color of one of the five areas leaves the mouth, spirals in and is gone, which runs out over the water as
+// a ripple, and a tap drops one in from where it landed. The cap and the bow
 // tie move as pictures of their own. Lengths are pixels of the painting's 2048 canvas, y going down, unless a comment says otherwise
 //
 // It moves only on screen. With animations off or without WebGL2 nothing is made, and mascot.webp shows the same face at rest
@@ -21,6 +22,8 @@ export const PARTS = {
     light: [830, 1040, 366, 316],
     crescents: [600, 1187, 848, 168],
     sheen: [537, 800, 992, 815],
+    // The three waves of the water, one under the other, each repeating sideways. Its box is only its own size
+    water: [0, 0, 1024, 576],
     glass: [537, 800, 992, 815],
 }
 
@@ -75,6 +78,15 @@ function placeOnDisk(distance, angle) {
     return [HOLE.x + Math.cos(TILT) * x + Math.sin(TILT) * y, HOLE.y - Math.sin(TILT) * x + Math.cos(TILT) * y]
 }
 
+// The first specks are drops the hole tears off the water, from both sides in turn. A drop's way up from the surface beside the hole,
+// round it and in, by how far it has come, 0 to 1
+const DROPS = 4
+function placeOnRise(seed, side, along) {
+    const [x, y] = placeOnDisk(6.4 - 3.5 * along, (side < 0 ? Math.PI : 0) - 0.7 + 6.4 * along ** 1.2)
+    const caught = smoothstep(0, 0.5, along)
+    return [mix(HOLE.x + side * (150 + 110 * seed), x, caught), mix(1508 + 26 * seed - 60 * along, y, caught)]
+}
+
 // Seconds after a spark lit the mouth: when it sets off, when it is gone and when all is calm again
 const SPARK_FROM = 0.2
 const SPARK_GONE = 1.25
@@ -98,7 +110,10 @@ export function gulp(age) {
 export function fallIn(time, age, spark, path, look) {
     specks.forEach(({ seed, speed, size, far, color }, i) => {
         const along = fract(time * speed + seed * 7)
-        const at = (share) => placeOnDisk(mix(far, 2.9, share), seed * TAU + share * 7)
+        const at = (share) =>
+            i < DROPS
+                ? placeOnRise(seed, i % 2 ? 1 : -1, share)
+                : placeOnDisk(mix(far, 2.9, share), seed * TAU + share * 7)
         const life = smoothstep(0, 0.15, along) * smoothstep(1, 0.95, along)
         path.set([...at(along ** 2.4), ...at(Math.max(0, along - 0.022) ** 2.4)], i * 4)
         look.set([...color.map((part) => part * life), size * (1 - 0.35 * along ** 2.4)], i * 4)
@@ -151,6 +166,9 @@ uniform vec3 uSpark;
 // Each eye's place and size, and each brow's and crescent's place and turn
 uniform vec4 uEyes[2], uBrows[2], uCheeks[2];
 uniform vec4 uPath[${FALLING}], uLook[${FALLING}], uGulp;
+// How far each wave of the water has drifted, and how far the water leans
+uniform vec4 uTide;
+uniform float uChop;
 in vec2 vUv;
 out vec4 shown;
 
@@ -163,6 +181,9 @@ const vec2 browMiddle[2] = vec2[2](vec2(761, 930), vec2(1269, 909));
 const vec2 cheekMiddle[2] = vec2[2](vec2(684, 1271), vec2(1364, 1271));
 const vec3 cyan = vec3(0.36, 0.92, 1.0);
 const vec3 violet = vec3(0.62, 0.42, 1.0);
+// The hole's low light on the water, and the shadow the cap and the bow tie throw on the glass
+const vec3 sun = vec3(1.0, 0.77, 0.42);
+const vec3 shadowTone = vec3(0.031, 0.02, 0.141);
 const float tau = ${TAU};
 
 mat2 turn(vec2 way) {
@@ -193,6 +214,13 @@ vec4 oneOf(sampler2D map, vec4 box, vec2 at, float split, float side) {
     return near(box, at) ? part(map, box, at, -0.25) * step(0.0, (at.x - split) * side) : vec4(0.0);
 }
 
+// One wave of the water: its row in the picture, where that row starts on the canvas and how far it has drifted. Above it is nothing,
+// and below what is painted its last line goes on. It never reads close to another row, which would show in it
+vec4 water(vec2 at, float row, float top, float drift) {
+    float down = at.y - top;
+    return texture(waterMap, vec2((at.x - drift) / 1024.0, (row * 192.0 + clamp(down, 10.0, 176.0)) / 576.0), -0.25) * smoothstep(8.0, 14.0, down);
+}
+
 vec3 falling(vec2 p, int from, int to, float fade) {
     vec3 light = vec3(0.0);
     for (int i = from; i < to && uLook[i].w > 0.0; i++) {
@@ -206,7 +234,8 @@ vec3 falling(vec2 p, int from, int to, float fade) {
 }
 
 void main() {
-    float glass = texture(glassMap, vUv).a;
+    vec4 cover = texture(glassMap, vUv);
+    float glass = cover.a;
     if (glass <= 0.0) {
         shown = vec4(0.0);
         return;
@@ -247,8 +276,25 @@ void main() {
 
     // The black hole and all its light lie below this line, so most of the glass skips it
     if (p.y > 1310.0) {
-        // Nothing comes back from inside
-        color.rgb *= 1.0 - smoothstep(horizon + 2.0, horizon - 5.0, from);
+        // The water behind the hole. It leans around the middle of the glass, and the ripple of a swallowed spark lifts it
+        vec2 afloat = p;
+        afloat.y -= (p.x - 1033.0) * uTide.w + (1.7 + 7.0 * uChop) * sin(p.x * 0.017 + t * 1.1) + 1.2 * sin(t * 0.8);
+        float rippleAt = abs(fromHole.x) - uGulp.y * ${UNIT};
+        afloat.y -= 6.0 * uGulp.z * cos(rippleAt * 0.055) * exp(-rippleAt * rippleAt / 7000.0);
+        // The hole pulls at it: Its surface climbs into the hole from both sides and winds around it on the way, ripples run inward, and
+        // its light bends around the hole as the sky's does
+        float away = fromHole.x / 135.0;
+        float climb = exp(-away * away);
+        float drawnIn = exp(-0.45 * away * away);
+        float inward = drawnIn * (3.4 * sin(abs(fromHole.x) * 0.075 + t * 3.1) + 1.6 * sin(abs(fromHole.x) * 0.14 + t * 4.7));
+        vec2 behind = hole + turn(-0.3 * climb * smoothstep(300.0, 90.0, radius)) * fromHole + (afloat - p) + bend * vec2(0.55, 0.12);
+        behind.y += climb * 74.0 + inward;
+        color = over(color, water(behind - uView * vec2(8.0, 4.0), 0.0, 1462.0, uTide.x));
+        color = over(color, water(behind - uView * vec2(4.0, 2.0), 1.0, 1493.0, uTide.y));
+
+        // Nothing comes back from inside but the depth of a night, a little lighter toward its rim, as painted
+        float deep = pow(min(1.0, from / horizon), 6.0);
+        color.rgb = mix(color.rgb, mix(vec3(0.055, 0.062, 0.21), vec3(0.11, 0.13, 0.4), deep), smoothstep(horizon + 2.0, horizon - 5.0, from));
 
         // The painted arms run into the disk. Their free ends ripple, and light runs along them toward the hole
         float x = fromHole.x;
@@ -286,7 +332,7 @@ void main() {
 
             // The side coming toward the viewer burns brighter, as on every disk that turns
             float toward = 0.5 - 0.5 * facing.x;
-            float beam = 0.42 + 0.95 * toward * toward;
+            float beam = 0.68 + 0.8 * toward * toward;
 
             // Two arms of matter winding in, grooves between its lanes, and one hot clump on its way round with a tail behind it
             float wound = angle - 2.6 * log(max(orbit, 1.0)) - t * 1.5;
@@ -295,7 +341,7 @@ void main() {
             float lap = fract((angle - t * 1.9) / tau);
             float clump = pow(lap, 6.0) * smoothstep(1.0, 0.86, lap) * smoothstep(1.3, 0.2, abs(orbit - 3.9));
             float body = smoothstep(2.75, 3.25, orbit) * smoothstep(8.4, 3.2, orbit);
-            float disk = body * (0.34 + 0.5 * arms * arms + 0.24 * lanes) * beam + clump * (0.35 + 0.75 * toward);
+            float disk = body * (0.16 + 0.62 * arms * arms + 0.5 * lanes * lanes) * beam + clump * (0.35 + 0.75 * toward);
             disk *= 1.0 + 0.7 * uGulp.x;
             vec3 hot = mix(vec3(0.86, 0.95, 1.0), vec3(1.0, 0.84, 0.52), 0.45 + 0.55 * uGulp.x);
             vec3 tone = mix(violet, cyan, smoothstep(0.2, 0.75, toward));
@@ -306,16 +352,31 @@ void main() {
             float ripple = (orbit - uGulp.y) / 0.75;
             shine += mix(vec3(0.66, 0.92, 1.0), uSpark, 0.6) * exp(-ripple * ripple) * uGulp.z * 0.8;
 
-            // The photon ring: light that went round the hole before it left, and a soft breath of light around it all
-            float ring = smoothstep(9.0, 0.0, abs(from - horizon - 4.0));
-            shine += mix(vec3(0.66, 0.56, 1.0), vec3(0.86, 1.0, 1.0), toward) * ring * (0.2 + 0.6 * toward + 0.08 * under + 0.35 * uGulp.x);
-            float breath = exp(-max(from - horizon, 0.0) / 30.0) * smoothstep(0.0, 0.25, nearby) * step(horizon, from);
-            shine += mix(violet, cyan, toward) * breath * (0.13 + 0.03 * sin(t * 0.9) + 0.2 * uGulp.x);
+            // The photon ring: light that went round the hole before it left. It is gold where it stands against the evening and covers what
+            // is behind it, since light added to a bright sky would only turn white. Around it all is a soft breath of light
+            float evening = smoothstep(-0.45, 0.35, up);
+            vec3 rim = mix(mix(vec3(0.62, 0.5, 1.0), vec3(0.6, 0.95, 1.0), toward), sun, evening);
+            float ring = smoothstep(8.0, 0.0, abs(from - horizon - 3.0)) * (0.35 + 0.6 * max(toward, evening) + 0.3 * uGulp.x);
+            float breath = exp(-max(from - horizon, 0.0) / 26.0) * smoothstep(0.0, 0.25, nearby) * step(horizon, from);
+            shine += mix(mix(violet, cyan, toward), sun, 0.6 * evening) * breath * (0.09 + 0.03 * sin(t * 0.9) + 0.2 * uGulp.x);
 
             shine += falling(p, 0, ${DUST}, 0.8) * max(step(up, 0.0), smoothstep(horizon - 4.0, horizon + 2.0, from));
-            // The disk's near side hides what it crosses
+            // The disk is dark matter between its lights, so it stands out against the evening and the water
+            float outside = max(step(up, 0.0), smoothstep(horizon - 6.0, horizon + 4.0, from));
+            color.rgb = mix(color.rgb, vec3(0.055, 0.06, 0.26), min(1.0, body * 1.6) * 0.66 * outside);
+            // Its near side hides what it crosses
             color.rgb = color.rgb * (1.0 - 0.85 * min(1.0, 1.3 * disk)) + shine;
+            color.rgb = mix(color.rgb, rim, min(1.0, ring));
         }
+
+        // The nearest wave passes in front of it, and its light glitters there as a low sun's does
+        // It is drawn up toward the hole and closer together there
+        vec2 drawn = afloat + vec2(uView.x * 3.0 + x * 0.35 * climb, climb * (27.0 + 4.0 * sin(t * 1.7)) + 0.6 * inward);
+        vec4 nearest = water(drawn, 2.0, 1544.0, uTide.z);
+        color = over(color, nearest);
+        float glitter = sin(p.y * 0.52 + 2.4 * sin(p.x * 0.031 + t * 0.8) - t * 1.3) * sin(p.x * 0.043 - t * 0.9 + 1.7 * sin(p.y * 0.21 + t * 0.6));
+        float path = exp(-x * x / (2600.0 + 190.0 * max(p.y - 1540.0, 0.0)));
+        color.rgb += sun * nearest.a * path * smoothstep(0.25, 0.95, glitter) * (0.55 + 0.6 * uGulp.x);
     }
 
     // The eyes, the brows and the crescents, left and right
@@ -381,6 +442,7 @@ void main() {
     vec4 sheen = part(sheenMap, sheenBox, p + uView * vec2(7.0, 5.0), 0.0);
     float gleam = dot(vUv - 0.5, vec2(0.74, 0.5)) - fract(t / 11.0) * 3.4 + 2.2;
     color.rgb += sheen.rgb * (1.0 + 1.5 * exp(-gleam * gleam * 40.0)) * (1.0 - color.rgb);
+    color.rgb = mix(color.rgb, shadowTone, cover.r / glass);
     shown = color * glass;
 }`
 
@@ -432,7 +494,7 @@ function createFace(slot, onLost) {
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmaps[unit])
                 gl.generateMipmap(gl.TEXTURE_2D)
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, name === "water" ? gl.REPEAT : gl.CLAMP_TO_EDGE)
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
                 gl.uniform1i(gl.getUniformLocation(program, `${name}Map`), unit)
                 bitmaps[unit].close()
@@ -674,6 +736,33 @@ function createLiving(conductor, mascot, slot, onLost) {
 }
 
 /**
+ * Where the water in the glass is: how far each wave has drifted, how far it leans and how rough it is. Its waves drift past each other,
+ * the middle one the other way. The glass tilts and the water does not: it runs to the low side, piles up there, swings past level and
+ * settles, as in a glass that is carried
+ */
+function createTide() {
+    // More than the tilt itself, which is small, so the water can be seen to answer it
+    const gain = 2.2
+    const pull = TAU / 1.9
+    let lean = 0
+    let speed = 0
+    return (time, step, tilt) => {
+        // In short steps, so a slow frame can't throw the water out of the glass
+        const parts = Math.ceil(step * 60)
+        for (let i = 0; i < parts; i++) {
+            speed += ((-Math.tan(tilt) * gain - lean) * pull ** 2 - 0.34 * pull * speed) * (step / parts)
+            lean += speed * (step / parts)
+        }
+        // The nearest wave runs the furthest
+        const drift = (seconds, run) => ((time / seconds) % 1) * 1024 - lean * run
+        return {
+            waves: [drift(34, 700), drift(-23, 1000), drift(16, 1700), lean + 0.005 * Math.sin(time * 0.62)],
+            chop: Math.min(1, Math.abs(speed) * 9),
+        }
+    }
+}
+
+/**
  * Lets the conductor inside `section` live: `[data-fx-conductor]` holds the picture `[data-fx-mascot]` and the box of its glass,
  * `[data-fx-face]`. It follows the Animations switch by itself, and `setPaused` holds it still for any other reason
  */
@@ -691,6 +780,7 @@ export function mountFluxerlyMascot(section) {
     let living = null
     let failed = false
     const life = createLife()
+    const tide = createTide()
     let frame = 0
     let before = 0
     // Its own clock runs only while it moves, so it carries on where it stopped
@@ -748,6 +838,9 @@ export function mountFluxerlyMascot(section) {
         const breath = 0.5 - 0.5 * Math.cos((TAU * time) / 7.5)
         life.update(time, { gaze: contact ? gaze : null, attention: glow, joy, breath, charge, sparkAge })
 
+        const lean = 0.9 * Math.sin((TAU * time) / 13) + 1.4 * view[0]
+        const water = tide(time, step, (lean * TAU) / 360)
+
         fallIn(time, sparkAge, spark, path, look)
         living.render(life.pose, {
             uTime: [time],
@@ -758,10 +851,11 @@ export function mountFluxerlyMascot(section) {
             uPath: path,
             uLook: look,
             uGulp: gulp(takenAge),
+            uTide: water.waves,
+            uChop: [water.chop],
         })
         // It floats, breathes, sways and leans toward the pointer
         const bob = -0.55 * (1 - Math.cos((TAU * time) / 6.5))
-        const lean = 0.9 * Math.sin((TAU * time) / 13) + 1.4 * view[0]
         conductor.style.transform = `translate(${-1.2 * view[0]}%, ${bob}%) rotate(${lean}deg) scale(${1 + 0.0035 * breath})`
     }
 

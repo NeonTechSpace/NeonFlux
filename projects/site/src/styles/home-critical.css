@@ -68,6 +68,41 @@
 .nf .open-it[data-open] {
     pointer-events: none;
 }
+/* The door before it opens, see showLine in home.js */
+.door-line {
+    position: absolute;
+    z-index: 20;
+    width: 3px;
+    translate: -50% -50%;
+    border-radius: 3px;
+    background: linear-gradient(#e6ccff, #f4f0ff 40%, #b9dcff);
+    box-shadow:
+        0 0 10px 1px rgb(150 130 255 / 0.75),
+        0 0 44px 6px rgb(110 90 255 / 0.4);
+    pointer-events: none;
+    animation:
+        line-comes 0.5s cubic-bezier(0.2, 0.7, 0.2, 1),
+        line-waits 1.1s 0.5s ease-in-out infinite alternate;
+    transition: opacity 0.16s;
+}
+.door-line[hidden] {
+    display: none;
+}
+.door-line[data-gone] {
+    opacity: 0;
+    animation: none;
+}
+@keyframes line-comes {
+    from {
+        scale: 1 0.3;
+        opacity: 0.3;
+    }
+}
+@keyframes line-waits {
+    to {
+        opacity: 0.72;
+    }
+}
 .wide-open {
     display: none;
 }
@@ -215,7 +250,7 @@ html[data-still] .stage {
     position: relative;
     height: 100%;
 }
-html[data-still] :is(.flux, .open-it, #claim) {
+html[data-still] :is(.flux, .door-line, .open-it, #claim) {
     display: none;
 }
 html[data-still] #answer {
