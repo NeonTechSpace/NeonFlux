@@ -176,8 +176,9 @@ let come = -1,
     // How many of its programs have drawn once, how long the liquid is still waited for, and how long a frame usually takes
     warm = 0,
     patience = 0.4,
-    // For how long he has been waiting with the box in his mouth
+    // For how long he has been waiting with the box in his mouth, and where he is in his breath
     waited = 0,
+    breath = -Math.PI / 2,
     usual = 1 / 60
 // Pictures of the things that wait for their turn on the graphics chip
 const arrived = []
@@ -206,7 +207,7 @@ function showLine() {
             side: (layout.width / 2 - 12) / view.scale,
             high: (layout.top + view.y - layout.words) / view.scale - 0.14,
         },
-        { door } = doorAt({ birth: birthAt(0, { lined: true }), pitch: 0.4, tall: field.tall, room }),
+        { door } = doorAt({ birth: birthAt(0, { lined: true }), tall: field.tall, room }),
         [head, foot] = [1, -1].map((end) =>
             place(
                 view,
@@ -227,10 +228,10 @@ function hideLine() {
 /** Draws the programs of the opening once where they will be, without any light, one with every frame. The first picture of a program is the
  *  slow one, because only then the graphics driver finishes it */
 const WARM = 2
-function warmUp({ gl, made, frame, body, box, tall, room, pitch }) {
+function warmUp({ gl, made, frame, body, box, tall, room }) {
     const birth = birthAt(BIRTH * 0.55),
-        { door, echo, from, grown } = doorAt({ birth, pitch, tall, room }),
-        unseen = { ...frame, ...birth, door, echo, light: 0, box: { q: body.pose.q, middle: from } }
+        { door, from, grown } = doorAt({ birth, tall, room }),
+        unseen = { ...frame, ...birth, door, light: 0, box: { q: body.pose.q, middle: from } }
     if (warm === 0)
         shape.take({
             view: box,
@@ -256,7 +257,7 @@ function standDoor({ gl, made, size, dt, pointer, from }) {
     const past = Math.max(-1, Math.min(1, (y + place.high / 2) / size.height - 0.5))
     drawDoor(gl, made.pane, {
         // It turns with the pointer, and as the page goes by
-        ...openDoorAt({ yaw: 0.36 + pointer.shiftX * 0.34 + past * 0.3, pitch: 0.1 - pointer.shiftY * 0.16 }),
+        ...openDoorAt({ turned: pointer.shiftX * 0.34 + past * 0.3, tipped: -pointer.shiftY * 0.16 }),
         view: { x: place.left + place.wide / 2, y: y + place.high / 2, scale: place.high / DOOR_HIGH },
         size,
         crew,
@@ -285,19 +286,20 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     if (come < 0) come = wanted
     // The door opens and the box comes through it once, for whoever sees the top of the page as it opens. A line of light stands there from the
     // start, see showLine, and the door opens as soon as it can be drawn. Until the box is ready and has drawn once unseen, so it never waits
-    // for the graphics driver on its way, the conductor charges himself up for it. A scroll hurries it, a slow machine does not draw it out,
-    // and a single late frame does not make it jump
+    // for the graphics driver on its way, the conductor charges himself up for it. A click or a scroll hurries both, and the box still comes through
+    // the door. A slow machine does not draw it out, and a single late frame does not make it jump
     usual += (passed - usual) * (passed > usual ? 0.06 : 0.4)
     const doorThere = Boolean(made.pane && shape && crew),
         set = ready && warm >= WARM
     let warming = false
     if (born < 0) born = come > 0 || locked ? BIRTH : 0
-    // Whoever scrolls before the box is even there wants to get on
-    else if (wanted && !ready) born = BIRTH
+    // Whoever is past the stage already does not have to wait for it
+    else if (!onStage && !ready) born = BIRTH
     else if (doorThere && born < BIRTH) {
-        const to = born + Math.min(passed, Math.max(0.02, usual * 1.6)) * (wanted ? 3 : 1)
-        born = Math.min(set || wanted || !onStage ? BIRTH : Math.max(born, LEAVES), to)
+        const to = born + Math.min(passed, Math.max(0.02, usual * 1.6)) * (wanted ? 1.7 : 1)
+        born = Math.min(set || !onStage ? BIRTH : Math.max(born, LEAVES), to)
         if (born === LEAVES) waited += passed
+        breath += passed * (wanted ? 5.4 : 3.2)
         // The first program of the box draws while the door is still a line, if it is there that early
         if (ready && !set) {
             patience -= passed
@@ -310,7 +312,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         thing.texture = pictureTexture(gl, picture)
     }
     const whole = born >= BIRTH,
-        birth = birthAt(born, { lined, charge: 1 - Math.exp(-waited / 0.3) })
+        birth = birthAt(born, { lined, charge: 1 - Math.exp(-waited / 0.45) })
     if (opens && whole && come !== wanted) {
         // Whoever is already on the way down gets to see it open too
         const hurry = 1 + 1.4 * smooth(100, 700, gone)
@@ -450,11 +452,17 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     const room = { side: (rect.width / 2 - 12) / box.scale, high: (box.y - top - layout.words) / box.scale - 0.14 },
         {
             door,
-            echo,
             from: flown,
             arrives,
             grown,
-        } = doorAt({ birth, pitch: 0.4 - shiftY * 0.2, tall: field.tall, room })
+        } = doorAt({
+            birth,
+            tall: field.tall,
+            room,
+            // It turns with the pointer, and a little by itself, so one sees how deep the place behind it is
+            turned: shiftX * 0.26 + Math.sin(alive * 0.8) * 0.05 * awake,
+            tipped: -shiftY * 0.18,
+        })
     // Lifted, it leaves its shadow on the ground
     const away = [flown[0], flown[1] + hand.y * taken, flown[2]]
     // Its water knows only where it is and how it turns
@@ -463,10 +471,11 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         yaw,
         tip,
         q: pose.q,
+        time: alive,
     })
     const passing = !whole && born > 0 && made.pane && shape && crew,
         body = { size, pose, time: alive, seal, open, light, lamp: LAMP, words, art, from: away, sway },
-        frame = { view: box, size, door, echo, box: { q: pose.q, middle: away }, time: alive, ...birth }
+        frame = { view: box, size, door, box: { q: pose.q, middle: away }, time: alive, breath, ...birth }
     if (passing) {
         // The pane blurs a small picture of the box, which leaves out nothing yet
         const draw = (view, small) =>
@@ -482,7 +491,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         shape.end()
         shape = null
     }
-    if (warming) warmUp({ gl, made, frame, body, box, tall: field.tall, room, pitch: 0.4 - shiftY * 0.2 })
+    if (warming) warmUp({ gl, made, frame, body, box, tall: field.tall, room })
     if (!ready) return
     root.classList.add("boxed")
     const closed = seal === 1 && open === 0
@@ -598,7 +607,13 @@ async function start() {
     flux = await startFlux($("flux"), {
         // The way between the box and the evening moves in the same frame as the drawing
         before: steps.move,
-        busy: () => born > 0 && born < BIRTH,
+        // While the door only waits for the box, the box has to get ready
+        busy: () => born > 0 && born < BIRTH && born !== LEAVES,
+        onMissing(name) {
+            // Without its door the box is simply there, and without the box the page stands as it does without a canvas
+            if (name === "pane") born = BIRTH
+            else if (name !== "pull") stand(true)
+        },
         settled: () => born !== 0,
         // In the order the page needs them. The door comes first, and stands open once more further down
         sources: { pane: doorSources.pane, shut: box.shut, under: box.under, pull: doorSources.pull(lite) },

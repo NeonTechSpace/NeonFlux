@@ -10,7 +10,8 @@ import { movedTo } from "../src/scripts/moved.js"
 import { drawnTo, nextStep, settle } from "../src/scripts/steps.js"
 import { readSize, SHARPNESS } from "../src/pictures.js"
 import { along, fillRows } from "../src/scripts/flux/current.js"
-import { BIRTH, birthAt, doorAt, LEAVES } from "../src/scripts/flux/door.js"
+import { boxPose, createSway } from "../src/scripts/flux/box.js"
+import { BIRTH, birthAt, doorAt, LEAVES, openDoorAt } from "../src/scripts/flux/door.js"
 import { EYE } from "../src/scripts/flux/space.js"
 import { fieldFor, float, lanes } from "../src/scripts/flux/things.js"
 
@@ -198,7 +199,7 @@ test("The opening is short, and the box glides from the conductor's mouth to its
         [false, 4.9, 1.9],
         [true, 2, 2.6],
     ]) {
-        const at = (seconds) => doorAt({ birth: birthAt(seconds), pitch: 0.4, tall, room: { side, high } })
+        const at = (seconds) => doorAt({ birth: birthAt(seconds), tall, room: { side, high } })
         const long = (step) => Math.hypot(...step)
         assert.ok(at(LEAVES).grown < 0.05)
         const places = Array.from(
@@ -220,15 +221,50 @@ test("The opening is short, and the box glides from the conductor's mouth to its
     const { turn, here, high, light } = birthAt(BIRTH)
     assert.deepEqual([turn, here, high, light], [0, 1, 0, 0])
 })
+test("What stands behind the door moves against it as the door turns, the far more than the near", () => {
+    // Where a look through the middle of the door ends in the place behind it, this far away
+    const seen = (turned, far) => {
+        const { frame, world, middle } = openDoorAt({ turned }).door,
+            eye = [0, 0, EYE].map((side, i) => side - middle[i]),
+            along = (from, way) => way.reduce((sum, side, i) => sum + side * frame[from + i], 0),
+            look = [0, 3, 6].map((from) => -along(from, eye)),
+            [x, , z] = [0, 1, 2].map((i) => look.reduce((sum, side, k) => sum + side * world[k * 3 + i], 0))
+        return (x / -z) * far
+    }
+    assert.ok(Math.abs(seen(0, 9)) < 1e-6, "At rest one looks straight at the conductor")
+    const [near, far] = [1.7, 13].map((away) => Math.abs(seen(0.1, away)))
+    assert.ok(near > 0.1 && far > near * 5)
+})
+test("The hole in the box drinks more and less, lets go of the water and takes it up again, while nobody touches the box", () => {
+    const swing = createSway(),
+        yaw = -0.5,
+        { q } = boxPose({ open: 0, yaw, pitch: 0.4 }),
+        states = Array.from({ length: 21 * 60 }, (_, i) =>
+            swing(1 / 60, { at: [0, 0, 0], yaw, tip: 0, q, time: i / 60 }),
+        ),
+        peaks = states.map(({ pull }) => pull[1]),
+        torn = states.map(({ gap }) => gap[0] < 1)
+    assert.ok(Math.max(...peaks) > Math.min(...peaks) * 5, "The peak under it climbs and sinks")
+    assert.equal(
+        torn.filter((is, i) => i > 5 * 60 && is && !torn[i - 1]).length,
+        2,
+        "The rope tears after each time it swallows",
+    )
+    assert.equal(torn.at(-1), false, "And is whole again")
+    assert.ok(
+        states.every(({ down }, i) => i === 0 || down > states[i - 1].down),
+        "Its inside never stands still",
+    )
+})
 test("The door keeps clear of the words above it and the side of the screen, and the box still fits through", () => {
-    const birth = { wide: [1, 1, 1], high: 1, left: 0 }
+    const birth = { wide: 1, high: 1, left: 0 }
     for (const [tall, side, above] of [
         [false, 4.9, 1.9],
         [true, 2, 2.6],
         [false, 2.9, 2.1],
         [true, 1.9, 2],
     ]) {
-        const { door } = doorAt({ birth, pitch: 0.4, tall, room: { side, high: above } })
+        const { door } = doorAt({ birth, tall, room: { side, high: above } })
         assert.ok(
             door.pane.every((half) => half >= 1.5),
             `${side} ${above} leaves room for the box`,

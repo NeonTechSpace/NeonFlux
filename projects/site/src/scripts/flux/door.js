@@ -4,7 +4,22 @@
 import { FOLDS } from "./current.js"
 import { NOISE, smooth, useNoise } from "./gl.js"
 import { LIQUID } from "./liquid.js"
-import { EYE, GATE, setDoor, turn, upright } from "./space.js"
+import { EYE, GATE, rotX, rotY, setDoor, times, turn, upright } from "./space.js"
+
+// The place behind the door: how high its water lies, how far behind the door the conductor hangs, how high he does, and where his mouth is below his middle
+const WATER = -1.62,
+    HIM = 3.2,
+    ME = 0.62,
+    MOUTH = -1.18,
+    // How far a look through the middle of the door goes down, so the horizon lies a little above it
+    DOWN = 0.085
+/** The directions of that place, for a door as it stands when nobody moves it. A door that is turned a little shows more of one side of it */
+function worldOf(frame, middle) {
+    const [x, y, z] = [0, 3, 6].map((from) =>
+        middle.reduce((sum, side, i) => sum + (side - (i === 2 ? EYE : 0)) * frame[from + i], 0),
+    )
+    return times(rotX(-DOWN - Math.atan2(y, Math.hypot(x, z))), rotY(Math.atan2(x, -z)))
+}
 
 const DOOR_VS = `#version 300 es
 uniform vec4 RECT;uniform vec2 VIEWPORT;out vec2 px;
@@ -19,96 +34,130 @@ const float D=${EYE}.;const vec3 BLUE=vec3(.30,.58,1.),VIOLET=vec3(.62,.36,1.),P
 float cube(vec3 at){vec3 a=abs((at-BC)*Q)-.94;return length(max(a,0.))+min(max(a.x,max(a.y,a.z)),0.)-.06;}
 `
 
-// ECHO is how wide the two panes behind the first one are. They open and shut a little later. SHAPE is a small picture of the box as it would be
+// What lies behind the door is a place of its own with a real far and near: Each thing in it stands as far away as it is, so they pass each other when
+// the door or the pointer moves. WORLD turns a look into the directions of that place. SHAPE is a small picture of the box as it would be
 // without the door, and SPOT where that lies on the screen. CREW is the sheet with the conductor and his companions. ALONE
-// leaves him out, because he stands before the door himself, and only the water still shows him. AIM
-// moves the place behind the door so that he stands in the middle of it
+// leaves him out, because he stands before the door himself, and only the water still shows him
 const PANE = `${common}
-uniform vec2 ECHO;uniform float FLASH;uniform vec4 SPOT;uniform vec2 AIM;uniform float SPIT,ALONE,CHARGE;uniform sampler2D SHAPE,CREW;
+uniform float FLASH;uniform vec4 SPOT;uniform mat3 WORLD;uniform float SPIT,ALONE,CHARGE,BREATH;uniform sampler2D SHAPE,CREW;
 ${FOLDS}
 float frame(vec2 p,vec2 h){vec2 q=abs(p)-h+.05;return length(max(q,0.))+min(max(q.x,q.y),0.)-.05;}
-// Where the look meets the pane that stands this far behind the first one
-vec2 onto(vec3 rd,float back,out float t){vec3 at=GATEC-GATE[2]*back-vec3(0,0,D);t=dot(at,GATE[2])/dot(rd,GATE[2]);return ((rd*t-at)*GATE).xy;}
+// Where the look meets the pane
+vec2 onto(vec3 rd,out float t){vec3 at=GATEC-vec3(0,0,D);t=dot(at,GATE[2])/dot(rd,GATE[2]);return ((rd*t-at)*GATE).xy;}
 vec4 shape(vec2 at,float lod){vec2 uv=(at-SPOT.xy)/SPOT.zw;uv.y=1.-uv.y;return textureLod(SHAPE,uv,lod);}
-// Where the box comes from: the conductor of Fluxerly over his water, as on the homepage of the SDK. He floats and blinks, the current runs behind
-// him and the water mirrors it all. SPIT is how long ago he spat out the box, CHARGE how far he has charged himself up for it, and P a place in this scene with its middle in the middle of the door
-const float WATER=-1.55;
+// Where the box comes from: the conductor of Fluxerly over his water, as on the homepage of the SDK. He floats and blinks, the current runs far behind
+// him, lamps on the water lead out to him, and the water mirrors it all. SPIT is how long ago he spat out the box, CHARGE how far he has charged himself
+// up for it, in breaths that BREATH counts. The door stands at 0, HIM is how far behind it he hangs, and the water goes on to the horizon
+const float WATER=${WATER},HIM=${HIM.toFixed(1)},THICK=.62;
+const vec3 DEEP=vec3(.004,.008,.028),HAZE=vec3(.018,.070,.165);
 float hash(float n){return fract(sin(n*127.1)*43758.5453);}
-vec4 sprite(vec2 at,vec2 middle,vec2 size,vec4 spot,float lean){
+float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+// Where a look is when it has come this far behind the door, and nowhere if it started further back or ends before
+vec2 cut(vec3 O,vec3 R,float far,float end){float s=(-far-O.z)/R.z;return s<0.||s>end?vec2(99.):(O+R*s).xy;}
+// A picture of the sheet that hangs this far behind the door and is this high, as small a copy of it as the screen shows
+vec4 sprite(vec2 at,float far,vec2 middle,vec2 size,vec4 spot,float lean,float high){
   float s=sin(lean),c=cos(lean);vec2 q=mat2(c,s,-s,c)*(at-middle)/size+.5;vec2 off=abs(q-.5)*spot.zw-spot.zw*.5;if(max(off.x,off.y)>9.)return vec4(0);
-  return texture(CREW,vec2(spot.x+q.x*spot.z,spot.y+(1.-q.y)*spot.w)/256.);
+  float lod=log2(max(spot.w*2.*(D-GATEC.z+far)/(high*VIEW.z*VIEW.w*D),1.));return textureLod(CREW,vec2(spot.x+q.x*spot.z,spot.y+(1.-q.y)*spot.w)/256.,lod-.35);
 }
-vec3 night(vec2 p,vec3 d){
-  vec2 P=p+d.xy/max(-d.z,.1)*3.2-AIM;float wet=step(P.y,WATER),deep_=max(WATER-P.y,0.),glint=1.;
-  // The water: a mirror that waves, with rings running out under him
-  if(wet>.5){
-    float ring=length(vec2(P.x,deep_*3.4)),beat=max(SPIT,0.);glint=sin(ring*4.2-T*3.4)*exp(-ring*.28)+1.6*exp(-pow((ring-beat*7.)*1.6,2.))*step(.01,SPIT);
-    P.x+=(sin(P.y*8.+T*2.6)*.055+sin(P.y*19.-T*3.7)*.028)*(.5+deep_)+glint*.05;P.y=WATER+deep_*1.12;
+vec3 stars(vec3 R){vec2 g=vec2(R.x,R.y)/max(-R.z,.2)*17.,i=floor(g),f=g-i-.5;float k=hash2(i);vec2 d=f-(vec2(hash2(i+3.1),hash2(i+7.7))-.5)*.7;return mix(vec3(.55,.85,1.),vec3(1.,.8,.95),hash2(i+1.3))*step(.70,k)*exp(-dot(d,d)*mix(420.,130.,hash2(i+5.)))*(.55+.45*sin(T*(.6+k*2.)+k*40.));}
+vec3 sky(vec3 O,vec3 R,float wet){
+  float high=R.y/max(-R.z,.05),cloud=folds(vec2(R.x*3.1-T*.012,high*4.4+.7),T*.5);
+  vec3 c=mix(DEEP,vec3(.024,.012,.062),smoothstep(-.5,.7,R.x))+vec3(.050,.026,.120)*smoothstep(-.2,1.9,cloud)*smoothstep(.02,.3,high)+HAZE*1.5*exp(-max(high,0.)*8.)+stars(R)*smoothstep(.0,.12,high)*(1.-wet*.5);
+  // The current rises far away from the water on the left to the sky on the right, and light runs along its upper edge
+  vec2 P=cut(O,R,13.,1e3)/2.05;float u=clamp((P.x+5.2)/10.4,0.,1.2),edge=.34+.45*u+3.9*pow(u,2.3)+.12*sin(u*5.-T*.7),low=edge-(.30+1.15*u),flow=folds(vec2(u*3.6-T*.32,(P.y-edge)*.85),T*1.4);
+  float in_=smoothstep(low-.35,low+.35,P.y)*smoothstep(edge+.08,edge-.14,P.y),lit=exp(-pow((P.y-edge)/.055,2.)),run=fract(T*.30)*1.5-.2;
+  vec3 hue=mix(vec3(.08,.32,.86),vec3(.40,.17,.86),smoothstep(.25,.85,u));
+  return c+hue*in_*(.19+.13*flow)+mix(hue,vec3(.62,.95,1.),.45)*lit*(.26+.75*exp(-pow((u-run)/.06,2.)));
+}
+vec3 night(vec3 O,vec3 R){
+  // His companions, each on a slow path of its own: the drop far away, the balloon closer, the plane before him. Where the door stands open for long,
+  // the plane flies through, and the balloon drifts in from the left and goes up
+  float fly=ALONE*(mod(T*.95+1.7,12.4)-6.2),way=mod(T*.5+3.,10.)/10.,pull=CHARGE*(.5+.5*sin(BREATH))*.10,in2=CHARGE*(.72+.28*sin(BREATH));
+  vec2 rise=vec2(-2.3-3.8*pow(max(1.-way*2.,0.),2.),-.5+6.5*pow(way,1.35)),
+    plane=mix(vec2(1.42+.10*sin(T*.9),-.52+.10*sin(T*1.3+1.))*(1.-pull),vec2(fly*.92,1.15-.036*fly*fly+.18*sin(fly*1.7)),ALONE),
+    balloon=mix(vec2(-2.18+.12*sin(T*.6),1.35+.16*sin(T*1.2+3.))*(1.-pull),rise*1.15+vec2(.10*sin(T*.9),.05*sin(T*1.3)),ALONE),
+    drop=vec2(3.35+.12*sin(T*.7+2.),2.05+.20*sin(T*1.1))*(1.-pull);
+  // He leans back a little as he spits, and with every breath he takes before. An eye that shuts goes dark, down to a line
+  float kick=SPIT>0.?exp(-SPIT*4.5)*sin(min(SPIT*9.,3.1416)):0.;kick-=CHARGE*(.30+.34*sin(BREATH));float shut=smoothstep(.030,.012,abs(fract(T*.21+.35)-.5));
+  vec2 me=vec2(.05*sin(T*.8),${ME}+.08*sin(T*1.5)+.10*kick);
+  vec3 c=vec3(0),left=vec3(1);float wet=0.;
+  // First the look itself, up to the water, then what the water mirrors. The loop starts at a zero the driver cannot see through, so it stays a loop
+  for(int part=int(min(T,0.));part<2;part++){
+    float end=R.y<-.001?(WATER-O.y)/R.y:1e3;vec4 s=sprite(cut(O,R,1.7,end),1.7,plane,vec2(.86,.69),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7),.69);
+    c+=left*s.rgb*.9;left*=1.-s.a;
+    vec2 at=cut(O,R,HIM,end),q=(at-me)/vec2(2.72,3.94*(1.+.05*kick)),m=at-me-vec2(0.,${MOUTH});float r=length(m*vec2(1.,1.12)),round_=atan(m.y,m.x);
+    // His mouth is a black hole. He draws light into it with every breath: It gets darker, and a thin ring of light turns around it
+    if(CHARGE>.01&&r<4.){
+      float turned=.5+.5*sin(round_*2.-T*7.+r*16.),thin=exp(-pow((r-.235-.02*sin(BREATH))/.030,2.));
+      vec3 lit=mix(vec3(.30,.74,1.),vec3(1.,.70,.40),smoothstep(-.6,.8,cos(round_+T*1.7)))*thin*(.30+.62*turned)+vec3(.20,.42,.95)*exp(-r*2.7)*.16;
+      // What he draws in comes from all around, winding and faster and faster
+      for(int i=0;i<10;i++){float k=float(i),a=fract(T*(.55+.35*hash(k))+hash(k+5.)),w=k*2.4+a*a*4.6;vec2 to=m-vec2(cos(w),sin(w)*.86)*(2.5*(1.-a*a)+.12);lit+=mix(vec3(.45,.9,1.),vec3(1.,.72,.45),hash(k+4.))*exp(-dot(to,to)*(170.+260.*a))*smoothstep(0.,.3,a)*.95;}
+      c+=left*lit*in2;
+    }
+    // Sparks from it as he spits
+    if(SPIT>0.&&SPIT<1.4&&r<5.){
+      vec3 lit=(vec3(.5,.8,1.)*exp(-r*r*14.)*.6+vec3(.6,.3,1.)*exp(-r*r*2.2)*.2)*exp(-SPIT*5.);
+      for(int i=0;i<8;i++){float k=float(i),a=SPIT*(1.1+.9*hash(k)),b=(hash(k+9.)-.5)*5.;vec2 to=m-vec2(b*a,1.6*(hash(k+2.)-.25)*a-2.9*a*a);lit+=mix(vec3(.45,.9,1.),vec3(1.,.55,.9),hash(k+4.))*exp(-dot(to,to)*150.)*smoothstep(.05,.25,a)*exp(-a*1.6)*1.2;}
+      c+=left*lit;
+    }
+    if(ALONE*(1.-wet)<.5){
+      vec2 eye=vec2(q.x<-.01?-.235:.21,-.075),e=q-eye;s=sprite(q,HIM,vec2(0),vec2(1),vec4(12,12,159,230),.035*sin(T*.9)-.05*kick,3.94);
+      s.rgb=mix(s.rgb,vec3(.012,.018,.060),shut*smoothstep(1.4,.95,length(e/vec2(.085,.075)))*smoothstep(.004,.020,abs(e.y)));
+      c+=left*s.rgb*(1.-.80*exp(-r*r*34.)*in2)*.94;left*=1.-s.a;
+    }
+    // Lamps swim on the water in two rows, from the door out to the horizon
+    for(int i=0;i<10;i++){
+      float k=float(i/2),side=float(i%2)*2.-1.,far=1.0+k*1.5+k*k*.95,own=hash(float(i)+2.);vec3 to=vec3(side*(1.62+.05*k*k)+.05*sin(T*.7+own*9.),WATER+.12+.03*sin(T*1.3+own*20.),-far)-O;float t=dot(to,R);if(t<0.||t>end+.6)continue;
+      float d=length(to-R*t),core=.036+.0014*(t+7.);c+=left*mix(vec3(.36,.80,1.),vec3(1.,.74,.44),step(.5,own))*(exp(-d*d/(core*core))*.9+.0050/(d*d+.014)*(.55+.12*sin(T*2.+own*30.)))/(1.+far*.05);
+    }
+    s=sprite(cut(O,R,5.,end),5.,balloon,vec2(.84,1.28)*(1.+.2*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7),1.28);c+=left*mix(s.rgb,HAZE*s.a,.16);left*=1.-s.a;
+    s=sprite(cut(O,R,7.,end),7.,drop,vec2(1.55,1.98),vec4(192,14,48,61),.12*sin(T*.9+1.),1.98);c+=left*mix(s.rgb,HAZE*s.a,.30);left*=1.-s.a;
+    if(end>999.){c+=left*sky(O,R,wet);break;}
+    // The water: a mirror that waves. It goes on before the door, so what it shows does not break off at the sill. Rings run out under him, and in towards him while he draws breath
+    vec3 w=O+R*end;w.y=WATER;vec2 to=w.xz-vec2(0.,-HIM);float g=length(to)+1e-3,away=max(end,0.),calm=1./(1.+away*.22),beat=max(SPIT,0.);
+    float ring=mix(sin(g*5.2-T*3.1),sin(g*7.+T*6.5),min(CHARGE,1.))*exp(-g*mix(.62,.40,CHARGE))*(1.+1.2*CHARGE)+2.2*exp(-pow((g-beat*5.)*1.5,2.))*step(.01,SPIT)*exp(-beat*.9);
+    vec2 n=(vec2(sin(w.x*2.7+w.z*1.6+T*1.5)+.6*sin(w.x*6.1-w.z*3.3-T*2.2),sin(w.z*3.4-T*1.8+w.x)+.6*sin(w.z*7.3+w.x*2.4+T*2.6))*.028+to/g*ring*.055)*calm;
+    float flat_=pow(1.-min(-R.y,1.),4.),crest=smoothstep(.80,1.,sin(folds(w.xz*vec2(.9,1.5)+n*3.,T*2.2)*2.6))*calm,far=1.-exp(-away*.050);
+    c+=left*mix((DEEP*2.+vec3(.006,.050,.105))*(1.-flat_)+vec3(.12,.50,.72)*(crest*.22+max(ring,0.)*.22*calm)+vec3(.05,.24,.38)*exp(-g*1.1)*.5,HAZE*1.5+vec3(.010,.034,.090),far);
+    left*=mix(vec3(.46,.66,.86)*mix(.60,1.,flat_),vec3(.12),far);wet=1.;
+    O=w;R=normalize(vec3(R.x+n.x,max(-R.y+n.y*.7,.004),R.z+n.y*.3));
   }
-  // His companions are far up, and what the door shows of the water is low. Their mirror image is pressed together, so it still lies in there
-  vec2 C=vec2(P.x,mix(P.y,WATER+deep_*mix(1.7,2.35,ALONE),wet));
-  vec3 c=mix(vec3(.010,.017,.060),vec3(.050,.028,.130),smoothstep(-4.,4.5,P.x))+vec3(.03,.13,.30)*exp(-(P.y-WATER)*1.6);
-  // The current rises from the water on the left to the sky on the right, and light runs along its upper edge
-  float u=clamp((P.x+5.2)/10.4,0.,1.2),edge=WATER+.18+.45*u+4.6*pow(u,2.3)+.12*sin(u*5.-T*.7),low=edge-(.35+1.35*u),flow=folds(vec2(u*3.6-T*.32,(P.y-edge)*.85),T*1.4);
-  float in_=smoothstep(low-.35,low+.35,P.y)*smoothstep(edge+.10,edge-.16,P.y),lit=exp(-pow((P.y-edge)/.10,2.)),run=fract(T*.36)*1.5-.2;
-  vec3 hue=mix(vec3(.10,.34,.90),vec3(.46,.20,.95),smoothstep(.25,.85,u));c+=hue*in_*(.21+.15*flow)+mix(hue,vec3(.62,.95,1.),.6)*lit*(.34+.9*exp(-pow((u-run)/.07,2.)));
-  // His companions, each on a slow path of its own. Where the door stands open for long, the plane flies through, and the balloon drifts in from
-  // the left and goes up. Both start and end further out than the pane shows from any side, which is 5.6 to the sides and 4.8 up
-  float fly=ALONE*(mod(T*.95+1.7,12.4)-6.2),way=mod(T*.5+3.,10.)/10.;vec2 rise=vec2(-2.3-3.8*pow(max(1.-way*2.,0.),2.),-.9+6.5*pow(way,1.35));
-  vec4 K=vec4(0),s=sprite(C,mix(vec2(-2.55+.16*sin(T*.9),.30+.12*sin(T*1.3+1.)),vec2(fly,1.45+.040*fly*fly*-1.+.20*sin(fly*1.7)),ALONE),vec2(1.15,.92),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7));K=K*(1.-s.a*.9)+vec4(s.rgb*(.95+.75*wet),s.a*.9);
-  s=sprite(C,vec2(2.75+.10*sin(T*.7+2.),1.75+.16*sin(T*1.1)),vec2(1.2,1.53),vec4(192,14,48,61),.12*sin(T*.9+1.));K=K*(1.-s.a*.9)+vec4(s.rgb*(1.+.60*wet),s.a*.9);
-  s=sprite(C,mix(vec2(-1.95+.12*sin(T*.6),-.82+.10*sin(T*1.2+3.)),rise+vec2(.10*sin(T*.9),.05*sin(T*1.3)),ALONE),vec2(.62,.95)*(1.+.25*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7));K=K*(1.-s.a*.9)+vec4(s.rgb*(.95+.75*wet),s.a*.9);
-  if(wet<.5)c=c*(1.-K.a)+K.rgb;
-  // He leans back a little as he spits
-  float kick=SPIT>0.?exp(-SPIT*4.5)*sin(min(SPIT*9.,3.1416)):0.;kick-=CHARGE*(.42+.05*sin(T*31.));float blink=fract(T*.21+.35);vec2 me=vec2(.05*sin(T*.8),.95+.10*sin(T*1.5)+.10*kick),q=(P-me)/vec2(2.95,4.27*(1.+.05*kick));
-  // An eye that shuts goes dark, down to a line
-  float shut=smoothstep(.030,.012,abs(blink-.5));vec2 eye=vec2(q.x<-.01?-.235:.21,-.075),e=q-eye;
-  s=ALONE*(1.-wet)>.5?vec4(0):sprite(q,vec2(0),vec2(1),vec4(12,12,159,230),.035*sin(T*.9)-.05*kick);s.rgb=mix(s.rgb,vec3(.012,.018,.060),shut*smoothstep(1.4,.95,length(e/vec2(.085,.075)))*smoothstep(.004,.020,abs(e.y)));c=c*(1.-s.a)+s.rgb*1.05;
-  // In the water they lie over his mirror image, which is so large that it would hide them
-  if(wet>.5)c=c*(1.-K.a)+K.rgb;
-  // Before that he draws light into the black hole of his mouth, which glows the more he has
-  if(CHARGE>.01){
-    vec2 m=P-me-vec2(0.,-1.28);float m2=dot(m,m);c+=(vec3(.50,.85,1.)*exp(-m2*(16.-9.*CHARGE))*1.1+vec3(.62,.36,1.)*exp(-m2*2.4)*.5)*CHARGE*(.82+.18*sin(T*27.));
-    for(int i=0;i<9;i++){float k=float(i),a=fract(T*(1.1+.5*hash(k))+hash(k+5.)),w=k*2.4+a*2.6;vec2 to=m-vec2(cos(w),sin(w)*.8)*1.9*(1.-a)*(1.-a);c+=mix(vec3(.45,.9,1.),vec3(1.,.72,.45),hash(k+4.))*exp(-dot(to,to)*(120.+160.*a))*smoothstep(0.,.35,a)*CHARGE*1.3;}
-  }
-  // Sparks from the black hole of his mouth
-  if(SPIT>0.&&SPIT<1.4){
-    vec2 m=P-me-vec2(0.,-1.28);c+=(vec3(.5,.8,1.)*exp(-dot(m,m)*14.)*.9+vec3(.6,.3,1.)*exp(-dot(m,m)*2.2)*.4)*exp(-SPIT*5.);
-    for(int i=0;i<8;i++){float k=float(i),a=SPIT*(1.1+.9*hash(k)),b=(hash(k+9.)-.5)*5.;vec2 to=m-vec2(b*a,1.6*(hash(k+2.)-.25)*a-2.9*a*a);c+=mix(vec3(.45,.9,1.),vec3(1.,.55,.9),hash(k+4.))*exp(-dot(to,to)*150.)*smoothstep(.05,.25,a)*exp(-a*1.6)*1.4;}
-  }
-  if(wet>.5)c=c*vec3(.34,.50,.66)*exp(-deep_*.22)+vec3(.012,.035,.10)+vec3(.20,.62,.95)*max(glint,0.)*.16*exp(-P.x*P.x*.18-deep_*.5);
-  c+=vec3(.42,.86,1.)*exp(-pow((p.y+d.y/max(-d.z,.1)*3.2-AIM.y-WATER)/.07,2.))*(.30+.75*exp(-P.x*P.x*.35));
   return c;
 }
 void main(){
-  vec3 rd=normalize(vec3(vec2(px.x-VIEW.x,VIEW.y-px.y)/VIEW.z,-D));float t,t1,t2;vec2 p=onto(rd,0.,t);
+  vec3 rd=normalize(vec3(vec2(px.x-VIEW.x,VIEW.y-px.y)/VIEW.z,-D));float t;vec2 p=onto(rd,t);
   float by=t/(D*VIEW.z*VIEW.w)*1.1,d=frame(p,PANE),near=cube(GATEC+GATE*vec3(p,0.));
   float wave=sin(near*15.-T*10.)*exp(-max(near,0.)*2.1)*smoothstep(1.6,.2,near);
   // When he spits before an open door, the pane feels it too
   if(ALONE>.5&&SPIT>0.){float r=length(p-vec2(-.1,-.5));wave+=.9*sin(r*8.-SPIT*13.)*exp(-pow((r-SPIT*3.)*1.3,2.))*exp(-SPIT*1.1);}
-  vec3 tone=mix(BLUE,VIOLET,smoothstep(-.9,.9,p.x/2.+p.y*.32));tone=mix(tone,PINK,smoothstep(.55,1.5,p.y*.42-p.x*.28)*.55);
+  vec3 tone=mix(BLUE,VIOLET,smoothstep(-.9,.9,p.x/2.+p.y*.32));tone=mix(tone,PINK,smoothstep(.55,1.5,p.y*.42-p.x*.28)*.45);
   vec3 c=vec3(0);float alpha=0.,inside=smoothstep(by,-by,d);
   if(inside>0.){
-    float e=max(-d,0.);
-    // Slow light in the glass, over what is behind it
-    float f=folds(p*vec2(.62,.34)+vec2(wave*.10,T*.05),T*1.5);
-    c=night(p+vec2(wave*.10,wave*.07),rd*GATE)*1.12+tone*(.05+.04*f)+mix(tone,vec3(1.),.35)*(.34*exp(-e*3.6)+.30*exp(-e*17.));
-    // What is behind it, the more out of focus the further away it is
+    // The door is thick. A look from the side meets the wall it stands in, before it gets out on the other side
+    vec3 look=rd*GATE;vec2 side=(sign(look.xy)*PANE-p)/(look.xy+vec2(equal(look.xy,vec2(0)))*1e-5);float run=min(side.x,side.y),deep=-look.z*run,soft=by*1.5*max(1.,-look.z/max(abs(side.x<side.y?look.x:look.y),1e-3)),wall=smoothstep(soft,-soft,deep-THICK);
+    if(wall<1.)c=night(WORLD*vec3(p+vec2(wave*.05,wave*.04),0.),normalize(WORLD*look));
+    if(wall>0.){
+      float in_=clamp(deep/THICK,0.,1.),upright_=step(side.x,side.y),along=upright_>.5?p.y+look.y*run:p.x+look.x*run;
+      // Dark metal, with a groove that a little light runs along, and the light of the place behind it on its far edge
+      vec3 w=mix(vec3(.010,.013,.034),vec3(.030,.040,.098),in_)*(upright_>.5?1.:look.y<0.?1.35:.7)+tone*in_*in_*in_*.15;
+      float groove=abs(in_-.46);w*=1.-.6*smoothstep(.05,.03,groove);w+=tone*exp(-pow(groove/.022,2.))*(.12+.55*exp(-pow(mod(along*.5-T*.5,2.6)-1.3,2.)*9.));w+=mix(tone,vec3(.7,.92,1.),.3)*exp(-pow((in_-1.)/.045,2.))*.42;
+      c=mix(c,w,wall);
+    }
+    // What comes through it, the more out of focus the further away it is
     float blur=SPOT.z*clamp(.004+max(near,0.)*.007,.004,.016),lod=log2(max(blur*float(textureSize(SHAPE,0).x)/SPOT.z,1.));vec4 b=shape(px,lod)*.28;
     for(int i=0;i<6;i++){float a=float(i)*1.0472+.4;b+=shape(px+vec2(cos(a),sin(a))*blur*1.25,lod)*.12;}
     // It stands out against the place it comes from, and its light goes before it
     vec4 halo=shape(px,lod+2.6);c*=1.-.5*halo.a;
-    c=c*(1.-.97*b.a)+(b.rgb*1.2+halo.rgb*.34+tone*b.a*.08);
+    c=c*(1.-.97*b.a)+(b.rgb*1.1+halo.rgb*.30+tone*b.a*.05);
     // The box and its liquid keep the light from the glass around them
     c*=1.-.55*exp(-max(near,0.)*7.);
-    c+=mix(tone,vec3(.8,.94,1.),.6)*max(wave,0.)*.34;
-    c+=vec3(.86,.92,1.)*FLASH*.5;c*=inside;alpha=inside*.86;
+    c+=mix(tone,vec3(.8,.94,1.),.6)*max(wave,0.)*mix(.24,.07,ALONE);
+    c+=vec3(.70,.84,1.)*FLASH*.30;c*=inside;alpha=inside;
   }
-  // Its edges, and those of the panes behind it
-  float d1=frame(onto(rd,.20,t1),vec2(ECHO.x,PANE.y)),d2=frame(onto(rd,.46,t2),vec2(ECHO.y,PANE.y));
-  float line=exp(-pow(d/(by*1.1+.004),2.)),echo=exp(-pow(d1/(by*1.3+.004),2.))*.55+exp(-pow(d2/(by*1.3+.004),2.))*.28,out_=max(d,0.);
-  c+=mix(tone,vec3(1.),.72)*line*1.15+mix(tone,vec3(1.),.25)*echo*(1.-inside*.45);
-  c+=tone*(exp(-out_*7.)*.30+exp(-out_*2.1)*.13)*smoothstep(1.15,.3,out_)*(1.-inside)*(1.+FLASH*2.);
+  // Its edge, a thin line of light, and what of it falls into the dark around
+  float line=exp(-pow(d/(by*1.0+.0065),2.)),out_=max(d,0.);
+  c+=mix(tone,vec3(1.),.38)*line*(.80+.4*FLASH);
+  c+=tone*(exp(-out_*9.)*.15+exp(-out_*2.4)*.055)*smoothstep(1.15,.3,out_)*(1.-inside)*(1.+FLASH*2.2);
   o=vec4(min(c,vec3(1.))*LIGHT,clamp(alpha+line,0.,1.)*LIGHT);
 }`
 
@@ -162,17 +211,14 @@ export const BIRTH = 2.1,
     /** Here the conductor spits out the box. The door waits open for it */
     LEAVES = 0.34
 export function birthAt(seconds, { lined = false, charge = 0 } = {}) {
-    const wide = (late) => {
-        const open = smooth(0.08 + late, 0.32 + late, seconds),
-            shut = smooth(1.68 + late, 1.9 + late, seconds)
-        return Math.max(0.006, open * (1 + 0.05 * Math.sin(Math.PI * open)) * (1 - shut))
-    }
+    const open = smooth(0.08, 0.32, seconds),
+        shut = smooth(1.68, 1.9, seconds)
     // One movement from his mouth to the place of the box: soon fast, then slower and slower until it stands
     const gone = Math.min(1, Math.max(0, (seconds - LEAVES) / (BIRTH - LEAVES))),
         left = (1 - gone * (0.7 + 0.3 * gone)) ** 2.2
     return {
-        /** The shares of its width the door and the two panes behind it have, and of its height */
-        wide: [wide(0), wide(0.04), wide(0.08)],
+        /** The shares of its width and its height the door has */
+        wide: Math.max(0.006, open * (1 + 0.05 * Math.sin(Math.PI * open)) * (1 - shut)),
         // Where a line of light already stands on the page, it starts as high as that
         high: (lined ? 1 : smooth(0, 0.14, seconds)) * (1 - smooth(1.86, 2, seconds)),
         light: 1 - smooth(1.92, 2.04, seconds),
@@ -194,20 +240,15 @@ export function birthAt(seconds, { lined = false, charge = 0 } = {}) {
     }
 }
 
-/** Where a look through the middle of a door ends, as far behind it as the scene lies */
-function aimOf(frame, middle) {
-    const along = (from) => middle.reduce((sum, side, i) => sum + (side - (i === 2 ? EYE : 0)) * frame[from + i], 0)
-    return [0, 3].map((from) => (along(from) / -along(6)) * 3.2)
-}
-/** A door that simply stands open, with nothing coming through */
-export function openDoorAt({ yaw, pitch }) {
-    const frame = upright({ yaw, pitch }),
+/** A door that simply stands open, with nothing coming through. `turned` and `tipped` are how far it moves with the pointer and the page */
+export function openDoorAt({ turned = 0, tipped = 0 } = {}) {
+    const rest = { yaw: 0.36, pitch: 0.1 },
+        frame = upright({ yaw: rest.yaw + turned, pitch: rest.pitch + tipped }),
         middle = [0, 0, 0],
         // Wider than for the box, because its conductor stands before it
         pane = [2.5, 2.15]
     return {
-        door: { frame, middle, pane, aim: aimOf(frame, middle) },
-        echo: [pane[0], pane[0]],
+        door: { frame, middle, pane, world: worldOf(upright(rest), middle) },
         box: { q: frame, middle: [0, 0, -60] },
         light: 1,
         flash: 0,
@@ -220,11 +261,12 @@ export function openDoorAt({ yaw, pitch }) {
 const BOWS = 32
 /** Where the door and the box in it are at a moment of the opening. The door stands behind the place of the box and to the side of it, turned
  *  towards it, so the box comes out of it sideways and towards the eye. `room` is how far the free part of the screen reaches up and to the side
- *  from the box. The door gives way to it, down and inwards, as far as the box still fits through, and then gets smaller */
-export function doorAt({ birth, pitch, tall, room }) {
+ *  from the box. The door gives way to it, down and inwards, as far as the box still fits through, and then gets smaller. `turned` and `tipped` are how far
+ *  it moves with the pointer, which shows more of the place behind it */
+export function doorAt({ birth, tall, room, turned = 0, tipped = 0 }) {
     const behind = tall ? 2.5 : 2.6,
-        frame = upright({ yaw: tall ? -0.34 : -0.62, pitch }),
-        [right, up, out] = [0, 3, 6].map((from) => [...frame.slice(from, from + 3)]),
+        rest = upright({ yaw: tall ? -0.34 : -0.62, pitch: 0.4 }),
+        [right, up, out] = [0, 3, 6].map((from) => [...rest.slice(from, from + 3)]),
         half = [tall ? 1.8 : 1.95, 2.15],
         put = (x, y, z = -behind) => out.map((side, i) => side * z + right[i] * x + up[i] * y),
         seen = ([x, y, z]) => [x, y].map((side) => (side * EYE) / (EYE - z)),
@@ -235,10 +277,14 @@ export function doorAt({ birth, pitch, tall, room }) {
         wide = Math.max(1.5, half[0] - Math.max(0, aside - shift[0]) / 2),
         high = Math.max(1.5, half[1] - Math.max(0, above - shift[1]) / 2),
         middle = put(-shift[0], -shift[1]),
-        aim = aimOf(frame, middle),
+        // Where it stands is settled for the door at rest. It turns around its own middle
+        frame = upright({ yaw: (tall ? -0.34 : -0.62) + turned, pitch: 0.4 + tipped }),
+        world = worldOf(rest, middle),
+        // His mouth, in the directions of the door
+        mouth = [0, 1, 2].map((i) => [0, ME + MOUTH, -HIM].reduce((sum, side, k) => sum + side * world[i * 3 + k], 0)),
         // One bow from his mouth up, over and through the door to the place of the box
         bow = [
-            put(aim[0] - shift[0], aim[1] - shift[1] - 0.33, -behind - 3.2),
+            put(mouth[0] - shift[0], mouth[1] - shift[1], mouth[2] - behind),
             put(1, 2, -behind - 3.2),
             put(0, -0.45 * Math.min(1, shift[1] / 0.75), -behind - 2.2),
             [0, 0, 0],
@@ -263,8 +309,7 @@ export function doorAt({ birth, pitch, tall, room }) {
         // How far it still is behind the pane, with its middle
         before = -behind - from.reduce((sum, side, i) => sum + side * out[i], 0)
     return {
-        door: { frame, middle, aim, pane: [wide * birth.wide[0], high * birth.high] },
-        echo: [wide * birth.wide[1], wide * birth.wide[2]],
+        door: { frame, middle, world, pane: [wide * birth.wide, high * birth.high] },
         from,
         // Whether some of it may be this side of the pane already
         arrives: before < 1.75,
@@ -340,7 +385,7 @@ const inside = ({ frame, middle }, at) =>
 export function drawDoor(
     gl,
     { u, use },
-    { view, size, door, echo, box, shape, crew, time, light, flash, hold, spit, charge = 0, alone = false },
+    { view, size, door, box, shape, crew, time, light, flash, hold, spit, charge = 0, breath = 0, alone = false },
 ) {
     use()
     const near = (view.scale * EYE) / (EYE - door.middle[2]),
@@ -352,7 +397,6 @@ export function drawDoor(
     gl.uniform4f(u.VIEW, view.x, view.y, view.scale, size.density ?? 1)
     setDoor(gl, u, door)
     if (u.GRAIN) useNoise(gl, u)
-    gl.uniform2fv(u.ECHO, echo)
     gl.uniform3fv(u.HOLD, hold)
     if (u.GRIP)
         gl.uniform3fv(
@@ -371,6 +415,7 @@ export function drawDoor(
     gl.uniform1f(u.FLASH, flash)
     gl.uniform1f(u.SPIT, spit)
     gl.uniform1f(u.CHARGE, charge)
+    gl.uniform1f(u.BREATH, breath)
     gl.uniform1f(u.ALONE, alone ? 1 : 0)
     if (crew) {
         gl.activeTexture(gl.TEXTURE0)
@@ -381,7 +426,7 @@ export function drawDoor(
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, crew)
         gl.uniform1i(u.CREW, 1)
-        gl.uniform2fv(u.AIM, door.aim)
+        gl.uniformMatrix3fv(u.WORLD, false, door.world)
     }
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)

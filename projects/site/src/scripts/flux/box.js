@@ -10,6 +10,16 @@ const BASE = { middle: [0, -0.275, 0] }
 // The lid is 0.55 high and turns on the upper back edge
 const LID = { middle: [0, 0.725, 0] }
 const HINGE = [0, 0.45, -1]
+// The hole swallows once in so many seconds, the first time soon after the box has come
+const TIDE = 9,
+    FIRST = 5.2
+/** Seconds since it last swallowed */
+const since = (time) => (((time - FIRST) % TIDE) + TIDE) % TIDE
+/** How hungry it is: It lets go right after it swallowed, rests a little, and then wants more and more */
+export const hunger = (time) => {
+    const s = since(time)
+    return s < 0.8 ? 1 - smooth(0, 0.8, s) : smooth(2.2, TIDE - 0.3, s)
+}
 
 const BOX_VS = `#version 300 es
 uniform vec4 RECT;uniform vec2 VIEWPORT;out vec2 px;
@@ -36,7 +46,7 @@ const boxShader = (front, lite, shut = false) => `#version 300 es
 #define WAVES ${lite ? 1 : 4}
 #define DEPTH ${lite ? 5 : 8}
 precision highp float;in vec2 px;
-uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform float EAT;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
+uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform vec2 GAP;uniform float EAT,DOWN;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
 const float D=${EYE}.;const vec3 BH=vec3(1.,.725,1.),LH=vec3(1.,.275,1.);
 ${FOLDS}
 ${NOISE}
@@ -78,15 +88,16 @@ const vec3 HOLE=vec3(.0,.33,-.02),AXIS=vec3(.0696,.9590,-.2736);const float H=.2
 // A star circles it out here, in units of the hole, and loses its matter to the disk
 const float ORBIT=9.6;float around(){return T*.24+2.2;}
 const vec3 CYAN=vec3(.36,.92,1.),VIOLET=vec3(.62,.42,1.);
-// Every ten seconds it swallows something: how far the disk flares, how far its ring of light has gone out, how bright that is
-vec3 gulp(){float s=mod(T+7.,10.)-1.3;return vec3(smoothstep(-.12,.05,s)*exp(-max(s,0.)/.6),3.+10.*(1.-pow(1.-clamp(s/1.1,0.,1.),1.7)),smoothstep(0.,.08,s)*smoothstep(1.1,.3,s));}
+// Every now and then it swallows: how far the disk flares, how far its ring of light has gone out, how bright that is
+float since(){return mod(T-${FIRST},${TIDE.toFixed(1)});}
+vec3 gulp(){float s=since();s-=step(${(TIDE - 1).toFixed(1)},s)*${TIDE.toFixed(1)};return vec3(smoothstep(-.12,.05,s)*exp(-max(s,0.)/.6),3.+10.*(1.-pow(1.-clamp(s/1.1,0.,1.),1.7)),smoothstep(0.,.08,s)*smoothstep(1.1,.3,s));}
 // The water: its height in x, its slope in y and z. The hole draws it up to a peak, rings run in toward it, and each gulp sends one out. SWAY is
 // how far it leans as the box moves, and how rough that makes it, and the peak stands where the foot of the rope of water is
 vec3 sea(vec2 p){
-  vec2 q=p-HOLE.xz-ROPE[0];float r=length(q)+1e-4,s=mod(T+7.,10.)-1.5,rough=1.+2.6*SWAY.z;vec2 to=q/r;
+  vec2 q=p-HOLE.xz-ROPE[0];float r=length(q)+1e-4,s=since()-.25,rough=1.+2.6*SWAY.z;vec2 to=q/r;
   float a=p.x*6.3+T*1.2,b=p.y*8.7-T*1.05+p.x*2.6,c=(p.x+p.y)*15.+T*2.2,rise=.055*exp(-r*r*12.),peak=.045*exp(-r*7.),lift=PULL.x*exp(-r*r*2.6),run=.011*exp(-r*1.9),turn=r*27.+T*3.2;
   vec3 h=vec3(LEVEL+(.014*sin(a)+.010*sin(b)+.006*sin(c))*rough+rise+peak+lift+run*sin(turn),vec2(.088*cos(a)+.026*cos(b)+.09*cos(c),.087*cos(b)+.09*cos(c))*rough);
-  float slope=-24.*r*rise-7.*peak-5.2*r*lift+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.050*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
+  float slope=-24.*r*rise-7.*peak-5.2*r*lift+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.066*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
   h.x+=dot(SWAY.xy,p);h.yz+=to*slope+SWAY.xy;return h;
 }
 // The conductor's water is cut from paper: flat bodies, each with a crisp crest of mint and a few light lines in it
@@ -145,9 +156,15 @@ vec4 hole(vec3 O,vec3 d,float most){
   // Light that went round the hole before it got here: a thin bright line at its edge, and the far side once more below it
   float evening=smoothstep(-.45,.35,up),ring=smoothstep(.040+fine_/H,.030,abs(b/H-1.035));
   float shadow=1.-smoothstep(H*.985,H*1.01,b),front=max(disk,body*.62*smoothstep(9.,5.,orbit))*step(orbit,12.);
-  // Nothing comes out of it but the depth of a night, with the blue line the conductor's has in it, and gold on its rim
-  vec2 in_=vec2(dot(B,x),-dot(B,y))/H;float rock=.22*sin(T*.21);in_=mat2(cos(rock),sin(rock),-sin(rock),cos(rock))*in_;
-  vec3 night=textureLod(VOID,in_*.488+.5,near(256./(2.*H))).rgb;
+  // Nothing comes out of it but the depth of a night, with the blue lines the conductor's has in it, and gold on its rim. All of it falls in:
+  // It winds itself inwards, the faster the nearer to the middle and the hungrier the hole is. Two pictures of that take turns, so it never ends
+  vec2 in_=vec2(dot(B,x),-dot(B,y))/H;vec3 night=vec3(0);
+  for(int i=0;i<2;i++){
+    float f=fract(DOWN+float(i)*.5),r=length(in_),wind=(f-.5)*(1.1+2.6*(1.-min(r,1.)));vec2 q=mat2(cos(wind),sin(wind),-sin(wind),cos(wind))*in_*exp(1.1*(f-.5));
+    night+=textureLod(VOID,q*.488/max(1.,length(q)*1.02)+.5,near(256./(2.*H))).rgb*(1.-abs(2.*f-1.));
+  }
+  // Deep down nothing shines any more
+  night*=mix(.35,1.55,smoothstep(.02,.42,length(in_)))*(1.+.35*G.x);
   shine=mix(shine,night,shadow*(1.-front));shine=mix(shine,mix(mix(VIOLET,CYAN,toward),GOLD*1.04,evening),ring*(1.-front*step(up,0.)));
   shine+=mix(mix(VIOLET,CYAN,toward),GOLD,.6*evening)*exp(-max(b-H,0.)/(H*.34))*step(H,b)*(.16+.25*G.x)*(1.-front);
   return vec4(shine,max(max(shadow,ring),front))*smoothstep(most+.02,most-.10,m-.30);
@@ -174,14 +191,16 @@ vec4 air(vec3 p,vec3 d,float most){
   c=t1<m?put(star,c):put(c,star);
   // The rope of water it draws off the peak. It is heavy: Thick and slow at its foot, it climbs in lumps that get faster and thinner the nearer the
   // hole is, and it hangs behind when the box moves
-  const float TOP_=H*.60;float foot=LEVEL+PULL.x+.075+dot(SWAY.xy,ROPE[0])-HOLE.y,high=max(-TOP_-foot,.10),fat=clamp(sqrt(PULL.z),.8,2.3),q=max(dot(d.xz,d.xz),.02),run=sqrt(q),t=0.,y=0.;vec2 c0=(ROPE[1]+ROPE[2])*.5;
+  const float TOP_=H*.60;float foot=LEVEL+PULL.x+.075+dot(SWAY.xy,ROPE[0])-HOLE.y,high=max(-TOP_-foot,.10),fat=clamp(sqrt(PULL.z),.55,2.6),q=max(dot(d.xz,d.xz),.02),run=sqrt(q),t=0.,y=0.;vec2 c0=(ROPE[1]+ROPE[2])*.5;
   for(int i=0;i<${lite ? 2 : 3};i++){t=dot(c0-O.xz,d.xz)/q;y=(O.y+d.y*t-foot)/high;c0=rope(clamp(y,0.,1.));}
   if(t>0.&&t<most+.16&&y>-.5&&y<1.){
-    float r=dot(O.xz+d.xz*t-c0,vec2(d.z,-d.x))/run,up=clamp(y,0.,1.),climb=3.4*pow(up,.55)-PULL.w,l=fract(climb),lump=smoothstep(0.,.62,l)*smoothstep(1.,.74,l)*(.65+.35*sin(floor(climb)*2.4))*smoothstep(0.,.12,up);
-    float wide=((.014+.052*pow(1.-up,1.7))*(1.+.70*lump*(1.-.45*up))*fat+(.075+.30*PULL.y)*exp(-up*high/(.63*PULL.y))),x=r/wide;
+    float r=dot(O.xz+d.xz*t-c0,vec2(d.z,-d.x))/run,up=clamp(y,0.,1.),
+      // It tears where the hole lets go: What is below falls back, what is above is still swallowed. Both ends are round
+      whole=max(sqrt(clamp((GAP.x-up)/.16,0.,1.)),sqrt(clamp((up-GAP.y)/.16,0.,1.))),climb=3.4*pow(up,.55)-PULL.w,l=fract(climb),lump=smoothstep(0.,.62,l)*smoothstep(1.,.74,l)*(.65+.35*sin(floor(climb)*2.4))*smoothstep(0.,.12,up);
+    float wide=((.014+.052*pow(1.-up,1.7))*(1.+.70*lump*(1.-.45*up))*fat*whole+1e-4+(.060+.19*PULL.y)*exp(-up*high/(.46*PULL.y))),x=r/wide;
     // It is round: One looks at its near side, which lies higher than its middle the further down one looks
     float Y=y+sqrt(max(1.-x*x,0.))*wide*max(-d.y,0.)/run/high;up=clamp(Y,0.,1.);
-    float fine=1.4/(VIEW.z*VIEW.w*wide),in_=smoothstep(1.+fine,1.-fine,abs(x))*smoothstep(1.,.95,y)*smoothstep(-.012,.012,Y),round_=asin(clamp(x,-1.,1.));
+    float fine=1.4/(VIEW.z*VIEW.w*wide),in_=smoothstep(1.+fine,1.-fine,abs(x))*smoothstep(1.,.95,y)*min(1.,wide*260.)*smoothstep(-.012,.012,Y),round_=asin(clamp(x,-1.,1.));
     // Cut from paper as the rest of the water: two tones, threads that wind up it as it is pulled, and a crest along both sides
     float wind=sin(round_*2.+pow(up,.6)*9.-PULL.w*3.2),line=1.5*fine+.10;
     vec3 body=mix(mix(vec3(.09,.36,.84),vec3(.15,.62,.93),smoothstep(0.,.8,up)),vec3(.36,.88,.97),smoothstep(.55-line,.55+line,wind));body*=1.-.34*smoothstep(-.35+line,-.35-line,x);
@@ -421,14 +440,17 @@ export function boxPose({ open, yaw, pitch }) {
  * The hole pulls at it, with a force that grows with the square of how near the water is. So whatever brings the water up to it, it pulls all the
  * harder: The peak climbs, more water goes up, and faster. The rope of water has weight as well. Its foot stands where the water is nearest to the
  * hole and gets there slowly, and the rest is pulled along behind it, up to the hole that holds its end.
+ * How hungry the hole is comes and goes. When it lets go, the rope tears, its lower end falls back and the peak sinks. Then it grows up again.
  * Hands the box how far the water leans to both sides and how rough it is, the four places of the rope, how high the water stands in the middle
- * and how high its peak, how much goes up it and how far that has come, and how well fed the hole is
+ * and how high its peak, how much goes up it and how far that has come, between which two heights the rope is torn, how well fed the hole is, and
+ * how far its inside has fallen in
  */
+const WHOLE = 1.2
 export function createSway() {
     const pull = (Math.PI * 2) / 1.25,
         most = 0.3,
         // How far the lower end of the hole hangs over level water, and how high the peak stands under it when all is calm
-        gap = 0.62,
+        hang = 0.62,
         calm = 0.1,
         // For each place of the rope from its foot up: how fast it swings, how soon it rests and how hard a push throws it
         knots = [
@@ -443,7 +465,10 @@ export function createSway() {
         speed = [0, 0],
         flow = 1,
         climbed = 0,
-        fed = 0
+        fed = 0,
+        down = 0,
+        torn = false,
+        gap = [WHOLE, WHOLE]
     const held = (x, end = most) => Math.min(end, Math.max(-end, x))
     /** Something that swings to where it belongs, so many times a second, and loses this share of it on the way */
     const swing = (it, to, often, loss, step) => {
@@ -451,7 +476,7 @@ export function createSway() {
         it.speed += ((to - it.at) * pace ** 2 - 2 * loss * pace * it.speed) * step
         it.at += it.speed * step
     }
-    return (dt, { at, yaw, tip, q }) => {
+    return (dt, { at, yaw, tip, q, time = 0 }) => {
         let to = [0, 0],
             up = 0
         if (dt) {
@@ -475,15 +500,31 @@ export function createSway() {
                 speed[k] += ((to[k] - lean[k]) * pull ** 2 - 0.3 * pull * speed[k]) * step
                 lean[k] = held(lean[k] + speed[k] * step)
             }
-            swing(rise, Math.min(0.24, up + Math.hypot(...speed) ** 2 * 0.09), 1.1, 0.24, step)
+            swing(rise, Math.min(0.24, up + Math.hypot(...speed) ** 2 * 0.09 + 0.05 * hunger(time)), 1.1, 0.24, step)
+            // Water that is thrown about wakes its appetite at any time
+            const wild = Math.min(1, Math.hypot(...speed) * 1.1),
+                want = 0.16 + 2.9 * Math.max(hunger(time), wild) ** 1.6
             // A slope brings the nearest water closer as well
-            const near = (gap - rise.at) / Math.hypot(1, ...lean),
-                force = ((gap - calm) / Math.max(0.16, near - peak.at)) ** 2
+            const near = (hang - rise.at) / Math.hypot(1, ...lean),
+                force = want * ((hang - calm) / Math.max(0.16, near - peak.at)) ** 2
             // The higher the peak, the more of its own weight pulls it down again, or the hole would never let go of it
             swing(peak, Math.min((calm * force) / (0.9 + 10 * peak.at ** 2), near - 0.17), 1.2, 0.3, step)
             peak.at = Math.min(near - 0.15, Math.max(0.03, peak.at))
             flow += (force - flow) * Math.min(1, step * 5)
             climbed += 0.8 * Math.sqrt(flow) * step
+            down += (0.1 + 0.16 * Math.min(4, flow)) * step
+            if (!torn && flow < 0.6) {
+                torn = true
+                gap = [0.6, 0.6]
+            }
+            if (torn) {
+                gap[0] = flow < 0.75 ? Math.max(0, gap[0] - 0.9 * step) : gap[0] + 0.75 * Math.sqrt(flow) * step
+                gap[1] = Math.min(WHOLE, gap[1] + 1.3 * step)
+                if (gap[0] >= gap[1]) {
+                    torn = false
+                    gap = [WHOLE, WHOLE]
+                }
+            }
             fed += (Math.min(1, Math.max(0, (flow - 1.15) / 3)) - fed) * Math.min(1, step * (flow > 2 ? 4 : 0.9))
             for (const k of [0, 1])
                 for (const [n, knot] of knots.entries()) {
@@ -498,7 +539,9 @@ export function createSway() {
             lean: [...lean, Math.min(1, Math.hypot(...speed) * 0.9)],
             rope: [...knots.flatMap((knot) => knot.at), 0, 0],
             pull: [rise.at, peak.at, flow, climbed],
+            gap: [...gap],
             fed,
+            down,
         }
     }
 }
@@ -561,7 +604,14 @@ const outline = (view, q, from) => {
     return [Math.min(...xs) - 3, Math.min(...ys) - 3, Math.max(...xs) + 3, Math.max(...ys) + 3]
 }
 
-const LEVEL = { lean: [0, 0, 0], rope: [0, 0, 0, 0, 0, 0, 0, 0], pull: [0, 0.1, 1, 0], fed: 0 }
+const LEVEL = {
+    lean: [0, 0, 0],
+    rope: [0, 0, 0, 0, 0, 0, 0, 0],
+    pull: [0, 0.1, 1, 0],
+    gap: [WHOLE, WHOLE],
+    fed: 0,
+    down: 0,
+}
 /** Draws one layer of the box with its own program: what lies under a closed one, a closed one, the back or the front. `tight` draws no more than the closed
  *  box covers. On its way through a `door`, it is still `from` away from its place */
 export function drawBox(
@@ -613,6 +663,8 @@ export function drawBox(
     gl.uniform3fv(u.SWAY, sway.lean)
     gl.uniform2fv(u.ROPE, sway.rope)
     gl.uniform4fv(u.PULL, sway.pull)
+    gl.uniform2fv(u.GAP, sway.gap)
+    gl.uniform1f(u.DOWN, sway.down)
     gl.uniform1f(u.EAT, sway.fed)
     gl.uniform1f(u.SEAL, seal)
     gl.uniform1f(u.OPEN, open)

@@ -12,7 +12,8 @@ import { contextOptions, programs } from "./gl.js"
  * the browser cannot draw the current, and the page keeps its still picture.
  * A phone takes the graphics memory from a page that waits long in the background. `onLost` hears of it, and `onBack` once the
  * browser gave it back and the current flows again. While `busy` says so, a program that is ready waits with its last steps, which would hold up
- * a frame, and before the page has `settled`, late frames are those of its start and say nothing about the machine
+ * a frame. Whoever waits for a program must not be busy meanwhile, or both wait for each other. `onMissing` hears which of the first ones the
+ * browser could not make. Before the page has `settled`, late frames are those of its start and say nothing about the machine
  */
 export async function startFlux(canvas, { onLost, onBack, ...scene }) {
     let flux = await flow(canvas, scene),
@@ -41,7 +42,7 @@ export async function startFlux(canvas, { onLost, onBack, ...scene }) {
 }
 
 /** One run of the current, from the first shader until the canvas loses its context */
-async function flow(canvas, { sources = {}, later = {}, setup, paint, before, busy, settled }) {
+async function flow(canvas, { sources = {}, later = {}, setup, paint, before, busy, settled, onMissing }) {
     const gl = canvas.getContext("webgl2", contextOptions)
     if (!gl) return null
     const get = (group, wait) =>
@@ -58,7 +59,12 @@ async function flow(canvas, { sources = {}, later = {}, setup, paint, before, bu
         { signal } = ended
     const current = createCurrent(gl, made)
     void setup?.(gl)
-    for (const one of more) void one.then((extra) => Object.assign(made, extra))
+    for (const [i, one] of more.entries())
+        void one.then((extra) => {
+            if (extra) Object.assign(made, extra)
+            // A lost canvas starts over and gets all of them again
+            else if (running && !gl.isContextLost()) onMissing?.(Object.keys(sources)[i])
+        })
     // Those that are needed later start later, so they do not take the graphics driver from the first ones
     void Promise.all(more).then(() => {
         for (const [name, source] of Object.entries(later))
