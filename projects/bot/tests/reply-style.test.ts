@@ -1,6 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createTestBot } from "@neontechspace/fluxerly/effect/testing"
+import {
+    cardContent,
+    noticeCard,
+    notVerifiedCard,
+    ticketPanelCard,
+    ticketStepCard,
+    verificationLinkCard,
+} from "@neonflux/contracts/member-notices"
 import { Effect } from "effect"
 import {
     ACCENT,
@@ -286,4 +294,42 @@ test("a card sent to a member names its server and shows role names, since a DM 
             }),
         ),
     )
+})
+
+test("The dashboard's previews show the messages members get exactly as the bot sends them, in both reply styles", () => {
+    const cards: Card[] = [
+        noticeCard({
+            action: "delete",
+            server: "Neon Harbor",
+            reason: "Spam",
+            caseNo: 4,
+            channel: "<#5>",
+            appeals: false,
+        }),
+        noticeCard({
+            action: "timeout",
+            server: "Neon Harbor",
+            reason: "Spam",
+            caseNo: 4,
+            until: at(1_800_000_000_000),
+            appeals: true,
+            option: " --server 9",
+        }),
+        verificationLinkCard("Neon Harbor", "https://example.com/verify?token=1", "a1b2c3"),
+        notVerifiedCard("Neon Harbor", 48),
+        ticketPanelCard("help", "Something broke"),
+        ticketStepCard({
+            category: "help",
+            questions: ["What broke?"],
+            answers: [],
+            before: "Private",
+            server: "Harbor",
+        }),
+        ticketStepCard({ category: "help", questions: ["What broke?"], answers: ["The bot"] }),
+    ]
+    for (const card of cards) {
+        const { embed } = cardContent(card)
+        assert.deepEqual(renderEmbeds(card), [{ embeds: [embed] }], card.title)
+        assert.deepEqual(renderText(card), [cardContent(card, "text")], card.title)
+    }
 })

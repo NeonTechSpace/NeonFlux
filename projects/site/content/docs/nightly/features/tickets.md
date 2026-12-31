@@ -14,6 +14,8 @@ A member asks for help, answers a few questions in a DM and gets a channel of th
 2. Type a **Name** such as `help`, choose the **Channel with the ticket message** and the **Team roles** that answer, and add **Questions to ask first**
 3. Select **Create category**. Tickets are on, and the chosen channel shows a message members react to with 🎫
 
+The messages members will read stand beside the form and follow it before anything is saved. **Alex**, **Team** and **Others** show the server as the member, the support team and everyone else see it while a ticket is open
+
 Choosing team roles or the channel needs the server owner or an Administrator
 
 ### In chat

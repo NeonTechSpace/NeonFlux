@@ -1,4 +1,5 @@
 import { errors, type Client, type MessageReference } from "@neontechspace/fluxerly/effect"
+import { verificationLinkCard } from "@neonflux/contracts/member-notices"
 import type { VerificationReady } from "@neonflux/contracts/verification"
 import { randomUUID } from "node:crypto"
 import { Cause, Clock, Data, Effect, Exit } from "effect"
@@ -208,18 +209,6 @@ export const verificationReactionNote = (serverId: string, link: LinkReply) =>
     link === "sent" || link === "verified" || link === "react-first"
         ? {}
         : { note: withPrefix(verificationLinkReplies[link], replyPrefix(serverId, serverId)) }
-
-/** The DM with a member's verification link. Staff look the member up by the reference when the link does not work for them */
-const verificationLinkCard = (server: string, link: string, reference: string): Card => ({
-    title: `Get access to ${server}`,
-    description:
-        "Open the link and sign in with this account. Then hold a glowing spark inside a ring of moving dots until it is full of light",
-    fields: [
-        ["Your link", link],
-        ["Time", "10 minutes to open the link, then 2 minutes and three tries. After that, a new link takes 5 minutes"],
-        ["If it does not work", `Send server staff this reference: ${code(reference)}`],
-    ],
-})
 
 /** Sends a member their verification link. It is the member's own role request, so callers run it in the member's line with memberRoleWork */
 export function requestVerificationLink(

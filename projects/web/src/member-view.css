@@ -1,0 +1,175 @@
+/* What members see of a setting: A channel to write in, the direct message that follows, and the server through other eyes */
+
+/* Several things in one place, which keeps the room of the largest */
+.view-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
+.view-stack > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+}
+.view-stack > :not([data-shown]) {
+    visibility: hidden;
+}
+.view-stack > * > .message-preview {
+    margin: 0;
+}
+
+.filter-scene {
+    container: filter-scene / inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    min-width: 0;
+}
+.filter-scene > .message-preview {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    margin: 0;
+}
+.filter-scene .fx-chat-stage {
+    align-content: end;
+    /* Three messages fit, however few the filter waits for */
+    min-height: 232px;
+}
+.fx-msg-member .fx-msg-content {
+    overflow-wrap: anywhere;
+    transition:
+        opacity 220ms ease,
+        color 220ms ease;
+}
+.fx-msg-member[data-gone] .fx-msg-content {
+    color: #8e95b2;
+    text-decoration: line-through;
+    text-decoration-color: rgb(255 143 156 / 80%);
+}
+.view-mark {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    color: #9ed8b9;
+    font-size: 14px;
+    font-weight: 600;
+}
+.view-mark::before {
+    content: "";
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.view-mark[data-hit] {
+    color: #ff9fac;
+}
+.view-file {
+    display: inline-block;
+    max-width: 100%;
+    padding: 8px 14px;
+    border: 1px solid rgb(157 188 255 / 16%);
+    border-radius: 8px;
+}
+.filter-scene .view-write {
+    width: auto;
+    min-width: 0;
+    min-height: 48px;
+    margin: 0 20px 20px;
+    padding: 10px 18px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: rgb(157 188 255 / 9%);
+    color: #e2e6f5;
+}
+.filter-scene .view-write:focus-visible {
+    border-color: var(--area);
+}
+.view-told > .view-stack,
+.view-told > .view-stack > * {
+    height: 100%;
+}
+.view-told .message-preview {
+    height: 100%;
+}
+.view-quiet {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    margin: 0;
+    padding: 20px;
+    border-radius: 18px;
+    background: #111320;
+    color: #9ba5cc;
+    text-align: center;
+}
+.filter-scene > .field-help {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+@container panel (min-width: 720px) {
+    .filter-scene {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+}
+
+.notice-scene {
+    display: grid;
+    justify-items: start;
+    gap: 16px;
+    padding-bottom: 8px;
+}
+.notice-scene > .view-stack {
+    width: min(100%, 560px);
+}
+
+/* A ticket through the eyes of its member, the team and everyone else */
+.ticket-room > .guard-choices {
+    padding: 14px 14px 0;
+}
+.ticket-room > .guard-choices[data-slim] > div {
+    display: flex;
+}
+.ticket-room > .guard-choices[data-slim] label {
+    flex: 1 1 auto;
+    padding-inline: 10px;
+}
+.ticket-rooms {
+    display: flex;
+    gap: 4px;
+    margin: 0;
+    padding: 12px 14px 0;
+    border-bottom: 1px solid rgb(157 188 255 / 9%);
+    list-style: none;
+}
+.ticket-rooms > li {
+    padding: 6px 12px 10px;
+    border-bottom: 2px solid transparent;
+    color: #9ba5cc;
+    font-weight: 600;
+}
+.ticket-rooms > li[data-open] {
+    border-bottom-color: var(--area);
+    color: #f2f5ff;
+}
+.ticket-rooms > li[data-hidden] {
+    visibility: hidden;
+}
+.ticket-room [data-pinged] .fx-chat-stage {
+    background: rgb(240 178 74 / 8%);
+    box-shadow: inset 3px 0 0 #f0b24a;
+}
+
+/* The two direct messages of verification, side by side where there is room */
+.newcomer-messages {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    align-items: start;
+    gap: 16px 24px;
+}
+.newcomer-messages > h2 {
+    grid-column: 1 / -1;
+}
+.newcomer-messages > .message-preview {
+    max-width: 620px;
+    margin: 0;
+}

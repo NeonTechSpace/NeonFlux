@@ -235,25 +235,48 @@ test("What stands behind the door moves against it as the door turns, the far mo
     const [near, far] = [1.7, 13].map((away) => Math.abs(seen(0.1, away)))
     assert.ok(near > 0.1 && far > near * 5)
 })
-test("The hole in the box drinks more and less, lets go of the water and takes it up again, while nobody touches the box", () => {
-    const swing = createSway(),
-        yaw = -0.5,
-        { q } = boxPose({ open: 0, yaw, pitch: 0.4 }),
-        states = Array.from({ length: 21 * 60 }, (_, i) =>
-            swing(1 / 60, { at: [0, 0, 0], yaw, tip: 0, q, time: i / 60 }),
-        ),
+/** The water in a box that turns as the hand says, sixty times a second */
+const waterOf = (seconds, turned) => {
+    const swing = createSway()
+    return Array.from({ length: seconds * 60 }, (_, i) => {
+        const yaw = -0.5 + turned(i / 60)
+        return swing(1 / 60, { at: [0, 0, 0], yaw, tip: 0, q: boxPose({ open: 0, yaw, pitch: 0.4 }).q })
+    })
+}
+test("Left alone, the hole in the box sips: The rope of water grows up, is swallowed, tears and comes back", () => {
+    const states = waterOf(26, () => 0),
         peaks = states.map(({ pull }) => pull[1]),
-        torn = states.map(({ gap }) => gap[0] < 1)
-    assert.ok(Math.max(...peaks) > Math.min(...peaks) * 5, "The peak under it climbs and sinks")
+        torn = states.map(({ gap }) => gap[0] < 1),
+        whole = states.filter(({ gap }) => gap[0] >= 1)
+    assert.ok(Math.max(...peaks) > Math.min(...peaks) * 4, "The peak under it climbs and sinks")
     assert.equal(
         torn.filter((is, i) => i > 5 * 60 && is && !torn[i - 1]).length,
-        2,
+        states.filter(({ since }, i) => i > 5 * 60 && i < 25 * 60 && since < states[i - 1].since).length,
         "The rope tears after each time it swallows",
     )
-    assert.equal(torn.at(-1), false, "And is whole again")
+    assert.ok(whole.length > states.length * 0.3, "And is whole for a good part of the time")
+    assert.ok(Math.max(...states.map(({ pull }) => pull[2])) < 2.5, "It never drinks much by itself")
     assert.ok(
         states.every(({ down }, i) => i === 0 || down > states[i - 1].down),
         "Its inside never stands still",
+    )
+})
+test("Whoever moves the box makes the hole drink, and it swallows, lets go and rests as soon as the box stands still", () => {
+    const from = 7,
+        to = 9,
+        states = waterOf(15, (time) => (time > from ? 0.17 * Math.sin((Math.min(time, to) - from) * 7) : 0)),
+        between = (a, b) => states.slice(a * 60, b * 60),
+        flow = (list) => list.map(({ pull }) => pull[2])
+    assert.ok(Math.max(...flow(between(from, from + 0.6))) > 3.4, "The rope gets thick at once")
+    assert.ok(Math.min(...flow(between(from + 0.6, to))) > 3, "And stays so while the box is on its way")
+    assert.ok(
+        between(to, to + 1.2).some(({ since }) => since < 0.2),
+        "It swallows once the box stands still",
+    )
+    assert.ok(Math.max(...flow(between(to + 1.4, to + 4))) < 1, "And does not go on by itself")
+    assert.ok(
+        between(to + 1, to + 2).some(({ gap }) => gap[0] < 1),
+        "The rope tears",
     )
 })
 test("The door keeps clear of the words above it and the side of the screen, and the box still fits through", () => {

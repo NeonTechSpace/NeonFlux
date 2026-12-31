@@ -90,6 +90,8 @@ function placeOnRise(seed, side, along) {
 // Seconds after a spark lit the mouth: when it sets off, when it is gone and when all is calm again
 const SPARK_FROM = 0.2
 const SPARK_GONE = 1.25
+// How long he is happy about a tap, in seconds
+const JOY = 1.1
 export const SPARK_CALM = 3
 
 // How the hole answers a spark of this age: how strongly the disk flares, how far its ring of light has gone out in units, how bright
@@ -902,7 +904,8 @@ export function mountFluxerlyMascot(section) {
     }
     addEventListener("pointermove", watch, { passive: true })
     conductor.addEventListener("click", (event) => {
-        if (!frame) return
+        // One joy at a time. Quick taps do not start it over
+        if (!frame || time - joyAt < JOY) return
         joyAt = time
         life.blink(time)
         // A key press has no place, and a spark from inside the hole would be odd, so those leave the mouth

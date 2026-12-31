@@ -48,6 +48,10 @@ export interface ConfigSectionProps<F extends DashboardConfigurationFamily> {
     templatesHasMore?: boolean | undefined
     removedDefinitions?: string[] | undefined
     prefix?: string | undefined
+    /** How the bot's replies look, which previews of its messages follow */
+    replyStyle?: "embed" | "text" | undefined
+    /** Whether the bot serves several servers, so its direct messages name this one */
+    multi?: boolean | undefined
     greetingTask?: GreetingTask | undefined
     openGreetingTask?: ((section: "publishing" | "greetings", task: GreetingTask) => void) | undefined
     previewConnection?: { client: import("convex/react").ConvexReactClient; sessionToken: string } | undefined

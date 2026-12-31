@@ -70,11 +70,12 @@ vec3 sky(vec3 O,vec3 R,float wet){
   return c+hue*in_*(.19+.13*flow)+mix(hue,vec3(.62,.95,1.),.45)*lit*(.26+.75*exp(-pow((u-run)/.06,2.)));
 }
 vec3 night(vec3 O,vec3 R){
-  // His companions, each on a slow path of its own: the drop far away, the balloon closer, the plane before him. Where the door stands open for long,
+  // His companions, each on a slow path of its own: the drop far away, the balloon closer, the plane low over the water behind him. All of them hang so far
+  // behind the door that the water below them is in sight, since what flies low and shows in no water looks wrong. Where the door stands open for long,
   // the plane flies through, and the balloon drifts in from the left and goes up
   float fly=ALONE*(mod(T*.95+1.7,12.4)-6.2),way=mod(T*.5+3.,10.)/10.,pull=CHARGE*(.5+.5*sin(BREATH))*.10,in2=CHARGE*(.72+.28*sin(BREATH));
   vec2 rise=vec2(-2.3-3.8*pow(max(1.-way*2.,0.),2.),-.5+6.5*pow(way,1.35)),
-    plane=mix(vec2(1.42+.10*sin(T*.9),-.52+.10*sin(T*1.3+1.))*(1.-pull),vec2(fly*.92,1.15-.036*fly*fly+.18*sin(fly*1.7)),ALONE),
+    plane=mix(vec2(2.02+.13*sin(T*.9),-.93+.09*sin(T*1.3+1.))*(1.-pull),vec2(fly*1.15,-.46-.012*fly*fly+.15*sin(fly*1.7)),ALONE),
     balloon=mix(vec2(-2.18+.12*sin(T*.6),1.35+.16*sin(T*1.2+3.))*(1.-pull),rise*1.15+vec2(.10*sin(T*.9),.05*sin(T*1.3)),ALONE),
     drop=vec2(3.35+.12*sin(T*.7+2.),2.05+.20*sin(T*1.1))*(1.-pull);
   // He leans back a little as he spits, and with every breath he takes before. An eye that shuts goes dark, down to a line
@@ -83,8 +84,7 @@ vec3 night(vec3 O,vec3 R){
   vec3 c=vec3(0),left=vec3(1);float wet=0.;
   // First the look itself, up to the water, then what the water mirrors. The loop starts at a zero the driver cannot see through, so it stays a loop
   for(int part=int(min(T,0.));part<2;part++){
-    float end=R.y<-.001?(WATER-O.y)/R.y:1e3;vec4 s=sprite(cut(O,R,1.7,end),1.7,plane,vec2(.86,.69),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7),.69);
-    c+=left*s.rgb*.9;left*=1.-s.a;
+    float end=R.y<-.001?(WATER-O.y)/R.y:1e3;vec4 s;
     vec2 at=cut(O,R,HIM,end),q=(at-me)/vec2(2.72,3.94*(1.+.05*kick)),m=at-me-vec2(0.,${MOUTH});float r=length(m*vec2(1.,1.12)),round_=atan(m.y,m.x);
     // His mouth is a black hole. He draws light into it with every breath: It gets darker, and a thin ring of light turns around it
     if(CHARGE>.01&&r<4.){
@@ -110,6 +110,7 @@ vec3 night(vec3 O,vec3 R){
       float k=float(i/2),side=float(i%2)*2.-1.,far=1.0+k*1.5+k*k*.95,own=hash(float(i)+2.);vec3 to=vec3(side*(1.62+.05*k*k)+.05*sin(T*.7+own*9.),WATER+.12+.03*sin(T*1.3+own*20.),-far)-O;float t=dot(to,R);if(t<0.||t>end+.6)continue;
       float d=length(to-R*t),core=.036+.0014*(t+7.);c+=left*mix(vec3(.36,.80,1.),vec3(1.,.74,.44),step(.5,own))*(exp(-d*d/(core*core))*.9+.0050/(d*d+.014)*(.55+.12*sin(T*2.+own*30.)))/(1.+far*.05);
     }
+    s=sprite(cut(O,R,4.4,end),4.4,plane,vec2(1.06,.85),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7),.85);c+=left*mix(s.rgb,HAZE*s.a,.10);left*=1.-s.a;
     s=sprite(cut(O,R,5.,end),5.,balloon,vec2(.84,1.28)*(1.+.2*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7),1.28);c+=left*mix(s.rgb,HAZE*s.a,.16);left*=1.-s.a;
     s=sprite(cut(O,R,7.,end),7.,drop,vec2(1.55,1.98),vec4(192,14,48,61),.12*sin(T*.9+1.),1.98);c+=left*mix(s.rgb,HAZE*s.a,.30);left*=1.-s.a;
     if(end>999.){c+=left*sky(O,R,wet);break;}

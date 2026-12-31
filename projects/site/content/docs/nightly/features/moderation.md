@@ -14,6 +14,8 @@ Staff warn, time out, kick and ban with short commands. Each action becomes a nu
 2. Turn on **!warn, !mute, !kick, !ban and more in chat**
 3. Open **Who is staff**, choose the **Staff roles** and select **Save** in the bar at the bottom. Those roles can act from then on
 
+**What a punished member reads** in the same place shows the direct message about a warning, timeout, kick or ban
+
 ### In chat
 
 1. Send `!mod module on`. The server owner and Administrators can use `!warn`, `!mute`, `!kick` and `!ban` from then on

@@ -538,12 +538,9 @@
         grid-template-columns: 300px minmax(0, 1fr);
     }
 }
-.ticket-preview,
-.ticket-preview > div {
-    display: grid;
-    gap: 12px;
-}
 .ticket-preview {
+    display: grid;
+    align-content: start;
     gap: 24px;
 }
 /* Short rows with one button each */

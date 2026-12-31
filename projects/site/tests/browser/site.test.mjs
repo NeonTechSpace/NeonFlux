@@ -500,6 +500,20 @@ test("The title of every feature page stays on a phone's screen, also beside a w
     }
 })
 
+test("Quick knocks on the empty box are one knock, and the next one after it is heard again", async (t) => {
+    const page = await open(t, "/404.html", DESKTOP, { still: false }),
+        reply = page.locator("#reply"),
+        knock = (times) =>
+            page.locator("#knock").evaluate((box, n) => {
+                for (let i = 0; i < n; i++) box.click()
+            }, times)
+    await knock(12)
+    assert.equal(await reply.textContent(), "Nobody home")
+    await page.waitForFunction(() => !document.getElementById("knock").classList.contains("hit"))
+    await page.waitForTimeout(400)
+    await knock(12)
+    assert.equal(await reply.textContent(), "Still empty")
+})
 test("The keyboard opens the box and goes on to the link above it, since an open box has nothing left to press", async (t) => {
     const page = await open(t, "/", DESKTOP, { still: false }),
         box = page.locator("#box")

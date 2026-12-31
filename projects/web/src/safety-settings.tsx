@@ -20,6 +20,7 @@ import { ConfigForm, rowCard } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { ChoiceField, MemberField, NameField, NumberField, StringList } from "./configuration-fields"
 import { idValue, idsValue, nameValue, numberValue, stringsValue } from "./configuration-values"
+import { FilterScene, NoticeScene, useDrafted } from "./member-view"
 import { NewItem } from "./page-parts"
 import {
     Check,
@@ -317,6 +318,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
         roleName = (id: string) => roles.find((role) => role.id === id)?.name ?? `Role ${id}`,
         channelName = (id: string) =>
             `#${props.catalog?.channels.find((channel) => channel.id === id)?.name ?? `channel ${id}`}`
+    const appeals = useDrafted<boolean>("Appeals", "appealsEnabled", settings.appealsEnabled)
     const limit = warningLimit(settings),
         accounts = altGuardSettings(settings),
         probation = probationSettings(settings)
@@ -1022,6 +1024,9 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                             />
                         ))}
                 </Guard>
+                <Guard name="What a punished member reads">
+                    <NoticeScene appeals={appeals} look={props} />
+                </Guard>
                 <Guard
                     name="Members can appeal a punishment"
 
@@ -1233,7 +1238,15 @@ function FilterFields({
         roles = selectableRoles(props.catalog),
         type = values.type as AutomodRule["type"],
         countLabel = counted[type],
-        list = lists[type]
+        list = lists[type],
+        { settings } = props.remote.data,
+        // The switches of the page count as they stand, also before they are saved
+        power = useDrafted<string>(
+            "Spam and link filters",
+            "power",
+            powerOf(settings.automodEnabled, settings.automodMode),
+        ),
+        appeals = useDrafted<boolean>("Appeals", "appealsEnabled", settings.appealsEnabled)
     // A new kind starts from its usual amounts, and keeps a list the person already wrote
     const choose = (next: AutomodRule["type"]) => {
         const start = filters[next].start,
@@ -1316,6 +1329,24 @@ function FilterFields({
                     choices={[60, 600, 3600, 86400, 604800]}
                 />
             )}
+            <FilterScene
+                filter={{
+                    type,
+                    patterns:
+                        type === "domains" || type === "deceptive-links"
+                            ? listOf(values.patterns).map(websiteName)
+                            : listOf(values.patterns),
+                    domainMode: values.domainMode as AutomodRule["domainMode"],
+                    threshold: Number(values.threshold),
+                    windowSeconds: Number(values.windowSeconds),
+                    action: values.action as AutomodRule["action"],
+                    durationSeconds: Number(values.durationSeconds),
+                }}
+                channel={channels.find((channel) => channel.id === listOf(values.channelIds)[0])?.name}
+                power={power as Power}
+                appeals={appeals}
+                look={props}
+            />
             <details>
                 <summary>More options</summary>
                 <div className="guard-fold">

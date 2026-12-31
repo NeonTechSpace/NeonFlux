@@ -4,7 +4,7 @@
 // evals/baseline.json records which cases fail today, and evals.test.mjs fails when a case that passed starts to fail.
 // Usage: node scripts/evals.mjs [--json] [--update], where --update rewrites the baseline to the current results
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { deceptiveLink, protectedDomains } from "../backend/convex/moderationLinks.ts"
+import { deceptiveLink, protectedDomains } from "../contracts/src/deceptive-links.ts"
 import { namesLookAlike } from "../bot/src/alerts-names.ts"
 import { evaluateAltRisk } from "../contracts/src/security-guards.ts"
 import { replayAntiNuke } from "../bot/src/antinuke-detector.ts"

@@ -12,15 +12,8 @@ import type {
     ModerationActionContext,
 } from "@neonflux/contracts/moderation"
 import type { ModerationActor } from "@neonflux/contracts/shared"
-import {
-    BATCH,
-    CORRECTION_BATCH,
-    DAY,
-    KEEP,
-    defaultSettings,
-    wordMatches,
-    foldWords,
-} from "../convex/moderationDomain.ts"
+import { BATCH, CORRECTION_BATCH, DAY, KEEP, defaultSettings } from "../convex/moderationDomain.ts"
+import { foldWords, wordMatches } from "@neonflux/contracts/message-text"
 import { memberDataExport } from "../convex/memberData.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"

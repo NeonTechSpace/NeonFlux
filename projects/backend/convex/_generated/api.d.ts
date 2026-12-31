@@ -138,7 +138,6 @@ import type * as milestonesValidators from "../milestonesValidators.js";
 import type * as moderation from "../moderation.js";
 import type * as moderationActions from "../moderationActions.js";
 import type * as moderationDomain from "../moderationDomain.js";
-import type * as moderationLinks from "../moderationLinks.js";
 import type * as moderationRetention from "../moderationRetention.js";
 import type * as moderationStore from "../moderationStore.js";
 import type * as moderationValidators from "../moderationValidators.js";
@@ -381,7 +380,6 @@ declare const fullApi: ApiFromModules<{
   moderation: typeof moderation;
   moderationActions: typeof moderationActions;
   moderationDomain: typeof moderationDomain;
-  moderationLinks: typeof moderationLinks;
   moderationRetention: typeof moderationRetention;
   moderationStore: typeof moderationStore;
   moderationValidators: typeof moderationValidators;

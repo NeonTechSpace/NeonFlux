@@ -5,6 +5,13 @@ import {
     type TicketPanel,
     type TicketVisibility,
 } from "@neonflux/contracts/tickets"
+import {
+    cardContent,
+    TICKET_PANEL_EMOJI,
+    ticketPanelCard,
+    ticketReaders,
+    ticketStepCard,
+} from "@neonflux/contracts/member-notices"
 import { ConfigForm, ConfigurationPages, rowCard, savedRows } from "./configuration-form"
 import type { ConfigSectionProps } from "./configuration-form"
 import { NameField, StringList } from "./configuration-fields"
@@ -18,6 +25,7 @@ import {
     templateValue,
 } from "./configuration-values"
 import { FluxerMessagePreview } from "./fluxer-preview"
+import { DirectMessage, TicketRoom, useServerName } from "./member-view"
 import { Item, Items } from "./page-parts"
 import {
     Adder,
@@ -45,8 +53,6 @@ import type { FormSaveMeta, FormValues } from "./settings-form"
 type Props = ConfigSectionProps<"tickets">
 type Edit = (key: string, value: string | boolean) => void
 type Common = Pick<Props, "queue" | "connected"> & { jobs: Props["remote"]["jobs"] }
-/** The colour of the bot's own cards */
-const CARD_COLOR = 0x5560e6
 const categoryKeys = ["description", "visibility", "supportRoleIds", "mentionSupport", "questions", "parentId"] as const
 
 function categoryValues(category?: TicketCategory, panel?: TicketPanel): FormValues {
@@ -169,55 +175,37 @@ export function TicketSettings(props: Props) {
     )
 }
 
-/** The message members react to, and the questions they get in private once they do, in the bot's own words */
+/** The whole way of a ticket in the bot's own words: The message members react to, what they are asked in private, and who sees the ticket */
 function TicketPreview({ props, name, values }: { props: Props; name: string; values: FormValues }) {
     const questions = JSON.parse(String(values.questions)) as string[],
-        audience =
-            values.visibility === "public"
-                ? "Everyone in the server can read this ticket, but only the support team sees your answers here"
-                : "Only you and the support team can read this ticket",
-        channel = values.panelChannelId ? channelName(props.catalog, String(values.panelChannelId)) : undefined,
-        title = name ? name[0]!.toUpperCase() + name.slice(1) : "Support",
-        description = String(values.description).trim()
+        visibility = values.visibility as TicketVisibility,
+        category = name || "support",
+        server = useServerName()
     return (
         <div className="ticket-preview">
-            <div>
-                <FluxerMessagePreview
-                    message={{
-                        content: "",
-                        embed: {
-                            color: CARD_COLOR,
-                            title: `${title} tickets`,
-                            description: `${description ? `${description}\n\n` : ""}React with 🎫 to open a ticket\nThe questions come as a direct message, so allow those from this server`,
-                        },
-                    }}
-                    channelLabel={channel}
-                    reactions={["🎫"]}
-                    warning=""
-                />
-            </div>
-            <div>
-                <FluxerMessagePreview
-                    message={{
-                        content: "",
-                        embed: questions.length
-                            ? {
-                                  color: CARD_COLOR,
-                                  title: questions[0]!,
-                                  description: `${audience}\n\nReply here with your answer or \`cancel\` to stop`,
-                                  footer: { text: `${title} ticket · Question 1 of ${questions.length}` },
-                              }
-                            : {
-                                  color: CARD_COLOR,
-                                  title: "Ready to send",
-                                  description: `${audience}\n\nReply \`send\` to open your ticket or \`cancel\` to stop`,
-                                  footer: { text: `${title} ticket` },
-                              },
-                    }}
-                    heading="Direct message"
-                    warning=""
-                />
-            </div>
+            <FluxerMessagePreview
+                message={cardContent(ticketPanelCard(category, String(values.description).trim()), props.replyStyle)}
+                channelLabel={
+                    values.panelChannelId ? channelName(props.catalog, String(values.panelChannelId)) : undefined
+                }
+                reactions={[TICKET_PANEL_EMOJI]}
+                names={props.catalog}
+                warning=""
+            />
+            <DirectMessage
+                look={props}
+                names={props.catalog}
+                card={ticketStepCard({ category, questions, answers: [], before: ticketReaders(visibility), server })}
+            />
+            <TicketRoom
+                category={category}
+                questions={questions.length > 0}
+                visibility={visibility}
+                teamRoleIds={values.mentionSupport ? (JSON.parse(String(values.supportRoleIds)) as string[]) : []}
+                prefix={props.prefix}
+                look={props}
+                names={props.catalog}
+            />
         </div>
     )
 }

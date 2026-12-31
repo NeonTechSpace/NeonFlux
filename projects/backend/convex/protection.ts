@@ -9,11 +9,12 @@ import {
     type ModerationEvaluateResult,
     type ModerationJoinResult,
 } from "@neonflux/contracts/moderation"
+import { textFilters, textMatches } from "@neonflux/contracts/message-filters"
+import { domains } from "@neonflux/contracts/message-text"
 import { matchesAttachmentRule, stripInvisible, withoutInvites } from "@neonflux/contracts/security-guards"
 import { serviceMutation } from "./serviceGuard.ts"
 import { reserveAction } from "./moderationActions.ts"
-import { domains, domainMatches, foldWords, gateFor, wordMatches } from "./moderationDomain.ts"
-import { deceptiveLink, protectedDomains } from "./moderationLinks.ts"
+import { gateFor } from "./moderationDomain.ts"
 import { config, readSettings, receipt, state } from "./moderationStore.ts"
 import { jailedRows, publicJailSettings, readJailRecord, readJailSettings } from "./jailStore.ts"
 import type { Doc } from "./_generated/dataModel.js"
@@ -26,24 +27,6 @@ const PROBATION_INVITE =
 
 const byPriority = (a: AutomodRule, b: AutomodRule) =>
     b.priority - a.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
-// The rule types that judge text alone: words, domains, invites and deceptive links
-const contentTypes: readonly AutomodRule["type"][] = ["words", "domains", "invites", "deceptive-links"]
-// ownInvites are the codes in the text that lead to the server itself
-function contentMatches(rule: AutomodRule, content: string, ownInvites: readonly string[] = []) {
-    if (rule.type === "deceptive-links") return deceptiveLink(content, [...protectedDomains, ...rule.patterns])
-    if (rule.type === "words") {
-        const folded = foldWords(content)
-        return rule.patterns.some((p) => wordMatches(folded, p))
-    }
-    if (rule.type === "invites") {
-        const others = withoutInvites(content, ownInvites).toLowerCase()
-        return rule.patterns.some((p) => others.includes(p))
-    }
-    if (rule.type !== "domains") return false
-    return rule.domainMode === "allow"
-        ? domains(content).some((host) => !domainMatches([host], rule.patterns))
-        : domainMatches(domains(content), rule.patterns)
-}
 /** The hash of a message with no text, files or stickers. Such messages have nothing in common, so they never count as one repeated */
 const NOTHING_SAID = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 /** How long a timeout may take to take hold in Fluxer, which is the bot's deadline for that request */
@@ -101,14 +84,14 @@ export async function blockingContentRule(
             .filter(
                 (r) =>
                     r.enabled &&
-                    contentTypes.includes(r.type) &&
+                    textFilters.includes(r.type) &&
                     !r.exemptRoleIds.some((id) => roleIds.includes(id)) &&
                     (channelId === undefined ||
                         ((!r.channelIds.length || listsChannel(r.channelIds, channelId, parentChannelId)) &&
                             !listsChannel(r.exemptChannelIds, channelId, parentChannelId))),
             )
             .sort(byPriority)
-            .find((r) => contentMatches(r, content))?.name ?? null
+            .find((r) => textMatches(r, content))?.name ?? null
     )
 }
 
@@ -417,7 +400,7 @@ export const evaluate = serviceMutation({
                                 : candidate.type === "mentions"
                                   ? massMention ||
                                     userMentions.length + (roleMentions?.length ?? 0) >= candidate.threshold
-                                  : contentMatches(candidate, content, input.ownInvites)
+                                  : textMatches(candidate, content, input.ownInvites)
             if (hits) {
                 selected = candidate
                 break

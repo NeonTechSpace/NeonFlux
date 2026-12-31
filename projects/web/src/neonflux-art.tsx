@@ -276,6 +276,9 @@ export function LiveObject({
     )
 }
 
+/** How long the robot's hop takes, and how long it rests before the next one */
+const HOP_MS = 760,
+    REST_MS = 240
 /** Articulated seven-layer NeonFlux mascot with anatomical rig and wind-up bounce interaction */
 export function NeonFluxMascot({
     size = "hero",
@@ -286,59 +289,31 @@ export function NeonFluxMascot({
     interactive?: boolean
     className?: string
 }) {
-    const [boing, setBoing] = useState(false)
     const rigRef = useRef<HTMLSpanElement>(null)
-    const boingAnimRef = useRef<Animation | null>(null)
-    const boingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-    const boingRaf = useRef<number>(0)
+    const [hopping, setHopping] = useState(false)
+    // A press answers at once with the squeeze of the style sheet and starts one hop, which plays to its end. Presses during it and in the short
+    // rest after it are felt and start nothing, so quick ones neither cut a hop off nor pile up
+    const busy = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    useEffect(() => () => clearTimeout(busy.current), [])
 
-    useEffect(() => {
-        return () => {
-            if (boingTimer.current !== null) clearTimeout(boingTimer.current)
-            if (boingRaf.current) cancelAnimationFrame(boingRaf.current)
-            boingAnimRef.current?.cancel()
-        }
-    }, [])
-
-    const triggerBoing = () => {
-        if (!canAnimateUi()) return
-        const rig = rigRef.current
-        if (rig && typeof rig.animate === "function") {
-            boingAnimRef.current?.cancel()
-            boingAnimRef.current = rig.animate(
-                [
-                    { transform: "scale(1, 1) translateY(0)" },
-                    { transform: "scale(1.06, 0.92) translateY(3%)", offset: 0.16 },
-                    { transform: "scale(0.95, 1.07) translateY(-7%)", offset: 0.44 },
-                    { transform: "scale(1.03, 0.97) translateY(1%)", offset: 0.72 },
-                    { transform: "scale(1, 1) translateY(0)" },
-                ],
-                { duration: 640, easing: "cubic-bezier(0.22, 1, 0.36, 1)", composite: "add" },
-            )
-            return
-        }
-        if (boingTimer.current !== null) clearTimeout(boingTimer.current)
-        if (boingRaf.current) {
-            cancelAnimationFrame(boingRaf.current)
-            boingRaf.current = 0
-        }
-        if (boing && typeof requestAnimationFrame === "function") {
-            setBoing(false)
-            boingRaf.current = requestAnimationFrame(() => {
-                boingRaf.current = 0
-                setBoing(true)
-                boingTimer.current = setTimeout(() => {
-                    boingTimer.current = null
-                    setBoing(false)
-                }, 780)
-            })
-            return
-        }
-        setBoing(true)
-        boingTimer.current = setTimeout(() => {
-            boingTimer.current = null
-            setBoing(false)
-        }, 780)
+    const wind = () => {
+        if (busy.current !== undefined || !canAnimateUi()) return
+        setHopping(true)
+        // On top of where the pointer holds the robot, which a style sheet's animation would throw it out of
+        rigRef.current?.animate(
+            [
+                { transform: "scale(1, 1) translateY(0)" },
+                { transform: "scale(1.06, 0.92) translateY(3%)", offset: 0.16 },
+                { transform: "scale(0.95, 1.07) translateY(-7%)", offset: 0.44 },
+                { transform: "scale(1.03, 0.97) translateY(1%)", offset: 0.72 },
+                { transform: "scale(1, 1) translateY(0)" },
+            ],
+            { duration: HOP_MS, easing: "cubic-bezier(0.22, 1, 0.36, 1)", composite: "add" },
+        )
+        busy.current = setTimeout(() => {
+            setHopping(false)
+            busy.current = setTimeout(() => (busy.current = undefined), REST_MS)
+        }, HOP_MS)
     }
 
     const px = 420
@@ -412,10 +387,10 @@ export function NeonFluxMascot({
         return (
             <button
                 type="button"
-                className={`mascot-stage mascot-${size} mascot-interactive${boing ? " is-boing" : ""}${className ? ` ${className}` : ""}`}
+                className={`mascot-stage mascot-${size} mascot-interactive${hopping ? " is-boing" : ""}${className ? ` ${className}` : ""}`}
                 aria-label="Wind up NeonFlux"
                 title="Click to wind up NeonFlux"
-                onClick={triggerBoing}
+                onClick={wind}
             >
                 {layers}
             </button>

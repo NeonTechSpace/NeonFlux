@@ -741,6 +741,7 @@ fieldset.mapping-row,
 .field-pair {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    align-items: start;
     gap: 20px;
     max-width: 560px;
 }

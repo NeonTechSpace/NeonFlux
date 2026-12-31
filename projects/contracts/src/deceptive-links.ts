@@ -1,4 +1,4 @@
-import { hostname, links } from "./moderationDomain.ts"
+import { hostname, links } from "./message-text.ts"
 
 // Deceptive links, judged from the message text alone. The bot never visits a URL, and the lookalike data stays local
 

@@ -77,6 +77,8 @@ interface ConfigurationSectionProps {
     catalogLoading: boolean
     catalogError: boolean
     prefix?: string | undefined
+    replyStyle?: "embed" | "text" | undefined
+    multi?: boolean | undefined
     templates?: TemplateOption[] | undefined
     templatesLoading?: boolean | undefined
     templatesError?: boolean | undefined
@@ -300,6 +302,8 @@ export function ConfigurationView(props: SectionProps & { section: Configuration
             refreshCatalog={props.refreshCatalog}
             openSection={props.openSection}
             prefix={general.fresh ? general.data?.prefix : undefined}
+            replyStyle={general.data?.replyStyle}
+            multi={props.multi}
             templates={templates.templates}
             templatesLoading={consumer && !templates.current}
             templatesError={templates.error}
@@ -421,6 +425,8 @@ export function ConfigurationSection(props: ConfigurationSectionProps) {
         removedDefinitions: retention?.missing,
         openSection: props.openSection,
         prefix: props.prefix ?? checklist?.prefix,
+        replyStyle: props.replyStyle,
+        multi: props.multi,
         greetingTask,
         openGreetingTask: props.openSection
             ? (destination: "publishing" | "greetings", task: GreetingTask) => {

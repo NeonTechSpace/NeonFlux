@@ -1,3 +1,4 @@
+import { waitedHours } from "@neonflux/contracts/member-notices"
 import type {
     RolesClaim,
     RolesEvaluateOperation,
@@ -58,7 +59,6 @@ import { nextPosition, noNextPage, pageKey, rememberPosition } from "./paging.ts
 import { fixSentence, sentenceList } from "./permission-fix.ts"
 import { contained, warnFailure } from "./contained.ts"
 import { catchUpAutoroles } from "./autorole-worker.ts"
-import { waitedHours } from "./verification-waits.ts"
 
 // Printed with the server's prefix when the verification panel cannot be created because another panel has its name
 const rulesNameTaken = (command: "configure" | "set") =>

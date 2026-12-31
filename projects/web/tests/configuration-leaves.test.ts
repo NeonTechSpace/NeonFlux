@@ -168,7 +168,9 @@ test("A file filter compares the saved winner with an edit and honors exemptions
     fireEvent.click(ui.getByRole("button", { name: /^Uploads/ }))
     const fields = section(ui, "Filter: uploads")
     set(fields, "Priority, the higher acts first", "11")
-    const says = () => fields.getByRole("status", { hidden: true }).textContent!
+    const says = () =>
+        within(fields.getByRole("group", { name: "Try it", hidden: true })).getByRole("status", { hidden: true })
+            .textContent!
     assert.match(says(), /Now: Warn the member, by priority\. Only written down/)
     assert.match(says(), /With this edit: Delete the message, by uploads\. Only written down/)
     pick(fields, "With role", "Support")
@@ -392,6 +394,45 @@ test("A word filter takes its list one per line without repeats, and refuses a l
     assert.equal(box.validity.valid, true)
     await submit(create)
     assert.deepEqual((calls[0]?.operation as NewRule).rule.patterns, ["spam", "scam*", "*bait"])
+})
+test("A filter can be tried before it is saved, and shows what the member reads about it", async () => {
+    const { ui, calls } = setup(SafetySettings, "moderation", moderation)
+    const create = section(ui, "New filter")
+    const scene = () => create.getByRole("region", { name: "Try the filter", hidden: true }),
+        verdict = () => within(scene()).getByRole("status", { hidden: true }).textContent,
+        told = () => create.getByText(/^(Your message was removed in|Warning in)/).closest("[aria-hidden]") === null,
+        write = (text: string) =>
+            fireEvent.change(create.getByRole("textbox", { name: "Write as a member", hidden: true }), {
+                target: { value: text },
+            })
+    assert.match(verdict()!, /^Removed, message \d+ in 10 seconds$/)
+    choose(create, "Words")
+    fireEvent.change(create.getByLabelText(/^Words and phrases/), { target: { value: "free nitro" } })
+    assert.equal(verdict(), "Removed", "The sample is made from the filter's own list")
+    write("Nitro is not free")
+    assert.deepEqual([verdict(), told()], ["Passes", false])
+    write("FREE   nitro")
+    assert.equal(verdict(), "Passes")
+    write("Get FREE NITRO!")
+    assert.deepEqual([verdict(), told()], ["Removed", true])
+    choose(create, "Warn the member")
+    assert.deepEqual([verdict(), told()], ["Stays", true])
+    choose(create, "Only write it down")
+    assert.deepEqual([verdict(), told()], ["Stays", false])
+    choose(create, "Fake links")
+    assert.equal(verdict(), "Stays", "The built-in sample is a link that filter stops")
+    write("https://fluxer.com/login")
+    assert.equal(verdict(), "Passes")
+    fireEvent.keyDown(create.getByRole("textbox", { name: "Write as a member", hidden: true }), { key: "Enter" })
+    assert.equal(calls.length, 0, "Trying it saves nothing")
+})
+test("What a punished member reads follows the appeals switch before it is saved", () => {
+    const { ui } = setup(SafetySettings, "moderation", moderation)
+    fireEvent.click(ui.getByRole("button", { name: /What a punished member reads/ }))
+    const shown = () => ui.getAllByText(/^(Warning in|Banned from)/).filter((title) => !title.closest("[aria-hidden]"))
+    assert.match(shown()[0]!.textContent!, /^Warning in/)
+    fireEvent.click(ui.getByRole("radio", { name: "Ban" }))
+    assert.match(shown()[0]!.textContent!, /^Banned from/)
 })
 test("Choosing another kind keeps a list the person wrote and otherwise takes that kind's usual one", async () => {
     const { ui, calls } = setup(SafetySettings, "moderation", moderation)

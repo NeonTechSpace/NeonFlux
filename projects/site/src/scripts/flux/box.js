@@ -10,16 +10,13 @@ const BASE = { middle: [0, -0.275, 0] }
 // The lid is 0.55 high and turns on the upper back edge
 const LID = { middle: [0, 0.725, 0] }
 const HINGE = [0, 0.45, -1]
-// The hole swallows once in so many seconds, the first time soon after the box has come
-const TIDE = 9,
-    FIRST = 5.2
-/** Seconds since it last swallowed */
-const since = (time) => (((time - FIRST) % TIDE) + TIDE) % TIDE
-/** How hungry it is: It lets go right after it swallowed, rests a little, and then wants more and more */
-export const hunger = (time) => {
-    const s = since(time)
-    return s < 0.8 ? 1 - smooth(0, 0.8, s) : smooth(2.2, TIDE - 0.3, s)
-}
+// Left alone, the hole swallows once in so many seconds, the first time soon after the box has come
+const TIDE = 9.5,
+    FIRST = 5.2,
+    // The light of a gulp starts this long before it
+    LEAD = 0.12
+/** How hungry it is, by the seconds since it last swallowed: It lets go right after that, rests a little, and then wants more and more */
+const hunger = (since) => (since < 0.8 ? 1 - smooth(0, 0.8, since) : smooth(1, 6.4, since))
 
 const BOX_VS = `#version 300 es
 uniform vec4 RECT;uniform vec2 VIEWPORT;out vec2 px;
@@ -46,7 +43,7 @@ const boxShader = (front, lite, shut = false) => `#version 300 es
 #define WAVES ${lite ? 1 : 4}
 #define DEPTH ${lite ? 5 : 8}
 precision highp float;in vec2 px;
-uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform vec2 GAP;uniform float EAT,DOWN;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
+uniform vec4 VIEW;uniform mat3 Q,QL;uniform vec3 BC,LC,LAMP;uniform float T,SEAL,OPEN,LIGHT,FADE,THROUGH;uniform vec3 SWAY;uniform vec2 ROPE[4];uniform vec4 PULL;uniform vec2 GAP;uniform float EAT,DOWN,SINCE;uniform sampler2D WORDS,SHEET,TOP,SKY,VOID;out vec4 o;
 const float D=${EYE}.;const vec3 BH=vec3(1.,.725,1.),LH=vec3(1.,.275,1.);
 ${FOLDS}
 ${NOISE}
@@ -89,13 +86,12 @@ const vec3 HOLE=vec3(.0,.33,-.02),AXIS=vec3(.0696,.9590,-.2736);const float H=.2
 const float ORBIT=9.6;float around(){return T*.24+2.2;}
 const vec3 CYAN=vec3(.36,.92,1.),VIOLET=vec3(.62,.42,1.);
 // Every now and then it swallows: how far the disk flares, how far its ring of light has gone out, how bright that is
-float since(){return mod(T-${FIRST},${TIDE.toFixed(1)});}
-vec3 gulp(){float s=since();s-=step(${(TIDE - 1).toFixed(1)},s)*${TIDE.toFixed(1)};return vec3(smoothstep(-.12,.05,s)*exp(-max(s,0.)/.6),3.+10.*(1.-pow(1.-clamp(s/1.1,0.,1.),1.7)),smoothstep(0.,.08,s)*smoothstep(1.1,.3,s));}
+vec3 gulp(){float s=SINCE;return vec3(smoothstep(-.12,.05,s)*exp(-max(s,0.)/.6),3.+10.*(1.-pow(1.-clamp(s/1.1,0.,1.),1.7)),smoothstep(0.,.08,s)*smoothstep(1.1,.3,s));}
 // The water: its height in x, its slope in y and z. The hole draws it up to a peak, rings run in toward it, and each gulp sends one out. SWAY is
 // how far it leans as the box moves, and how rough that makes it, and the peak stands where the foot of the rope of water is
 vec3 sea(vec2 p){
-  vec2 q=p-HOLE.xz-ROPE[0];float r=length(q)+1e-4,s=since()-.25,rough=1.+2.6*SWAY.z;vec2 to=q/r;
-  float a=p.x*6.3+T*1.2,b=p.y*8.7-T*1.05+p.x*2.6,c=(p.x+p.y)*15.+T*2.2,rise=.055*exp(-r*r*12.),peak=.045*exp(-r*7.),lift=PULL.x*exp(-r*r*2.6),run=.011*exp(-r*1.9),turn=r*27.+T*3.2;
+  vec2 q=p-HOLE.xz-ROPE[0];float r=length(q)+1e-4,s=SINCE-.25,rough=1.+2.6*SWAY.z;vec2 to=q/r;
+  float a=p.x*6.3+T*1.2,b=p.y*8.7-T*1.05+p.x*2.6,c=(p.x+p.y)*15.+T*2.2,rise=.055*exp(-r*r*12.),peak=.045*exp(-r*7.),lift=PULL.x*exp(-r*r*2.6),run=.011*clamp(.25+.35*PULL.z,.25,1.3)*exp(-r*1.9),turn=r*27.+T*3.2;
   vec3 h=vec3(LEVEL+(.014*sin(a)+.010*sin(b)+.006*sin(c))*rough+rise+peak+lift+run*sin(turn),vec2(.088*cos(a)+.026*cos(b)+.09*cos(c),.087*cos(b)+.09*cos(c))*rough);
   float slope=-24.*r*rise-7.*peak-5.2*r*lift+run*27.*cos(turn);if(s>0.){float o=(r-s*.62)/.075,ring=.066*exp(-o*o-s*.9);h.x+=ring;slope-=2.*o/.075*ring;}
   h.x+=dot(SWAY.xy,p);h.yz+=to*slope+SWAY.xy;return h;
@@ -324,6 +320,11 @@ vec4 lidLayer(vec3 ro,vec3 rd,float a,float b,vec3 na,vec3 nb,float cov){
   vec4 r=glass;if(solid>0.)r=mix(glass,vec4(sealed(cube,n,na,rd,rd*QL,e,line)+LAMP*LIGHT*under*.62*exp(-dot(l.xz,l.xz)*.7),1.),solid);r.rgb+=neon(cube.y)*burn*1.1;
   return r*cov;
 }
+// The rim of the opening. Its far edges stand behind what hangs in the box, its near ones before it
+vec3 rim(vec3 l,float line,bool far){
+  vec3 eye=vec3(0,0,1)*Q;vec2 near=step(0.,l.xz*eye.xz),d=1.-abs(l.xz)+9.*(far?near:1.-near);float e=min(d.x,d.y);
+  return neon(.7)*((1.-smoothstep(0.,line*1.2,e))*(1.1+.9*LIGHT)+.16*exp(-e*22.));
+}
 void main(){
   vec2 sp=vec2(px.x-VIEW.x,VIEW.y-px.y)/VIEW.z;vec3 ro=vec3(0,0,D),rd=normalize(vec3(sp,-D));
   float a=0.,b=0.,a2=0.,b2=0.;vec3 na=vec3(0),nb=vec3(0),na2=vec3(0),nb2=vec3(0);
@@ -375,9 +376,10 @@ void main(){
       vec4 w=vec4(wall,1.-keep)*(1.-solid);
       acc=over(acc,w*cov);
     }
+    if(top)acc.rgb+=rim(l,line,true)*cov;
 #else
       vec4 f=vec4(0);
-      if(top)f.rgb+=neon(.7)*((1.-smoothstep(0.,line*1.2,e))*(1.1+.9*LIGHT)+.16*exp(-e*22.))+LAMP*LIGHT*.07;
+      if(top)f.rgb+=rim(l,line,false)+LAMP*LIGHT*.07;
       else{
         float nd=max(-dot(rd,na),0.),F=.04+.7*pow(1.-nd,4.2);vec3 rf=reflect(rd,na);
         vec3 gl=sky(rf)*F*.42+pow(1.-nd,2.8)*neon(na.y*.5+.5)*.16+vec3(.82,.88,1.)*pow(max(dot(rf,normalize(vec3(-.52,.82,.58))),0.),78.);
@@ -391,6 +393,7 @@ void main(){
   }
 #if FRONT==1
   if(lidHere)acc=over(acc,lidLayer(ro,rd,a2,b2,na2,nb2,cov2));
+#else
   // The lid and the box share one edge at the hinge. Drawn by both, its pixels never add up to a clean line, so it gets one of its own
   if(OPEN>.22){
     vec3 A=Q*vec3(-1.,.45,-1.),B=Q*vec3(1.,.45,-1.);vec2 a0=A.xy*D/(D-A.z),b0=B.xy*D/(D-B.z),ab=b0-a0,at=sp-a0;
@@ -440,10 +443,12 @@ export function boxPose({ open, yaw, pitch }) {
  * The hole pulls at it, with a force that grows with the square of how near the water is. So whatever brings the water up to it, it pulls all the
  * harder: The peak climbs, more water goes up, and faster. The rope of water has weight as well. Its foot stands where the water is nearest to the
  * hole and gets there slowly, and the rest is pulled along behind it, up to the hole that holds its end.
- * How hungry the hole is comes and goes. When it lets go, the rope tears, its lower end falls back and the peak sinks. Then it grows up again.
+ * Whoever moves the box makes it drink: The rope gets thick as long as the box is on its way. Once the box stands still, the hole swallows what it
+ * has, lets go, and the water falls back and comes to rest. Nobody has to wait for a clock then. Left alone, it only sips: A thin rope grows up, is
+ * swallowed now and then, tears and falls back.
  * Hands the box how far the water leans to both sides and how rough it is, the four places of the rope, how high the water stands in the middle
- * and how high its peak, how much goes up it and how far that has come, between which two heights the rope is torn, how well fed the hole is, and
- * how far its inside has fallen in
+ * and how high its peak, how much goes up it and how far that has come, between which two heights the rope is torn, how well fed the hole is, how
+ * far its inside has fallen in and how long ago it swallowed
  */
 const WHOLE = 1.2
 export function createSway() {
@@ -468,7 +473,11 @@ export function createSway() {
         fed = 0,
         down = 0,
         torn = false,
-        gap = [WHOLE, WHOLE]
+        gap = [WHOLE, WHOLE],
+        since = TIDE - FIRST,
+        // How much somebody moves the box right now, and whether the hole is drinking because of it
+        stir = 0,
+        drinks = false
     const held = (x, end = most) => Math.min(end, Math.max(-end, x))
     /** Something that swings to where it belongs, so many times a second, and loses this share of it on the way */
     const swing = (it, to, often, loss, step) => {
@@ -476,9 +485,10 @@ export function createSway() {
         it.speed += ((to - it.at) * pace ** 2 - 2 * loss * pace * it.speed) * step
         it.at += it.speed * step
     }
-    return (dt, { at, yaw, tip, q, time = 0 }) => {
+    return (dt, { at, yaw, tip, q }) => {
         let to = [0, 0],
-            up = 0
+            up = 0,
+            moved = 0
         if (dt) {
             const now = { at, yaw, move: [0, 0, 0] }
             if (last) {
@@ -489,6 +499,11 @@ export function createSway() {
                 to = [held(-along(0) / 16 - ((yaw - last.yaw) / dt) * 0.2), held(-along(6) / 16 + Math.tan(tip) * 1.9)]
                 // A box that is pulled down leaves its water behind, further up
                 up = held(-along(3) / 90, 0.12)
+                // The box always sways a little by itself, which is no hand
+                moved = Math.min(
+                    1,
+                    Math.max(0, Math.hypot(...now.move) * 0.7 + Math.abs(yaw - last.yaw) / dt - 0.08) * 4,
+                )
             }
             last = now
         }
@@ -497,16 +512,27 @@ export function createSway() {
             step = dt / parts
         for (let i = 0; i < parts; i++) {
             for (const k of [0, 1]) {
-                speed[k] += ((to[k] - lean[k]) * pull ** 2 - 0.3 * pull * speed[k]) * step
+                speed[k] += ((to[k] - lean[k]) * pull ** 2 - 0.44 * pull * speed[k]) * step
                 lean[k] = held(lean[k] + speed[k] * step)
             }
-            swing(rise, Math.min(0.24, up + Math.hypot(...speed) ** 2 * 0.09 + 0.05 * hunger(time)), 1.1, 0.24, step)
-            // Water that is thrown about wakes its appetite at any time
-            const wild = Math.min(1, Math.hypot(...speed) * 1.1),
-                want = 0.16 + 2.9 * Math.max(hunger(time), wild) ** 1.6
+            // It wakes at once and is over soon after the box stands still, sooner than the water has come to rest
+            stir += (moved - stir) * Math.min(1, step * (moved > stir ? 9 : 3.6))
+            if (stir > 0.45) drinks = true
+            since += step
+            if (drinks) {
+                since = Math.min(since, TIDE - 1)
+                if (stir < 0.2) {
+                    drinks = false
+                    since = -LEAD
+                }
+            } else if (since > TIDE - LEAD) since = -LEAD
+            const wild = drinks ? stir : 0,
+                thirst = Math.max(0.52 * hunger(since), wild)
+            swing(rise, Math.min(0.24, up + Math.hypot(...speed) ** 2 * 0.09 * stir + 0.05 * thirst), 1.1, 0.34, step)
+            const want = 0.16 + 2.9 * thirst ** 1.6
             // A slope brings the nearest water closer as well
             const near = (hang - rise.at) / Math.hypot(1, ...lean),
-                force = want * ((hang - calm) / Math.max(0.16, near - peak.at)) ** 2
+                force = Math.min(5, want * ((hang - calm) / Math.max(0.16, near - peak.at)) ** 2)
             // The higher the peak, the more of its own weight pulls it down again, or the hole would never let go of it
             swing(peak, Math.min((calm * force) / (0.9 + 10 * peak.at ** 2), near - 0.17), 1.2, 0.3, step)
             peak.at = Math.min(near - 0.15, Math.max(0.03, peak.at))
@@ -542,6 +568,7 @@ export function createSway() {
             gap: [...gap],
             fed,
             down,
+            since,
         }
     }
 }
@@ -611,6 +638,7 @@ const LEVEL = {
     gap: [WHOLE, WHOLE],
     fed: 0,
     down: 0,
+    since: TIDE / 2,
 }
 /** Draws one layer of the box with its own program: what lies under a closed one, a closed one, the back or the front. `tight` draws no more than the closed
  *  box covers. On its way through a `door`, it is still `from` away from its place */
@@ -666,6 +694,7 @@ export function drawBox(
     gl.uniform2fv(u.GAP, sway.gap)
     gl.uniform1f(u.DOWN, sway.down)
     gl.uniform1f(u.EAT, sway.fed)
+    gl.uniform1f(u.SINCE, sway.since)
     gl.uniform1f(u.SEAL, seal)
     gl.uniform1f(u.OPEN, open)
     gl.uniform1f(u.LIGHT, light)

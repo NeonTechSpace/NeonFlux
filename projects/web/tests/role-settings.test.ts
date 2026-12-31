@@ -582,6 +582,7 @@ test("The kick for not verifying starts off with 24 hours filled in, and saves o
     fireEvent.click(kick)
     const hours = ui.getByRole("spinbutton", { name: "Hours to verify" }) as HTMLInputElement
     assert.equal(hours.value, "24")
+    assert.ok(ui.getByText(/^Get access to/), "The page shows the direct message with the link")
     await act(async () => {
         fireEvent.submit(kick.closest("form")!)
     })

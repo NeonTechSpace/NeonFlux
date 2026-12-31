@@ -1,3 +1,4 @@
+import { notVerifiedCard, waitedHours } from "@neonflux/contracts/member-notices"
 import { VERIFICATION_WAITS_PAGE } from "@neonflux/contracts/verification"
 import type { RolesSettings } from "@neonflux/contracts/roles"
 import { errors, Permissions, type Client, type GuildMember } from "@neontechspace/fluxerly/effect"
@@ -25,14 +26,6 @@ import type { VerificationStore } from "./verification-store.ts"
 const PAGES_PER_PASS = 5
 const reads = { timeoutMs: 5000 }
 
-export const waitedHours = (hours: number) =>
-    hours % 24 === 0 && hours > 24 ? `${hours / 24} days` : hours === 1 ? "an hour" : `${hours} hours`
-/** The DM to someone who is kicked because they did not verify in time. It is their only way to learn why the server is gone */
-export const notVerifiedCard = (server: string, hours: number): Card => ({
-    title: `You were removed from ${server}`,
-    description: `New members have ${waitedHours(hours)} to verify there, and that time is up`,
-    note: "This is not a ban. Join again whenever you like and verify to stay",
-})
 /** What staff change so that NeonFlux can kick */
 const cannotKick = (fix: string): Card => ({
     title: "Members who did not verify are still here",

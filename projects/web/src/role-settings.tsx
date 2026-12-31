@@ -2,6 +2,7 @@ import { isId } from "@neonflux/contracts/common"
 import type { ConvexReactClient } from "convex/react"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
+import { notVerifiedCard, verificationLinkCard } from "@neonflux/contracts/member-notices"
 import type { PublishingContent } from "@neonflux/contracts/publishing-base"
 import {
     ROLES_AUTOROLES,
@@ -22,6 +23,7 @@ import { clearRowDrafts, hasRowDraft, useDraftScope, useDraftVersion } from "./d
 import type { SectionProps } from "./dashboard-sections"
 import { useLiveQuery } from "./live-query"
 import { RequestNotices } from "./job-status"
+import { DirectMessage, useDrafted, useServerName } from "./member-view"
 import { Item, Items } from "./page-parts"
 import { Adder, Fold, plainName, titleOf } from "./form-parts"
 import { FormInputError, SettingsForm } from "./settings-form"
@@ -61,17 +63,25 @@ interface Props {
     catalog?: DashboardCatalog | undefined
     catalogLoading?: boolean | undefined
     catalogError?: boolean | undefined
+    replyStyle?: "embed" | "text" | undefined
 }
 /** Reaction roles, autorole and verification share one live view of the server's role settings */
 export function RolesSection(props: SectionProps & { section: RoleSection }) {
     const { client, sessionToken, serverId } = props,
-        { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.roles, { sessionToken, serverId })
+        { data: remote, error, fresh } = useLiveQuery(client, dashboardApi.roles, { sessionToken, serverId }),
+        // Newcomers get direct messages, whose preview looks as the server chose
+        general = useLiveQuery(
+            client,
+            dashboardApi.general,
+            props.section === "verification" ? { sessionToken, serverId } : undefined,
+        )
     return (
         <>
             {error && <LoadProblem>The role settings could not be loaded. Unsaved changes are kept</LoadProblem>}
             {remote ? (
                 <RoleSettings
                     section={props.section}
+                    replyStyle={general.data?.replyStyle}
                     turnstileSiteConfigured={props.turnstileSiteConfigured === true}
                     remote={remote}
                     sessionToken={sessionToken}
@@ -701,6 +711,7 @@ export function RoleSettings(props: Props) {
                             ),
                         },
                     )}
+                    <NewcomerMessages settings={settings} replyStyle={props.replyStyle} />
                 </>
             )}
             <RequestNotices
@@ -799,6 +810,40 @@ function CloudflareChoice({
                 </span>
             </label>
         </fieldset>
+    )
+}
+
+/** The direct messages a newcomer gets: The link after the reaction and, where that is on, the goodbye once the time is up */
+function NewcomerMessages({
+    settings,
+    replyStyle,
+}: {
+    settings: RolesSettings
+    replyStyle: "embed" | "text" | undefined
+}) {
+    const server = useServerName(),
+        kick = useDrafted<boolean>("Time to verify", "kick", settings.verificationKickEnabled ?? false),
+        hours = useDrafted<string>(
+            "Time to verify",
+            "hours",
+            String(settings.verificationKickHours ?? VERIFICATION_KICK_HOURS),
+        )
+    return (
+        <section className="newcomer-messages" aria-labelledby="newcomer-messages">
+            <h2 id="newcomer-messages">What newcomers get by direct message</h2>
+            <DirectMessage
+                heading="After the reaction"
+                look={{ replyStyle }}
+                card={verificationLinkCard(server, `${window.location.origin}/verify`, "a1b2c3")}
+            />
+            {kick && (
+                <DirectMessage
+                    heading="When the time is up"
+                    look={{ replyStyle }}
+                    card={notVerifiedCard(server, Number(hours) || 1)}
+                />
+            )}
+        </section>
     )
 }
 

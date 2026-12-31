@@ -16,6 +16,8 @@ The server needs a role that lets members see its channels, such as **Member**, 
 2. Choose the emoji, the role and the channel, and write the rules
 3. Select **Create and post**, and turn on the switch at the top if it is off
 
+The direct messages newcomers get stand at the end of the page
+
 ### In chat
 
 1. Send `!verify set #rules @Member ✅ "Read the rules and react"`. NeonFlux posts the message and turns verification on

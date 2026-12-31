@@ -469,6 +469,19 @@ test("A ticket category someone else changed in the meantime is not written over
     assert.equal(calls.length, 0)
     assert.match(alertOf(form), /Changed elsewhere/)
 })
+test("The ticket form shows the open ticket as its member, the team and everyone else see it", async () => {
+    const { ui } = setup(TicketSettings, "tickets", ticketData())
+    await openAll(ui)
+    const form = section(ui, "Ticket category: help"),
+        room = within(form.getByRole("region", { name: "An open ticket", hidden: true })),
+        look = (who: string) => {
+            fireEvent.click(room.getByRole("radio", { name: who, hidden: true }))
+            return room.getByText(/ticket #12$/).closest("[aria-hidden]") === null
+        }
+    assert.deepEqual([look("Alex"), look("Team"), look("Others")], [true, true, false])
+    fireEvent.click(form.getByRole("radio", { name: "Everyone", hidden: true }))
+    assert.equal(look("Others"), true, "Everyone sees a ticket that everyone can read")
+})
 test("A new ticket category gets its questions and its message from the same form, and the first one turns tickets on", async () => {
     const off = { settings: { enabled: false, retentionDays: 7 } }
     const { ui, calls, settle } = setup(TicketSettings, "tickets", ticketData([], off))

@@ -12,6 +12,7 @@ import {
     type EmbedInput,
 } from "@neontechspace/fluxerly/effect"
 import { Effect } from "effect"
+import { CARD_COLOR } from "@neonflux/contracts/member-notices"
 import { serverReplyStyle, withPrefix, type ReplyStyle } from "./general-settings.ts"
 import { namedRoles, serverLabel, serverReply, type DeploymentScope } from "./server-scope.ts"
 
@@ -31,7 +32,7 @@ export type Card = {
 export type RenderedReply = { readonly content: string } | { readonly embeds: readonly [EmbedInput] }
 
 /** The dashboard's accent colour */
-export const ACCENT = 0x5560e6
+export const ACCENT = CARD_COLOR
 /** Explicit zero-ping allowedMentions payload accepted by Fluxerly (Fluxerly rejects { parse: [] }) */
 export const NO_MENTIONS = AllowedMentions.none
 // Fluxerly checks each embed part against these lengths and 25 fields. All embeds of one message may hold 6000 characters together and its

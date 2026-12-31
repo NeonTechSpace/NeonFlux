@@ -12,7 +12,7 @@ import {
 import { structureChanges, type StructureChannel, type StructureEntry } from "@neonflux/contracts/structure"
 import { backupDiff, backupNormalized, backupOrderMoves } from "../convex/backupDomain.ts"
 import { memberText } from "../convex/memberContent.ts"
-import { deceptiveLink, imitates, protectedDomains } from "../convex/moderationLinks.ts"
+import { deceptiveLink, imitates, protectedDomains } from "@neonflux/contracts/deceptive-links"
 import { structureMerge } from "../convex/structureDomain.ts"
 
 // Deterministic seeded PRNG so fuzz tests reproduce identically on every run with zero external dependencies

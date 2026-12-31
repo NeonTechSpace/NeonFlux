@@ -6,18 +6,17 @@ const replies = ["Nobody home", "Still empty", "It was empty last time too", "Th
 const knock = document.getElementById("knock")
 const reply = document.getElementById("reply")
 let knocks = 0
-let clearHit = 0
+// One knock is heard to its end. Knocks during it and right after it start nothing, so quick ones neither cut it off nor rush through the answers
+let busy = false
 knock.addEventListener("click", () => {
-    reply.textContent = replies[knocks % replies.length]
-    knocks++
-    clearTimeout(clearHit)
-    knock.classList.remove("hit")
-    reply.classList.remove("pop")
-    knock.getBoundingClientRect()
+    if (busy) return
+    busy = true
+    reply.textContent = replies[knocks++ % replies.length]
     knock.classList.add("hit")
     reply.classList.add("pop")
-    clearHit = setTimeout(() => {
+    setTimeout(() => {
         knock.classList.remove("hit")
         reply.classList.remove("pop")
     }, 520)
+    setTimeout(() => (busy = false), 760)
 })

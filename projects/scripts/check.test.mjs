@@ -310,7 +310,7 @@ test("changedGroups maps changed files to affected groups and falls back to full
         "scripts",
     ])
     // The detector cases run bot, backend and contract code, also what those files import, and the homepage quotes lines of some
-    for (const file of ["bot/src/help.ts", "bot/src/closest-name.ts", "backend/convex/moderationLinks.ts"])
+    for (const file of ["bot/src/help.ts", "bot/src/closest-name.ts", "contracts/src/deceptive-links.ts"])
         assert.ok(changedGroups([`projects/${file}`]).includes("scripts"), file)
     const quoted = quotedSources()
     assert.ok(quoted.size > 0)

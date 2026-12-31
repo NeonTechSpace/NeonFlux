@@ -2,6 +2,7 @@
 // From there down to the evening the page moves in steps, see steps.js
 import { areaLight, doorway, followPage, measure } from "./home-current.js"
 import { boxArt, boxPictures, boxPose, boxSources, createSway, drawBox, wordsPicture } from "./flux/box.js"
+import { drawFigure, figureAt, figureSources } from "./flux/figure.js"
 import { createGrip } from "./flux/grip.js"
 import { BIRTH, birthAt, createShape, doorAt, doorSources, drawDoor, LEAVES, openDoorAt } from "./flux/door.js"
 import { mix, pictureTexture, smooth } from "./flux/gl.js"
@@ -149,6 +150,8 @@ $("box").addEventListener("click", () => {
     // A box that was held and let go stays shut. Only a tap opens it
     if (grip.wasGrip()) return
     if (!locked) return showAll()
+    // One knock shakes it until it stands still again. Quick ones do not start it over
+    if (shake > 0) return
     shake = 1
     $("answered").textContent = KNOCKS[knocks++ % KNOCKS.length]
 })
@@ -173,6 +176,8 @@ let come = -1,
     // The conductor and his companions, and the picture of the box behind the pane, which is only there for the opening
     crew = null,
     shape = null,
+    // The conductor in the open box
+    figure = null,
     // How many of its programs have drawn once, how long the liquid is still waited for, and how long a frame usually takes
     warm = 0,
     patience = 0.4,
@@ -309,7 +314,8 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     // The things get onto the graphics chip one at a time, and never while the box comes in
     if (arrived.length && (born >= BIRTH || wanted)) {
         const [thing, picture] = arrived.shift()
-        thing.texture = pictureTexture(gl, picture)
+        if (thing) thing.texture = pictureTexture(gl, picture)
+        else figure = pictureTexture(gl, picture)
     }
     const whole = born >= BIRTH,
         birth = birthAt(born, { lined, charge: 1 - Math.exp(-waited / 0.45) })
@@ -471,7 +477,6 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         yaw,
         tip,
         q: pose.q,
-        time: alive,
     })
     const passing = !whole && born > 0 && made.pane && shape && crew,
         body = { size, pose, time: alive, seal, open, light, lamp: LAMP, words, art, from: away, sway },
@@ -511,7 +516,22 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     states.sort((a, b) => a.depth - b.depth)
     for (const state of states) if (!state.boxed && state.depth < 0 && state.i !== held) show(state)
     layer(closed ? made.under : made.back)
-    if (seal < 1) for (const state of states) if (state.boxed) show(state)
+    // What is still in the box is behind the conductor or before him
+    const inBox = (before) => states.forEach((state) => state.boxed && state.depth > 0 === before && show(state))
+    if (seal < 1) inBox(false)
+    const risen = locked ? 0 : smooth(0.16, 0.7, come)
+    if (risen && figure && made.figure)
+        drawFigure(gl, made.figure, {
+            texture: figure,
+            view: box,
+            size,
+            state: figureAt({ risen, pose, yaw, pointer, time: alive }),
+            time: alive,
+            lamp: light,
+            dim: hush,
+            here: smooth(0.16, 0.3, come),
+        })
+    if (seal < 1) inBox(true)
     layer(closed ? made.shut : made.front, closed)
     if (passing && arrives && made.pull) drawDoor(gl, made.pull, frame)
     if (made.dust)
@@ -595,6 +615,12 @@ async function fillBox(gl) {
             .then((blob) => createImageBitmap(blob))
             .then((picture) => arrived.push([thing, picture]))
             .catch(() => {})
+    // Without his picture the open box is empty, as it is without its things
+    void fetch("/art/figure.avif")
+        .then((answer) => answer.blob())
+        .then((blob) => createImageBitmap(blob))
+        .then((picture) => arrived.unshift([null, picture]))
+        .catch(() => {})
 }
 async function start() {
     showLine()
@@ -612,19 +638,19 @@ async function start() {
         onMissing(name) {
             // Without its door the box is simply there, and without the box the page stands as it does without a canvas
             if (name === "pane") born = BIRTH
-            else if (name !== "pull") stand(true)
+            else if (name !== "pull" && name !== "figure") stand(true)
         },
         settled: () => born !== 0,
         // In the order the page needs them. The door comes first, and stands open once more further down
         sources: { pane: doorSources.pane, shut: box.shut, under: box.under, pull: doorSources.pull(lite) },
-        later: { back: box.back, front: box.front, ...thingSources },
+        later: { back: box.back, front: box.front, ...thingSources, ...figureSources },
         paint,
         // The things are only in the drawing, so without it the page shows their pictures until the browser gives the canvas back
         onLost() {
             lost = true
             moves = !isStill()
             for (const thing of things) thing.texture = null
-            crew = shape = words = art = null
+            crew = shape = words = art = figure = null
             arrived.length = 0
             // They are gone with the graphics chip, and asked for again when it is back
             pictures = null

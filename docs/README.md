@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://neonflux.neontechspace.com/"><img src="assets/opening.webp" width="900" alt="NeonFlux's website opening. A glass box marked trust me flies out of a glowing door and is shaken by hand, with a black hole and a sea inside. Its lid opens, and the bot's shield, tickets, trophy and tools float out of it"></a>
+  <a href="https://neonflux.neontechspace.com/"><img src="assets/opening.webp" width="900" alt="NeonFlux's website opening. A glass box marked trust me flies out of a glowing door and is shaken by hand, with a black hole and a sea inside. Its lid opens, the bot's shield, tickets, trophy and tools float out of it, and the conductor of Fluxerly looks out"></a>
 </p>
 
 <h1 align="center">NeonFlux</h1>

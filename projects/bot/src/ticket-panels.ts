@@ -1,3 +1,4 @@
+import { TICKET_PANEL_EMOJI } from "@neonflux/contracts/member-notices"
 import type { TicketPanel } from "@neonflux/contracts/tickets"
 import {
     AllowedMentions,
@@ -15,7 +16,7 @@ import type { TicketStore } from "./ticket-store.ts"
 import { readTicketAuthority, TicketPermissionError } from "./ticket-permissions.ts"
 import { MISSED_REACTORS, readCardReactors } from "./card-reactors.ts"
 import { channelPermissionInput, readAuthenticatedBotId, readSafetyAuthority } from "./safety-permissions.ts"
-import { memberDm, openDmIntake, TICKET_PANEL_EMOJI, ticketRefusalText } from "./ticket-management.ts"
+import { memberDm, openDmIntake, ticketRefusalText } from "./ticket-management.ts"
 import { contained, warnFailure } from "./contained.ts"
 import { explainRefusedReaction } from "./refused-reaction.ts"
 

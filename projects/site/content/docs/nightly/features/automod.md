@@ -16,6 +16,8 @@ Automod reads every message and deletes it, warns the author or times them out w
 
 **Watch only** in place of **Act** writes catches down and touches nobody
 
+Below **What happens** is a channel to try a filter in before it is saved. A message written there shows at once whether the filter stops it and what the member would read about it. Nothing of it is sent or kept
+
 ### In chat
 
 1. Send `!automod create spam spam delete`. This rule deletes messages from the fifth one within 10 seconds on

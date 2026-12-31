@@ -57,6 +57,7 @@ import {
     rememberMemberName,
     trackModerationHints,
 } from "./protections.ts"
+import { TICKET_PANEL_EMOJI } from "@neonflux/contracts/member-notices"
 import { altGuardSettings, moderationGate } from "@neonflux/contracts/moderation"
 import { isYieldingCommand } from "@neonflux/contracts/responses"
 import type { ServiceDashboardWork, ServiceWorkKind } from "@neonflux/contracts/service"
@@ -97,7 +98,7 @@ import {
 } from "./welcome-events.ts"
 import { createTicketStore, type TicketStore } from "./ticket-store.ts"
 import { parseTicketCommand } from "./ticket-command.ts"
-import { createPlainDmAnswer, findTicketIntake, handleTicketCommand, TICKET_PANEL_EMOJI } from "./ticket-management.ts"
+import { createPlainDmAnswer, findTicketIntake, handleTicketCommand } from "./ticket-management.ts"
 import {
     createTicketPanelIndex,
     followMissedTicketReactions,

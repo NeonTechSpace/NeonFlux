@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { domainToASCII } from "node:url"
-import { deceptiveLink, imitates, protectedDomains } from "../convex/moderationLinks.ts"
+import { deceptiveLink, imitates, protectedDomains } from "@neonflux/contracts/deceptive-links"
 
 const protect = [...protectedDomains, "example.org"]
 

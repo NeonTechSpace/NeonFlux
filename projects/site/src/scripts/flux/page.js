@@ -2,6 +2,9 @@
 import { createCurrent, currentSources } from "./current.js"
 import { contextOptions, programs } from "./gl.js"
 
+/** How long the ring of a click takes to run out, in seconds */
+const RING = 1.3
+
 /**
  * Starts the current behind the page. `paint` runs for every frame with everything it needs to know, and
  * answers false while nothing of it is on the screen. All places in it count from the top of the canvas, which lies at `top` in the page and
@@ -129,6 +132,8 @@ async function flow(canvas, { sources = {}, later = {}, setup, paint, before, bu
         (event) => {
             // A finger that starts a scroll is no click
             if (event.pointerType === "touch") return
+            // One ring runs out before the next one starts, so quick clicks do not make the light jump
+            if (ripple.age < RING) return
             Object.assign(ripple, { x: event.clientX, y: event.clientY + scrollY, age: 0 })
         },
         { passive: true, signal },
