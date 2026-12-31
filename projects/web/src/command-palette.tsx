@@ -444,7 +444,8 @@ export function CommandPalette({
                         aria-activedescendant={activeOptionId}
                         autoComplete="off"
                         value={query}
-                        placeholder={`${searchLabel}…`}
+                        // The whole sentence is its label. Beside the Close button on a phone only a short one fits
+                        placeholder={hasSections && hasServers ? "Settings or servers…" : `${searchLabel}…`}
                         onChange={(event) => {
                             setQuery(event.target.value)
                             setActiveIndex(0)

@@ -1,7 +1,8 @@
 /* A phone with a fold or a hinge down the middle. The choice sits on the left screen, what was chosen on the right one,
    and nothing on the hinge */
 @media (horizontal-viewport-segments: 2) {
-    .shell {
+    /* The search opens outside the shell */
+    :is(.shell, .palette-backdrop) {
         --half: env(viewport-segment-width 0 0);
         --right: env(viewport-segment-left 1 0);
         --hinge: calc(var(--right) - var(--half));
@@ -158,6 +159,15 @@
     .server-grid {
         grid-template-columns: calc(var(--half) - var(--edge) * 2) minmax(0, 1fr);
         column-gap: calc(var(--hinge) + var(--edge) * 2);
+    }
+}
+/* On half a phone a title needs the room of its picture, or its last letters fall to a line of their own */
+@media (max-width: 1000px) and (horizontal-viewport-segments: 2) {
+    .feature-head {
+        gap: 6px 10px;
+    }
+    .feature-head > :is(.art-emblem, .live-object) {
+        display: none;
     }
 }
 /* Half open and standing like a laptop: search opens above the fold, and what is saved sits below it */

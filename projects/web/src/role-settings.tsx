@@ -650,6 +650,19 @@ export function RoleSettings(props: Props) {
                                 connected={connected}
                             />
                         )}
+                    {ownPanels.map((panel) => (
+                        <div className="role-section own-heads" key={panel.name}>
+                            {panel.withdrawing && (
+                                <p className="notice" role="status">
+                                    The access role is being taken back. Changes wait until that is done
+                                </p>
+                            )}
+                            {panelForm("verification", panel)}
+                            {endPanel("verification", panel)}
+                        </div>
+                    ))}
+                    {!livePanels.some((panel) => panel.kind === "verification") &&
+                        createPanel("verification", "Create a verification panel")}
                     {turnstile === "off" ? (
                         <CloudflareChoice missing />
                     ) : (
@@ -688,19 +701,6 @@ export function RoleSettings(props: Props) {
                             ),
                         },
                     )}
-                    {ownPanels.map((panel) => (
-                        <div className="role-section own-heads" key={panel.name}>
-                            {panel.withdrawing && (
-                                <p className="notice" role="status">
-                                    The access role is being taken back. Changes wait until that is done
-                                </p>
-                            )}
-                            {panelForm("verification", panel)}
-                            {endPanel("verification", panel)}
-                        </div>
-                    ))}
-                    {!livePanels.some((panel) => panel.kind === "verification") &&
-                        createPanel("verification", "Create a verification panel")}
                 </>
             )}
             <RequestNotices

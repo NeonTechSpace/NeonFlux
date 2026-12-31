@@ -1,11 +1,11 @@
 import { restart, still } from "./kit.js"
 
 // The web check in small: The spark's light grows inside a whirl of dots that wanders off, and drains outside. A full light passes,
-// and a member has two tries. The light grows twice as fast as in the real check
+// and a member has three tries. The light grows twice as fast as in the real check
 const FILL = 6,
     DRAIN = 2.2,
     FIRST_LIGHT = 0.25,
-    TRIES = 2,
+    TRIES = 3,
     KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
 export default function start(root) {
@@ -15,6 +15,7 @@ export default function start(root) {
         verdict = root.querySelector("[data-verdict]"),
         other = root.querySelector("[data-other]"),
         askStaff = other.textContent,
+        task = verdict.textContent,
         paint = field.getContext("2d")
     let wide = 0,
         high = 0,
@@ -159,7 +160,12 @@ export default function start(root) {
             other.textContent = "Start over"
         } else if (light <= 0) {
             tries--
-            tell(tries ? "The spark went out. Try again" : "No tries left. The rules message gives a new link", "dry")
+            tell(
+                tries
+                    ? `The spark went out. ${tries} ${tries === 1 ? "try" : "tries"} left`
+                    : "No tries left. The next link comes in five minutes",
+                "dry",
+            )
             if (!tries) tries = TRIES
             wait()
         }
@@ -224,7 +230,7 @@ export default function start(root) {
         river.classList.remove("done")
         other.textContent = askStaff
         tries = TRIES
-        tell("", "")
+        tell(task, "")
         wait()
         draw()
         if (!still()) run()

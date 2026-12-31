@@ -492,6 +492,14 @@ const memberFeatureNames: Record<DashboardMemberFeature, string> = {
     voice: "Your voice room",
     private: "Private cases",
 }
+/** Their names in the row of tabs, whose label says whose pages they are */
+const memberTabNames: Record<DashboardMemberFeature, string> = {
+    rolepicker: "Roles",
+    showcase: "Showcases",
+    profile: "Profile",
+    voice: "Voice room",
+    private: "Private cases",
+}
 function MemberFeatureView({
     feature,
     client,
@@ -1079,13 +1087,13 @@ export function ServerDashboard({
                             <h1>{shown || serverId ? named : "Member features"}</h1>
                             {(pages.length > 1 || (!shown && pages.length > 0)) && (
                                 <TabStrip label="Your pages" open={shown}>
-                                    {pages.map(({ id, name }) => (
+                                    {pages.map(({ id }) => (
                                         <a
                                             key={id}
                                             {...ownPages!.link(id)}
                                             aria-current={id === shown ? "page" : undefined}
                                         >
-                                            {name}
+                                            {memberTabNames[id]}
                                         </a>
                                     ))}
                                 </TabStrip>

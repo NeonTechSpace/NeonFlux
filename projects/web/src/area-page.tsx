@@ -16,6 +16,11 @@ export function featureState(feature: Feature, states: SectionStates): Dashboard
     if (!known.length) return undefined
     return known.includes("setup") ? "setup" : known.includes("on") ? "on" : "off"
 }
+/** The part a feature opens at: the only one that runs or waits for setup, so its page shows what its mark says. Otherwise the first */
+export function openingPart(feature: Feature, states: SectionStates): SectionId {
+    const active = feature.tabs.filter(([id]) => ["on", "setup"].includes(states.get(id) ?? "off"))
+    return (active.length === 1 ? active[0]! : feature.tabs[0]!)[0] as SectionId
+}
 export function StateMark({ state }: { state: DashboardOverviewState | undefined }) {
     if (!state) return null
     return (
@@ -54,7 +59,7 @@ export function AreaPage({
             {error && <LoadProblem>What is on could not be loaded</LoadProblem>}
             <ul className="feature-list">
                 {area.features.map((feature) => {
-                    const first = feature.tabs[0]![0] as SectionId
+                    const first = openingPart(feature, states)
                     return (
                         <li key={feature.name} className="feature-row">
                             <FeatureArt name={feature.name} size={64} />

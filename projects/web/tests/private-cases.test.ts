@@ -439,7 +439,7 @@ test("A member without Manage community reaches private cases only through the m
         }),
     )
     const tabs = within(shared.getByRole("navigation", { name: "Your pages" }))
-    assert.equal(tabs.getByRole("link", { name: "Choose your roles" }).getAttribute("aria-current"), "page")
+    assert.equal(tabs.getByRole("link", { name: "Roles" }).getAttribute("aria-current"), "page")
     await act(async () => {
         fireEvent.click(tabs.getByRole("link", { name: "Private cases" }))
     })

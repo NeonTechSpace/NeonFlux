@@ -141,7 +141,7 @@ test("A member server with showcases and profiles opens a member page for each a
     assert.ok(ui.getByRole("region", { name: "Your showcases" }))
     assert.ok(ui.queryByRole("navigation", { name: "Configuration sections" }) === null)
     await act(async () => {
-        fireEvent.click(within(ui.getByRole("navigation", { name: "Your pages" })).getByText("Your profile"))
+        fireEvent.click(within(ui.getByRole("navigation", { name: "Your pages" })).getByText("Profile"))
     })
     assert.ok(ui.getByRole("region", { name: "Your profile" }))
     assert.deepEqual(live.watched, ["showcases:member", "profiles:member"])

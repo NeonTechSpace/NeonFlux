@@ -21,7 +21,8 @@ const links = [...$("things").querySelectorAll("a")],
     stage = $("stage"),
     room = $("field"),
     claim = $("claim"),
-    answer = $("answer")
+    answer = $("answer"),
+    own = $("own")
 
 const moved = movedTo(location.hash, links)
 if (moved) location.replace(moved)
@@ -312,6 +313,7 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         said = smooth(0.48, 0.62, come)
     claim.style.cssText = `opacity:${1 - line};translate:0 ${-line * 26}px`
     answer.style.cssText = `opacity:${said};translate:0 ${(1 - said) * 26}px`
+    own.style.cssText = `${answer.style.cssText};visibility:${said ? "visible" : "hidden"}`
     if (!onStage) {
         followPage({
             current,
@@ -623,7 +625,7 @@ function moveOrStand() {
             thing.link.style.cssText = thing.link.dataset.still
             thing.box = null
         }
-        claim.style.cssText = answer.style.cssText = ""
+        claim.style.cssText = answer.style.cssText = own.style.cssText = ""
     } else if (flux) {
         flux.pause(false)
         root.classList.add("flows")

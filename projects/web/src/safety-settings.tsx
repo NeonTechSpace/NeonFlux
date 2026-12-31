@@ -427,7 +427,7 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                         })}
                         {props.openSection && (
                             <button type="button" className="secondary" onClick={() => props.openSection?.("lockdown")}>
-                                Lock the server
+                                Go to Lockdown
                             </button>
                         )}
                     </div>

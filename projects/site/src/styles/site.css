@@ -555,6 +555,15 @@ html {
         padding: 18px 10px;
     }
 }
+/* Half a phone has no room for every link of the bar, so two of them stand in the menu */
+@media (max-width: 1000px) and (horizontal-viewport-segments: 2) {
+    .top .opt:not(.keep) {
+        display: none;
+    }
+    .fmp .fmp-code {
+        display: flex;
+    }
+}
 
 /* The animations switch and the system setting for less motion both end here */
 html[data-still] .nf *,

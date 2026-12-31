@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { permissionKeyTitles } from "@neonflux/contracts/permission-names"
 import type { StaffClass } from "@neonflux/contracts/moderation"
 import type { DashboardOverviewState, SetupProblem } from "@neonflux/backend/dashboard-contracts"
-import { featureState, type SectionStates, stateNames } from "./area-page"
+import { featureState, openingPart, type SectionStates, stateNames } from "./area-page"
 import { dashboardApi, sessionIdentity } from "./dashboard-api"
 import { areas, navigation, readRecentTasks, type SectionId } from "./dashboard-location"
 import type { SectionProps } from "./dashboard-sections"
@@ -634,7 +634,7 @@ export function OverviewSection({
                                 <ul>
                                     {area.features.map((feature) => {
                                         const state = featureState(feature, states),
-                                            first = feature.tabs[0][0]
+                                            first = openingPart(feature, states)
                                         return (
                                             <li key={feature.name}>
                                                 <a data-state={state} {...jump(first)}>
