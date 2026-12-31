@@ -338,7 +338,7 @@ test("public advanced verification binds fresh ordinary-member OAuth, private fi
     assert.equal(before.turnstile, true)
     const started = await f.start()
     assert.equal(started.status, "started")
-    assert.equal(started.expiresAt, f.now() + 90000)
+    assert.equal(started.expiresAt, f.now() + 120000)
     assert.deepEqual(Object.keys(started).sort(), [
         "attemptsRemaining",
         "challengeId",
@@ -539,16 +539,18 @@ test("a lost ride uses up a try, shows where the whirl was and leaves the deadli
     assert.equal(answer.light, 0)
     assert.ok(Math.hypot(answer.whirl!.x - 128, answer.whirl!.y - 128) < 180)
     assert.equal(answer.view.status, "started")
-    assert.equal(answer.view.attemptsRemaining, 1)
+    assert.equal(answer.view.attemptsRemaining, 2)
     assert.equal(answer.view.expiresAt, started.expiresAt)
     assert.equal(answer.view.motion, undefined)
     assert.equal(await f.kept(), null)
     assert.equal((await f.start()).motion, started.motion)
+    assert.equal((await f.play(challengeId, false)).attemptsRemaining, 1)
     const first = (await f.privateRow())!.motionSeed!,
         last = await f.play(challengeId, false)
     assert.equal(last.status, "failed")
     assert.equal(last.attemptsRemaining, 0)
     assert.notDeepEqual(whirlWay(first, 1), whirlWay(first, 2))
+    assert.notDeepEqual(whirlWay(first, 2), whirlWay(first, 3))
     assert.equal((await f.privateRow())!.motionSeed, undefined)
     assert.equal((await f.begin(challengeId)).view?.status, "failed")
 })
@@ -597,14 +599,14 @@ test("a ride is answered once for every 400 ms, repeats lost answers and never r
     // Samples from a moment that has not come yet end the try
     f.advance(-700)
     const early = await f.check(challengeId, true, 800)
-    assert.equal(early.view?.attemptsRemaining, 1)
+    assert.equal(early.view?.attemptsRemaining, 2)
 })
 
 test("a ride left behind counts as a try, and the last one cannot be taken up again after a reload", async (test) => {
     const f = await fixture(test),
         challengeId = await f.issue()
     await f.start()
-    for (const attempts of [1, 2]) {
+    for (const attempts of [1, 2, 3]) {
         await f.begin(challengeId)
         await f.check(challengeId)
         assert.equal((await f.privateRow())!.attempts, attempts)
@@ -613,9 +615,10 @@ test("a ride left behind counts as a try, and the last one cannot be taken up ag
     assert.equal(view.status, "failed")
     assert.equal(view.motion, undefined)
     assert.equal((await f.begin(challengeId)).view?.status, "failed")
-    // The page asks for a new link then, so nothing holds it back
+    // The wait before the next link runs from the start of the check, and the page counts it down
+    assert.ok(view.retryAt! > f.now())
     const next = await f.http("/verification/issue", { ...f.issueRequest(), linkToken: "f".repeat(32) })
-    assert.equal(((await next.json()) as { issued: boolean }).issued, true)
+    assert.deepEqual(await next.json(), { issued: false, outOfTries: true })
 })
 
 test("a won ride is refused when the rules changed while it ran", async (test) => {
@@ -662,7 +665,7 @@ test("public challenge deadline equality expires and refreshing start does not e
         challengeId = await f.issue()
     await f.start()
     await f.begin(challengeId)
-    f.advance(90000)
+    f.advance(120000)
     const expired = await f.start()
     assert.equal(expired.status, "expired")
     assert.equal(expired.motion, undefined)
@@ -678,7 +681,7 @@ test("reissue and staff review clear a started motion challenge's private payloa
             await f.start()
             assert.match((await f.privateRow())!.motionSeed!, /^[0-9a-f]{32}$/)
             if (operation === "reissue") {
-                f.advance(90000)
+                f.advance(120000)
                 assert.equal(
                     (
                         (await (
@@ -817,7 +820,7 @@ test("public issuance cooldown prevents link farming and link expires after ten 
     assert.equal(expired.status, "expired")
 })
 
-test("a failed check, or a link that never reached the member, makes no one wait for the next link, up to five an hour", async (test) => {
+test("three lost tries hold the next link for five minutes, and a link that never reached the member holds none, up to five an hour", async (test) => {
     const f = await fixture(test)
     const next = async (token: string) =>
         (await (await f.http("/verification/issue", { ...f.issueRequest(), linkToken: token.repeat(32) })).json()) as {
@@ -827,10 +830,17 @@ test("a failed check, or a link that never reached the member, makes no one wait
     const report = async (challengeId: string) =>
         (await f.http("/verification/delivery", { serverId: "1", challengeId, outcome: "failed" })).json()
     await f.issue()
-    const { challengeId } = await f.start()
+    const started = f.now(),
+        { challengeId } = await f.start()
     assert.equal((await f.play(challengeId, false)).status, "started")
-    assert.equal((await next("1")).issued, false, "the second try is still open")
-    assert.equal((await f.play(challengeId, false)).status, "failed")
+    assert.equal((await f.play(challengeId, false)).status, "started")
+    assert.deepEqual(await next("1"), { issued: false }, "the third try is still open")
+    const lost = await f.play(challengeId, false)
+    assert.equal(lost.status, "failed")
+    assert.equal(lost.retryAt, started + 300000)
+    f.advance(started + 299999 - f.now())
+    assert.deepEqual(await next("1"), { issued: false, outOfTries: true })
+    f.advance(1)
     const second = await next("2")
     assert.equal(second.issued, true)
     assert.equal((await next("3")).issued, false, "a link that is on its way holds the next one")
@@ -1145,7 +1155,7 @@ test("public start accepts an exact configured hostname and fences token replay 
     // Starting again only shows the running check, so Cloudflare is not asked about it
     assert.equal((await f.start(token)).expiresAt, started.expiresAt)
     assert.equal(f.turnstileCalls(), 1)
-    f.advance(80000)
+    f.advance(110000)
     const next = { linkToken: "d".repeat(32) }
     assert.equal((await f.http("/verification/issue", { ...f.issueRequest(), ...next })).status, 200)
     const input = { sessionToken: f.sessionToken, ...next, version: MOTION_CAPTCHA_VERSION }
@@ -1327,7 +1337,7 @@ test("Verification reports the server prefix and expires pending delivery even w
     assert.equal((await inspect()).prefix, "??")
     assert.equal((await f.start()).prefix, "??")
     assert.equal((await f.solve(challengeId)).status, "solved")
-    f.advance(265000)
+    f.advance(295000)
     const expired = await inspect()
     assert.equal(expired.status, "expired")
     assert.equal(expired.deliveryExpired, true)

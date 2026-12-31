@@ -231,7 +231,7 @@ export const FE = [
             ],
             [
                 "The check takes seconds",
-                "The member signs in, presses Start and keeps a spark inside a wandering whirl of dots for about nine seconds. There are 90 seconds and two tries",
+                "The member signs in, presses Start and keeps a spark inside a wandering whirl of dots for about twelve seconds. There are three tries, and the next link comes five minutes later",
             ],
             [
                 "Nobody is locked out by motion",

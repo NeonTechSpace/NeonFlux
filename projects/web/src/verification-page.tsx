@@ -2,7 +2,12 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type { VerificationRide, VerificationView } from "@neonflux/backend/verification-contracts"
-import { MOTION_CAPTCHA_VERSION, VERIFICATION_SOLVE_TTL } from "@neonflux/contracts/motion-captcha"
+import {
+    MOTION_CAPTCHA_VERSION,
+    VERIFICATION_ATTEMPTS,
+    VERIFICATION_RETRY_WAIT,
+    VERIFICATION_SOLVE_TTL,
+} from "@neonflux/contracts/motion-captcha"
 import { clearCatalogCache } from "./catalog"
 import { parseAuthError, type AuthError } from "./dashboard-location"
 import { clearAllDrafts } from "./drafts"
@@ -427,7 +432,9 @@ export function VerificationChallenge({
         : 0
     const expired =
         view?.status === "expired" || ((view?.status === "issued" || view?.status === "started") && remaining === 0)
-    const ticking = (view?.status === "issued" || view?.status === "started") && !expired && !final
+    // After the last try, how long until the server gives out the next link
+    const waits = view?.status === "failed" && view.retryAt ? Math.max(0, Math.ceil((view.retryAt - now) / 1000)) : 0
+    const ticking = ((view?.status === "issued" || view?.status === "started") && !expired && !final) || waits > 0
     useEffect(() => {
         if (!ticking) return
         const timer = window.setInterval(() => setNow(clock()), 1000)
@@ -588,7 +595,21 @@ export function VerificationChallenge({
             <Gate
                 words={
                     <>
-                        {result("problem", ["b-25-errors-beacon", "swing"], "No tries left", again)}
+                        {result(
+                            waits ? "waiting" : "problem",
+                            waits ? ["b-77-afk-mug", "lift"] : ["b-25-errors-beacon", "swing"],
+                            "No tries left",
+                            waits ? (
+                                <>
+                                    You can try again in{" "}
+                                    <strong className="gate-wait">
+                                        {Math.floor(waits / 60)}:{String(waits % 60).padStart(2, "0")}
+                                    </strong>
+                                </>
+                            ) : (
+                                again
+                            ),
+                        )}
                         {help}
                     </>
                 }
@@ -599,13 +620,23 @@ export function VerificationChallenge({
             words={
                 <>
                     {!active && <ArtEmblem src="/art/b-60-captcha-puzzle.webp" motion="lift" size={96} />}
-                    <h1>{active ? "Keep the spark in the whirl" : heading}</h1>
+                    <h1>{active ? "Keep the spark inside the moving dots" : heading}</h1>
                     {/* Said before the start, so reading it takes nothing off the time */}
                     {!active && (
-                        <p>
-                            A whirl of turning dots wanders off. Keep the glowing spark in it with a mouse, a finger or
-                            the arrow keys
-                        </p>
+                        <>
+                            <ol className="gate-steps">
+                                <li>
+                                    Press Start and take the glowing spark with your mouse, a finger or the arrow keys
+                                </li>
+                                <li>
+                                    The ring of turning dots around it moves away. Follow it, so the spark stays inside
+                                </li>
+                                <li>Hold on until the spark is full of light, which takes about twelve seconds</li>
+                            </ol>
+                            <p className="gate-tries">
+                                {`${VERIFICATION_ATTEMPTS} tries in ${solveSeconds / 60} minutes, then a break of ${VERIFICATION_RETRY_WAIT / 60000} minutes`}
+                            </p>
+                        </>
                     )}
                     {help}
                 </>
@@ -689,7 +720,7 @@ export function VerificationChallenge({
                         }}
                     />
                     <p className="gate-note" role="status">
-                        {lost ? "The spark went out. Try again" : ""}
+                        {lost ? "The spark went out. Take it again" : "Take the spark and follow the turning dots"}
                     </p>
                     {error && failure(failedOperation)}
                 </>

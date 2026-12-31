@@ -26,6 +26,7 @@ import {
     VERIFICATION_ATTEMPTS,
     VERIFICATION_ISSUE_COOLDOWN,
     VERIFICATION_LINK_TTL,
+    VERIFICATION_RETRY_WAIT,
     VERIFICATION_SOLVE_TTL,
 } from "./captchaDomain.ts"
 import {
@@ -77,9 +78,13 @@ async function current(ctx: Read, row: Doc<"verificationLinks">) {
 /** Whether no try is left. A last one that was left without an end, such as by a reload, cannot be taken up again */
 const outOfTries = (row: Doc<"verificationLinks">) =>
     row.status === "failed" || (row.status === "started" && row.attempts >= VERIFICATION_ATTEMPTS)
+/** When a member without a try left can get the next link, counted from the start of the check */
+const retryAt = (row: Doc<"verificationLinks">) =>
+    (row.solveExpiresAt ?? row.createdAt + VERIFICATION_SOLVE_TTL) - VERIFICATION_SOLVE_TTL + VERIFICATION_RETRY_WAIT
+const waitsOutTries = (row: Doc<"verificationLinks">, now: number) => outOfTries(row) && now < retryAt(row)
 /**
- * Whether the member has to wait before the next link because of this one. A link whose check failed, or that never reached their direct
- * messages, leaves them with nothing to go on with
+ * Whether the member has to wait before the next link because of this one. A link that never reached their direct messages leaves them
+ * with nothing to go on with
  */
 const holdsNextLink = (row: Doc<"verificationLinks">, now: number) =>
     row.createdAt > now - VERIFICATION_ISSUE_COOLDOWN &&
@@ -103,6 +108,7 @@ async function view(ctx: Read, row: Doc<"verificationLinks">, turnstile = false)
         linkExpiresAt: row.linkExpiresAt,
         expiresAt: row.solveExpiresAt ?? row.linkExpiresAt,
         attemptsRemaining: Math.max(0, VERIFICATION_ATTEMPTS - row.attempts),
+        ...(!expired && outOfTries(row) ? { retryAt: retryAt(row) } : {}),
         ...(turnstile && row.status === "issued" && !expired ? { turnstile: true as const } : {}),
         ...((expired || row.status === "expired") && row.solvedAt !== undefined ? { deliveryExpired: true } : {}),
         ...(row.deliveryOutcome ? { deliveryOutcome: row.deliveryOutcome } : {}),
@@ -228,7 +234,7 @@ export const ride = mutation({
             if (!Number.isInteger(args.from) || args.from < 0 || args.from >= MOTION_CAPTCHA_LOOP)
                 fail(400, "Invalid ride")
             await current(ctx, row)
-            // A beginning whose answer got lost is repeated as it was. Any other is the next try, so a link draws at most two ways
+            // A beginning whose answer got lost is repeated as it was. Any other is the next try, so a link draws at most one way for each try
             if (found?.t === 0 && found.from === args.from && found.attempt === row.attempts)
                 return {
                     ride: found.startedAt,
@@ -353,6 +359,7 @@ export const issue = serviceMutation({
             .withIndex("by_member", (q) => q.eq("serverId", serverId).eq("userId", member.userId))
             .order("desc")
             .take(32)
+        if (previous.some((row) => waitsOutTries(row, now))) return { issued: false, outOfTries: true }
         if (
             previous.some(
                 (row) =>

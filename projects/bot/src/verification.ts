@@ -137,6 +137,7 @@ type LinkReply =
     | "react-first"
     | "unavailable"
     | "refused"
+    | "out-of-tries"
     | "republish"
     | "limit"
     | "server-limit"
@@ -153,6 +154,8 @@ export const verificationLinkReplies = {
     refused:
         "NeonFlux sent no new link. You may have asked a moment ago, " +
         "so check your direct messages or try again in a minute",
+    "out-of-tries":
+        "All three tries are used up. Wait five minutes, then send !verify or react to the rules again for a new link",
     republish: "The rules panel was removed or changed after it was published. Ask server staff to publish it again",
     limit: "You asked for too many verification links. Try again in an hour or ask server staff",
     "server-limit":
@@ -209,10 +212,11 @@ export const verificationReactionNote = (serverId: string, link: LinkReply) =>
 /** The DM with a member's verification link. Staff look the member up by the reference when the link does not work for them */
 const verificationLinkCard = (server: string, link: string, reference: string): Card => ({
     title: `Get access to ${server}`,
-    description: "Open the link, sign in with this account and press Start",
+    description:
+        "Open the link and sign in with this account. Then hold a glowing spark inside a ring of moving dots until it is full of light",
     fields: [
         ["Your link", link],
-        ["Time", "10 minutes to open the link, then 90 seconds and two tries for the check"],
+        ["Time", "10 minutes to open the link, then 2 minutes and three tries. After that, a new link takes 5 minutes"],
         ["If it does not work", `Send server staff this reference: ${code(reference)}`],
     ],
 })
@@ -266,7 +270,7 @@ export function requestVerificationLink(
             reactionPresent: true,
             linkToken,
         })
-        if (!issued.issued) return "refused" as const
+        if (!issued.issued) return issued.outOfTries ? ("out-of-tries" as const) : ("refused" as const)
         const link = new URL("/verify", config.websiteUrl)
         link.searchParams.set("token", linkToken)
         const label = yield* serverLabel(client, config.serverId)

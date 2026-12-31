@@ -65,7 +65,7 @@ Coordinates use a 256-unit square, so one grid unit is 1.3 CSS pixels on a small
 | Sampling | A sample every 50 milliseconds, with no gap over 250 |
 | Size | 1 to 40 samples in a check, with finite in-bounds coordinates and strictly increasing whole milliseconds |
 
-One Start sets a 90-second deadline and allows two tries. A try counts when it begins, so a reload or a closed page uses it up. A check that got lost is sent again with the same samples, which count once. Malformed requests change nothing. Reloading, retrying or opening staff assistance does not extend the deadline
+One Start sets a deadline of two minutes and allows three tries. After the last one the member gets the next link five minutes after that start, and the page counts the wait down. A try counts when it begins, so a reload or a closed page uses it up. A check that got lost is sent again with the same samples, which count once. Malformed requests change nothing. Reloading, retrying or opening staff assistance does not extend the deadline
 
 The state of a running ride is kept with the website session and not with the link, since it changes several times a second. A won ride checks the server's settings and the rules message again before it counts
 
@@ -97,7 +97,7 @@ The command first attacks screenshots and then plays that many links with simula
 
 ### Players
 
-[The simulated players](../projects/backend/scripts/motion-play-eval.ts) ride real ways through the backend's own check, with two tries for each link. The numbers are from 1,000 links each
+[The simulated players](../projects/backend/scripts/motion-play-eval.ts) ride real ways through the backend's own check, with three tries for each link. The numbers are from 1,000 links each
 
 People see the whirl late, are off by an error that wanders, and move with a hand or keys that lag too. The errors are standard deviations in each direction, in grid units
 
@@ -109,17 +109,18 @@ People see the whirl late, are off by an error that wanders, and move with a han
 | Arrow keys | 6 units, 0.3 s | 100% | 12 s |
 | Strong tremor, a shake of 7 units in each direction | 8 units, 0.3 s | 100%, with 99.9% of the tries | 12 s |
 | Slow device | 7 units, 0.42 s | 100% | 12 s |
-| Careless, reacts only after 1.2 s | 10 units, 0.32 s | 99.9%, with 96.8% of the tries | 13 s |
-| Weak sight | 11 units, 0.36 s | 97.7%, with 83.7% of the tries | 15 s |
-| Weak sight and a strong tremor, a shake of 8 units | 11 units, 0.36 s | 85.9%, with 63.4% of the tries | 17 s |
+| Careless, reacts only after 1.2 s | 10 units, 0.32 s | 100%, with 96.8% of the tries | 13 s |
+| Weak sight | 11 units, 0.36 s | 99.9%, with 83.9% of the tries | 15 s |
+| Weak sight and a strong tremor, a shake of 8 units | 11 units, 0.36 s | 95.0%, with 63.5% of the tries | 17 s |
 
 Blind players see no dots:
 
 | Player | Let in |
 | --- | --- |
-| A resting spark, a straight drag, a circle, the path of the earlier check, or riding along just outside the whirl | None of 1,000 each |
+| A resting spark | 1 of 1,000 |
+| A straight drag, a circle, the path of the earlier check, or riding along just outside the whirl | None of 1,000 each |
 | The way of another ride | None of 1,000 |
-| Feeling its way by the light | 6 of 5,000, 0.12% (0.06 to 0.26), with 0.06% of the tries |
+| Feeling its way by the light | 14 of 5,000, 0.28% (0.17 to 0.47), with 0.09% of the tries |
 
 The last one is the strongest that was found. It knows this code, keeps a thousand whirls that fit the light it was told so far, and holds the spark where most of them will be in the next moment
 

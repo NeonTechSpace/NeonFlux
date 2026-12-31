@@ -38,7 +38,7 @@ Jo passes the check and receives the Member role
 3. They keep the spark in the whirl until its light is full, which takes about twelve seconds. Outside the whirl the light drains fast and its ring breaks into pieces, and without light the try is over
 4. The role arrives, and the page says so
 
-A link lasts ten minutes and works only for the account that got it. After **Start** there are 90 seconds and two tries, and reloading does not restart them
+A link lasts ten minutes and works only for the account that got it. After **Start** there are two minutes and three tries, and reloading does not restart them. When all three are used up, the next link comes five minutes after that start, and the page counts the time down
 
 When the link cannot reach them, such as with closed direct messages, a note under the rules says what to do and goes away after 15 seconds
 

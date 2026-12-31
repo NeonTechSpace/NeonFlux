@@ -313,7 +313,7 @@ test("A won ride ends the check and waits for the role", async (context) => {
     await act(async () => {
         ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
     })
-    assert.ok(ui.getByRole("heading", { name: "Keep the spark in the whirl" }))
+    assert.ok(ui.getByRole("heading", { name: "Keep the spark inside the moving dots" }))
     assert.ok(ui.queryByText("internal_lowercase_name") === null)
     assert.ok(ui.getByRole("timer", { name: "90 seconds remaining" }))
     await rideFor(ui, motion, 2500)
@@ -341,13 +341,39 @@ test("A lost ride counts the tries down and keeps the field, and the last one en
     assert.ok(ui.getByText("2 tries left"))
     await rideFor(ui, motion, 3500)
     assert.ok(ui.getByText("1 try left"))
-    assert.ok(ui.getByText("The spark went out. Try again"))
+    assert.ok(ui.getByText("The spark went out. Take it again"))
     assert.ok(ui.getByRole("application"))
     fireEvent.keyDown(ui.getByRole("application"), { key: "ArrowRight" })
     await act(async () => motion.frame(3550))
-    assert.equal(ui.queryByText("The spark went out. Try again"), null)
+    assert.equal(ui.queryByText("The spark went out. Take it again"), null)
     for (let time = 3600; time < 7000; time += 50) await act(async () => motion.frame(time))
     assert.ok(ui.getByRole("heading", { name: "No tries left" }))
+})
+
+test("After the last try the page counts down to the next link and then says how to get it", async (context) => {
+    let time = 100000,
+        tick: (() => void) | undefined
+    context.mock.method(Date, "now", () => time)
+    context.mock.method(window, "setInterval", (callback: () => void) => {
+        tick = callback
+        return 1
+    })
+    context.mock.method(window, "clearInterval", () => {})
+    motionCanvas(context)
+    context.mock.method(globalThis, "fetch", async () => Response.json({ ...ended("failed", 0), retryAt: 225000 }))
+    let ui!: ReturnType<typeof render>
+    await act(async () => {
+        ui = render(createElement(VerificationChallenge, { token: "a".repeat(32), userName: "Test user" }))
+    })
+    assert.ok(ui.getByRole("heading", { name: "No tries left" }))
+    assert.ok(ui.getByText("2:05"))
+    time = 216000
+    await act(async () => tick?.())
+    assert.ok(ui.getByText("0:09"))
+    assert.equal(ui.queryByText(/new link/), null)
+    time = 225000
+    await act(async () => tick?.())
+    assert.ok(ui.getByText(/new link.*reaction off the rules message/))
 })
 
 test("Staff assistance pauses the canvas and expiry shows how to get a new link", async (context) => {
@@ -628,7 +654,7 @@ test("Verification page shows upfront Art. 13 privacy disclosure with Cloudflare
     assert.match(privacy.textContent ?? "", /track you across servers/i)
     assert.match(privacy.textContent ?? "", /!mydata/)
     // What to do, and by what, is said while no time runs
-    assert.ok(ui.getByText(/Keep the glowing spark in it with a mouse, a finger or the arrow keys/))
+    assert.ok(ui.getByText(/take the glowing spark with your mouse, a finger or the arrow keys/))
     const staff = ui.getByText("Let the staff decide instead").closest("details")!
     assert.match(staff.textContent ?? "", /!verify review spark1/)
 })

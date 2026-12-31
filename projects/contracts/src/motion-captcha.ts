@@ -38,8 +38,11 @@ export const SPARK_PLAY_SPEED = 150,
     SPARK_MAX_SPEED = 180
 /** Sent by the page with a start, so a page from before the whirl is asked to reload instead of being shown a check it cannot draw */
 export const MOTION_CAPTCHA_VERSION = 2
-/** How long a started challenge stays open */
-export const VERIFICATION_SOLVE_TTL = 90000
+/** How long a started challenge stays open, which is enough for every try to ride to its end */
+export const VERIFICATION_SOLVE_TTL = 120000
+export const VERIFICATION_ATTEMPTS = 3
+/** How long after the start of a check without a try left the member can get the next link */
+export const VERIFICATION_RETRY_WAIT = 300000
 export type SparkSample = { x: number; y: number; t: number }
 export function isSparkPath(value: unknown): value is SparkSample[] {
     return (

@@ -127,7 +127,7 @@ test("gateway advanced verification leaves unrelated reaction-role events intact
                 const privateMessage = sent.requests().find((request) => request.path.includes(native.dmId))!
                 const card = shown(privateMessage.body)
                 assert.match(card, /\nYour link: https:\/\/synthetic\.neonflux\.invalid\/verify\?token=\w+\n/)
-                assert.ok(card.includes("90 seconds"))
+                assert.ok(card.includes("2 minutes and three tries"))
                 // Staff can find the request only by this reference
                 assert.match(card, /reference: `synthetic-request-id`$/)
                 assert.ok(!/experimental|request ID/i.test(card))

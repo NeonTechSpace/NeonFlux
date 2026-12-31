@@ -12,6 +12,8 @@ export interface VerificationView {
     linkExpiresAt: number
     expiresAt: number
     attemptsRemaining: number
+    /** When the member can get a new link, once no try is left */
+    retryAt?: number
     /** The field that waits for the member, while the check is started. The way of the whirl is handed out only during a ride */
     motion?: string
     /** Whether Cloudflare Turnstile has to pass before the start */

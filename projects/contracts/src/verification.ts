@@ -25,6 +25,8 @@ export type VerificationIssueRequest = typeof VerificationIssueRequest.Type
 export const VerificationIssueResult = Schema.Struct({
     issued: Schema.Boolean,
     challengeId: Schema.optionalKey(key),
+    /** No link yet, because every try of the last one is used up and its wait still runs */
+    outOfTries: Schema.optionalKey(Schema.Literal(true)),
 }).check(Schema.makeFilter((value) => value.issued === (value.challengeId !== undefined)))
 export type VerificationIssueResult = typeof VerificationIssueResult.Type
 export const VerificationReady = Schema.Struct({

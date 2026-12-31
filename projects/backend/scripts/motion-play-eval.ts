@@ -9,6 +9,7 @@ import {
     SPARK_RIDE_MS,
     SPARK_SAMPLE_MS,
     SPARK_START,
+    VERIFICATION_ATTEMPTS,
     WHIRL_RADIUS,
     type SparkSample,
 } from "@neonflux/contracts/motion-captcha"
@@ -30,7 +31,7 @@ import {
 
 // Offline players of the visual check. Each one rides a real way through the backend's own check, one request for every 400 ms, and gets back
 // only the light that the page gets
-export const TRIES = 2
+export const TRIES = VERIFICATION_ATTEMPTS
 const STEP = 1 / MOTION_CAPTCHA_FPS,
     TAU = Math.PI * 2
 export const seedFor = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32)

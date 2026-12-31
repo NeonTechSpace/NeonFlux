@@ -601,6 +601,35 @@
     max-width: 44ch;
     font-size: 18px;
 }
+.gate-steps {
+    display: grid;
+    gap: 10px;
+    max-width: 44ch;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    font-size: 18px;
+    line-height: 1.4;
+}
+.gate-steps li {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    counter-increment: step;
+}
+.gate-steps li::before {
+    content: counter(step);
+    color: var(--tone, var(--bright));
+    font-weight: 750;
+}
+.gate-words .gate-tries {
+    color: var(--muted);
+    font-size: 16px;
+}
+/* The digits keep their width, so the line stands still while the seconds run */
+.gate-wait {
+    color: var(--bright);
+    font-variant-numeric: tabular-nums;
+}
 .gate-check {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -723,6 +752,9 @@
 }
 .gate:not(:has(> .gate-check)) .gate-help {
     text-align: left;
+}
+.gate:not(:has(> .gate-check)) .gate-help > summary {
+    margin-inline: auto;
 }
 @container gate (min-width: 700px) {
     .gate:has(> .gate-check) {
