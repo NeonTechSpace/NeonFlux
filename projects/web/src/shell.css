@@ -1033,6 +1033,10 @@ kbd {
         margin-inline: -16px;
         padding-inline: 16px;
     }
+    /* The margins that reach the edges of the screen count too, or a title beside the tabs would get what little they leave */
+    :is(.shell-member .feature-tabs, .feature-head[data-parts] > .feature-tabs) {
+        flex-basis: calc(100% + 32px);
+    }
     .save-bar {
         right: 10px;
         bottom: calc(var(--tab-h, 0px) + 10px);
