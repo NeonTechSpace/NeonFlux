@@ -1,6 +1,7 @@
 // Every docs version the site serves, each with its own folder under content/docs/.
 // A Stable release joins with an entry such as { folder: "1000.0.0", channel: "stable" } and a copy of the docs in that folder
 export const versions = [
+    { folder: "1000.1.0", channel: "stable" },
     { folder: "1000.0.0", channel: "stable" },
     { folder: "nightly", channel: "nightly" },
 ]
@@ -40,6 +41,9 @@ export function docsTargets(list = versions) {
         return { ...entry, label, isDefault, base: isDefault ? "/docs/" : own, alias: isDefault ? own : undefined }
     })
 }
+
+/** Whether a version's installation overview has the planner. An older version's has not, since the planner installs the newest one */
+export const hasInstallPlan = (target) => target.isDefault || target.channel === "nightly"
 
 /** A page's address in a version, from its path inside the version's folder such as "features/moderation" or "index" */
 export const pageHref = (target, slug) => (slug === "index" ? target.base : `${target.base}${slug}/`)

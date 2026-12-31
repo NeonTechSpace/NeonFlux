@@ -1,0 +1,97 @@
+{
+    "sections": [
+        {
+            "title": "Start",
+            "groups": [
+                {
+                    "pages": ["features/first-steps", "commands", "questions"]
+                }
+            ]
+        },
+        {
+            "title": "Features",
+            "groups": [
+                {
+                    "title": "Protect",
+                    "pages": [
+                        "features/moderation",
+                        "features/reports",
+                        "features/automod",
+                        "features/anti-nuke",
+                        "features/lockdown",
+                        "features/jail",
+                        "features/security-alerts",
+                        "features/staff-rights",
+                        "features/logs",
+                        "features/cleanup"
+                    ]
+                },
+                {
+                    "title": "Welcome",
+                    "pages": ["features/welcome", "features/verification", "features/roles"]
+                },
+                {
+                    "title": "Talk",
+                    "pages": [
+                        "features/tickets",
+                        "features/help-desk",
+                        "features/suggestions",
+                        "features/messages",
+                        "features/sticky-messages",
+                        "features/custom-responses",
+                        "features/link-previews",
+                        "features/command-rules",
+                        "features/stream-alerts",
+                        "features/free-games",
+                        "features/feeds"
+                    ]
+                },
+                {
+                    "title": "Play",
+                    "pages": [
+                        "features/leveling",
+                        "features/events",
+                        "features/voice",
+                        "features/looking-for-group",
+                        "features/giveaways",
+                        "features/profiles",
+                        "features/birthdays",
+                        "features/boards",
+                        "features/counters",
+                        "features/reminders"
+                    ]
+                },
+                {
+                    "title": "Run",
+                    "pages": [
+                        "features/structure-editor",
+                        "features/analytics",
+                        "features/backup",
+                        "features/your-data",
+                        "features/mcp"
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "Self-hosting",
+            "groups": [
+                {
+                    "title": "Host it",
+                    "pages": [
+                        "self-hosting/overview",
+                        "self-hosting/docker-compose",
+                        "self-hosting/portainer",
+                        "self-hosting/managed-cloud",
+                        "self-hosting/backend",
+                        "self-hosting/bot",
+                        "self-hosting/dashboard",
+                        "self-hosting/server-modes",
+                        "self-hosting/optional-services",
+                        "self-hosting/keeping-it-running"
+                    ]
+                }
+            ]
+        }
+    ]
+}

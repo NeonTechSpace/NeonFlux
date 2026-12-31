@@ -3,7 +3,7 @@
 // plain radio buttons, so it works without a script. index.md holds the same steps for llms-full.txt and the search
 import { AREAS, areaStyle } from "../areas.js"
 import { FE, featurePath } from "../features.js"
-import { pageHref } from "../docs/versions.js"
+import { hasInstallPlan, pageHref } from "../docs/versions.js"
 import Picture from "./Picture.astro"
 
 const { target, nav } = Astro.props
@@ -43,7 +43,7 @@ const ways = [
             ["Other ways", "Portainer, cloud accounts or the source code", to("self-hosting/overview")],
             ["!ping", "Answers Pong! once it runs"],
         ],
-        href: `${to("self-hosting/overview")}#install`,
+        href: to("self-hosting/overview") + (hasInstallPlan(target) ? "#install" : ""),
         label: "Plan an installation",
     },
 ]

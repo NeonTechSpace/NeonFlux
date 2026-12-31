@@ -13,7 +13,7 @@ import Stream from "../components/Stream.astro"
 import { commandAreas } from "../docs/commands.js"
 import { HOME_PARTS } from "../docs/home.js"
 import { GUIDE_ART } from "../pictures.js"
-import { pageHref, versionLinks } from "../docs/versions.js"
+import { hasInstallPlan, pageHref, versionLinks } from "../docs/versions.js"
 import { communityUrl, FE, featurePath, repoUrl } from "../features.js"
 import { gitFileDates, nonDefaultDocsPrefixes } from "../search-files.mjs"
 import { docsIndexGraph, featureShare, pageGraph, techArticleGraph } from "../seo.js"
@@ -33,7 +33,7 @@ const flat = [{ slug: "index", title: homeTitle }, ...nav.flatMap((section) => s
 const index = flat.findIndex((page) => page.slug === slug)
 const previous = index > 0 ? flat[index - 1] : undefined
 const next = index >= 0 ? flat[index + 1] : undefined
-const showPlan = (target.isDefault || target.channel === "nightly") && slug === "self-hosting/overview"
+const showPlan = hasInstallPlan(target) && slug === "self-hosting/overview"
 // Every page has its parts on the right, so the columns stay where they are from page to page
 const outline = onHome
     ? HOME_PARTS
