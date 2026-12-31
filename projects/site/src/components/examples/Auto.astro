@@ -14,6 +14,7 @@ import Say from "../Say.astro"
             <button type="button" value="enforce" aria-pressed="true">Enforce</button>
             <button type="button" value="dry" aria-pressed="false">Watch only</button>
         </div>
+        <p class="verdict" data-verdict aria-live="polite"></p>
     </div>
     <div class="gate" data-gate>
         <Art of="auto" class="gate-art" />
@@ -25,6 +26,5 @@ import Say from "../Say.astro"
             <Say who="Ben" hue={220}>In after dinner</Say>
             <Say who="Lea" hue={300}>Save me a spot</Say>
         </div>
-        <p class="verdict" data-verdict aria-live="polite"></p>
     </div>
 </div>

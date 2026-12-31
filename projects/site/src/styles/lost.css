@@ -514,6 +514,31 @@ html[data-still] .stage.hit .lid {
     }
 }
 
+/* A hinge down the middle: The words and both ways on the left half, the robot, his box and what he says on the right */
+@media (horizontal-viewport-segments: 2) {
+    .lost {
+        grid-template-columns: var(--fold-l) var(--fold-r);
+        column-gap: var(--fold-gap);
+        align-content: center;
+        justify-items: start;
+        padding-inline: var(--gut);
+        text-align: left;
+    }
+    .lost-words {
+        width: auto;
+    }
+    .lost-words p {
+        margin-inline: 0;
+    }
+    .lost-ways {
+        justify-content: start;
+        margin-inline: 0;
+    }
+    .scene {
+        justify-self: center;
+        --s: min(132px, 17cqw);
+    }
+}
 /* The current goes past the empty box and on into the ground */
 .lost {
     position: relative;

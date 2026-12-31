@@ -42,7 +42,14 @@
     color: var(--bright);
 }
 .home .mascot-stage {
+    --mascot-size: clamp(170px, 19cqi, 250px);
     margin-block: -18px -26px;
+}
+/* A phone has no room for it beside the name, and it stands in the bar at the bottom */
+@media (max-width: 599px) {
+    .home .mascot-stage {
+        display: none;
+    }
 }
 
 .starters {
