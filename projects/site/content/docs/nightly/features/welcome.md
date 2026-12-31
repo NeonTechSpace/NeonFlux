@@ -90,6 +90,7 @@ In chat, the text comes from a [saved message](./messages.md), which may also ho
 
 - Only people who join from now on are greeted, never bots or existing members
 - NeonFlux greets a join only when it sees it within 15 minutes, so a long outage brings no late welcomes
+- A greeting that waits for the verification goes out as soon as the member is let in, up to 30 days after they joined. It makes no difference who lets them in: the web check, staff on the dashboard or someone who gives them the role in Fluxer
 - A goodbye cannot tell a member who left from one who was kicked or banned
 - There is no greeting or goodbye while DEFCON is below 3, or for a member who is quarantined or [jailed](./jail.md). A new member who is timed out gets none either
 - During a flood of joins, or for a new member the [join checks](./automod.md#when-someone-joins) flagged, no greeting goes out. DMs pause for about five minutes after a flood

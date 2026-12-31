@@ -10,6 +10,8 @@ import { Schema, type Types } from "effect"
 import { publishingContent } from "./publishingDomain.ts"
 import { fail, requireReadMember, ids, integer } from "./validation.ts"
 export const GREETING_DAY = 86400000
+/** How long a greeting waits for a member who has not verified yet, since staff may let someone in many days after they joined */
+export const GREETING_VERIFY = 30 * GREETING_DAY
 export const GREETING_WINDOW = 180000
 export const GREETING_NATIVE = 5000
 export const GREETING_MARGIN = 5000
@@ -24,6 +26,8 @@ export function nextGreetingAt(now: number, nextClaimAt: number, claimsPerMinute
 }
 /** How long a verified greeting waits between checks while rules verification is off, since only turning it on can change the answer */
 export const GREETING_HELD = 600000
+/** How long it waits between checks after its first day. Whoever verifies is greeted at once anyway, so few checks are enough for the others */
+export const GREETING_LONG_HELD = 6 * 3600000
 export const greetingRoutes: GreetingsRoute[] = ["welcome", "dm", "goodbye"]
 export const defaultGreetings = (): GreetingsSettings => ({
     routes: {

@@ -32,6 +32,10 @@ import {
 } from "./greetingsDomain.ts"
 /** Greetings of a channel NeonFlux cannot post in that are put off together */
 const CHANNEL_BATCH = 100
+/** From the first refusal of its channel on a greeting has a day left, so a channel repaired weeks later greets nobody who has long settled in */
+const lastDay = (row: Doc<"greetingDeliveries">, now: number) => ({
+    pendingExpiresAt: Math.min(row.pendingExpiresAt, now + GREETING_DAY),
+})
 type GreetingRead = MutationCtx | QueryCtx
 export const readGreetingSettings = (ctx: GreetingRead, serverId: string) =>
     ctx.db
@@ -329,12 +333,17 @@ export const defer = serviceMutation({
                 .take(CHANNEL_BATCH)
             for (const other of due)
                 if (other.channelId === row.channelId && other.active && other.claimedAt === undefined)
-                    await ctx.db.patch(other._id, { reason: "eligibility", nextCheckAt: now + input.channelWaitMs })
+                    await ctx.db.patch(other._id, {
+                        reason: "eligibility",
+                        nextCheckAt: now + input.channelWaitMs,
+                        ...lastDay(other, now),
+                    })
         }
         await ctx.db.patch(row._id, {
             state: input.reason === "verification" ? "waiting" : "ready",
             reason: input.reason,
             nextCheckAt: now + (input.channelWaitMs ?? 60000),
+            ...(input.channelWaitMs === undefined ? {} : lastDay(row, now)),
         })
         return { deferred: true }
     },

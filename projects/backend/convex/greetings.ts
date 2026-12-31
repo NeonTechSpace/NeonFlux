@@ -41,6 +41,8 @@ import {
     GREETING_DAY,
     GREETING_BATCH,
     GREETING_HELD,
+    GREETING_LONG_HELD,
+    GREETING_VERIFY,
 } from "./greetingsDomain.ts"
 import { onboardingChecklist, withChecklist } from "./onboarding.ts"
 import {
@@ -159,7 +161,7 @@ async function admit(ctx: MutationCtx, member: Doc<"greetingMembers">, destinati
         state: rendered ? (waiting ? "waiting" : "ready") : "failed",
         active: rendered,
         createdAt: now,
-        pendingExpiresAt: now + GREETING_DAY,
+        pendingExpiresAt: now + (waiting ? GREETING_VERIFY : GREETING_DAY),
         nextCheckAt: now,
         ...(config.channelId ? { channelId: config.channelId } : {}),
         ...(waiting && rendered ? { reason: "verification" as const } : {}),
@@ -589,7 +591,10 @@ export const discover = serviceMutation({
                 ack.panelName === open.panel.name &&
                 ack.rulesRevision === open.published.revision
             // Accepting the rules makes the greeting ready at once, so until then nothing new comes of asking every minute
-            await ctx.db.patch(row._id, { nextCheckAt: now + (accepted ? 60000 : GREETING_HELD) })
+            await ctx.db.patch(row._id, {
+                nextCheckAt:
+                    now + (accepted ? 60000 : now - row.createdAt < GREETING_DAY ? GREETING_HELD : GREETING_LONG_HELD),
+            })
             if (!accepted) continue
             const owner = await ctx.db
                 .query("roleOwnership")

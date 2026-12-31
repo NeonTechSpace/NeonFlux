@@ -337,7 +337,8 @@ once per ten minutes. The greeting is handed out at the first check after DEFCON
 24 hours have not passed. While rules verification is not usable, which means the setting is off or the verification
 panel is disabled, being withdrawn, unpublished or edited but not republished, `discover` moves a waiting verified
 greeting's check ten minutes ahead instead of one. It goes back to one minute at the first check after verification is
-usable, up to ten minutes later. Pending work expires after 24 hours, grants after 180 seconds, and native requests are
+usable, up to ten minutes later. After its first day a greeting that waits for the rules is checked every six hours.
+Pending work expires after 24 hours, a greeting that waits for the rules after 30 days, grants after 180 seconds, and native requests are
 bounded to five seconds. Claimed sends are never replayed. One server-wide budget spaces claims across the three routes,
 ten per minute by default and configurable from 1 to 60. Workers read deliveries and members in bounded pages. A member
 record expires 365 days after the join it records, or one day after the member leaves, and a later presence check does

@@ -903,6 +903,62 @@ test("Verified wake accepts preexisting unowned access only with current acknowl
     const g = await reserved(f, current)
     assert.equal((await read(await f.dispatch(g, current))).claimed, true)
 })
+for (const [days, when] of [
+    [0, "on the day they joined"],
+    [2, "two days later"],
+    [29, "weeks later"],
+] as const)
+    test(`Someone whom another member lets in by giving the role is greeted at once, ${when}`, async (test) => {
+        const f = fixture(test)
+        await f.template()
+        await f.configure("welcome", "verified")
+        await f.verification()
+        const joined = f.member()
+        await read(await f.join(joined))
+        const first = await read(await f.http("/greetings/discover", { serverId: "1" }))
+        assert.deepEqual([first.examined, first.queued], [1, 0])
+        f.advance(days * 86400000 + 60000)
+        await f.t.run((ctx) => retentionPass(ctx, cleanupGreetings))
+        assert.equal((await read(await f.pending())).candidates.length, 0)
+        // Nobody accepted anything here. The role alone says it, as Fluxer shows it after someone gave it
+        const admitted = { ...joined, roleIds: ["40"] }
+        const { recorded } = await read(
+            await f.http("/greetings/observe", {
+                serverId: "1",
+                operation: { type: "present", expectedGeneration: 1, observedAt: f.now(), member: admitted },
+            }),
+        )
+        assert.equal(recorded, true)
+        const g = await reserved(f, admitted)
+        assert.equal((await read(await f.dispatch(g, admitted))).claimed, true)
+    })
+test("A greeting that waits for the rules is checked rarely after its first day, ends after a month and has a day left once its channel is closed", async (test) => {
+    const f = fixture(test)
+    await f.template()
+    await f.configure("welcome", "verified")
+    await read(await f.join())
+    const discover = async () => (await read(await f.http("/greetings/discover", { serverId: "1" }))).examined
+    f.advance(86400000)
+    assert.equal(await discover(), 1)
+    assert.equal((await read(await f.pending())).nextCheckAt, f.now() + 6 * 3600000)
+    const row = async () => (await f.t.run((c) => c.db.query("greetingDeliveries").collect()))[0]!
+    assert.equal((await row()).pendingExpiresAt, 1700000000000 + 30 * 86400000)
+    const { deliveryNo: _no, ...rest } = await row()
+    await read(
+        await f.http("/greetings/defer", {
+            serverId: "1",
+            deliveryId: rest._id,
+            route: rest.route,
+            routeRevision: rest.routeRevision,
+            userId: rest.userId,
+            joinedAt: rest.joinedAt,
+            memberGeneration: rest.memberGeneration,
+            reason: "eligibility",
+            channelWaitMs: 60000,
+        }),
+    )
+    assert.equal((await row()).pendingExpiresAt, f.now() + 86400000)
+})
 test("Bounded startup discovery wakes an already-current acknowledgment without granting native access", async (test) => {
     const f = fixture(test)
     await f.template()
