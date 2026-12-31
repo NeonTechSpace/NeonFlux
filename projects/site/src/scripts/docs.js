@@ -218,6 +218,33 @@ if (wayChoices.length) {
         })
 }
 
+/* ---------- the hosting plan: It keeps what was picked, and its guides lead back to it ---------- */
+const plan = $("install"),
+    planBack = document.querySelector(".plan-back")
+if (plan || planBack) {
+    let kept = null
+    try {
+        kept = JSON.parse(localStorage.getItem("nf.plan"))
+    } catch {
+        // Storage is blocked or holds something else, so there is no plan
+    }
+    if (plan) {
+        const routes = [...plan.querySelectorAll('[name="route"]')],
+            web = $("include-web")
+        for (const route of routes) if (route.id === kept?.route) route.checked = true
+        web.checked ||= kept?.web === true
+        plan.addEventListener("change", () => {
+            try {
+                const route = routes.find((choice) => choice.checked)?.id
+                localStorage.setItem("nf.plan", JSON.stringify({ route, web: web.checked }))
+            } catch {
+                // The choice lasts for this page
+            }
+        })
+    }
+    if (planBack) planBack.hidden = !kept || !planBack.dataset.plan.split(" ").includes(kept.route)
+}
+
 /* ---------- a command in a step is copied with one press ---------- */
 for (const code of document.querySelectorAll(".prose ol code")) {
     if (!/^[!@]/.test(code.textContent) || code.closest("a")) continue

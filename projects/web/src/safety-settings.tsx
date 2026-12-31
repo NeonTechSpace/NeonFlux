@@ -425,14 +425,18 @@ export function SafetySettings(props: ConfigSectionProps<"moderation">) {
                                 </>
                             ),
                         })}
-                        {props.openSection && (
-                            <button type="button" className="secondary" onClick={() => props.openSection?.("lockdown")}>
-                                Go to Lockdown
-                            </button>
-                        )}
                     </div>
                 }
-            />
+            >
+                {props.openSection && (
+                    <p className="guards-away">
+                        <span>To close the whole server at once</span>
+                        <button type="button" className="secondary" onClick={() => props.openSection?.("lockdown")}>
+                            Go to Lockdown
+                        </button>
+                    </p>
+                )}
+            </Guards>
 
             <Guards name="Spam and link filters" control={power("automod", "Spam and link filters")}>
                 {rules.map((rule) => {

@@ -26,6 +26,18 @@
     align-items: start;
     gap: 12px;
 }
+/* What reaches further than the choice above it stands apart from it */
+.guards-away {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    margin: 20px 0 0;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+}
 @container guards (min-width: 640px) {
     .guards-head {
         grid-template-columns: minmax(0, 1fr) auto;

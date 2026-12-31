@@ -34,6 +34,15 @@ const index = flat.findIndex((page) => page.slug === slug)
 const previous = index > 0 ? flat[index - 1] : undefined
 const next = index >= 0 ? flat[index + 1] : undefined
 const showPlan = hasInstallPlan(target) && slug === "self-hosting/overview"
+// The guides a plan leads through, by the way of hosting that was picked in it
+const planned = {
+    "self-hosting/docker-compose": "compose",
+    "self-hosting/portainer": "stack",
+    "self-hosting/managed-cloud": "cloud",
+    "self-hosting/bot": "source",
+    "self-hosting/backend": "source",
+    "self-hosting/dashboard": "compose stack cloud source",
+}[slug]
 // Every page has its parts on the right, so the columns stay where they are from page to page
 const outline = onHome
     ? HOME_PARTS
@@ -240,6 +249,13 @@ const speculation = {
                                 ))
                         }
                     </header>
+                    {
+                        planned && (
+                            <p class="plan-back" data-plan={planned} data-pagefind-ignore hidden>
+                                <a class="go" href={`${pageHref(target, "self-hosting/overview")}#install`}>Your plan</a>
+                            </p>
+                        )
+                    }
                     {
                         !onHome && outline.length > 1 && (
                             <div class="mobile-outline" data-pagefind-ignore>

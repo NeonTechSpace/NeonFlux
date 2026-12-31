@@ -1491,6 +1491,10 @@ html:not([data-bar-hidden]) .narrow {
 .go:hover::after {
     translate: 4px 0;
 }
+.plan-back a::after {
+    order: -1;
+    rotate: 180deg;
+}
 .quick {
     display: flex;
     flex-wrap: wrap;
