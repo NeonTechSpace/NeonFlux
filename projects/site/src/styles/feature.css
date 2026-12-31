@@ -1392,11 +1392,13 @@ html[data-still] .plus.new {
     .plus.new {
         font-size: 24px;
     }
+    /* A wide object gives way, so the longest word of a title keeps its place beside it */
     .f-top {
+        grid-template-columns: fit-content(25cqw) minmax(0, 1fr);
         padding-top: 82px;
     }
     .f-top h1 {
-        font-size: clamp(38px, 11.4cqw, 54px);
+        font-size: clamp(32px, 11cqw, 54px);
     }
     .f-page section {
         padding-block: 44px;

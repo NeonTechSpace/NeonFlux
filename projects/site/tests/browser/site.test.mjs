@@ -445,6 +445,24 @@ test("Whoever writes in the evening's chat gets the level the bot would give", a
     await page.locator("#evening .say", { hasText: "level 1 with 105 XP" }).waitFor()
 })
 
+test("The title of every feature page stays on a phone's screen, also beside a wide object", async (t) => {
+    const page = await open(t, "/features/", PHONE)
+    for (const feature of FE) {
+        await page.goto(origin + featurePath(feature))
+        for (const width of [320, 390]) {
+            await page.setViewportSize({ width, height: 844 })
+            const end = await page.evaluate(async () => {
+                await document.fonts.ready
+                await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+                const range = document.createRange()
+                range.selectNodeContents(document.querySelector("h1"))
+                return Math.max(...[...range.getClientRects()].map((line) => line.right))
+            })
+            assert.ok(end <= width, `${feature.d} ends at ${end} on a screen of ${width}`)
+        }
+    }
+})
+
 test("Every example on a feature page answers to its first button", async (t) => {
     for (const feature of FE) {
         const page = await open(t, featurePath(feature), PHONE)
