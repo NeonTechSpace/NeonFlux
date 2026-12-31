@@ -1936,12 +1936,9 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
                 navigate: () => {},
             }),
         )
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10))
-        })
-        assert.equal(postCalls, 1)
         const account = () => ui.getByRole("button", { name: "Account: Skew user" })
-        assert.ok(account())
+        await waitFor(() => assert.ok(account()))
+        assert.equal(postCalls, 1)
 
         // Brief 1s hide with skewed client clock never triggers false stale-session lock
         visibility = "hidden"
@@ -1971,11 +1968,8 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
         assert.equal(postCalls, 2, "in-flight refresh is reused instead of cancelled and duplicated")
         assert.equal(signals[1]?.aborted, false, "in-flight POST /api/session signal is never aborted")
 
-        await act(async () => {
-            resolveInFlight?.(Response.json(skewedSession()))
-            await new Promise((resolve) => setTimeout(resolve, 10))
-        })
-        assert.equal(ui.queryByText("Read only"), null)
+        resolveInFlight!(Response.json(skewedSession()))
+        await waitFor(() => assert.ok(!ui.queryByText("Read only")))
         await click(account())
 
         // Sign-out clears neonflux.overview.mode:* keys alongside drafts and catalog cache
@@ -2000,11 +1994,8 @@ test("Tab-return uses clock-skew-safe leaseRemainingMs, preserves in-flight sess
                 },
             }),
         })
-        await act(async () => {
-            fireEvent.click(ui.getByRole("button", { name: "Sign out" }))
-            await new Promise((resolve) => setTimeout(resolve, 10))
-        })
-        assert.deepEqual(replaced, ["/"])
+        fireEvent.click(ui.getByRole("button", { name: "Sign out" }))
+        await waitFor(() => assert.deepEqual(replaced, ["/"]))
         assert.equal(originalWindow.sessionStorage.getItem("neonflux.overview.mode:2"), null)
         assert.equal(originalWindow.sessionStorage.getItem("other.keep"), "yes")
         ui.unmount()
