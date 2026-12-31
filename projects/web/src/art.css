@@ -293,29 +293,17 @@ button.mascot-stage:focus-visible,
 .live-layer-files-front {
     animation: nf-drawer-file 3.6s ease-in-out 0.7s infinite backwards;
 }
-/* monitoring-telescope: it looks around on its tripod while the stars twinkle */
+/* monitoring-telescope: it looks around on its tripod */
 .live-layer-telescope {
     transform-origin: 45.4% 53%;
     animation: nf-telescope-look 5.4s ease-in-out infinite;
-}
-.live-layer-star-big {
-    transform-origin: 82.5% 47.9%;
-    animation: nf-stars-twinkle 2.2s ease-in-out infinite;
-}
-.live-layer-star-small {
-    transform-origin: 27.3% 28.3%;
-    animation: nf-stars-twinkle 2.9s ease-in-out -0.8s infinite;
-}
-.live-layer-star-little {
-    transform-origin: 63% 58.6%;
-    animation: nf-stars-twinkle 1.9s ease-in-out -1.3s infinite;
 }
 /* logs-scroll: unfurling parchment paper */
 .live-layer-paper {
     transform-origin: 54% 25%;
     animation: nf-scroll-unfurl 3.1s ease-in-out infinite;
 }
-/* toolbox: hinged lid peek, playful wrench rock, bouncy vial tilt */
+/* toolbox: hinged lid peek, playful wrench rock, small screwdriver tilt */
 .live-layer-lid {
     transform-origin: 58% 49%;
     animation: nf-toolbox-lid 3.5s ease-in-out infinite;
@@ -324,9 +312,9 @@ button.mascot-stage:focus-visible,
     transform-origin: 46% 55%;
     animation: nf-toolbox-wrench 2.5s ease-in-out infinite;
 }
-.live-layer-vial {
+.live-layer-screwdriver {
     transform-origin: 63% 58%;
-    animation: nf-toolbox-vial 2.9s ease-in-out -0.6s infinite;
+    animation: nf-toolbox-screwdriver 2.9s ease-in-out -0.6s infinite;
 }
 @media (hover: hover) {
     .living:hover .live-object {
@@ -351,19 +339,6 @@ button.mascot-stage:focus-visible,
     }
     50% {
         transform: rotate(4deg);
-    }
-}
-@keyframes nf-stars-twinkle {
-    0%,
-    100% {
-        transform: scale(0.88);
-        opacity: 0.35;
-        filter: drop-shadow(0 0 2px rgb(255 214 110 / 24%));
-    }
-    50% {
-        transform: scale(1.15);
-        opacity: 1;
-        filter: drop-shadow(0 0 8px rgb(255 214 110 / 70%));
     }
 }
 @keyframes nf-scroll-unfurl {
@@ -393,7 +368,7 @@ button.mascot-stage:focus-visible,
         transform: translateY(-7%) rotate(11deg);
     }
 }
-@keyframes nf-toolbox-vial {
+@keyframes nf-toolbox-screwdriver {
     0%,
     100% {
         transform: translateY(0) rotate(-7deg);

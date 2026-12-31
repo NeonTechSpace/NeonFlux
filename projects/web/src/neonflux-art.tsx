@@ -196,7 +196,7 @@ export type LiveObjectName = "toolbox" | "logs-scroll" | "monitoring-telescope" 
 const LIVE_OBJECTS: Record<LiveObjectName, { dir: string; layers: readonly string[] }> = {
     toolbox: {
         dir: "/art/parts/04-toolbox",
-        layers: ["outline", "lid", "box", "wrench", "vial", "front"],
+        layers: ["outline", "lid", "box", "wrench", "screwdriver", "front"],
     },
     "logs-scroll": {
         dir: "/art/parts/09-logs-scroll",
@@ -204,7 +204,7 @@ const LIVE_OBJECTS: Record<LiveObjectName, { dir: string; layers: readonly strin
     },
     "monitoring-telescope": {
         dir: "/art/parts/71-monitoring-telescope",
-        layers: ["outline", "tripod", "telescope", "star-big", "star-small", "star-little"],
+        layers: ["outline", "tripod", "telescope"],
     },
     "transcripts-drawer": {
         dir: "/art/parts/70-transcripts-drawer",

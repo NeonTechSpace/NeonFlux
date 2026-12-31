@@ -59,7 +59,7 @@ The footer is the ground the current runs into, on every page. It has its own su
 
 Every picture goes through [Picture.astro](../projects/site/src/components/Picture.astro), which reads the size of the file and never shows it larger than its own pixels divided by 1.5. A test checks every built page for it. The painted objects have their source in `public/art/big/`. After one of them changed, `node scripts/pictures.mjs` in `projects/site/` makes the smaller ones
 
-A shared feature page and its guides show a preview of their own from `public/previews/`. `node scripts/previews.mjs` draws them from the feature's object, headline and short line in `src/features.js`, with the Chromium of the dashboard's browser tests, so it runs again after one of those changed
+A shared feature page and its guides show a preview of their own from `public/previews/`, and every other page shows `public/og-image.png` with the robot. `node scripts/previews.mjs` draws them all, a feature's from its object, headline and short line in `src/features.js`, with the Chromium of the dashboard's browser tests, so it runs again after one of those changed
 
 ### Folding and dual-screen phones
 
