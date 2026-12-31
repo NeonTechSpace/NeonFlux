@@ -1,3 +1,4 @@
+import { carryLight } from "./arrival"
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { PointerEvent } from "react"
 import type { DashboardSession } from "@neonflux/backend/dashboard-contracts"
@@ -30,13 +31,6 @@ interface PaletteRowProps {
     showMeta: boolean
     registerOption: (index: number, element: HTMLButtonElement | null) => void
     onHoverIndex: (index: number, clientX: number, clientY: number) => void
-}
-
-/** The page that opens takes up the light of the row that was picked, see shell.css */
-function carryLight() {
-    const root = document.documentElement
-    root.dataset.arrived = ""
-    setTimeout(() => delete root.dataset.arrived, 900)
 }
 
 const PaletteRow = memo(function PaletteRow({

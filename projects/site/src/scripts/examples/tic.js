@@ -1,4 +1,4 @@
-import { pickOne } from "./kit.js"
+import { pickOne, still } from "./kit.js"
 
 export default function start(root) {
     const parts = [...root.querySelectorAll("[data-only]")]
@@ -8,4 +8,6 @@ export default function start(root) {
     }
     pickOne(root.querySelector(".words"), look)
     look("riley")
+    // Whoever follows the ticket here from its code sees where it goes on, once
+    if (location.hash === "#sample" && !still()) root.querySelector(".seen").classList.add("lit")
 }

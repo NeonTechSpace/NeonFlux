@@ -1,3 +1,4 @@
+import { lightArrival } from "./arrival"
 import { createContext, useContext, useEffect, useId, useRef, useState } from "react"
 import type { CSSProperties, MouseEvent, ReactNode } from "react"
 import { BrandMark } from "./brand-mark"
@@ -466,6 +467,7 @@ export function FeatureHead({
 }) {
     const { area, feature } = placeOf(section)!
     const single = feature.tabs.length === 1
+    useEffect(lightArrival, [])
     return (
         <header className="feature-head" data-parts={single ? undefined : "true"}>
             {/* Where the features next to this one have no list, the way back to them stands here */}

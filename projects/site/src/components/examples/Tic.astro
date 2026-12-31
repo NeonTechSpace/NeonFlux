@@ -1,4 +1,5 @@
 ---
+import { ticketSettings } from "../../dashboard-url.js"
 import Say from "../Say.astro"
 
 const eyes = [
@@ -41,4 +42,8 @@ const eyes = [
             <Say who="Lea" hue={300}>See you there</Say>
         </div>
     </div>
+    <p class="elsewhere">
+        <a href={ticketSettings}>How staff set this up</a>
+        <a href="https://fluxerly.neontechspace.com/playground/#tickets" target="_blank" rel="noopener">Build a small one in code</a>
+    </p>
 </div>

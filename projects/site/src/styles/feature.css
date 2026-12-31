@@ -271,6 +271,49 @@ html[data-still] .ex-auto .struck::after {
 .f-art {
     transition: opacity 400ms ease;
 }
+/* The same ticket in its other two places. The lifebuoy's light runs along the edge of what leads there, and of what it leads to */
+.elsewhere {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 34px;
+    margin-top: calc(26px * var(--fs));
+}
+.nf .elsewhere a {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    font-weight: 600;
+}
+.elsewhere a::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 6px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #2dd6c8, #7ef3e6 38%, #2dd6c8 55%, rgb(45 214 200 / 0.25));
+    background-size: 220% 100%;
+    background-position: 100% 0;
+    transition: background-position 420ms var(--spring);
+}
+.elsewhere a:is(:hover, :focus-visible)::after {
+    background-position: 0 0;
+}
+html[data-still] .elsewhere a::after {
+    transition: none;
+}
+.ex-tic .seen.lit {
+    animation: tic-lit 620ms ease-out 260ms backwards;
+}
+@keyframes tic-lit {
+    0%,
+    100% {
+        outline: 2px solid transparent;
+    }
+    35% {
+        outline: 2px solid #5fe9db;
+    }
+}
 .f-art[data-quiet] {
     opacity: 0.4;
 }
