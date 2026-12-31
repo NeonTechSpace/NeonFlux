@@ -30,7 +30,13 @@ import { readVoiceAuthority } from "./voice-permissions.ts"
 import { VoiceStoreError, type VoiceStore } from "./voice-store.ts"
 import { voiceGeneratorLimit, voiceRoomLimit, voiceRuntimes, type VoiceRuntime } from "./voice-worker.ts"
 import { isConfined } from "./jail-memory.ts"
-import { memberTimeout, readSafetyAuthority, SafetyPermissionError, shareServerReads } from "./safety-permissions.ts"
+import {
+    memberTimeout,
+    readSafetyAuthority,
+    SafetyPermissionError,
+    shareServerReads,
+    type SafetyAuthority,
+} from "./safety-permissions.ts"
 import { fixSentence, nativeFix, pauseFix, permissionNames } from "./permission-fix.ts"
 import { clip, code, commandHelp, replyCard, replyText, type Card } from "./reply-style.ts"
 import { sourceTimestamp } from "./responses.ts"
@@ -663,9 +669,13 @@ const roomView = (
     region: channel.rtcRegion ?? null,
 })
 
+/** Who takes over a room while its owner is still in it: The server owner, Administrators and whoever has Manage roles in the whole server */
+const claimsAnyRoom = (client: Client, { isOwner, guild, actor, roles }: SafetyAuthority) =>
+    isOwner || permissionBits.has(client.permissions.calculate({ guild, member: actor, roles }), "ManageRoles")
+
 /**
- * A member in a room takes it over once its owner left, or the owner or staff give it to a member in it. Who is in a room comes from
- * the voice tracker, which knows nothing until Fluxer sends its voice list. A new owner of a hidden or locked room gets the access hide
+ * A member in a room takes it over once its owner left, and whoever may take any room at once. Or the owner or staff give it to a member in it.
+ * Who is in a room comes from the voice tracker, which knows nothing until Fluxer sends its voice list. A new owner of a hidden or locked room gets the access hide
  * gives. roomId names the room a panel reaction or a website request is about, and a claim then needs the member in that room
  */
 function handOverRoom(
@@ -712,7 +722,8 @@ function handOverRoom(
         if (!occupants) return refused(notReady)
         if (command.type === "claim") {
             if (room.ownerId === authorId) return refused("You already own this room")
-            if (occupants.includes(room.ownerId)) return refused("The owner is still in this room")
+            if (occupants.includes(room.ownerId) && !claimsAnyRoom(client, authority))
+                return refused("The owner is still in this room")
         } else {
             if (room.ownerId !== authorId && !checked.staff)
                 return refused(`Only the room owner or ${staffRule} can give this room away`)

@@ -1536,7 +1536,7 @@ A member who joins a generator voice channel gets a room of their own, and NeonF
 | `!voice hide`, `!voice show`                                   | Owner, staff       | Hide the room from everyone without explicit access, or show it again                                |
 | `!voice allow @member`, `!voice block @member`                 | Owner, staff       | Let a member see and join the room, or stop them from doing so                                       |
 | `!voice limit <0-99>`                                          | Owner, staff       | Set the member limit, with 0 for no limit                                                            |
-| `!voice claim`                                                 | Member in the room | Take over the room the member is in when its owner is not in it, unless the member owns another room |
+| `!voice claim`                                                 | Member in the room | Take over the room the member is in when its owner is not in it, unless the member owns another room. The server owner, Administrators and members with Manage roles in the server can at any time |
 | `!voice transfer @member`                                      | Owner, staff       | Give the room to a member who is in it, is not a bot and owns no other room                          |
 
 Room commands act on the room the member owns. Put `#room` after the verb, such as `!voice limit #room 5`, to choose another room. Staff means the server owner, an Administrator or a member with a moderation staff role and Manage channels, the same rule as `!mod slowmode`. Generator commands are staff commands, and room commands are member commands that DEFCON 2 pauses
@@ -1573,7 +1573,7 @@ Each new room, group rooms included, gets a card in its own chat unless its gene
 | 🙈 | Hides the room, or shows a hidden one | Owner, staff |
 | 🔼 | Raises the member limit by one, up to 99. A room with no limit keeps none | Owner, staff |
 | 🔽 | Lowers the member limit by one, down to 1. A room with no limit starts at the members inside | Owner, staff |
-| 👑 | Claims the room once its owner left | A member in that room |
+| 👑 | Claims the room once its owner left | A member in that room, or at any time the server owner, an Administrator or a member with Manage roles in the server |
 
 A reaction follows the rule of the command it stands for, DEFCON included. NeonFlux removes the member's reaction either way, and a refused reaction is explained with a note under the card that goes after 15 seconds. Jailed members get none. Removing a limit stays with `!voice limit 0` and the website. A reaction whose native change cannot be confirmed is not repeated, so the member reacts again after checking the room
 

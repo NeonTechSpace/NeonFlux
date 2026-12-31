@@ -2228,6 +2228,53 @@ test("a member in a room whose owner left claims it and controls it at once, and
     )
 })
 
+test("the server owner, Administrators and people with Manage roles claim a room while its owner is in it, nobody else does", async () => {
+    const helperId = "6020",
+        channelHelperId = "6021"
+    await run({ generators: [generator()], rooms: [room("7001"), room("7002", "6030")] }, (bot, native, memory) =>
+        Effect.gen(function* () {
+            const f = bot.fixtures,
+                managesRoles = f.role({ position: 5, permissions: Permissions.ManageRoles.toString() })
+            native.roles.remove()
+            bot.rest.respond("GET /guilds/:id/roles", {
+                body: [f.role({ id: f.ids.guild, permissions: "0" }), native.botRole, native.adminRole, managesRoles],
+            })
+            bot.rest.respond(`GET /guilds/:id/members/${helperId}`, {
+                body: f.member({ user: f.user({ id: helperId }), roles: [managesRoles.id] }),
+            })
+            // Manage roles in the room alone, such as its own permissions give, is no right over the rooms of others
+            native.overwriteState.set("7001", [
+                { id: channelHelperId, type: 1, allow: String(Permissions.ManageRoles), deny: "0" },
+            ])
+            const people = [ownerId, strangerId, channelHelperId, helperId, adminId, serverOwnerId]
+            yield* snapshot(
+                bot,
+                people.map((userId, index) => voice(bot, userId, "7001", `c${index}`)),
+            )
+            const owners: (string | undefined)[] = []
+            for (const userId of [strangerId, channelHelperId, helperId, adminId, serverOwnerId]) {
+                yield* say(bot, userId, "!voice claim")
+                yield* bot.idle()
+                owners.push(memory.rooms.get("7001")?.ownerId)
+            }
+            assert.deepEqual(owners, [ownerId, ownerId, helperId, adminId, serverOwnerId])
+            assert.deepEqual(replies(native), [
+                "The owner is still in this room",
+                "The owner is still in this room",
+                "You own this room now",
+                "You own this room now",
+                "You own this room now",
+            ])
+            // The claim still takes only the room they are in
+            yield* bot.emit("VOICE_STATE_UPDATE", voice(bot, adminId, null, "c4"))
+            yield* say(bot, adminId, "!voice claim")
+            yield* bot.idle()
+            assert.equal(replies(native).at(-1), "Join the voice room you want to claim first")
+            assert.equal(memory.rooms.get("7001")?.ownerId, serverOwnerId)
+        }),
+    )
+})
+
 test("an owner gives their room to a member in it, never to someone outside, a bot or another room's owner", async () => {
     await run({ generators: [generator()], rooms: [room("7001"), room("7002", adminId)] }, (bot, native, memory) =>
         Effect.gen(function* () {

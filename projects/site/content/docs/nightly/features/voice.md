@@ -76,6 +76,7 @@ On the dashboard, open the channel in the list for the same settings. They reach
 - A room is deleted after it has been empty for 45 seconds, together with its chat. NeonFlux deletes only rooms it made. When Fluxer refuses, it tries again as long as the room stays empty
 - A member owns one room at a time. Joining the channel again moves them back to it
 - When the owner leaves, the room stays while somebody is inside. `!voice claim` takes it over, and `!voice transfer @member` hands it to someone in it
+- The server owner and anyone with Administrator or Manage roles can claim the room they are in at any time, also while its owner is there
 - Fluxer lets no bot move the server owner or members ranked at or above it. Their room is made all the same, and a link to it appears in the chat of the channel they joined
 - Fluxer's app sometimes drops out of voice when a bot moves someone. Whoever that happens to gets the link as well, and joining the channel again moves them again
 - If no room opens, `!setup voice` names the permission NeonFlux is missing
@@ -85,17 +86,17 @@ On the dashboard, open the channel in the list for the same settings. They reach
 
 These act on the room the member owns:
 
-| Command                                        | Who                | What it does                                     |
-| ---------------------------------------------- | ------------------ | ------------------------------------------------ |
-| `!voice rename <name>`                         | Owner, staff       | Renames the room                                 |
-| `!voice limit <0-99>`                          | Owner, staff       | Sets how many can join, 0 for no limit           |
-| `!voice lock`, `!voice unlock`                 | Owner, staff       | Stops new members joining, or lets them in again |
-| `!voice hide`, `!voice show`                   | Owner, staff       | Hides the room, or shows it again                |
-| `!voice allow @member`, `!voice block @member` | Owner, staff       | Lets a member see and join, or keeps them out    |
-| `!voice claim`                                 | Anyone in the room | Takes over the room when its owner is not in it  |
-| `!voice transfer @member`                      | Owner, staff       | Gives the room to a member who is in it          |
-| `!voice region <region-ID\|auto>`              | Owner, staff       | Chooses the voice server                         |
-| `!voice panel`                                 | Owner, staff       | Posts the card again                             |
+| Command                                        | Who                | What it does                                                                   |
+| ---------------------------------------------- | ------------------ | ------------------------------------------------------------------------------ |
+| `!voice rename <name>`                         | Owner, staff       | Renames the room                                                               |
+| `!voice limit <0-99>`                          | Owner, staff       | Sets how many can join, 0 for no limit                                         |
+| `!voice lock`, `!voice unlock`                 | Owner, staff       | Stops new members joining, or lets them in again                               |
+| `!voice hide`, `!voice show`                   | Owner, staff       | Hides the room, or shows it again                                              |
+| `!voice allow @member`, `!voice block @member` | Owner, staff       | Lets a member see and join, or keeps them out                                  |
+| `!voice claim`                                 | Anyone in the room | Takes over the room when its owner is not in it. With Manage roles at any time |
+| `!voice transfer @member`                      | Owner, staff       | Gives the room to a member who is in it                                        |
+| `!voice region <region-ID\|auto>`              | Owner, staff       | Chooses the voice server                                                       |
+| `!voice panel`                                 | Owner, staff       | Posts the card again                                                           |
 
 Staff put the room after the word, as in `!voice limit #room 5`. `claim` and `transfer` take no room, so staff without a room of their own use `transfer` while they are inside the one they mean
 

@@ -16,7 +16,7 @@ export type VoiceCommand =
     | { type: "generator-remove"; channelId: string }
     | { type: "generator-set"; channelId: string; patch: VoiceGeneratorPatch }
     | VoiceRoomControl
-    /** A member in a room whose owner left takes it, or its owner or staff give it to a member in it */
+    /** A member in a room whose owner left takes it, or someone with Manage roles at any time. Or its owner or staff give it to a member in it */
     | { type: "claim" }
     | { type: "transfer"; userId: string }
 
@@ -26,7 +26,7 @@ export const voiceHelp = [
     "!voice hide|show: Hide your room or show it again",
     "!voice allow|block @member: Let a member in or keep them out",
     "!voice limit <0-99>: Your room's member limit, 0 for none",
-    "!voice claim: Take over the room you are in when its owner left",
+    "!voice claim: Take over the room you are in when its owner left, or at any time with Manage roles",
     "!voice generator add <name> [category-ID|none]: Add a channel that makes a room for each member who joins, such as Join to create",
     "!voice generator list: The room generators",
     "Send !voice help all for the other commands",

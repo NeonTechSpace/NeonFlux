@@ -75,7 +75,10 @@ test("voice commands use plain verbs for generators and room owners", () => {
     assert.deepEqual(parseVoiceCommand(["claim"]), { type: "claim" })
     assert.deepEqual(parseVoiceCommand(["transfer", "<@88>"]), { type: "transfer", userId: "88" })
     assert.equal(voicePublic(parseVoiceCommand(["claim"])), true)
-    assert.match(voiceHelp, /^!voice claim: Take over the room you are in when its owner left$/m)
+    assert.match(
+        voiceHelp,
+        /^!voice claim: Take over the room you are in when its owner left, or at any time with Manage roles$/m,
+    )
     assert.match(voiceHelpAll.join("\n"), /^!voice transfer @member: Give your room to someone in it$/m)
 })
 
