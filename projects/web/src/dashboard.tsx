@@ -64,6 +64,7 @@ import { ServerPicker } from "./server-picker"
 import {
     AccountContext,
     AreaNav,
+    FeatureArt,
     FeatureHead,
     FeatureNav,
     OwnPagesContext,
@@ -1050,6 +1051,7 @@ export function ServerDashboard({
         // Explicit links stay when what the server offers changes
         const shown = shownMemberFeature,
             pages = ownPages!.pages,
+            opened = shown ?? own,
             named = own ? memberFeatureNames[own] : sectionNames[section]
         return (
             <OwnPagesContext.Provider value={ownPages}>
@@ -1073,6 +1075,7 @@ export function ServerDashboard({
                                     </svg>
                                 </a>
                             )}
+                            {opened && <FeatureArt name={memberFeatureNames[opened]} size={72} />}
                             <h1>{shown || serverId ? named : "Member features"}</h1>
                             {(pages.length > 1 || (!shown && pages.length > 0)) && (
                                 <TabStrip label="Your pages" open={shown}>

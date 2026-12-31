@@ -469,17 +469,12 @@ kbd {
     overflow-x: auto;
     scrollbar-width: none;
 }
-/* The title has its line for itself, and the tabs follow below it */
-.shell-member .feature-head h1,
+/* The title shares its line with the page's object, and the tabs follow below it */
 .shell-member .feature-tabs {
     flex-basis: 100%;
 }
-/* Beside the way back to the settings, the title takes what is left of its line */
 .shell-member .feature-back {
     display: grid;
-}
-.shell-member .feature-back + h1 {
-    flex: 1 1 0;
 }
 .feature-tabs a {
     position: relative;

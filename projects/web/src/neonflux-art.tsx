@@ -191,7 +191,7 @@ export function useFlipOrder(listRef: RefObject<HTMLElement | null>, orderKey: s
 
 export type EmblemMotion = "lift" | "swing" | "strike" | "spin"
 
-export type LiveObjectName = "toolbox" | "logs-scroll" | "testing-flask" | "data-database"
+export type LiveObjectName = "toolbox" | "logs-scroll" | "monitoring-telescope" | "transcripts-drawer"
 
 const LIVE_OBJECTS: Record<LiveObjectName, { dir: string; layers: readonly string[] }> = {
     toolbox: {
@@ -202,13 +202,13 @@ const LIVE_OBJECTS: Record<LiveObjectName, { dir: string; layers: readonly strin
         dir: "/art/parts/09-logs-scroll",
         layers: ["outline", "bracket", "paper", "top-roll"],
     },
-    "testing-flask": {
-        dir: "/art/parts/10-testing-flask",
-        layers: ["outline", "flask", "water", "check", "glass", "stopper"],
+    "monitoring-telescope": {
+        dir: "/art/parts/71-monitoring-telescope",
+        layers: ["outline", "tripod", "telescope", "star-big", "star-small", "star-little"],
     },
-    "data-database": {
-        dir: "/art/parts/12-data-database",
-        layers: ["outline", "base", "bottom", "third", "second", "top", "stars"],
+    "transcripts-drawer": {
+        dir: "/art/parts/70-transcripts-drawer",
+        layers: ["outline", "cabinet", "inside", "files-back", "files-middle", "files-front", "drawer"],
     },
 }
 

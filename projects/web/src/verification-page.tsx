@@ -203,7 +203,7 @@ function VerificationSession({
                                 <Gate
                                     words={
                                         <>
-                                            <ArtEmblem src="/art/b-36-permission-lock.webp" motion="strike" size={96} />
+                                            <ArtEmblem src="/art/b-60-captcha-puzzle.webp" motion="lift" size={96} />
                                             <h1>{heading}</h1>
                                             <p role="status" aria-live="polite" className="muted">
                                                 Checking sign-in…
@@ -531,7 +531,7 @@ export function VerificationChallenge({
             <Gate
                 words={
                     <>
-                        {result("waiting", ["b-34-welcome-door", "lift"], "You passed", "Your role is on its way")}
+                        {result("waiting", ["b-77-afk-mug", "lift"], "You passed", "Your role is on its way")}
                         {error ? (
                             failure(failedOperation)
                         ) : (
@@ -598,7 +598,7 @@ export function VerificationChallenge({
         <Gate
             words={
                 <>
-                    {!active && <ArtEmblem src="/art/b-36-permission-lock.webp" motion="strike" size={96} />}
+                    {!active && <ArtEmblem src="/art/b-60-captcha-puzzle.webp" motion="lift" size={96} />}
                     <h1>{active ? "Keep the spark in the whirl" : heading}</h1>
                     {/* Said before the start, so reading it takes nothing off the time */}
                     {!active && (
