@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { ConvexClient, ConvexHttpClient } from "convex/browser"
 import { makeFunctionReference, type FunctionReference } from "convex/server"
+import { backendOffset } from "./backend-clock.ts"
 import type { BackendClient } from "./config.ts"
 
 const requestSignal = new AsyncLocalStorage<AbortSignal>()
@@ -31,9 +32,12 @@ function mutationRef(name: string): FunctionReference<"mutation"> {
 export function convexBackendClient(url: string): BackendClient {
     const http = new ConvexHttpClient(url, {
         logger: false,
-        fetch: (input, init) => {
-            const signal = requestSignal.getStore()
-            return fetch(input, { ...init, ...(signal ? { signal } : {}), redirect: "error" })
+        fetch: async (input, init) => {
+            const signal = requestSignal.getStore(),
+                sentAt = Date.now()
+            const answer = await fetch(input, { ...init, ...(signal ? { signal } : {}), redirect: "error" })
+            backendOffset.learn(answer.headers.get("date"), sentAt, Date.now())
+            return answer
         },
     })
     return {

@@ -71,6 +71,8 @@ The function then binds the request to one server, as described in [multi-server
 
 Mutations answer `{ value, dueIn }`. `dueIn` is present when the mutation's writes created background work, in milliseconds from now by the backend clock, so the bot's [work dispatcher](#background-work-dispatch) can run at that time
 
+The backend refuses an observation that is dated more than a second in its future, so a bot whose computer has a clock that runs ahead would lose every welcome, voice XP and other fresh observation. The bot therefore learns from the `Date` header of the backend's answers how far its clock is off, in [backend-clock.ts](../projects/bot/src/backend-clock.ts), and runs on the backend's time once that is more than half a second. It logs a warning at the start when that is a second or more
+
 Every request and answer has a schema in the [contracts package](../projects/contracts/). Each function decodes its request with it before its own checks, refusing a mismatch or an unknown key with `400`, and the bot decodes every answer with it. The backend owns the domain rules. It trusts actor, permission, membership and private-conversation facts only because the bot's key vouches for them, so these fields never authenticate a browser user
 
 Chat commands carry no revision numbers. Where a write needs the revision it changes, the bot reads it from the feature's query right before the write, so of two chat changes the later one wins. Dashboard saves keep their revision checks, as [the dashboard guide](WEB.md#saving-and-live-updates) describes
