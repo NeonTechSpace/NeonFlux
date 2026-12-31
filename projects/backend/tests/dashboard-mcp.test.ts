@@ -7,6 +7,7 @@ import {
     MCP_CREATOR_REFUSED,
     MCP_MAX_TOKENS_PER_SERVER,
     MCP_NAME_MAX_LENGTH,
+    MCP_NO_EXPIRY,
     MCP_TOKEN_PREFIX,
     mcpChannelAllowed,
 } from "@neonflux/contracts/mcp"
@@ -18,6 +19,7 @@ import { configurationOperation } from "../convex/configurationDomain.ts"
 import { metadataConfigurationOperation } from "../convex/metadataLogsStore.ts"
 import { publishingContent } from "../convex/publishingDomain.ts"
 import { structureDraft } from "../convex/structureDomain.ts"
+import { liveGrant } from "../convex/dashboard.ts"
 import { cleanupMcpTokens } from "../convex/dashboardMcp.ts"
 import { convexBackend } from "./convex-backend.ts"
 import { botCall } from "./bot-service.ts"
@@ -2087,6 +2089,128 @@ test("revoked MCP tokens clean up after 30 days from revokedAt, stay behind acti
                 ttlDays: 30,
             }),
         /at most 10 working AI access keys/,
+    )
+})
+
+test("A key without an expiry still works years later, and the clean-up never takes it", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const auth = { sessionToken, serverId: "10" }
+    const { token, record } = await backend.action(api.dashboardMcp.create, {
+        ...auth,
+        name: "Home server",
+        scope: "read-write",
+        ttlDays: null,
+    })
+    assert.equal(record.expiresAt, MCP_NO_EXPIRY)
+    // A change it queues still ends after its two minutes
+    const { jobId } = await backend.mutation(api.dashboardMcp.queueMessage, {
+        bearerToken: token,
+        channelId: "50",
+        content: { content: "Hello" },
+        requestId: "7f1c8a52-3f0e-4c39-8a43-1f6f0b5f9d10",
+    })
+    const waiting = await backend.run(async (ctx) => ctx.db.get(ctx.db.normalizeId("dashboardMessageJobs", jobId)!))
+    assert.equal(waiting!.expiresAt, now + 120000)
+    const audit = await backend.query(api.auditLog.page, { ...auth, feature: "mcp", cursor: null })
+    assert.ok(audit.entries.some(({ summary }) => summary.includes("without an expiry")))
+
+    const start = now
+    now += 3650 * 86400000
+    try {
+        await backend.run((ctx) => cleanupMcpTokens(ctx, now))
+        const seen = await backend.query(api.dashboardMcp.capabilities, { bearerToken: token })
+        assert.deepEqual(seen, { scope: "read-write", readMessages: false })
+    } finally {
+        now = start
+    }
+    for (const ttlDays of [0, 91, 1.5])
+        await assert.rejects(
+            backend.action(api.dashboardMcp.create, { ...auth, name: "Odd", scope: "read", ttlDays }),
+            ConvexError,
+        )
+})
+
+test("Rolling a key gives a new one with the same rights and stops the old one with its waiting changes", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const auth = { sessionToken, serverId: "10" }
+    const create = (name: string, extra: object = {}) =>
+        backend.action(api.dashboardMcp.create, { ...auth, name, scope: "read", ttlDays: 7, ...extra })
+    const reader = await create("Reader", { readMessages: true, channelFilterMode: "denylist", channelIds: ["123"] })
+    const writer = await create("Writer", { scope: "read-write" })
+    // Even a server with every key in use can roll one
+    for (let index = 2; index < MCP_MAX_TOKENS_PER_SERVER; index++) await create(`Client ${index}`)
+
+    const rolled = await backend.action(api.dashboardMcp.roll, { ...auth, tokenId: reader.record.id, ttlDays: null })
+    assert.notEqual(rolled.token, reader.token)
+    const { id, tokenPrefix, createdAt, expiresAt, ...same } = rolled.record
+    assert.deepEqual(
+        { ...reader.record, id, tokenPrefix, createdAt, expiresAt },
+        { ...same, id, tokenPrefix, createdAt, expiresAt },
+    )
+    assert.equal(expiresAt, MCP_NO_EXPIRY)
+    assert.ok(rolled.token.startsWith(tokenPrefix))
+    await assert.rejects(
+        backend.query(api.dashboardMcp.capabilities, { bearerToken: reader.token }),
+        /ended or was removed/,
+    )
+    assert.deepEqual(await backend.query(api.dashboardMcp.capabilities, { bearerToken: rolled.token }), {
+        scope: "read",
+        readMessages: true,
+    })
+
+    const { jobId } = await backend.mutation(api.dashboardMcp.queueMessage, {
+        bearerToken: writer.token,
+        channelId: "50",
+        content: { content: "Hello" },
+        requestId: "7f1c8a52-3f0e-4c39-8a43-1f6f0b5f9d11",
+    })
+    const granted = () =>
+        backend.run(async (ctx) =>
+            liveGrant(ctx, (await ctx.db.get(ctx.db.normalizeId("dashboardMessageJobs", jobId)!))!),
+        )
+    assert.ok(await granted())
+    await backend.action(api.dashboardMcp.roll, { ...auth, tokenId: writer.record.id, ttlDays: 30 })
+    assert.equal(await granted(), null)
+
+    const listed = await backend.query(api.dashboardMcp.list, auth)
+    assert.equal(listed.tokens.filter((row) => row.revokedAt === undefined).length, MCP_MAX_TOKENS_PER_SERVER)
+    const audit = await backend.query(api.auditLog.page, { ...auth, feature: "mcp", cursor: null })
+    const entry = audit.entries.find(({ summary }) => summary.startsWith('Rolled the key "Reader"'))!
+    assert.ok(entry.summary.includes("without an expiry"))
+    assert.ok(!JSON.stringify(audit.entries).includes(rolled.token))
+})
+
+test("Whoever rolls a key becomes its creator, and only a manager of its server can roll one that works", async () => {
+    const { backend, sessionToken } = await setupSession()
+    const auth = { sessionToken, serverId: "10" }
+    const create = (name: string) =>
+        backend.action(api.dashboardMcp.create, { ...auth, name, scope: "read-write", ttlDays: 1 })
+    const patch = (tokenId: string, change: object) =>
+        backend.run((ctx) => ctx.db.patch(ctx.db.normalizeId("dashboardMcpTokens", tokenId)!, change))
+    const { record } = await create("Owner's laptop")
+    const roll = { ...auth, tokenId: record.id, ttlDays: 7 }
+    // Someone else made it and no longer manages the server
+    await patch(record.id, { createdByUserId: "21", createdByUserName: "Former owner", creatorManages: false })
+    await assert.rejects(backend.action(api.dashboardMcp.roll, { ...roll, sessionToken: "invalid" }), /Sign in/)
+    await assert.rejects(backend.action(api.dashboardMcp.roll, { ...roll, serverId: "11" }), /Manage community/)
+    const rolled = await backend.action(api.dashboardMcp.roll, roll)
+    assert.equal(rolled.record.createdByUserId, "20")
+    assert.notEqual(rolled.record.createdByUserName, "Former owner")
+    assert.equal(rolled.record.creatorManages, undefined)
+    await backend.query(api.dashboardMcp.capabilities, { bearerToken: rolled.token })
+
+    await assert.rejects(backend.action(api.dashboardMcp.roll, roll), /no longer works/)
+    const ended = await create("Ended")
+    await patch(ended.record.id, { expiresAt: now })
+    await assert.rejects(
+        backend.action(api.dashboardMcp.roll, { ...roll, tokenId: ended.record.id }),
+        /no longer works/,
+    )
+    const foreign = await create("Other server")
+    await patch(foreign.record.id, { serverId: "11" })
+    await assert.rejects(
+        backend.action(api.dashboardMcp.roll, { ...roll, tokenId: foreign.record.id }),
+        /does not exist/,
     )
 })
 

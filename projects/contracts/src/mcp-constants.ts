@@ -12,6 +12,8 @@ export const MCP_MAX_TOKENS_PER_SERVER = 10
 export const MCP_DEFAULT_TTL_DAYS = 30
 export const MCP_MIN_TTL_DAYS = 1
 export const MCP_MAX_TTL_DAYS = 90
+/** When a key without an expiry ends: The last moment a date can hold */
+export const MCP_NO_EXPIRY = 8_640_000_000_000_000
 export const MCP_NAME_MAX_LENGTH = 64
 export const MCP_MAX_FILTER_CHANNELS = 100
 export const MCP_MAX_MESSAGE_LIMIT = 50
@@ -68,6 +70,7 @@ export interface McpTokenSummary {
     readonly createdByUserId: string
     readonly createdByUserName: string
     readonly createdAt: number
+    /** MCP_NO_EXPIRY for a key without an expiry */
     readonly expiresAt: number
     readonly lastUsedAt?: number
     readonly revokedAt?: number

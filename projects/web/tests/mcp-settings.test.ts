@@ -7,6 +7,7 @@ import type { ConvexReactClient } from "convex/react"
 import {
     MCP_ALLOWED_FAMILIES,
     MCP_BLOCKED_FAMILIES,
+    MCP_NO_EXPIRY,
     type DashboardMcpView,
     type McpChannelFilterMode,
     type McpTokenCreateResult,
@@ -50,7 +51,7 @@ interface CreateCall {
     serverId: string
     name: string
     scope: McpTokenScope
-    ttlDays: number
+    ttlDays: number | null
     readMessages: boolean
     channelFilterMode?: McpChannelFilterMode
     channelIds?: string[]
@@ -67,6 +68,7 @@ function setup(options: { tokens?: McpTokenSummary[]; connected?: boolean; rejec
     const createCalls: CreateCall[] = []
     const revokeCalls: RevokeCall[] = []
     const renameCalls: (RevokeCall & { name: string })[] = []
+    const rollCalls: (RevokeCall & { ttlDays: number | null })[] = []
     let notify = () => {}
     let view: DashboardMcpView = {
         serverId: "2",
@@ -115,6 +117,20 @@ function setup(options: { tokens?: McpTokenSummary[]; connected?: boolean; rejec
                 notify()
                 return
             }
+            if (name === "dashboardMcp:roll") {
+                const call = args as unknown as RevokeCall & { ttlDays: number | null }
+                rollCalls.push(call)
+                const old = view.tokens.find((row) => row.id === call.tokenId)!
+                const record = { ...old, id: "tok_rolled", tokenPrefix: "nf_mcp_bbbb", expiresAt: MCP_NO_EXPIRY }
+                view = {
+                    ...view,
+                    tokens: view.tokens.flatMap((row) =>
+                        row === old ? [record, { ...old, revokedAt: Date.now() }] : [row],
+                    ),
+                }
+                notify()
+                return { token: `nf_mcp_${"b".repeat(64)}`, record } satisfies McpTokenCreateResult
+            }
             if (name === "dashboardMcp:revoke") {
                 revokeCalls.push(args as unknown as RevokeCall)
                 return { revoked: true }
@@ -147,7 +163,7 @@ function setup(options: { tokens?: McpTokenSummary[]; connected?: boolean; rejec
         openSection: () => {},
     }
 
-    return { ui: render(createElement(McpSection, props)), createCalls, revokeCalls, renameCalls }
+    return { ui: render(createElement(McpSection, props)), createCalls, revokeCalls, renameCalls, rollCalls }
 }
 
 test("A new key starts as one that only looks, with the three kinds side by side and what none of them gets in a fold", () => {
@@ -445,6 +461,50 @@ test("A key needs a name, and the arrow keys move between the kinds", async () =
             .getAttribute("aria-checked"),
         "true",
     )
+})
+
+test("Rolling asks first, offers to drop the expiry and shows the new key once", async () => {
+    const { ui, rollCalls } = setup({
+        tokens: [sampleToken({ createdAt: Date.now() - 1000, expiresAt: Date.now() + 90 * 86400000 })],
+    })
+    const says = () => ui.getAllByText("Inspector").at(0)!.nextElementSibling!.textContent!
+    assert.match(says(), /, ends /)
+    fireEvent.click(ui.getByRole("button", { name: "Roll" }))
+    const dialog = within(ui.getByRole("group", { name: "Roll Inspector" }))
+    assert.equal(document.activeElement, dialog.getByRole("button", { name: "Cancel" }))
+    // It starts with how long the key was made for
+    const lifetime = dialog.getByLabelText("Works for") as HTMLSelectElement
+    assert.equal(lifetime.value, "90")
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))
+    assert.deepEqual(rollCalls, [])
+    assert.equal(document.activeElement, ui.getByRole("button", { name: "Roll" }))
+
+    fireEvent.click(ui.getByRole("button", { name: "Roll" }))
+    fireEvent.change(within(ui.getByRole("group", { name: "Roll Inspector" })).getByLabelText("Works for"), {
+        target: { value: "none" },
+    })
+    await act(async () => {
+        fireEvent.click(ui.getByRole("button", { name: "Roll the key" }))
+    })
+    assert.deepEqual(rollCalls, [{ sessionToken: "synthetic-session", serverId: "2", tokenId: "tok_1", ttlDays: null }])
+    const card = within(ui.getByRole("status"))
+    assert.equal((card.getByLabelText("The new key") as HTMLInputElement).value, `nf_mcp_${"b".repeat(64)}`)
+    assert.match(says(), /, no expiry, /)
+    // Rolling again keeps the choice
+    fireEvent.click(ui.getByRole("button", { name: "Roll" }))
+    const again = within(ui.getByRole("group", { name: "Roll Inspector" }))
+    assert.equal((again.getByLabelText("Works for") as HTMLSelectElement).value, "none")
+})
+
+test("A key can be created without an expiry", async () => {
+    const { ui, createCalls } = setup()
+    fireEvent.change(ui.getByLabelText(/^Name/), { target: { value: "Home server" } })
+    fireEvent.change(ui.getByLabelText("Works for"), { target: { value: "none" } })
+    await act(async () => {
+        fireEvent.submit(ui.getByRole("button", { name: "Create key" }).closest("form")!)
+    })
+    assert.equal(createCalls.length, 1)
+    assert.equal(createCalls[0]!.ttlDays, null)
 })
 
 test("Rename selects the name of the key, cancels cleanly and saves only the trimmed name", async () => {

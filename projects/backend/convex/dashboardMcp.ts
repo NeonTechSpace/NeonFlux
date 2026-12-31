@@ -11,6 +11,7 @@ import {
     MCP_MAX_TTL_DAYS,
     MCP_MIN_TTL_DAYS,
     MCP_NAME_MAX_LENGTH,
+    MCP_NO_EXPIRY,
     MCP_READ_JOB_EXPIRY_MS,
     MCP_TOKEN_PREFIX,
     McpReadAnswerRequest,
@@ -122,6 +123,8 @@ const encoder = new TextEncoder()
 
 const scopeValidator = v.union(v.literal("read"), v.literal("read-write"))
 const filterModeValidator = v.union(v.literal("allowlist"), v.literal("denylist"))
+/** How many days a key works, or null for one without an expiry */
+const ttlValidator = v.union(v.number(), v.null())
 
 function hexBytes(bytes: Uint8Array): string {
     let out = ""
@@ -134,11 +137,23 @@ async function sha256Hex(value: string): Promise<string> {
     return hexBytes(new Uint8Array(digest))
 }
 
-function generateMcpToken(): string {
+/** A new key, and the parts of it that are stored */
+async function generateMcpToken() {
     const bytes = new Uint8Array(32)
     crypto.getRandomValues(bytes)
-    return `${MCP_TOKEN_PREFIX}${hexBytes(bytes)}`
+    const token = `${MCP_TOKEN_PREFIX}${hexBytes(bytes)}`
+    return {
+        token,
+        stored: { tokenHash: await sha256Hex(token), tokenPrefix: token.slice(0, MCP_TOKEN_PREFIX.length + 8) },
+    }
 }
+
+function requireTtl(ttlDays: number | null) {
+    if (ttlDays !== null) integer(ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+}
+const expiry = (ttlDays: number | null, now: number) => (ttlDays === null ? MCP_NO_EXPIRY : now + ttlDays * DAY_MS)
+const lifetime = (ttlDays: number | null) =>
+    ttlDays === null ? "without an expiry" : `for ${ttlDays} day${ttlDays === 1 ? "" : "s"}`
 
 function sanitizeTokenName(value: string): string {
     const trimmed = value.trim()
@@ -279,7 +294,7 @@ export const mint = internalMutation({
         serverId: v.string(),
         name: v.string(),
         scope: scopeValidator,
-        ttlDays: v.number(),
+        ttlDays: ttlValidator,
         readMessages: v.optional(v.boolean()),
         channelFilterMode: v.optional(filterModeValidator),
         channelIds: v.optional(v.array(v.string())),
@@ -290,7 +305,7 @@ export const mint = internalMutation({
     handler: async (ctx, { identity, ...input }): Promise<McpTokenSummary> => {
         const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
         const label = sanitizeTokenName(input.name)
-        integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+        requireTtl(input.ttlDays)
         const readMessages = input.readMessages === true
         if (readMessages && input.scope === "read-write")
             fail(
@@ -311,7 +326,6 @@ export const mint = internalMutation({
                 409,
                 `A server can have at most ${MCP_MAX_TOKENS_PER_SERVER} working AI access keys. Remove one that is not used first`,
             )
-        const expiresAt = now + input.ttlDays * DAY_MS
         const id = await ctx.db.insert("dashboardMcpTokens", {
             serverId: input.serverId,
             name: label,
@@ -322,7 +336,7 @@ export const mint = internalMutation({
             createdByUserId: session.userId,
             createdByUserName: session.userName,
             createdAt: now,
-            expiresAt,
+            expiresAt: expiry(input.ttlDays, now),
         })
         const allows =
             input.scope === "read-write"
@@ -342,7 +356,7 @@ export const mint = internalMutation({
                 kind: "setting",
                 feature: "mcp",
                 setting: "token",
-                summary: `Created the key "${label}" (${input.tokenPrefix}…) for ${input.ttlDays} day${input.ttlDays === 1 ? "" : "s"}: ${allows}`,
+                summary: `Created the key "${label}" (${input.tokenPrefix}…) ${lifetime(input.ttlDays)}: ${allows}`,
             },
         )
         const created = (await ctx.db.get(id))!
@@ -356,14 +370,14 @@ export const create = action({
         serverId: v.string(),
         name: v.string(),
         scope: scopeValidator,
-        ttlDays: v.number(),
+        ttlDays: ttlValidator,
         readMessages: v.optional(v.boolean()),
         channelFilterMode: v.optional(filterModeValidator),
         channelIds: v.optional(v.array(v.string())),
     },
     handler: async (ctx, input): Promise<McpTokenCreateResult> => {
         sanitizeTokenName(input.name)
-        integer(input.ttlDays, MCP_MIN_TTL_DAYS, MCP_MAX_TTL_DAYS)
+        requireTtl(input.ttlDays)
         if (input.readMessages === true && input.scope === "read-write")
             fail(
                 400,
@@ -371,13 +385,10 @@ export const create = action({
             )
         if (input.readMessages === true) sanitizeChannelIds(input.channelIds)
         const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
-        const token = generateMcpToken()
-        const tokenHash = await sha256Hex(token)
-        const tokenPrefix = token.slice(0, MCP_TOKEN_PREFIX.length + 8)
+        const { token, stored } = await generateMcpToken()
         const record: McpTokenSummary = await ctx.runMutation(internal.dashboardMcp.mint, {
             ...input,
-            tokenHash,
-            tokenPrefix,
+            ...stored,
             identity: { user: identity.user, servers: identity.servers },
         })
         return { token, record }
@@ -424,6 +435,65 @@ export const rename = action({
             ...input,
             identity: { user: identity.user, servers: identity.servers },
         })
+    },
+})
+
+const rollArgs = { sessionToken: v.string(), serverId: v.string(), tokenId: v.string(), ttlDays: ttlValidator }
+
+/**
+ * Puts a new key with the same name and rights in a working key's place. The old one is revoked rather than changed, so changes that wait
+ * for it stop too. A key acts with its creator's rights, so whoever rolls it becomes the creator of the new one
+ */
+export const rollRow = internalMutation({
+    args: { ...rollArgs, tokenHash: v.string(), tokenPrefix: v.string(), identity: renewalIdentity },
+    handler: async (ctx, { identity, ...input }): Promise<McpTokenSummary> => {
+        const session = await renewedDashboardSession(ctx, input.sessionToken, input.serverId, identity)
+        requireTtl(input.ttlDays)
+        const old = await serverToken(ctx, input.serverId, input.tokenId)
+        const now = Date.now()
+        if (old.revokedAt !== undefined || old.expiresAt <= now) fail(409, "This AI access key no longer works")
+        await ctx.db.patch(old._id, { revokedAt: now })
+        const id = await ctx.db.insert("dashboardMcpTokens", {
+            serverId: old.serverId,
+            name: old.name,
+            tokenHash: input.tokenHash,
+            tokenPrefix: input.tokenPrefix,
+            scope: old.scope,
+            ...(old.readMessages !== undefined ? { readMessages: old.readMessages } : {}),
+            ...(old.channelFilterMode !== undefined ? { channelFilterMode: old.channelFilterMode } : {}),
+            ...(old.channelIds !== undefined ? { channelIds: old.channelIds } : {}),
+            createdByUserId: session.userId,
+            createdByUserName: session.userName,
+            createdAt: now,
+            expiresAt: expiry(input.ttlDays, now),
+        })
+        await recordAudit(
+            ctx,
+            input.serverId,
+            { userId: session.userId, name: session.userName, source: "dashboard" },
+            {
+                kind: "setting",
+                feature: "mcp",
+                setting: "token",
+                summary: `Rolled the key "${old.name}". The new one works ${lifetime(input.ttlDays)}`,
+            },
+        )
+        return publicToken((await ctx.db.get(id))!)
+    },
+})
+
+export const roll = action({
+    args: rollArgs,
+    handler: async (ctx, input): Promise<McpTokenCreateResult> => {
+        requireTtl(input.ttlDays)
+        const { identity } = await verifiedManager(ctx, input.sessionToken, input.serverId)
+        const { token, stored } = await generateMcpToken()
+        const record: McpTokenSummary = await ctx.runMutation(internal.dashboardMcp.rollRow, {
+            ...input,
+            ...stored,
+            identity: { user: identity.user, servers: identity.servers },
+        })
+        return { token, record }
     },
 })
 

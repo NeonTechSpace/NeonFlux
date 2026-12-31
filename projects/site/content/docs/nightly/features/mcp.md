@@ -48,13 +48,15 @@ A key that reads chat asks for channels:
 
 A category covers the channels and threads inside it. NeonFlux and the member who created the key both need View channel and Read message history there, and Manage threads for private threads
 
-## Rename or remove a key
+## Rename, roll or remove a key
 
 **Rename** changes only the name. Connected assistants keep working
 
+**Roll** gives you a new key with the same name and rights, and asks how long it works. The old one stops at once, with its changes that still wait, so whatever used it needs the new key. The new key acts with the rights of whoever rolled it. Use it when a key got lost or somebody saw it
+
 **Remove** and then **Remove the key** stops the key at once, with its changes that still wait. Work the bot already started may finish. Ended and removed keys stay under **Keys that no longer work** for 30 days
 
-A key works for 7, 30, 60 or 90 days, chosen under **Works for**. It is refused while the member who created it no longer manages the server, and the list says so
+A key works for 7, 30, 60 or 90 days, chosen under **Works for**. With **No expiry** it works until someone removes it, so choose that only where the key is kept safe. A key is refused while the member who created it no longer manages the server, and the list says so
 
 ## Connect by hand
 
@@ -122,6 +124,6 @@ There is no handshake and no session. A client calls `server/discover`, `tools/l
 
 ## Limits
 
-- Up to 10 working keys per server, for 90 days at most
+- Up to 10 working keys per server, for up to 90 days or without an expiry
 - Up to 100 channels and categories in a key's list
 - 300 requests a minute per address, or per home network with IPv6, and 120 per key, with up to 128 KiB each

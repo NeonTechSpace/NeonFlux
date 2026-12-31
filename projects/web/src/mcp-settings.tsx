@@ -3,7 +3,9 @@ import {
     MCP_MAX_FILTER_CHANNELS,
     MCP_MAX_TOKENS_PER_SERVER,
     MCP_NAME_MAX_LENGTH,
+    MCP_NO_EXPIRY,
     type McpChannelFilterMode,
+    type McpTokenCreateResult,
     type McpTokenScope,
     type McpTokenSummary,
 } from "@neonflux/contracts/mcp-constants"
@@ -22,7 +24,10 @@ import { requestError } from "./request-error"
 import { SearchPicker } from "./search-picker"
 import { SectionSkeleton } from "./section-skeleton"
 
-const TTL_CHOICES = [7, 30, 60, 90] as const
+/** How many days a key works, or null for one without an expiry */
+type Lifetime = number | null
+const TTL_CHOICES: readonly Lifetime[] = [7, 30, 60, 90, null]
+const DAY_MS = 86400000
 const READABLE_CHANNEL_TYPES = new Set([0, 5, 15, 16])
 
 type TokenMode = "read-write" | "read" | "read-messages"
@@ -91,6 +96,40 @@ function tokenModeLabel(token: Pick<RevealedToken, "scope" | "readMessages">): s
     return TOKEN_MODES.find((option) => option.id === mode)!.title
 }
 
+/** How long a key was made to work, as far as the choices still offer that */
+function lifetimeOf(row: McpTokenSummary): Lifetime {
+    if (row.expiresAt === MCP_NO_EXPIRY) return null
+    const days = Math.round((row.expiresAt - row.createdAt) / DAY_MS)
+    return TTL_CHOICES.includes(days) ? days : MCP_DEFAULT_TTL_DAYS
+}
+
+function LifetimeField({
+    value,
+    disabled,
+    onChange,
+}: {
+    value: Lifetime
+    disabled: boolean
+    onChange: (value: Lifetime) => void
+}) {
+    return (
+        <label>
+            Works for
+            <select
+                value={value ?? "none"}
+                disabled={disabled}
+                onChange={(event) => onChange(event.target.value === "none" ? null : Number(event.target.value))}
+            >
+                {TTL_CHOICES.map((days) => (
+                    <option key={days ?? "none"} value={days ?? "none"}>
+                        {days === null ? "No expiry" : `${days} days`}
+                    </option>
+                ))}
+            </select>
+        </label>
+    )
+}
+
 function channelFilterOptions(catalog?: DashboardCatalog): PickerOption[] {
     if (!catalog) return []
     const categories = catalog.channels
@@ -115,11 +154,17 @@ function TokenActions({
     sessionToken,
     serverId,
     connected,
-}: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "connected"> & { row: McpTokenSummary }) {
+    onRolled,
+}: Pick<SectionProps, "client" | "sessionToken" | "serverId" | "connected"> & {
+    row: McpTokenSummary
+    onRolled: (created: McpTokenCreateResult) => void
+}) {
     const [draft, setDraft] = useState<string | null>(null)
-    const [confirming, setConfirming] = useState(false)
+    const [confirming, setConfirming] = useState<"roll" | "revoke" | null>(null)
+    const [lifetime, setLifetime] = useState<Lifetime>(MCP_DEFAULT_TTL_DAYS)
+    const roll = useRef<HTMLButtonElement>(null)
     const revoke = useRef<HTMLButtonElement>(null)
-    const cancelRevoke = useRef<HTMLButtonElement>(null)
+    const cancelConfirm = useRef<HTMLButtonElement>(null)
     const [pending, setPending] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const input = useRef<HTMLInputElement>(null)
@@ -128,10 +173,10 @@ function TokenActions({
     const name = draft?.trim() ?? ""
     const canSave = connected && !pending && !!name && name !== row.name
 
-    const restoreFocus = useRef<"rename" | "revoke" | null>(null)
+    const restoreFocus = useRef<"rename" | "roll" | "revoke" | null>(null)
     const close = () => {
-        restoreFocus.current = confirming ? "revoke" : "rename"
-        setConfirming(false)
+        restoreFocus.current = confirming ?? "rename"
+        setConfirming(null)
         setDraft(null)
         setError(null)
     }
@@ -141,25 +186,28 @@ function TokenActions({
             input.current?.focus()
             input.current?.select()
         } else if (confirming) {
-            cancelRevoke.current?.focus()
+            cancelConfirm.current?.focus()
         } else if (restoreFocus.current) {
-            const target = restoreFocus.current === "revoke" ? revoke : rename
+            const target = { rename, roll, revoke }[restoreFocus.current]
             restoreFocus.current = null
             target.current?.focus()
         }
     }, [editing, confirming])
 
-    const submit = async (action: "rename" | "revoke") => {
-        if (pending || !connected || (action === "rename" ? !canSave : !confirming)) return
+    const submit = async (action: "rename" | "roll" | "revoke") => {
+        if (pending || !connected || (action === "rename" ? !canSave : confirming !== action)) return
         setPending(true)
         setError(null)
         const args = { sessionToken, serverId, tokenId: row.id }
         try {
             if (action === "rename") await client.action(dashboardApi.mcpRename, { ...args, name })
+            else if (action === "roll")
+                onRolled(await client.action(dashboardApi.mcpRoll, { ...args, ttlDays: lifetime }))
             else await client.action(dashboardApi.mcpRevoke, args)
             close()
         } catch (err) {
-            setError(requestError(err, editing ? "The key could not be renamed" : "The key could not be removed"))
+            const done = { rename: "renamed", roll: "rolled", revoke: "removed" }[action]
+            setError(requestError(err, `The key could not be ${done}`))
         } finally {
             setPending(false)
         }
@@ -183,10 +231,22 @@ function TokenActions({
                     </button>
                     <button
                         type="button"
+                        className="secondary"
+                        ref={roll}
+                        disabled={!connected || pending}
+                        onClick={() => {
+                            setLifetime(lifetimeOf(row))
+                            setConfirming("roll")
+                        }}
+                    >
+                        Roll
+                    </button>
+                    <button
+                        type="button"
                         className="danger-secondary"
                         ref={revoke}
                         disabled={!connected || pending}
-                        onClick={() => setConfirming(true)}
+                        onClick={() => setConfirming("revoke")}
                     >
                         Remove
                     </button>
@@ -196,7 +256,7 @@ function TokenActions({
                 <div
                     className="notice"
                     role="group"
-                    aria-label={`Remove ${row.name}`}
+                    aria-label={`${confirming === "roll" ? "Roll" : "Remove"} ${row.name}`}
                     onKeyDown={(event) => {
                         if (event.key === "Escape" && !pending) {
                             event.preventDefault()
@@ -204,13 +264,23 @@ function TokenActions({
                         }
                     }}
                 >
-                    <p>
-                        Remove <strong>{row.name}</strong>? Whatever uses <code>{row.tokenPrefix}…</code> stops working
-                        right away
-                    </p>
+                    {confirming === "roll" ? (
+                        <>
+                            <p>
+                                Roll <strong>{row.name}</strong>? You get a new key that may do the same. Whatever uses{" "}
+                                <code>{row.tokenPrefix}…</code> stops working until it has the new one
+                            </p>
+                            <LifetimeField value={lifetime} disabled={pending} onChange={setLifetime} />
+                        </>
+                    ) : (
+                        <p>
+                            Remove <strong>{row.name}</strong>? Whatever uses <code>{row.tokenPrefix}…</code> stops
+                            working right away
+                        </p>
+                    )}
                     <div className="mcp-token-actions">
                         <button
-                            ref={cancelRevoke}
+                            ref={cancelConfirm}
                             type="button"
                             className="secondary"
                             disabled={pending}
@@ -223,9 +293,15 @@ function TokenActions({
                             className="danger-button"
                             disabled={!connected || pending}
                             data-saving={pending ? "true" : undefined}
-                            onClick={() => void submit("revoke")}
+                            onClick={() => void submit(confirming)}
                         >
-                            {pending ? "Removing…" : "Remove the key"}
+                            {confirming === "roll"
+                                ? pending
+                                    ? "Rolling…"
+                                    : "Roll the key"
+                                : pending
+                                  ? "Removing…"
+                                  : "Remove the key"}
                         </button>
                     </div>
                 </div>
@@ -296,7 +372,7 @@ function ServerTokens({
     const isConnecting = !connected && (status === "connecting" || status === "reconnecting")
     const [name, setName] = useState("")
     const [mode, setMode] = useState<TokenMode>("read")
-    const [ttlDays, setTtlDays] = useState<number>(MCP_DEFAULT_TTL_DAYS)
+    const [ttlDays, setTtlDays] = useState<Lifetime>(MCP_DEFAULT_TTL_DAYS)
     const [channelFilterMode, setChannelFilterMode] = useState<McpChannelFilterMode>("allowlist")
     const [allReadable, setAllReadable] = useState(false)
     const [channelIds, setChannelIds] = useState<string[]>([])
@@ -397,6 +473,12 @@ function ServerTokens({
         modeRefs.current[next.id]?.focus()
     }
 
+    const reveal = ({ token, record }: McpTokenCreateResult) => {
+        if (!mountedRef.current) return
+        const { id, name, scope, readMessages } = record
+        setRevealedToken({ id, token, name, scope, readMessages })
+    }
+
     const handleCreate = async (event: FormEvent) => {
         event.preventDefault()
         if (creatingRef.current || !connected || needsConfirmation || activeCount >= MCP_MAX_TOKENS_PER_SERVER) return
@@ -422,13 +504,7 @@ function ServerTokens({
                 ...(readMessages ? { readMessages: true, channelFilterMode, channelIds } : { readMessages: false }),
             })
             if (!mountedRef.current) return
-            setRevealedToken({
-                id: created.record.id,
-                token: created.token,
-                name: created.record.name,
-                scope: created.record.scope,
-                readMessages: created.record.readMessages,
-            })
+            reveal(created)
             setName("")
             setChannelIds([])
             setAllReadable(false)
@@ -455,7 +531,9 @@ function ServerTokens({
                                     `made by ${row.createdByUserName}`,
                                     status === "revoked"
                                         ? "removed"
-                                        : `${status === "expired" ? "ended" : "ends"} ${day(row.expiresAt)}`,
+                                        : row.expiresAt === MCP_NO_EXPIRY
+                                          ? "no expiry"
+                                          : `${status === "expired" ? "ended" : "ends"} ${day(row.expiresAt)}`,
                                     row.lastUsedAt === undefined ? "never used" : `used ${day(row.lastUsedAt)}`,
                                 ].join(", ")}
                             </span>
@@ -470,6 +548,7 @@ function ServerTokens({
                                 sessionToken={sessionToken}
                                 serverId={serverId}
                                 connected={connected}
+                                onRolled={reveal}
                             />
                         )}
                     </li>
@@ -701,20 +780,7 @@ function ServerTokens({
                             </div>
                         )}
 
-                        <label>
-                            Works for
-                            <select
-                                value={ttlDays}
-                                disabled={creating || !connected}
-                                onChange={(event) => setTtlDays(Number(event.target.value))}
-                            >
-                                {TTL_CHOICES.map((days) => (
-                                    <option key={days} value={days}>
-                                        {days} days
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
+                        <LifetimeField value={ttlDays} disabled={creating || !connected} onChange={setTtlDays} />
                         {formError && (
                             <p className="notice error" role="alert">
                                 {formError}

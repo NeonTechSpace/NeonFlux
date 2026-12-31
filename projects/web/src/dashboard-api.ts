@@ -71,6 +71,7 @@ export const dashboardApi = {
     mcpList: api.dashboardMcp.list,
     mcpCreate: api.dashboardMcp.create,
     mcpRename: api.dashboardMcp.rename,
+    mcpRoll: api.dashboardMcp.roll,
     mcpRevoke: api.dashboardMcp.revoke,
     mcpCapabilities: api.dashboardMcp.capabilities,
     mcpCheckCreator: api.dashboardMcp.checkCreator,
