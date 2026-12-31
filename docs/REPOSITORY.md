@@ -9,7 +9,7 @@ For the selected stack and version pins, see [technology choices](TECHNOLOGY.md)
 | --- | --- |
 | Repository root | The [license](../LICENSE), the `AGENTS.md` navigation file and the Git attribute settings |
 | `.github/` | Contribution policy ([contribution-policy.json](../.github/contribution-policy.json)), issue/PR/discussion forms, labels, `CODEOWNERS`, contribution checks and GitHub Actions workflows (`ci.yml`, `contributions.yml`, `images.yml`, `site.yml`) |
-| `docs/` | All repository documentation, including the public [README](README.md). The README is a regular file, with no root copy or symlink |
+| `docs/` | All repository documentation, including the public [README](README.md). The README is a regular file, with no root copy or symlink. Its moving pictures in `assets/` are filmed from the public site, and the dashboard one from the demo with the made-up server Neon Harbor |
 | [projects/](../projects/) | The pnpm development workspace, shared [.dockerignore](../projects/.dockerignore), [docker-compose.example.yml](../projects/docker-compose.example.yml) (with Convex Cloud) and [docker-compose.self-hosted.example.yml](../projects/docker-compose.self-hosted.example.yml) (with self-hosted Convex) |
 | [projects/bot/](../projects/bot/) | The Fluxer bot package `@neonflux/bot` and its [Dockerfile](../projects/bot/Dockerfile) |
 | [projects/backend/](../projects/backend/) | The Convex backend package `@neonflux/backend` |

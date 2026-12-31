@@ -52,6 +52,7 @@ The footer is the ground the current runs into, on every page. It has its own su
 
 - A feature page leads with its working example, then what to type, what to know and the way to its guide. [features.js](../projects/site/src/features.js) holds the words, and a test fails when a suggested command is not in that feature's guides
 - The examples live in [components/examples/](../projects/site/src/components/examples/) with their words in the HTML, and each has a small script of the same name in [scripts/examples/](../projects/site/src/scripts/examples/) that loads when the example comes near
+- The ticket example leads on to the ticket settings on the dashboard and to a small ticket bot in code on the Fluxerly.js website. The dashboard lights the place it was asked for once, as it does for a search result ([arrival.ts](../projects/web/src/arrival.ts))
 - `/features/` lists everything by area. A name leads to its feature page, or to its guide when it has none
 - A title stands alone, with no label above it and no summary under it, and an example carries no caption. Titles are white, and an area's color only accents small things and light. States and filters are plain words with a dot or a line, never filled capsules
 
@@ -69,6 +70,7 @@ Square inner screens keep everything in one view. When the browser reports a hin
 
 - A table whose first column is `Command` becomes a list made for scanning. Who may use a command comes from [who.js](../projects/site/src/docs/who.js), unless the table has its own `Who` column, and a test names a command that neither covers
 - An example written as `Sam: !warn @Alex` lines in a plain code block becomes a conversation
+- A hosting guide opened from the install plan leads back to the plan that was picked, which only the browser remembers
 - The [All commands](../projects/site/content/docs/nightly/commands.md) page and the search read the same tables, so a command added to a guide appears in both
 - [Questions](../projects/site/content/docs/nightly/questions.md) holds what people ask first
 
@@ -288,7 +290,7 @@ The two keys must also belong together, which only a real check shows
 - **Privacy:** The address limit stores no address. It keeps a keyed hash per server in the web server's memory, with a key that changes every 24 hours. Turnstile loads only on the verification page and only when Cloudflare is asked, and the page then links its privacy policy. The page always names `!mydata`
 - **Binding:** A solved check counts only for that member, server, membership, rules message and sign-in. Unrelated role settings do not invalidate a link
 - **Members:** The verification page lists who is verified and who is not, 25 at a time, the newest first, and finds anyone by name. Whoever manages the server marks someone as verified or revokes it, and the audit log keeps that. The bot checks the person who asks with a fresh read, gives the role through the same proof as a passed check and removes it whoever gave it. [verification-members.tsx](../projects/web/src/verification-members.tsx) asks through `verificationDesk`, whose lists are deleted after ten minutes
-- **Staff help:** `!verify review <reference>` lets staff decide. The reference is in the member's message and on the page
+- **Staff help:** `!verify review <reference>` lets staff decide. The reference is in the member's message and on the page. For whoever asks for less motion, the page says before Start that the check moves, and offers the staff beside it
 
 The check stops guessing, screenshots and recordings solved later. It does not stop a script that reads the moving dots as they arrive. Following motion can exclude people with motion-perception differences, vestibular conditions or motion sensitivity, so staff help has to stay available. [The challenge guide](CAPTCHA.md) covers the design, its tests and the flash limits
 

@@ -136,7 +136,7 @@ Playback pauses while staff assistance is open and ends when the deadline passes
 
 This is an automated bound, not a clinical guarantee. No professional analyzer such as PEAT or Harding was run. Magnification beyond browser zoom can enlarge the field beyond the checked sizes, so staff assistance remains available
 
-With reduced motion, by the system or by the page's own setting, the dots still move, since the check is made of motion. The page says so, and the spark's trail, its bloom and the vibration are left out
+With reduced motion, by the system or by the page's own setting, the dots still move, since the check is made of motion. The page says so before Start and offers the staff's decision beside it, and the spark's trail, its bloom and the vibration are left out
 
 ## Threat model and limits
 

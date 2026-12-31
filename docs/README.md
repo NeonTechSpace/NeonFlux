@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://neonflux.neontechspace.com/"><img src="assets/opening.webp" width="900" alt="NeonFlux's website opening. A glass box marked trust me flies out of a glowing door and is shaken by hand, with a black hole and a sea inside. Its lid opens, and the bot's shield, tickets, trophy and tools float out of it"></a>
+</p>
+
 <h1 align="center">NeonFlux</h1>
 
 <p align="center">
@@ -9,7 +13,7 @@
 </p>
 
 <p align="center">
-  Built with TypeScript 7 and Fluxerly's native Effect API, backed by Convex (chosen for its best-in-class live-sync UX and self-hostable FSL-1.1-Apache-2.0 backend, converting to Apache 2.0 after two years), with a reactive configuration dashboard, single-server defaults, multi-server mode and GHCR container images for self-hosting
+  Written in TypeScript with <a href="https://github.com/NeonTechSpace/Fluxerly.js">Fluxerly.js</a> on Convex. It serves one server or many, has a dashboard that updates live, and comes as container images to host it
 </p>
 
 <p align="center">
@@ -23,6 +27,56 @@
   <a href="https://ossinsight.io/analyze/NeonTechSpace/NeonFlux#overview"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/OSS%20Insight-Analytics-0891b2.svg?variant=branded&amp;split=true&amp;size=sm&amp;label=OSS%20Insight&amp;labelColor=111827&amp;color=0891b2&amp;logo=github&amp;mode=dark"><img src="https://shieldcn.dev/badge/OSS%20Insight-Analytics-0891b2.svg?variant=branded&amp;split=true&amp;size=sm&amp;label=OSS%20Insight&amp;labelColor=111827&amp;color=0891b2&amp;logo=github&amp;mode=light" alt="OSS Insight: Repository analytics"></picture></a>
   <a href="https://fluxer.gg/3mLzbf87"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Fluxer-Join%20NeonSpace-0891b2.svg?variant=branded&amp;split=true&amp;size=sm&amp;label=Fluxer&amp;labelColor=111827&amp;color=0891b2&amp;logo=fluxer&amp;mode=dark"><img src="https://shieldcn.dev/badge/Fluxer-Join%20NeonSpace-0891b2.svg?variant=branded&amp;split=true&amp;size=sm&amp;label=Fluxer&amp;labelColor=111827&amp;color=0891b2&amp;logo=fluxer&amp;mode=light" alt="Join NeonSpace, the community on Fluxer"></picture></a>
 </p>
+
+## Watch it work
+
+<p align="center">
+  <a href="https://neonflux.neontechspace.com/features/automod/#sample"><img src="assets/automod.webp" width="900" alt="A scam link is sent to the general channel. The shield in the middle catches it, it never arrives, and case 41 is written. A friendly hello passes"></a>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><a href="https://neonflux.neontechspace.com/features/verification/#sample"><img src="assets/verification.webp" alt="A pointer keeps a glowing spark inside a wandering whirl of dots until its ring is full of light. The page says Member role given"></a></td>
+    <td width="50%"><a href="https://neonflux.neontechspace.com/features/tickets/#sample"><img src="assets/tickets.webp" alt="The same server seen by three people. Riley and the support team see the ticket, and everyone else sees only the general channel"></a></td>
+  </tr>
+  <tr>
+    <td>New members keep a spark in the whirl to get in, or let the staff decide</td>
+    <td>Riley and the staff see the ticket. Nobody else knows it is there</td>
+  </tr>
+</table>
+
+## Everything in the box
+
+<table>
+  <tr>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/automod/"><img src="../projects/site/public/art/small/shield.webp" height="64" alt=""><br><strong>Automod</strong></a><br>Catches spam, scam links and banned words</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/protection/"><img src="../projects/site/public/art/small/beacon.webp" height="64" alt=""><br><strong>Protection</strong></a><br>Stops a hijacked account</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/moderation/"><img src="../projects/site/public/art/small/gavel.webp" height="64" alt=""><br><strong>Moderation</strong></a><br>Keeps a record of every case</td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/verification/"><img src="../projects/site/public/art/small/lock.webp" height="64" alt=""><br><strong>Verification</strong></a><br>Lets members in after a short check</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/welcome/"><img src="../projects/site/public/art/small/door.webp" height="64" alt=""><br><strong>Welcome</strong></a><br>Shows newcomers where to start</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/roles/"><img src="../projects/site/public/art/small/tags.webp" height="64" alt=""><br><strong>Roles</strong></a><br>Members pick their own</td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/tickets/"><img src="../projects/site/public/art/small/lifebuoy.webp" height="64" alt=""><br><strong>Tickets</strong></a><br>Private help, next to a <a href="https://neonflux.neontechspace.com/features/help-desk/">help desk</a> for everyone</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/voice/"><img src="../projects/site/public/art/small/headphones.webp" height="64" alt=""><br><strong>Voice</strong></a><br>Rooms that come and go</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/leveling/"><img src="../projects/site/public/art/small/trophy.webp" height="64" alt=""><br><strong>Levels</strong></a><br>Rewards taking part</td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/events/"><img src="../projects/site/public/art/small/bell.webp" height="64" alt=""><br><strong>Events</strong></a><br>RSVPs and reminders</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/profiles/"><img src="../projects/site/public/art/small/badge.webp" height="64" alt=""><br><strong>Profiles</strong></a><br>A page for each member</td>
+    <td align="center" width="33%"><a href="https://neonflux.neontechspace.com/features/messages/"><img src="../projects/site/public/art/small/megaphone.webp" height="64" alt=""><br><strong>Messages</strong></a><br>Scheduled posts and stream alerts</td>
+  </tr>
+</table>
+
+## One place to set it up
+
+<p align="center">
+  <a href="https://neonflux.neontechspace.com/docs/self-hosting/dashboard/"><img src="assets/dashboard.webp" width="900" alt="The NeonFlux dashboard on the home page of a server, with the bot floating above it and the areas of the server below"></a>
+</p>
+
+The dashboard changes while the server does. What staff set in chat shows up there right away, and the other way around
 
 ## Documentation
 
