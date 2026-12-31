@@ -752,13 +752,20 @@ export const ready = serviceQuery({
 export const record = serviceMutation({
     args: { request: v.any() },
     handler: async (ctx, { request }): Promise<SetupRecordResult> => {
-        const { serverId, problems, unasked } = decode(SetupRecordRequest, request, "Invalid permission check"),
+        const { serverId, problems, unasked, report } = decode(SetupRecordRequest, request, "Invalid permission check"),
             row = await readCheck(ctx, serverId),
             now = Date.now(),
             done = { state: "done" as const, checkedAt: now, problems }
-        if (row && ((row.state === "queued" && row.expiresAt > now) || unasked)) await ctx.db.patch(row._id, done)
+        if (row && ((row.state === "queued" && row.expiresAt > now) || unasked))
+            await ctx.db.patch(row._id, { ...done, report })
         else if (unasked)
-            await ctx.db.insert("dashboardSetupJobs", { serverId, createdAt: now, expiresAt: now, ...done })
+            await ctx.db.insert("dashboardSetupJobs", {
+                serverId,
+                createdAt: now,
+                expiresAt: now,
+                ...done,
+                ...(report ? { report } : {}),
+            })
         else return { recorded: false }
         return { recorded: true }
     },
@@ -777,6 +784,7 @@ export const view = query({
                   requestedAt: row.createdAt,
                   ...(row.checkedAt !== undefined ? { checkedAt: row.checkedAt } : {}),
                   problems: row.problems as SetupProblem[],
+                  ...(row.report ? { report: row.report } : {}),
               }
             : null
     },

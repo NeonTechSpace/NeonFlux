@@ -1,6 +1,7 @@
 import { SERVER_ROLES } from "@neonflux/contracts/common"
 import type { StaffClass } from "@neonflux/contracts/moderation"
 import {
+    BotReport,
     RecoveryInbox,
     SETUP_PROBLEM_LIMIT,
     SetupReadyResult,
@@ -23,7 +24,7 @@ import {
     type GuildRole,
 } from "@neontechspace/fluxerly/effect"
 import { defineCapabilities, evaluatePreflight, type FeatureCapability } from "@neontechspace/fluxerly/preflight"
-import { Effect, Schema } from "effect"
+import { Clock, Effect, Schema } from "effect"
 import { dashboardUrl } from "./install-note.ts"
 import type { BotConfig } from "./config.ts"
 import { createBackendRequest } from "./backend-http.ts"
@@ -37,6 +38,7 @@ import { readAuthenticatedBotId, readSafetyAuthority } from "./safety-permission
 import { alertActionPermissions } from "./alerts-worker.ts"
 import { privateChannel } from "./lockdown-permissions.ts"
 import { membersView } from "./reports.ts"
+import { fluxerly, ServerTrouble } from "./trouble.ts"
 
 export function createSetupStore(backend: BackendConfig) {
     const request = createBackendRequest(backend)
@@ -49,14 +51,51 @@ export function createSetupStore(backend: BackendConfig) {
             request("/setup/status", { serverId }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SetupStatus))),
         ready: (serverId: string) =>
             request("/setup/ready", { serverId }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SetupReadyResult))),
-        /** unasked is a check the website did not wait for, which becomes the latest one all the same */
-        record: (serverId: string, problems: readonly SetupProblem[], unasked?: true) =>
-            request("/setup/record", { serverId, problems, ...(unasked ? { unasked } : {}) }).pipe(
+        /**
+         * unasked is a check the website did not wait for, which becomes the latest one all the same. report is what the bot adds for the
+         * dashboard's problem report
+         */
+        record: (
+            serverId: string,
+            problems: readonly SetupProblem[],
+            { unasked, report }: { readonly unasked?: true; readonly report?: BotReport | undefined },
+        ) => {
+            const answer = { serverId, problems, ...(unasked ? { unasked } : {}) }
+            return request("/setup/record", report ? { ...answer, report } : answer).pipe(
+                // The check matters more than what the bot adds to it, which an older backend does not know and which can
+                // make a long answer too large
+                Effect.catch((error) =>
+                    report && (error.status === 400 || error.status === 413)
+                        ? request("/setup/record", answer)
+                        : Effect.fail(error),
+                ),
                 Effect.flatMap(Schema.decodeUnknownEffect(SetupRecordResult)),
-            ),
+            )
+        },
     }
 }
 export type SetupStore = ReturnType<typeof createSetupStore>
+
+/** What the bot runs on and what went wrong since it started, or nothing when a part has no shape the backend knows */
+const botReport = (client: Pick<Client, "diagnostics">) =>
+    Effect.gen(function* () {
+        const { counters } = client.diagnostics(),
+            sdk = fluxerly()
+        return yield* Schema.decodeUnknownEffect(BotReport)({
+            commit: process.env.NEONFLUX_COMMIT?.slice(0, 7) || "source",
+            fluxerly: sdk.version,
+            node: process.versions.node,
+            startedAt: Math.round((yield* Clock.currentTimeMillis) - process.uptime() * 1000),
+            totals: {
+                reconnects: counters.reconnects,
+                rateLimitWaits: counters.rateLimitWaits,
+                eventsDropped: Object.values(counters.eventsDropped).reduce((sum, count) => sum + count, 0),
+                handlerFailures: counters.handlerFailures,
+            },
+            failures: (yield* ServerTrouble)?.list() ?? [],
+            fluxer: sdk.warnings,
+        })
+    }).pipe(Effect.catch(() => Effect.succeed(undefined)))
 
 const send = Permissions.ViewChannel | Permissions.SendMessages | Permissions.EmbedLinks
 /** What replies and every feature need, checked server-wide */
@@ -783,7 +822,12 @@ export function handleHealthCommand(
             safety = problems.filter(isSafety)
         // The website and !recovery show the latest check, so a problem fixed since then goes from both
         if (store && status)
-            yield* store.record(serverId, problems.slice(0, SETUP_PROBLEM_LIMIT), true).pipe(Effect.ignore)
+            yield* store
+                .record(serverId, problems.slice(0, SETUP_PROBLEM_LIMIT), {
+                    unasked: true,
+                    report: yield* botReport(context.client),
+                })
+                .pipe(Effect.ignore)
         if (view) {
             const lines = view === "permissions" ? missing.lines : safety.map(safetyText),
                 pages = Math.max(1, Math.ceil(lines.length / DETAIL_PAGE)),
@@ -1175,6 +1219,6 @@ export function processSetupCheckPass(store: SetupStore, serverId: string, clien
     return Effect.gen(function* () {
         if (!(yield* store.ready(serverId)).queued) return
         const problems = yield* readSetupProblems(client, serverId, yield* store.status(serverId))
-        yield* store.record(serverId, problems.slice(0, SETUP_PROBLEM_LIMIT))
+        yield* store.record(serverId, problems.slice(0, SETUP_PROBLEM_LIMIT), { report: yield* botReport(client) })
     })
 }

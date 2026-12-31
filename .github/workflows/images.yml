@@ -266,6 +266,7 @@ jobs:
           file: projects/bot/Dockerfile
           no-cache-filters: runtime
           platforms: linux/amd64
+          build-args: NEONFLUX_COMMIT=${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/neontechspace/neonflux-bot,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=ghcr.io/neontechspace/neonflux-bot:buildcache-amd64
@@ -317,6 +318,7 @@ jobs:
           file: projects/bot/Dockerfile
           no-cache-filters: runtime
           platforms: linux/arm64
+          build-args: NEONFLUX_COMMIT=${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=ghcr.io/neontechspace/neonflux-bot,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=ghcr.io/neontechspace/neonflux-bot:buildcache-arm64

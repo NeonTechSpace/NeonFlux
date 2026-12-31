@@ -1,5 +1,5 @@
 import { Cause, Effect, type Scope } from "effect"
-import { causeSummary } from "./contained.ts"
+import { logFailure } from "./contained.ts"
 
 export interface SignalledWorker {
     readonly wake: Effect.Effect<void>
@@ -45,9 +45,7 @@ export function startSignalledWorker<A, E, R>(
                     yield* pass.pipe(
                         Effect.flatMap((result) => (after ? after(result, wake) : Effect.void)),
                         Effect.catchCause((cause) =>
-                            Cause.hasInterrupts(cause)
-                                ? Effect.failCause(cause)
-                                : onFailure.pipe(Effect.annotateLogs(causeSummary(cause))),
+                            Cause.hasInterrupts(cause) ? Effect.failCause(cause) : logFailure(onFailure, cause),
                         ),
                     )
                 }

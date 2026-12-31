@@ -43,7 +43,8 @@ The [Node version file](../projects/.node-version) owns the exact development ru
 - [help.ts](../projects/bot/src/help.ts) holds the one table of built-in commands that help pages and typo hints read,
   [closest-name.ts](../projects/bot/src/closest-name.ts) decides which name a typo most likely meant,
   [setup-check.ts](../projects/bot/src/setup-check.ts) owns `!setup`, `!health` with its safety audit, `!recovery` and
-  the dashboard's permission check, and [permission-fix.ts](../projects/bot/src/permission-fix.ts) turns a missing
+  the dashboard's permission check, [trouble.ts](../projects/bot/src/trouble.ts) counts what failed for each server, and
+  [permission-fix.ts](../projects/bot/src/permission-fix.ts) turns a missing
   permission or role position into the sentence that names its fix, and
   [private-data.ts](../projects/bot/src/private-data.ts) answers the website's access checks for private cases with the
   bot's own reads

@@ -88,6 +88,11 @@ LABEL org.opencontainers.image.source="https://github.com/NeonTechSpace/NeonFlux
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="NeonFlux Bot"
 
+# The commit this image was built from, which the bot names in the dashboard's problem report. A Stable is a nightly's image
+# under another tag, so the image cannot know its version
+ARG NEONFLUX_COMMIT=
+ENV NEONFLUX_COMMIT=${NEONFLUX_COMMIT}
+
 USER node
 
 STOPSIGNAL SIGTERM

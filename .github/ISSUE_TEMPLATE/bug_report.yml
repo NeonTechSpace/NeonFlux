@@ -137,7 +137,7 @@ body:
     id: supporting-files
     attributes:
       label: Screenshots, recordings, or supporting files
-      description: Upload relevant evidence or a minimal reproduction. Remove credentials and private data, including from screenshots and recordings, before uploading
+      description: Attach the file that Problem report on the dashboard's Home saves, and other relevant evidence or a minimal reproduction. Remove credentials and private data, including from screenshots and recordings, before uploading
     validations:
       required: false
   - type: dropdown

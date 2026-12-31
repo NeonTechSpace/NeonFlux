@@ -1,5 +1,6 @@
 import { errors, ignoreNotFound, type Client } from "@neontechspace/fluxerly/effect"
 import { Cause, Clock, Effect, type Context, type Scope } from "effect"
+import { noteTrouble } from "./trouble.ts"
 import { codes, errorTags, operations, reasons, routes, stages } from "./cause-fields.ts"
 
 // The fields of a non-SDK failure that say what failed, each kept only when its value is one cause-fields.ts lists or an HTTP status
@@ -62,9 +63,12 @@ export function causeSummary(failure: unknown): Record<string, string | number |
     }
 }
 
-/** Logs a warning with the summary of the failure behind it */
-export const warnFailure = (warning: string, failure: unknown) =>
-    Effect.logWarning(warning).pipe(Effect.annotateLogs(causeSummary(failure)))
+/** Logs a warning with the summary of the failure behind it, and counts that failure for the server's problem report */
+export const warnFailure = (warning: string, failure: unknown) => logFailure(Effect.logWarning(warning), failure)
+export const logFailure = (warning: Effect.Effect<void>, failure: unknown) => {
+    const summary = causeSummary(failure)
+    return Effect.andThen(noteTrouble(summary), Effect.annotateLogs(warning, summary))
+}
 
 /** Runs an effect to completion, turning any failure but an interruption into a logged warning */
 export const contained = <A, E, R>(effect: Effect.Effect<A, E, R>, warning: string) =>

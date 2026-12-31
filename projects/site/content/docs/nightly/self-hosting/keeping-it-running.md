@@ -78,6 +78,12 @@ With Docker Compose, `docker compose logs --tail=100 bot` shows the bot's log an
 | Database  | The name of a setting                                | That setting is missing or wrong                                                                                   |
 | Dashboard | The name of a setting                                | The same. Until it is corrected, nobody can sign in                                                                |
 
+## Report a bug
+
+**Problem report** on the dashboard's **Home** saves a file that belongs into [a bug report](https://github.com/NeonTechSpace/NeonFlux/issues/new?template=bug_report.yml). It says which versions run, since when, which features are on, which permissions are missing, and what failed how often. It works while the bot is offline too, and then says what it could not find out. No names, messages, IDs or settings are in it, only which browser made it. The file is readable text, so a look before sending is easy
+
+The bot counts from its last start. After a problem, save the file before restarting the bot
+
 ## Keep keys and secrets
 
 A copy of `bot/.env`, `backend/.env.local`, `web/.env` and the settings in the database belongs in a password manager. None of these files is part of the repository

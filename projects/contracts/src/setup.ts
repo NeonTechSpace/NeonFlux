@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Id, Int, List, SERVER_ROLES } from "./common.ts"
+import { Id, Int, List, Millis, SERVER_ROLES } from "./common.ts"
 import { StaffClass } from "./moderation.ts"
 import { AlertAction } from "./alerts.ts"
 import { BOT_RIGHTS, BotRight, RightsSettings } from "./rights.ts"
@@ -136,11 +136,56 @@ export type SetupReadyRequest = typeof SetupReadyRequest.Type
 /** Whether the website waits for a permission check from the bot */
 export const SetupReadyResult = Schema.Struct({ queued: Schema.Boolean })
 export type SetupReadyResult = typeof SetupReadyResult.Type
+/** How many kinds of failures and of Fluxerly's warnings a report holds, the latest ones */
+export const REPORT_KINDS = 20
+// A fixed name from the code: An error class, a code, a step or a backend path. A sentence, a mention or an ID does not fit
+const FixedName = Schema.String.check(Schema.isPattern(/^[A-Za-z/][A-Za-z_./-]{0,59}$/))
+const Release = Schema.String.check(Schema.isPattern(/^(?:\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[a-z]+(?:\.\d+)*)?|unknown)$/))
+const seen = { count: Int(1), lastAt: Millis }
+/** One kind of failed work on a server, as causeSummary names it */
+export const BotFailure = Schema.Struct({
+    error: FixedName,
+    /** True for a bug in the bot rather than a failure it expects */
+    defect: Schema.optionalKey(Schema.Literal(true)),
+    status: Schema.optionalKey(Int(100, 599)),
+    code: Schema.optionalKey(FixedName),
+    stage: Schema.optionalKey(FixedName),
+    operation: Schema.optionalKey(FixedName),
+    route: Schema.optionalKey(FixedName),
+    reason: Schema.optionalKey(FixedName),
+    outcome: Schema.optionalKey(FixedName),
+    ...seen,
+})
+export type BotFailure = typeof BotFailure.Type
+/** One kind of warning Fluxerly logged for the whole bot, by its record code */
+export const FluxerWarning = Schema.Struct({ code: FixedName, ...seen })
+export type FluxerWarning = typeof FluxerWarning.Type
+/**
+ * What the bot adds to a permission check for the dashboard's problem report: What it runs on and what went wrong since it
+ * started, in fixed names, numbers and times only. The totals count for the whole bot, on every server it serves
+ */
+export const BotReport = Schema.Struct({
+    /** The first seven characters of the commit the bot's image was built from, or source for a bot run from a checkout */
+    commit: Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{7}|source)$/)),
+    fluxerly: Release,
+    node: Release,
+    startedAt: Millis,
+    totals: Schema.Struct({
+        reconnects: Int(),
+        rateLimitWaits: Int(),
+        eventsDropped: Int(),
+        handlerFailures: Int(),
+    }),
+    failures: List(BotFailure, REPORT_KINDS),
+    fluxer: List(FluxerWarning, REPORT_KINDS),
+})
+export type BotReport = typeof BotReport.Type
 /** unasked is a check !health made, which becomes the latest one although the website asked for none */
 export const SetupRecordRequest = Schema.Struct({
     serverId: Id,
     problems: List(SetupProblem, SETUP_PROBLEM_LIMIT),
     unasked: Schema.optionalKey(Schema.Literal(true)),
+    report: Schema.optionalKey(BotReport),
 })
 export type SetupRecordRequest = typeof SetupRecordRequest.Type
 /** recorded is false for a late answer, since the website already reports that the bot did not answer */

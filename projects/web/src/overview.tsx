@@ -13,6 +13,7 @@ import type { ConnectionStatus } from "./live-client"
 import { useLiveQuery } from "./live-query"
 import { LoadProblem } from "./load-problem"
 import { ArtEmblem, lightFollows, NeonFluxMascot, type EmblemMotion } from "./neonflux-art"
+import { ProblemReport, type ProblemReportInput } from "./problem-report"
 import { areaArt } from "./shell"
 
 const list = (items: string[]) =>
@@ -442,12 +443,14 @@ function Attention({
     tasks,
     running,
     open,
+    report,
 }: {
     model: PermissionCheckModel
     tasks: readonly Task[]
     /** What runs, in words, while it is known */
     running: string
     open: Jump
+    report: Omit<ProblemReportInput, "now">
 }) {
     const [all, setAll] = useState(false)
     const line = checkLine(model)
@@ -494,6 +497,7 @@ function Attention({
                 <button type="button" className="quiet" disabled={disabled} onClick={model.requestCheck}>
                     {model.isChecking ? "Checking…" : "Check again"}
                 </button>
+                <ProblemReport {...report} />
             </div>
         </section>
     )
@@ -584,6 +588,8 @@ export function OverviewSection({
             ? `All good in ${name}`
             : name
     const running = data && !fresh ? `${on} ${on === 1 ? "feature runs" : "features run"}` : ""
+    const attention = !fresh || tasks.length > 0 || model.showFailed || model.unavailable,
+        report = { connection: connectionStatus, overview: data, check: model.check }
     const recentShown = recent.filter((id) => !forms.some((form) => form.section === id))
 
     return (
@@ -622,9 +628,7 @@ export function OverviewSection({
                     ))}
                 </section>
             )}
-            {(!fresh || tasks.length > 0 || model.showFailed || model.unavailable) && (
-                <Attention model={model} tasks={tasks} running={running} open={jump} />
-            )}
+            {attention && <Attention model={model} tasks={tasks} running={running} open={jump} report={report} />}
             <section className="doors" aria-label="Areas">
                 <div className="door-grid">
                     {areas.map((area) => {
@@ -656,6 +660,12 @@ export function OverviewSection({
                     })}
                 </div>
             </section>
+            {/* A new server has no line about the bot above, and a first start is when things go wrong */}
+            {!attention && (
+                <div>
+                    <ProblemReport {...report} />
+                </div>
+            )}
             {recentShown.length > 0 && (
                 <nav className="recent" aria-label="Recent pages">
                     <span>Last open</span>

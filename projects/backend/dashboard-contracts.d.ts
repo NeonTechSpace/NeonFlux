@@ -212,6 +212,8 @@ export interface DashboardSetupCheck {
     requestedAt: number
     checkedAt?: number
     problems: SetupProblem[]
+    /** What the bot said about itself with its latest answer, absent before one and from an older bot */
+    report?: BotReport
 }
 /** Outcome of asking the bot for a fresh dashboard check or read. cooldown gives the remaining milliseconds before another request can queue */
 export type DashboardWorkRequestResult =
@@ -468,7 +470,12 @@ export type {
     RecoveryEntry,
     RecoveryInbox,
 } from "@neonflux/contracts/setup"
-import type { DashboardOverviewSection, DashboardOverviewState, SetupProblem } from "@neonflux/contracts/setup"
+import type {
+    BotReport,
+    DashboardOverviewSection,
+    DashboardOverviewState,
+    SetupProblem,
+} from "@neonflux/contracts/setup"
 import type { AlertInviteList, AlertSettings } from "@neonflux/contracts/alerts"
 import type { Appeal } from "@neonflux/contracts/appeal"
 import type {

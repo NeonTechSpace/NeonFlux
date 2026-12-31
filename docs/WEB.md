@@ -109,6 +109,8 @@ An area has a page of its own, and a feature with several parts shows them as ta
 
 Home also shows the bot's own **permission check**. It asks NeonFlux to check its access when Home opens and again on **Check again**: the permissions it lacks for each enabled feature, the roles it assigns that rank at or above its own role, a gateway that is not connected and a safety audit of the server's roles, each with its fix. The audit names roles that give dangerous permissions to everyone or to many members, staff roles that lack the permissions their commands need, and role features that let members past Fluxer's verification level, as [the bot guide](BOT.md#help-setup-and-health) describes. The bot reads Fluxer with its own token, so the check never uses the member's sign-in. A check waits at least 10 seconds after the previous one, and one the bot does not answer within two minutes shows that the bot did not answer. The bot's `!health` command reports the same problems
 
+**Problem report** beside the check saves one file for a bug report, also while the bot is offline. [problem-report.tsx](../projects/web/src/problem-report.tsx) builds it in the browser from what Home already shows, so it costs no request: the features that are on, the missing permissions, the browser's family and version, and what the bot [said about itself](BACKEND.md#setup-and-permission-checks) with its latest check, each with its time. It names what is missing instead of leaving it out. Roles and channels are only counted, and no name, ID, message or setting is in it. Nothing leaves the browser until the person attaches the file somewhere
+
 Every server, area and section has its own path, such as `/servers/123/welcome` and `/servers/123/rolepicker` (or `/rolepicker` in single-server mode), so the back button, reloading and shared links return to the same place. Signing in from such an address returns to it. The pages of the person who is signed in stand below `me`: `/me/roles`, `/me/profile`, `/me/showcases`, `/me/voice` and `/me/cases`, or `/servers/123/me/roles` with several servers. [own-pages.ts](../projects/contracts/src/own-pages.ts) names them for the website, the bot and the backend. For a member, an address without a page or with one from before leads to them
 
 The areas sit at the left edge, and under the thumb on a phone. On the open inner screen of a folding phone they stay at the edge. When the browser reports a fold or hinge, the choice sits on the left screen, what was chosen on the right one, and nothing on the hinge. [folding.css](../projects/web/src/folding.css) holds that layout. Sections adapt to the room they get with container queries (`page` and `panel`), not to the size of the screen, so they fit half a folding phone without rules of their own
@@ -175,8 +177,6 @@ Under each reaction or verification panel, **Take back the roles** removes every
 
 While a form waits for the bot, it keeps the draft, and a request that fails or conflicts says why next to the form. A structure save keeps its draft until the result is known, also on another page. A message request keeps it on screen only while its section stays open. If the bot reports that a message was not sent, the draft is kept in the tab again, and the message can be requested again unchanged
 
-### Rules every section shares
-
 ### Previews
 
 Every setting that changes what members read or see shows it beside the form, also before it is saved:
@@ -184,6 +184,8 @@ Every setting that changes what members read or see shows it beside the form, al
 - [fluxer-preview.tsx](../projects/web/src/fluxer-preview.tsx) draws a message, and [member-view.tsx](../projects/web/src/member-view.tsx) puts scenes together from it: a channel to try a filter in, the direct messages about a punishment and verification, and a ticket through the eyes of three people
 - What NeonFlux writes itself comes from [member-notices.ts](../projects/contracts/src/member-notices.ts). The bot and the backend send it from there, so a preview cannot say anything else than what arrives. New words for members belong there too
 - A preview keeps the room of its largest state and follows the server's reply style
+
+### Rules every section shares
 
 [The bot guide](BOT.md) explains each feature and its limits. The sections below add only what is different or easy to miss on the dashboard, and a section without an entry follows that guide
 
@@ -214,9 +216,9 @@ Covers filters, join checks, staff roles, the warning limit, appeals and how lon
 - A filter's kind cannot change after it is created
 - Invites paused by a flood of joins stay paused until someone turns them on in Fluxer
 - Jailing suspicious accounts needs [Jail](#jail) to be on
+- Below **What happens**, a filter can be tried before it is saved. The answer comes from [message-filters.ts](../projects/contracts/src/message-filters.ts), which the backend decides with, so it covers the text of one message. Filters that count over time show the last message of a burst instead. The try-out knows neither the server's other filters nor its own invites
 - Cases are kept until erased, or for 1 to 3,650 days. A shorter time also applies to cases that already exist, and their text is then gone for good
 - The staff log channel is the Moderation topic of [Logs](#logs), so it is changed there
-- Below **What happens**, a filter can be tried before it is saved. The answer comes from [message-filters.ts](../projects/contracts/src/message-filters.ts), which the backend decides with, so it covers the text of one message. Filters that count over time show the last message of a burst instead. The try-out knows neither the server's other filters nor its own invites
 
 ### Reports
 

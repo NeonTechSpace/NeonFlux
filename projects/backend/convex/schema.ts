@@ -107,7 +107,7 @@ import {
 } from "./moderationValidators.ts"
 
 import { suggestionState, suggestionChoice, suggestionCardState } from "./suggestionsValidators.ts"
-import { setupProblem } from "./setupCheckValidators.ts"
+import { botReport, setupProblem } from "./setupCheckValidators.ts"
 import {
     cleanupBindingFields,
     cleanupTargetBindingFields,
@@ -726,6 +726,8 @@ export default defineSchema({
         expiresAt: v.number(),
         checkedAt: v.optional(v.number()),
         problems: v.array(setupProblem),
+        // What the bot said about itself with its latest answer
+        report: v.optional(botReport),
     })
         .index("by_server", ["serverId"])
         .index("by_state", ["state", "createdAt"]),

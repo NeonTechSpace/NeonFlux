@@ -339,3 +339,102 @@ test("PermissionCheck clears requesting, disables Check again during cooldown, a
     })
     assert.equal(btn.disabled, false)
 })
+
+test("the problem report opens and saves while the bot is offline, says what is missing, and names nothing of the server", async () => {
+    const saved: Blob[] = []
+    Object.assign(URL, {
+        createObjectURL: (blob: Blob) => {
+            saved.push(blob)
+            return "blob:synthetic"
+        },
+        revokeObjectURL: () => {},
+    })
+    const file = async (ui: ReturnType<typeof render>) => {
+        fireEvent.click(region(ui).getByRole("button", { name: "Problem report" }))
+        const dialog = ui.getByLabelText("Problem report", { selector: "dialog" })
+        fireEvent.click(within(dialog).getByText("Save file"))
+        fireEvent.click(within(dialog).getByText("Close"))
+        assert.equal(ui.container.querySelector("dialog"), null)
+        return { text: await saved.at(-1)!.text(), shown: dialog.textContent! }
+    }
+    const offline = await file(
+        mountOverview({ connected: false, connectionStatus: "offline", setupCheck: undefined }).ui,
+    )
+    assert.match(offline.shown, /The bot has not answered yet/)
+    assert.deepEqual(JSON.parse(offline.text).missing.length, 3)
+    cleanup()
+
+    // Whatever a browser calls itself, only its family, version and system go into the file
+    Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Windows NT 10.0; Ada Secret 1234567890) Gecko/20100101 Firefox/146.0",
+        configurable: true,
+    })
+    const lastAt = Date.now() - 5 * 60000,
+        overview = {
+            sections: [
+                { id: "moderation", state: "on" },
+                { id: "tickets", state: "setup" },
+            ],
+        } as DashboardOverview,
+        answered: DashboardSetupCheck = {
+            serverId: "2",
+            state: "done",
+            requestedAt: lastAt,
+            checkedAt: lastAt,
+            problems: [
+                { kind: "hierarchy", feature: "autorole", roles: [{ id: "1234567890", name: "Secret Club" }] },
+                { kind: "security-log-public", channel: { id: "1234567891", name: "secret-room" } },
+            ],
+            report: {
+                commit: "9363a5c",
+                fluxerly: "1017.1.0",
+                node: "26.15.0",
+                startedAt: lastAt - 3 * 3600000,
+                totals: { reconnects: 2, rateLimitWaits: 0, eventsDropped: 0, handlerFailures: 0 },
+                failures: [{ error: "RolesStoreError", status: 503, count: 4, lastAt }],
+                fluxer: [{ code: "lifecycle.connectionLost", count: 2, lastAt }],
+            },
+        }
+    const online = { connected: true, connectionStatus: "live" as const }
+    const live = await file(mountOverview({ ...online, overview, setupCheck: answered }).ui)
+    assert.match(
+        live.shown,
+        /NeonFlux 9363a5c, Fluxerly 1017\.1\.0.*3 hours ago.*4, the last 5 minutes ago.*Reconnects2/,
+    )
+    const report = JSON.parse(live.text)
+    assert.deepEqual(report.missing, [])
+    assert.deepEqual(report.features, { on: ["moderation"], waiting: ["tickets"] })
+    assert.deepEqual(report.check.problems, [
+        { kind: "hierarchy", feature: "autorole", roles: 1 },
+        { kind: "security-log-public" },
+    ])
+    assert.deepEqual(report.bot.failures, [
+        { error: "RolesStoreError", status: 503, count: 4, lastAt: new Date(lastAt).toISOString() },
+    ])
+    assert.equal(report.dashboard.browser, "Firefox 146 on Windows")
+    assert.doesNotMatch(live.text, /secret|1234567890/i)
+    cleanup()
+
+    // The dashboard is online and the bot is not: what it said earlier stays and is named as old
+    const silent = await file(mountOverview({ ...online, overview, setupCheck: { ...answered, state: "failed" } }).ui)
+    assert.match(silent.shown, /It did not answer just now, so this is from before/)
+    const stale = JSON.parse(silent.text)
+    assert.equal(stale.check.latest, "failed")
+    assert.equal(stale.check.answeredAt, new Date(lastAt).toISOString())
+    assert.match(stale.missing.join(), /did not answer the latest one/)
+    cleanup()
+
+    const { report: _none, ...older } = answered
+    const old = await file(mountOverview({ ...online, overview, setupCheck: older }).ui)
+    assert.match(old.shown, /older than the report/)
+    cleanup()
+
+    // A new server without a line about the bot still has the button
+    const fresh = mountOverview({
+        ...online,
+        overview: { configured: false, sections: [] } as unknown as DashboardOverview,
+        setupCheck: { ...answered, problems: [] },
+    }).ui
+    assert.equal(fresh.queryByRole("region", { name: "Needs you" }), null)
+    assert.ok(fresh.getByRole("button", { name: "Problem report" }))
+})

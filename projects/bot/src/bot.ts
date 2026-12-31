@@ -144,7 +144,7 @@ import {
     handleEventCardReaction,
     restoreEventReactions,
 } from "./event-reactions.ts"
-import { contained, warnFailure } from "./contained.ts"
+import { causeSummary, contained, warnFailure } from "./contained.ts"
 import { straightQuotes } from "./command-arguments.ts"
 import { startSignalledWorker, type SignalledWorker } from "./signalled-worker.ts"
 import type { CleanupStore } from "./cleanup-store.ts"
@@ -318,6 +318,7 @@ import {
     processSetupCheckPass,
     type SetupStore,
 } from "./setup-check.ts"
+import { createServerTrouble, noteTrouble, ServerTrouble } from "./trouble.ts"
 import { processPrivateAccessPass, type PrivateDataStore } from "./private-data.ts"
 import { processStructurePass } from "./structure.ts"
 import type { StructureStore } from "./structure-store.ts"
@@ -804,7 +805,13 @@ export function createBotOptions(options: BotRootConfig, stores: BotStores = {})
                     }
                     if (!(yield* serving(runtime))) return
                 }
-                yield* invoke(routed)
+                yield* invoke(routed).pipe(
+                    // Fluxerly logs a failed handler itself, without the server it failed for
+                    Effect.tapCause((cause) =>
+                        Cause.hasInterrupts(cause) ? Effect.void : noteTrouble(causeSummary(cause)),
+                    ),
+                    Effect.provideService(ServerTrouble, runtime.trouble),
+                )
             })
             return work
         }
@@ -955,6 +962,8 @@ interface RuntimeEntry {
     readonly ready: Deferred.Deferred<void>
     /** Events received before this receipt belong to an earlier runtime of the server, which this one does not serve */
     readonly since: number
+    /** What failed for this server, for its problem report */
+    readonly trouble: ReturnType<typeof createServerTrouble>
     started: boolean
     /** Set when the backend registration started a new installation, until the install note is posted */
     welcome?: boolean
@@ -1030,6 +1039,7 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
             ),
             ready: Deferred.makeUnsafe<void>(),
             since,
+            trouble: createServerTrouble(),
             started: false,
         }
         entries.set(serverId, entry)
@@ -1092,7 +1102,7 @@ function createRuntimeRegistry(root: BotRootConfig, scope: DeploymentScope, stor
                 entry.welcome = false
                 yield* postWelcomeNote(entry)
             }
-        })
+        }).pipe(Effect.provideService(ServerTrouble, entry.trouble))
     // A server whose registration failed is registered again after a pause, until it works, the server is removed or another change of it is
     // on its way, which then decides. The event numbers of the retry are those of a change received when it starts, half a step after the
     // last event, so no event shares its number

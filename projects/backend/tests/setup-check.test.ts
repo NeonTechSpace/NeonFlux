@@ -99,6 +99,32 @@ test("the website asks the bot for a permission check, the bot answers once and 
     await assert.rejects(t.query(api.setupCheck.view, { ...args, serverId: "11" }))
 })
 
+test("what the bot says about itself reaches the dashboard with its answer, and a sentence in it is refused", async () => {
+    const t = backend(),
+        args = await session(t),
+        report = {
+            commit: "9363a5c",
+            fluxerly: "1017.1.0",
+            node: "26.15.0",
+            startedAt: now - 1000,
+            totals: { reconnects: 1, rateLimitWaits: 0, eventsDropped: 0, handlerFailures: 2 },
+            failures: [{ error: "RolesStoreError", status: 503, operation: "evaluate", count: 2, lastAt: now }],
+            fluxer: [{ code: "lifecycle.connectionLost", count: 1, lastAt: now }],
+        },
+        record = (body: object) =>
+            botCall(t, "/setup/record", { serverId: "10", problems: [], unasked: true, ...body }),
+        shown = async () => (await t.query(api.setupCheck.view, args))?.report
+    assert.equal((await record({ report })).status, 200)
+    assert.deepEqual(await shown(), report)
+    const told = { ...report, failures: [{ ...report.failures[0]!, reason: "Synthetic member said hi" }] }
+    assert.equal((await record({ report: told })).status, 400)
+    assert.equal((await record({ report: { ...report, commit: "1456074443980800001" } })).status, 400)
+    assert.deepEqual(await shown(), report)
+    // An answer of a bot without one leaves nothing that could pass for the running bot
+    assert.equal((await record({})).status, 200)
+    assert.equal(await shown(), undefined)
+})
+
 test("a check the bot made on its own becomes the latest one, so the inbox drops a problem that was fixed", async () => {
     const t = backend(),
         args = await session(t),

@@ -4,6 +4,7 @@ import { backendOffset, onBackendTime } from "./backend-clock.ts"
 import { createBotOptions } from "./bot.ts"
 import { readConfig } from "./config.ts"
 import { adoptBackendScope } from "./server-runtime.ts"
+import { watchFluxerly } from "./trouble.ts"
 
 // The bot options depend on the backend's scope, so it is adopted before they are built
 const program = readConfig(process.env).pipe(
@@ -34,4 +35,4 @@ const program = readConfig(process.env).pipe(
     }),
 )
 
-await Effect.runPromiseExit(onBackendTime(program))
+await Effect.runPromiseExit(onBackendTime(program).pipe(Effect.provide(watchFluxerly)))

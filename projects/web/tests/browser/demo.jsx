@@ -34,7 +34,22 @@ const client = {
                 return { serverId, state: "done", requestedAt: now, checkedAt: now, expiresAt: now + 120000, catalog }
             if (name === "dashboardPresence:list") return []
             if (name === "setupCheck:view")
-                return { serverId, state: "done", requestedAt: now, checkedAt: now, problems: [] }
+                return {
+                    serverId,
+                    state: "done",
+                    requestedAt: now,
+                    checkedAt: now,
+                    problems: [],
+                    report: {
+                        commit: "9363a5c",
+                        fluxerly: "1017.1.0",
+                        node: "26.15.0",
+                        startedAt: now - 3 * 86400000,
+                        totals: { reconnects: 2, rateLimitWaits: 1, eventsDropped: 0, handlerFailures: 0 },
+                        failures: [{ error: "FeedStoreError", status: 503, count: 4, lastAt: now - 11 * 60000 }],
+                        fluxer: [{ code: "lifecycle.connectionLost", count: 2, lastAt: now - 9 * 3600000 }],
+                    },
+                }
             return call("query", name, args)
         }
         return {

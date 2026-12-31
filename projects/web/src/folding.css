@@ -171,7 +171,29 @@
     }
 }
 /* Half open and standing like a laptop: search opens above the fold, and what is saved sits below it */
+/* A window that asks or shows something stays on one screen, the right or the lower one, where what was chosen shows */
+@media (horizontal-viewport-segments: 2) {
+    dialog:is(.member-confirm, .problem-report) {
+        inset-inline: env(viewport-segment-left 1 0) 0;
+        max-width: calc(env(viewport-segment-width 1 0) - 24px);
+    }
+}
 @media (vertical-viewport-segments: 2) {
+    dialog:is(.member-confirm, .problem-report) {
+        inset-block: env(viewport-segment-top 0 1) 0;
+        max-height: calc(env(viewport-segment-height 0 1) - 24px);
+    }
+    /* Half a screen is wide and low, so everything fits without scrolling */
+    dialog.problem-report {
+        width: min(620px, calc(100vw - 32px));
+        padding-block: 12px 16px;
+    }
+    dialog.problem-report > * + * {
+        margin-top: 8px;
+    }
+    dialog.problem-report dl {
+        row-gap: 2px;
+    }
     .palette-backdrop {
         padding-top: 12px;
     }

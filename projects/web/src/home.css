@@ -125,6 +125,41 @@
         min-height: 2lh;
     }
 }
+.problem-report {
+    width: min(460px, calc(100vw - 32px));
+    margin: auto;
+    padding: 26px 28px 24px;
+    border: 0;
+    border-radius: 22px;
+    background: var(--sheet);
+    color: var(--muted);
+}
+.problem-report::backdrop {
+    background: rgb(5 6 16 / 74%);
+}
+.problem-report > * + * {
+    margin-top: 16px;
+}
+.problem-report > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-right: -14px;
+}
+.problem-report dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 20px;
+    margin-bottom: 0;
+}
+.problem-report dd > span {
+    display: inline-block;
+}
+.problem-report dd {
+    margin: 0;
+    color: var(--bright);
+    overflow-wrap: anywhere;
+}
 .attention-check p[data-tone="error"] {
     color: var(--danger);
 }
