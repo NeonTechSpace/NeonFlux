@@ -70,6 +70,12 @@
     aspect-ratio: 1;
     translate: -50% -50%;
     border-radius: 14%;
+    /* Sideways it can be taken, up and down the page scrolls */
+    touch-action: pan-y;
+    cursor: grab;
+}
+.nf .open-it[data-held] {
+    cursor: grabbing;
 }
 /* The box and the things answer a tap themselves, so the browser's own flash stays away */
 .nf :is(.open-it, .things a) {

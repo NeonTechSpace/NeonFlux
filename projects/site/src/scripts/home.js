@@ -2,6 +2,7 @@
 // From there down to the evening the page moves in steps, see steps.js
 import { areaLight, doorway, followPage, measure } from "./home-current.js"
 import { boxArt, boxPictures, boxPose, boxSources, createSway, drawBox, wordsPicture } from "./flux/box.js"
+import { createGrip } from "./flux/grip.js"
 import { BIRTH, birthAt, createShape, doorAt, doorSources, drawDoor, LEAVES, openDoorAt } from "./flux/door.js"
 import { mix, pictureTexture, smooth } from "./flux/gl.js"
 import { pauseUnderMenu, startFlux } from "./flux/page.js"
@@ -136,7 +137,16 @@ const showPrivate = () => {
 }
 addEventListener("hashchange", showPrivate)
 showPrivate()
+// How large the box is drawn, and how much room it has beside itself, both from the last frame
+const reach = { scale: 100, room: 0.4 }
+const grip = createGrip($("box"), {
+    scale: () => reach.scale,
+    room: () => reach.room,
+    free: () => locked || !unlocked,
+})
 $("box").addEventListener("click", () => {
+    // A box that was held and let go stays shut. Only a tap opens it
+    if (grip.wasGrip()) return
     if (!locked) return showAll()
     shake = 1
     $("answered").textContent = KNOCKS[knocks++ % KNOCKS.length]
@@ -345,13 +355,19 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
     const awake = smooth(0, 1.4, alive),
         shiftX = pointer.shiftX * awake,
         shiftY = pointer.shiftY * awake
+    // Whoever takes the closed box moves it, and the lid only opens for a box in its place
+    const hand = grip.step(dt),
+        taken = locked ? 1 : 1 - open
     const box = {
-        x: field.x + shiftX * 10,
+        x: field.x + shiftX * 10 + hand.x * taken * reach.scale,
         y: mix(rect.top + rect.height * 0.53, field.y, back),
         scale: mix(field.near, field.far, back),
     }
-    const yaw = -0.52 + Math.sin(alive * 0.24) * 0.16 + shiftX * 0.34 + jolt - birth.turn * 1.1,
-        tip = jolt * 0.4 - shiftY * 0.2
+    reach.scale = box.scale
+    // A corner of the turned box reaches one and a half units out
+    reach.room = (rect.width / 2 - 10) / box.scale - 1.5
+    const yaw = -0.52 + Math.sin(alive * 0.24) * 0.16 + shiftX * 0.34 + jolt + hand.turn * taken - birth.turn * 1.1,
+        tip = jolt * 0.4 - shiftY * 0.2 - hand.dip * taken
     const pose = boxPose({
         open,
         yaw,
@@ -365,11 +381,12 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
 
     // Before the lid opens, a little of the light has already found its way out under the box
     const disc = {
-        x: field.x,
+        // It stays under a box that is moved, and gets weaker while the box is lifted
+        x: field.x + hand.x * taken * box.scale,
         y: mix(box.y + box.scale * 1.12, field.y + box.scale * 0.5, back),
         rx: field.rx * 1.06,
         ry: field.ry * mix(0.62, 1.06, back),
-        strong: mix(0.5, 1.25, grow) * (1 - hush * 0.35) * birth.here,
+        strong: mix(0.5, 1.25, grow) * (1 - hush * 0.35) * birth.here * (1 - Math.max(0, hand.y) * taken * 0.7),
         grow: mix(0.3, 1, grow),
         a: BLUE,
         b: VIOLET,
@@ -430,10 +447,12 @@ function paint({ gl, made, current, size, time, dt, passed, top: from, above, cl
         {
             door,
             echo,
-            from: away,
+            from: flown,
             arrives,
             grown,
         } = doorAt({ birth, pitch: 0.4 - shiftY * 0.2, tall: field.tall, room })
+    // Lifted, it leaves its shadow on the ground
+    const away = [flown[0], flown[1] + hand.y * taken, flown[2]]
     // Its water knows only where it is and how it turns
     const sway = swing(dt, {
         at: [box.x / box.scale + away[0], (top - box.y) / box.scale + away[1], away[2]],
