@@ -1,23 +1,37 @@
 ---
 import Picture from "../Picture.astro"
 
+const nameLength = 18
 const steps = ["Accept the rules", "Pick a role"]
 ---
 
 <div class="ex ex-wel" data-ex="wel">
     <p class="greeting">
         <i class="av bot" aria-hidden="true"><Picture src="/art/neonflux-bot.webp" /></i>
-        <span>Welcome <span class="name-in" data-grow="Riley"><input type="text" value="Riley" maxlength="18" size="1" autocomplete="off" spellcheck="false" aria-label="Name" data-name-in /></span> to Moonlight Café</span>
+        <span>Welcome <span class="name-in" data-grow="Riley"><input type="text" value="Riley" maxlength={nameLength} size="1" autocomplete="off" spellcheck="false" aria-label="Name" data-name-in /></span> to Moonlight Café</span>
     </p>
     <ul class="ticks-list">
         {steps.map((step) => <li><button type="button" aria-pressed="false"><i aria-hidden="true"></i>{step}</button></li>)}
         <li class="visit"><b># introductions</b> Say hello</li>
     </ul>
-    <p class="verdict" data-verdict aria-live="polite"></p>
+    <div class="settled">
+        <p class="verdict" data-kind="good" aria-hidden="true">{"W".repeat(nameLength)} got the Settled role</p>
+        <p class="verdict" data-verdict aria-live="polite"></p>
+    </div>
 </div>
 
 <style>
+    .settled {
+        display: grid;
+    }
+    .settled p {
+        grid-area: 1 / 1;
+    }
+    .settled [aria-hidden] {
+        visibility: hidden;
+    }
     .visit {
+        flex-wrap: wrap;
         display: flex;
         align-items: center;
         gap: 14px;

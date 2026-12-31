@@ -20,23 +20,29 @@ export default function start(root) {
     }
     const mode = pickOne(root.querySelector(".words"), (value) => {
         drop()
-        go.textContent = plans[value].go
+        go.firstElementChild.textContent = plans[value].go
     })
     go.addEventListener("click", () => {
         const plan = plans[mode()],
             words = text.value.trim() || "Season 3 starts Saturday"
-        if (!plan.days) return void say(log, "NeonFlux", words, "", 5)
+        if (!plan.days) {
+            say(log, "NeonFlux", words, "", 5)
+            log.scrollTop = log.scrollHeight
+            return
+        }
         if (planned.length === 0) {
             planned = plan.days.flatMap((day) => [line("", day, "sys pale"), line("NeonFlux", words, "pale")])
             log.append(...planned)
+            log.scrollTop = log.scrollHeight
             text.disabled = true
-            go.textContent = plan.jump
+            go.firstElementChild.textContent = plan.jump
             return
         }
         for (const row of planned) row.classList.remove("pale")
         planned = []
         text.disabled = false
-        go.textContent = plan.go
+        go.firstElementChild.textContent = plan.go
         while (log.children.length > 5) log.firstElementChild.remove()
+        log.scrollTop = log.scrollHeight
     })
 }

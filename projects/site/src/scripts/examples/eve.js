@@ -21,14 +21,14 @@ export default function start(root) {
     const seats = root.querySelector("[data-seats]"),
         verdict = root.querySelector("[data-verdict]"),
         buttons = [...root.querySelectorAll(".answers button")]
-    root.querySelector("[data-when]").textContent = new Intl.DateTimeFormat("en", {
+    const when = new Intl.DateTimeFormat("en", {
         weekday: "long",
         hour: "2-digit",
         minute: "2-digit",
         hourCycle: "h23",
         timeZoneName: "short",
     }).format(nextGameNight())
-    for (let i = 0; i < 20; i++) seats.append(document.createElement("i"))
+    root.querySelector("[data-when]").textContent = when
     let answer = ""
     const paint = () => {
         const taken = 19 + (answer === "going" ? 1 : 0)
@@ -42,7 +42,7 @@ export default function start(root) {
             answer = answer === button.value ? "" : button.value
             for (const other of buttons) other.setAttribute("aria-pressed", String(other.value === answer))
             paint()
-            restart(verdict, "new")
+            restart(verdict.parentElement, "new")
         })
     paint()
 }

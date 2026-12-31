@@ -1,5 +1,6 @@
 ---
 import { ticketSettings } from "../../dashboard-url.js"
+import Picture from "../Picture.astro"
 import Say from "../Say.astro"
 
 const eyes = [
@@ -22,16 +23,16 @@ const eyes = [
     </div>
     <div class="seen">
         <ul class="channels" aria-label="Channels">
-            <li>general</li>
+            <li data-name="general">general</li>
             <li>events</li>
             <li class="secret" data-only="riley support">ticket-12</li>
-            <li data-only="support">support-team</li>
+            <li data-only="support" hidden>support-team</li>
         </ul>
         <div class="room" data-only="riley support">
             <Say who="Riley" hue={200}>My Member role is gone</Say>
             <Say who="Support" hue={265}>Found it. Here it is again</Say>
             <Say who="Riley" hue={200}>It's back, thank you</Say>
-            <div data-only="support">
+            <div data-only="support" hidden>
                 <p class="room-name">support-team</p>
                 <Say who="Support" hue={265} kind="note">!ticket note 12 add Lost in Tuesday's cleanup</Say>
             </div>
@@ -41,7 +42,7 @@ const eyes = [
             <Say who="Ben" hue={220}>Bringing popcorn</Say>
             <Say who="Lea" hue={300}>See you there</Say>
         </div>
-        <div class="hook" aria-hidden="true"><i><img src="/art/big/lifebuoy.webp" alt="" loading="lazy" decoding="async" /></i></div>
+        <div class="hook" aria-hidden="true"><i><Picture src="/art/big/lifebuoy.webp" /></i></div>
     </div>
     <p class="elsewhere">
         <a href={ticketSettings}>How staff set this up</a>

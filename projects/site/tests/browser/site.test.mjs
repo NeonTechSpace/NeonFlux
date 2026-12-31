@@ -263,6 +263,43 @@ test("The animations switch keeps its choice, also on a page the browser brings 
     await Promise.all(["/docs/questions/", "/features/tickets/", "/404.html"].map(check))
 })
 
+test("The box comes out of its door by itself, also when the graphics driver takes longer for it than for the door", async (t) => {
+    const page = await open(t, "/", PHONE, {
+        still: false,
+        ahead: () => {
+            const DONE = 0x91b1,
+                texts = new WeakMap(),
+                late = new Set(),
+                start = performance.now()
+            let door = false
+            const wrap = (name, act) => {
+                const real = Reflect.get(WebGL2RenderingContext.prototype, name)
+                Reflect.set(WebGL2RenderingContext.prototype, name, function (...given) {
+                    return act(() => Reflect.apply(real, this, given), ...given)
+                })
+            }
+            wrap("shaderSource", (go, shader, text) => {
+                texts.set(shader, text)
+                go()
+            })
+            wrap("attachShader", (go, program, shader) => {
+                // The first program that knows the picture of the box is the one of the door
+                if (door) late.add(program)
+                door ||= texts.get(shader).includes("sampler2D SHAPE")
+                go()
+            })
+            wrap("getExtension", (go, name) =>
+                name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: DONE } : go(),
+            )
+            wrap("getProgramParameter", (go, program, what) =>
+                what === DONE ? !late.has(program) || performance.now() - start > 4500 : go(),
+            )
+        },
+    })
+    await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
+    assert.equal(await page.locator("#box[data-open]").count(), 0, "Nobody has touched it")
+})
+
 test("The homepage opens its box, shows pictures while the browser has taken its canvas and moves again after", async (t) => {
     const page = await open(t, "/", PHONE, { still: false })
     await page.waitForFunction(() => document.documentElement.classList.contains("boxed"))
@@ -613,4 +650,46 @@ test("Where the footer has fewer columns than areas, a current in its own color 
     }
     await page.setViewportSize(DESKTOP)
     await falls.waitFor({ state: "hidden" })
+})
+
+test("Changing an example, a code excerpt or a reader keeps neighboring controls in place", async (t) => {
+    const page = await open(t, "/features/moderation/", { width: 820, height: 1180 })
+    for (const [path, action, neighbors, answered] of [
+        ["/features/moderation/", "[data-warn]", ".target, .target button, .f-type", ".ex-mod.out"],
+        ["/features/messages/", "[data-go]", ".ex-do, [data-go], .f-type", ".log .pale"],
+        ["/features/help-desk/", "[data-go]", "[data-go], .f-type", "[data-tag]:not([hidden])"],
+        ["/features/tickets/", '[value="support"]', ".seen, .elsewhere, .f-type", '[data-eyes="support"]'],
+        ["/features/voice/", ".lock", ".lock, .rooms li b", '.lock[aria-pressed="true"]'],
+        ["/", "#claim-1", ".claims button, .glass, .origin", '#claim-1[aria-selected="true"]'],
+        ["/docs/", '[value="member"]', ".who-am-i, .shelves", '[value="member"]:checked'],
+    ]) {
+        if (page.url() !== origin + path) await page.goto(origin + path)
+        const button = page.locator(action).first()
+        await button.scrollIntoViewIfNeeded()
+        await page.evaluate(() => document.fonts.ready)
+        const measure = () =>
+            page.locator(neighbors).evaluateAll((elements) =>
+                elements.flatMap((element) => {
+                    // Page coordinates without the button's hover animation
+                    let x = 0,
+                        y = 0
+                    for (let box = element; box; box = box.offsetParent) {
+                        x += box.offsetLeft
+                        y += box.offsetTop
+                    }
+                    return [x, y, element.offsetWidth, element.offsetHeight]
+                }),
+            )
+        const before = await measure()
+        // The example starts when it comes into view. Keep pressing until it answers, including the third warning
+        for (let tries = 0; !(await page.locator(answered).count()); tries++) {
+            assert.ok(tries < 10, path)
+            await button.click()
+            const after = await measure()
+            assert.ok(
+                before.every((value, i) => Math.abs(after[i] - value) <= 1),
+                path,
+            )
+        }
+    }
 })

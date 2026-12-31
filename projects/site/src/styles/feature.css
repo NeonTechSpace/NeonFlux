@@ -14,9 +14,33 @@
 /* ---------- what every example is made of ---------- */
 .ex {
     position: relative;
+    overflow-wrap: anywhere;
 }
 .ex [hidden] {
     display: none;
+}
+/* The longest label shares a cell with the visible one, including when either wraps */
+.nf [data-fit] {
+    display: inline-grid;
+    max-width: 100%;
+    min-width: 0;
+}
+[data-fit] > *,
+[data-fit]::after {
+    grid-area: 1 / 1;
+}
+[data-fit]::after {
+    content: attr(data-fit);
+    visibility: hidden;
+}
+.nf .outcome {
+    width: 100%;
+    font-size: calc(21px * var(--fs));
+    font-weight: 600;
+    text-wrap: balance;
+}
+.outcome::after {
+    text-indent: 21px;
 }
 .ex-do {
     display: grid;
@@ -143,6 +167,7 @@
     font-weight: 600;
 }
 .nf .field input {
+    min-width: 0;
     width: 100%;
     min-height: calc(56px * var(--fs));
     padding: 0 20px;
@@ -363,12 +388,16 @@ html[data-still] .elsewhere a::after {
     gap: 18px;
     font: 600 clamp(27px, 2.7cqw, calc(44px * var(--fs))) / 1.22 var(--display);
     letter-spacing: -0.025em;
+    /* Room for the longest name on a line of its own, so nothing around moves while somebody types */
+    align-content: start;
+    min-height: 3lh;
 }
 .greeting .av {
     width: calc(58px * var(--fs));
     height: calc(58px * var(--fs));
 }
 .name-in {
+    max-width: calc(100% - 0.3em);
     position: relative;
     display: inline-grid;
     margin-right: 0.24em;
@@ -475,10 +504,11 @@ html[data-still] .elsewhere a::after {
     display: grid;
     grid-template-columns: minmax(130px, 0.34fr) minmax(0, 1fr);
     width: 100%;
-    min-height: calc(330px * var(--fs));
+    height: 12.5lh;
 }
 .seen .room {
     grid-area: 1 / 2;
+    overflow-y: auto;
     background: none;
     box-shadow: none;
 }
@@ -559,13 +589,27 @@ html[data-still] .hook i {
     background: rgb(6 7 20 / 0.42);
     color: var(--soft);
 }
+.ex-tic .channels li[hidden] {
+    display: list-item;
+    visibility: hidden;
+}
 .channels li {
+    overflow-wrap: anywhere;
     padding: 7px 14px;
     border-radius: 12px;
 }
 .channels li::before {
     content: "# ";
     opacity: 0.6;
+}
+/* As wide as it gets once it is the open one */
+.channels li[data-name]::after {
+    content: "# " attr(data-name);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    font-weight: 600;
+    visibility: hidden;
 }
 .channels .secret,
 .ex-tic[data-eyes="others"] .channels li:first-child {
@@ -577,11 +621,14 @@ html[data-still] .hook i {
 /* ---------- Play: The number behind the trophy ---------- */
 .ex-lev {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 16px;
     width: min(100%, calc(640px * var(--fs)));
 }
 .podium {
+    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr);
     position: relative;
     display: grid;
     place-items: center;
@@ -590,7 +637,10 @@ html[data-still] .hook i {
     grid-area: 1 / 1;
 }
 .nf .level {
+    width: 1em;
+    text-align: center;
     font: 800 min(50svh, 40cqw, calc(500px * var(--fs))) / 0.8 var(--display);
+    font-variant-numeric: tabular-nums;
     letter-spacing: -0.06em;
     background: linear-gradient(180deg, rgb(var(--c-rgb) / 0.85), rgb(var(--c-rgb) / 0.06) 92%);
     -webkit-background-clip: text;
@@ -606,8 +656,12 @@ html[data-still] .hook i {
     filter: drop-shadow(0 30px 40px rgb(0 0 0 / 0.6));
 }
 .plus {
+    --drift: min(9em, 50cqw - var(--gut) - 2em);
     align-self: start;
-    translate: 9em 1em;
+    width: 3.8em;
+    min-height: 1lh;
+    text-align: center;
+    translate: var(--drift) 1em;
     color: var(--c);
     font: 700 calc(30px * var(--fs)) var(--display);
     opacity: 0;
@@ -621,14 +675,14 @@ html[data-still] .plus.new {
 @keyframes float-up {
     0% {
         opacity: 0;
-        translate: 9em 2.4em;
+        translate: var(--drift) 2.4em;
     }
     25% {
         opacity: 1;
     }
     100% {
         opacity: 0;
-        translate: 9em 0;
+        translate: var(--drift) 0;
     }
 }
 .podium.bump .podium-art {
@@ -767,6 +821,7 @@ html[data-still] .plus.new {
 }
 .f-type ol {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: clamp(20px, 2cqw, 34px);
 }
 .f-type li {
@@ -795,8 +850,9 @@ html[data-still] .plus.new {
 }
 .nf .f-type li button {
     flex: none;
+    width: 4.2em;
+    text-align: center;
     min-height: 44px;
-    padding: 0 16px;
     border-radius: 11px;
     background: rgb(196 208 255 / 0.12);
     font-weight: 600;
@@ -890,7 +946,7 @@ html[data-still] .plus.new {
 }
 .f-try .ex-wel {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    align-items: center;
+    align-items: start;
     gap: clamp(20px, 5cqw, 90px);
     max-width: none;
 }
@@ -918,6 +974,7 @@ html[data-still] .plus.new {
     filter: grayscale(1) brightness(0.6);
 }
 .target p {
+    width: 100%;
     display: grid;
     color: var(--soft);
     font-size: calc(20px * var(--fs));
@@ -942,10 +999,11 @@ html[data-still] .plus.new {
     background: var(--c);
 }
 .cases {
-    min-height: calc(420px * var(--fs));
-    grid-template-rows: auto 1fr auto;
+    height: 23.33em;
+    grid-template-rows: auto minmax(0, 1fr);
 }
 .cases ol {
+    overflow-y: auto;
     display: grid;
     align-content: start;
     gap: 8px;
@@ -977,6 +1035,7 @@ html[data-still] .plus.new {
     gap: 14px;
 }
 .wall li {
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     min-height: calc(112px * var(--fs));
@@ -1005,10 +1064,6 @@ html[data-still] .plus.new {
 .wall .safe {
     background: linear-gradient(180deg, rgb(var(--c-rgb) / 0.5), rgb(var(--c-rgb) / 0.24));
 }
-.ex-guard .verdict,
-.ex-ver .verdict {
-    font-size: calc(21px * var(--fs));
-}
 .ex-roles {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 0.9fr);
@@ -1031,6 +1086,7 @@ html[data-still] .plus.new {
     letter-spacing: -0.02em;
 }
 .nf .label-tag {
+    max-width: calc(100% - 22px);
     position: relative;
     min-height: calc(60px * var(--fs));
     padding: 0 28px 0 62px;
@@ -1079,6 +1135,8 @@ html[data-still] .plus.new {
 }
 .wearer p {
     display: grid;
+    width: 100%;
+    align-content: start;
     min-height: 6.5em;
 }
 .wearer b {
@@ -1126,7 +1184,11 @@ html[data-still] .plus.new {
 }
 .ex-help .log {
     align-content: start;
-    min-height: calc(320px * var(--fs));
+    height: 17.8em;
+}
+.ex-help .room-name em[hidden] {
+    display: inline;
+    visibility: hidden;
 }
 .room-name em {
     margin-left: 12px;
@@ -1165,7 +1227,11 @@ html[data-still] .plus.new {
     font-size: clamp(20px, 1.8cqw, calc(28px * var(--fs)));
     font-weight: 700;
 }
+.when span {
+    display: block;
+}
 .ticket .verdict {
+    font-variant-numeric: tabular-nums;
     color: var(--ink);
 }
 .seats {
@@ -1190,6 +1256,8 @@ html[data-still] .plus.new {
     gap: 10px;
 }
 .nf .answers button {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 16px;
@@ -1257,7 +1325,15 @@ html[data-still] .plus.new {
     font-size: calc(48px * var(--fs));
 }
 .card p {
-    max-width: 100%;
+    width: 100%;
+    min-width: 0;
+}
+.card [data-bio],
+.card-link {
+    height: 2lh;
+    display: grid;
+    align-content: safe center;
+    overflow-y: auto;
 }
 .card-link {
     color: var(--accent);
@@ -1266,8 +1342,14 @@ html[data-still] .plus.new {
 .card-meta {
     color: var(--soft);
 }
+.ex-help .log,
 .ex-msg .log {
-    min-height: calc(280px * var(--fs));
+    overflow-y: auto;
+    grid-auto-rows: max-content;
+}
+.ex-msg .log {
+    align-content: safe end;
+    height: 15.6em;
 }
 .ex-voi {
     display: grid;
@@ -1330,7 +1412,9 @@ html[data-still] .plus.new {
     color: var(--c);
     font-size: 1.4em;
 }
-.rooms li {
+.ex-voi .rooms li {
+    display: grid;
+    grid-template-columns: auto minmax(2em, 1fr) minmax(0, max-content);
     margin-left: 28px;
     padding-left: 16px;
     background: rgb(196 208 255 / 0.1);
@@ -1342,10 +1426,25 @@ html[data-still] .plus.new {
 .rooms li.empty {
     opacity: 0.3;
 }
-.rooms li b {
-    flex: 1;
+.rooms li[hidden],
+.rooms li.empty .av,
+.rooms li.empty .lock {
+    visibility: hidden;
+}
+.rooms li .av {
+    width: max(1.05em, calc(38px * var(--fs)));
+    height: max(1.05em, calc(38px * var(--fs)));
+}
+.rooms li.empty .lock {
+    display: grid;
+}
+.rooms li :is(.lock, .clock) {
+    grid-area: 1 / 3;
+    min-width: 0;
+    text-align: center;
 }
 .nf .lock {
+    align-items: center;
     min-height: 44px;
     padding: 0 18px;
     border-radius: 12px;
@@ -1371,15 +1470,18 @@ html[data-still] .plus.new {
     }
     .seen {
         grid-template-columns: minmax(0, 1fr);
-        min-height: 390px;
-        align-content: start;
+        height: 14.5lh;
+        grid-template-rows: auto minmax(0, 1fr);
     }
     .seen > :is(.room, .hook) {
         grid-area: 2 / 1;
     }
     .channels {
         display: flex;
-        flex-wrap: wrap;
+        /* One row whoever looks. What does not fit slides in from the side */
+        overflow-x: auto;
+        scrollbar-width: none;
+        white-space: nowrap;
         padding: 12px;
         border-radius: 28px 28px 0 0;
     }
@@ -1452,7 +1554,7 @@ html[data-still] .plus.new {
         padding-inline: 18px;
     }
     .seen {
-        min-height: 400px;
+        height: 15lh;
     }
     .hook {
         --buoy: 58px;
@@ -1521,7 +1623,7 @@ html[data-still] .plus.new {
         margin: -30px 0 0 -30px;
     }
     .cases {
-        min-height: 380px;
+        height: 21.1em;
     }
     .card {
         min-height: 390px;
@@ -1535,7 +1637,7 @@ html[data-still] .plus.new {
         height: 20px;
     }
     .answers {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.8em), 1fr));
     }
     .nf .answers button {
         display: grid;
@@ -1550,15 +1652,22 @@ html[data-still] .plus.new {
         width: 84px;
         height: 84px;
     }
-    .rooms li {
+    .ex-voi .rooms li {
         margin-left: 14px;
+        gap: 8px;
     }
     .generator,
-    .rooms li {
+    .ex-voi .rooms li {
         font-size: 21px;
     }
 }
 
+/* A long name takes a line more here */
+@container nf (max-width: 350px) {
+    .greeting {
+        min-height: 4lh;
+    }
+}
 /* A screen this narrow has no corner left beside the words */
 @media (max-width: 372px) {
     .hook {
@@ -1615,6 +1724,9 @@ html[data-still] .plus.new {
     .ex-help .room {
         order: 1;
     }
+    .plus {
+        --drift: calc(var(--fold-r) / 2 - 2em);
+    }
     .f-try .ex-wel,
     .f-try .ex-lev,
     .f-try .ex-tic {
@@ -1650,7 +1762,7 @@ html[data-still] .plus.new {
         grid-auto-flow: row;
         max-width: var(--fold-l);
     }
-    .ex-guard .verdict {
+    .ex-guard .outcome {
         max-width: var(--fold-l);
     }
 }
@@ -1662,7 +1774,8 @@ html[data-still] .plus.new {
     }
     .seen {
         grid-template-columns: 150px minmax(0, 1fr);
-        min-height: 250px;
+        height: 12.5lh;
+        grid-template-rows: auto;
     }
     .seen > :is(.room, .hook) {
         grid-area: 1 / 2;

@@ -55,6 +55,7 @@
 /* The scene: The box turns slowly, open at the top, and shows through its own glass walls */
 .scene {
     --s: min(calc(228px * var(--fs)), 18.5vw);
+    width: 100%;
     display: grid;
     justify-items: center;
     gap: calc(12px * var(--fs));
@@ -389,7 +390,8 @@
     }
 }
 .reply {
-    min-height: 1.5em;
+    justify-self: stretch;
+    min-height: 2lh;
     margin: 0;
     color: var(--soft);
     font-size: calc(18px * var(--fs));

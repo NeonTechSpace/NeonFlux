@@ -1,9 +1,9 @@
 <div class="ex ex-eve" data-ex="eve">
     <article class="ticket">
         <h3>Game night</h3>
-        <p class="when"><span data-when>Saturday, 20:00</span>, planned in Europe/Berlin time</p>
-        <div class="seats" aria-hidden="true" data-seats></div>
-        <p class="verdict" data-verdict aria-live="polite">19 of 20 seats</p>
+        <p class="when"><span data-when>Saturday, 20:00</span> <span>Planned in Europe/Berlin time</span></p>
+        <div class="seats" aria-hidden="true" data-seats>{Array.from({ length: 20 }, (_, i) => <i class:list={{ on: i < 19 }}></i>)}</div>
+        <p class="verdict" data-fit="20 of 20 seats"><span data-verdict aria-live="polite">19 of 20 seats</span></p>
     </article>
     <div class="answers" role="group" aria-label="Reply to the event">
         <button type="button" value="going" aria-pressed="false"><i aria-hidden="true">✅</i>Going</button>

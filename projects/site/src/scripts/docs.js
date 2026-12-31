@@ -200,11 +200,6 @@ if (wayChoices.length) {
     const pick = (value) => {
         for (const choice of wayChoices) if (choice.value === value) choice.checked = true
     }
-    try {
-        pick(localStorage.getItem("nf.way"))
-    } catch {
-        // Storage is blocked, the page opens with the first way
-    }
     for (const choice of wayChoices)
         choice.addEventListener("change", () => {
             // Every choice on the page moves along, and the one that was pressed stays under the pointer
@@ -219,46 +214,26 @@ if (wayChoices.length) {
 }
 
 /* ---------- the hosting plan: It keeps what was picked, and its guides lead back to it ---------- */
-const plan = $("install"),
-    planBack = document.querySelector(".plan-back")
-if (plan || planBack) {
-    let kept = null
-    try {
-        kept = JSON.parse(localStorage.getItem("nf.plan"))
-    } catch {
-        // Storage is blocked or holds something else, so there is no plan
-    }
-    if (plan) {
-        const routes = [...plan.querySelectorAll('[name="route"]')],
-            web = $("include-web")
-        for (const route of routes) if (route.id === kept?.route) route.checked = true
-        web.checked ||= kept?.web === true
-        plan.addEventListener("change", () => {
-            try {
-                const route = routes.find((choice) => choice.checked)?.id
-                localStorage.setItem("nf.plan", JSON.stringify({ route, web: web.checked }))
-            } catch {
-                // The choice lasts for this page
-            }
-        })
-    }
-    if (planBack) planBack.hidden = !kept || !planBack.dataset.plan.split(" ").includes(kept.route)
+const plan = $("install")
+if (plan) {
+    const routes = [...plan.querySelectorAll('[name="route"]')],
+        web = $("include-web")
+    plan.addEventListener("change", () => {
+        try {
+            const route = routes.find((choice) => choice.checked)?.id
+            localStorage.setItem("nf.plan", JSON.stringify({ route, web: web.checked }))
+        } catch {
+            // The choice lasts for this page
+        }
+    })
 }
 
 /* ---------- a command in a step is copied with one press ---------- */
-for (const code of document.querySelectorAll(".prose ol code")) {
-    if (!/^[!@]/.test(code.textContent) || code.closest("a")) continue
-    const take = document.createElement("button")
-    take.type = "button"
-    take.className = "takes"
-    take.title = "Copy"
-    // With the places where it may wrap
-    take.append(...code.cloneNode(true).childNodes)
-    copyOnClick(take, code.textContent, take, (word) => {
+for (const take of document.querySelectorAll(".prose .takes")) {
+    copyOnClick(take, take.textContent, take, (word) => {
         if (word) take.dataset.said = word
         else delete take.dataset.said
     })
-    code.replaceWith(take)
 }
 
 /* ---------- code blocks can be copied, and long ones open on request ---------- */

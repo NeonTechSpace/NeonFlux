@@ -181,10 +181,12 @@
     background: #ff66b3;
 }
 .say em {
+    display: block;
+    font-variant-numeric: tabular-nums;
     font-style: normal;
 }
 .typing {
-    min-height: 1.7em;
+    min-height: calc(1lh + 4px);
     padding-top: 4px;
     color: var(--faint);
     font-size: 0.86em;
@@ -277,6 +279,8 @@
         0 60px 100px -50px rgb(0 0 0 / 0.9);
 }
 .glass > div {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     grid-area: 1 / 1;
     display: grid;
     align-content: start;
@@ -286,7 +290,9 @@
     padding: clamp(20px, 2.6cqw, 42px);
 }
 .glass [hidden] {
-    display: none;
+    /* The longest excerpt keeps the other tabs in place */
+    display: grid;
+    visibility: hidden;
 }
 .glass .why {
     max-width: 36em;
@@ -305,11 +311,12 @@
     font: inherit;
 }
 .glass .go {
+    min-width: 0;
     align-self: end;
     font-family: var(--mono);
     font-size: calc(15px * var(--fs));
     font-weight: 500;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 
 /* ---------- the server NeonFlux runs on ---------- */

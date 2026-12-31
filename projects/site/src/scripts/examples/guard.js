@@ -16,7 +16,7 @@ export default function start(root) {
         if (used) {
             for (const channel of channels) channel.className = ""
             used = false
-            run.textContent = "Hijack an account"
+            run.firstElementChild.textContent = "Hijack an account"
             return tell("", "")
         }
         run.disabled = true
@@ -34,7 +34,7 @@ export default function start(root) {
             tell("Channels deleted at machine speed: Sam's dangerous roles are gone", "stopped")
         } else tell("Channels deleted at machine speed: Alert only", "dry")
         used = true
-        run.textContent = "Start over"
+        run.firstElementChild.textContent = "Start over"
         run.disabled = false
         for (const button of modes) button.disabled = false
     })

@@ -1230,7 +1230,8 @@ html:not([data-bar-hidden]) .narrow {
     right: 9px;
     top: 9px;
     min-height: 40px;
-    padding: 0 15px;
+    width: 4.3em;
+    text-align: center;
     border-radius: 13px;
     background: #2b2f5e;
     font-weight: 600;
@@ -1340,6 +1341,7 @@ html:not([data-bar-hidden]) .narrow {
 }
 /* A command in a step is there to be used: One press copies it */
 .prose .takes {
+    max-width: 100%;
     padding: 0.18em 0.5em 0.22em;
     border-radius: 8px;
     background: rgb(var(--c-rgb) / 0.14);
@@ -1412,8 +1414,14 @@ html:not([data-bar-hidden]) .narrow {
     outline: 3px solid var(--link);
     outline-offset: 6px;
 }
+.ways {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
 .way {
-    display: none;
+    grid-area: 2 / 1;
+    display: grid;
+    visibility: hidden;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 30px clamp(24px, 5vw, 100px);
@@ -1423,10 +1431,12 @@ html:not([data-bar-hidden]) .narrow {
 .ways:has([value="server"]:checked) [data-way="server"],
 .ways:has([value="member"]:checked) [data-way="member"],
 .ways:has([value="host"]:checked) [data-way="host"] {
-    display: grid;
+    visibility: visible;
 }
 .way ol {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 24px;
     margin: 0;
     padding: 0;
@@ -1559,8 +1569,9 @@ html:not([data-bar-hidden]) .narrow {
 /* ---------- search ---------- */
 .search {
     width: min(calc(760px * var(--fs)), calc(100vw - 24px));
-    max-height: min(calc(760px * var(--fs)), calc(100dvh - 40px));
-    margin: clamp(12px, 9vh, 110px) auto auto;
+    --gap: clamp(12px, 9vh, 110px);
+    height: min(calc(760px * var(--fs)), 100dvh - var(--gap) - 12px);
+    margin: var(--gap) auto auto;
     padding: 0;
     border: 0;
     border-radius: 28px;
@@ -1660,6 +1671,8 @@ html:not([data-bar-hidden]) .narrow {
 
 /* ---------- the hosting planner ---------- */
 .install {
+    container: install / inline-size;
+    overflow-wrap: anywhere;
     margin: 30px 0 10px;
     padding: clamp(20px, 2.6vw, 38px);
     border-radius: 34px;
@@ -1671,6 +1684,7 @@ html:not([data-bar-hidden]) .narrow {
     margin-top: 0;
 }
 .install fieldset {
+    min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
@@ -1720,11 +1734,16 @@ html:not([data-bar-hidden]) .narrow {
 }
 .install ol {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     margin: 0;
     padding: 0;
     counter-reset: plan;
     list-style: none;
+}
+.install li code,
+.way .takes {
+    overflow-wrap: anywhere;
 }
 .install li {
     position: relative;

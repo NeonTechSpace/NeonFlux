@@ -14,7 +14,7 @@ export default function start(root) {
         spark = root.querySelector("[data-spark]"),
         verdict = root.querySelector("[data-verdict]"),
         other = root.querySelector("[data-other]"),
-        askStaff = other.textContent,
+        askStaff = other.firstElementChild.textContent,
         task = verdict.textContent,
         paint = field.getContext("2d")
     let wide = 0,
@@ -157,7 +157,7 @@ export default function start(root) {
             light = 1
             river.classList.add("done")
             tell("Member role given", "good")
-            other.textContent = "Start over"
+            other.firstElementChild.textContent = "Start over"
         } else if (light <= 0) {
             tries--
             tell(
@@ -228,7 +228,7 @@ export default function start(root) {
     other.addEventListener("click", () => {
         if (phase !== "done") return tell("For an administrator of the server: !verify review k57example", "good")
         river.classList.remove("done")
-        other.textContent = askStaff
+        other.firstElementChild.textContent = askStaff
         tries = TRIES
         tell(task, "")
         wait()

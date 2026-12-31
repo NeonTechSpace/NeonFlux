@@ -21,6 +21,7 @@ export default function start(root) {
         row.append(head, body)
         cases.prepend(row)
         while (cases.children.length > 5) cases.lastElementChild.remove()
+        cases.scrollTop = 0
         return number++
     }
     const paint = () => {
@@ -31,7 +32,7 @@ export default function start(root) {
               ? `${count} of 3 warnings, each one sent by DM`
               : "No warnings"
         root.classList.toggle("out", out)
-        warn.textContent = out ? "Start over" : "Warn Sam"
+        warn.firstElementChild.textContent = out ? "Start over" : "Warn Sam"
         undo.disabled = !last || out
     }
     warn.addEventListener("click", () => {

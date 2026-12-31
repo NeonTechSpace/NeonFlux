@@ -31,6 +31,7 @@ export function startEvening(section) {
         channels = section.querySelector("[data-channels]"),
         modLog = section.querySelector("[data-log-channel]"),
         form = section.querySelector("[data-write]"),
+        typingLine = section.querySelector(".typing"),
         text = section.querySelector("[data-text]")
     const colors = { Riley: "#7ee2a8" },
         hues = { ...HUES, Riley: 160 }
@@ -121,13 +122,9 @@ export function startEvening(section) {
         modLog.classList.add("new")
         setTimeout(() => modLog.classList.remove("new"), 9000)
     }
-    const typing = (() => {
-        const row = document.createElement("p")
-        row.className = "typing"
-        row.setAttribute("aria-hidden", "true")
-        form.before(row)
-        return (who) => (row.textContent = who ? `${who} is typing` : "")
-    })()
+    const typing = (who) => {
+        typingLine.textContent = who ? `${who} is typing` : ""
+    }
 
     /* ---------- the ticket only two people see ---------- */
     let ticket = 12

@@ -339,6 +339,30 @@ const speculation = {
         <script is:inline id="list-place">
             // Before the first paint: The list stands where the reader left it on the page before, and shows the guide that is open
             ;(() => {
+                // These choices and the copy buttons change line breaks, so they belong to the first layout
+                try {
+                    const way = localStorage.getItem("nf.way")
+                    for (const choice of document.querySelectorAll(".ways-to input"))
+                        if (choice.value === way) choice.checked = true
+                    const plan = JSON.parse(localStorage.getItem("nf.plan"))
+                    if (plan) {
+                        for (const route of document.querySelectorAll('#install [name="route"]'))
+                            if (route.id === plan.route) route.checked = true
+                        const web = document.getElementById("include-web"),
+                            back = document.querySelector(".plan-back")
+                        if (web && plan.web === true) web.checked = true
+                        if (back && back.dataset.plan.split(" ").includes(plan.route)) back.hidden = false
+                    }
+                } catch {}
+                for (const code of document.querySelectorAll(".prose ol code")) {
+                    if (!/^[!@]/.test(code.textContent) || code.closest("a")) continue
+                    const take = document.createElement("button")
+                    take.type = "button"
+                    take.className = "takes"
+                    take.title = "Copy"
+                    take.append(...code.childNodes)
+                    code.replaceWith(take)
+                }
                 const list = document.getElementById("scroll"),
                     here = list.querySelector("[aria-current=page]")
                 try {

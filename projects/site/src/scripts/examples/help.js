@@ -24,13 +24,15 @@ export default function start(root) {
         if (at === steps.length) {
             at = 0
             log.innerHTML = first
+            log.scrollTop = 0
             $("tag").hidden = true
-            go.firstElementChild.textContent = steps[0].command
+            go.querySelector("span").textContent = steps[0].command
             return
         }
         const step = steps[at++]
         go.disabled = true
         say(log, step.who, step.command, "typed", 5)
+        log.scrollTop = log.scrollHeight
         await wait(420)
         const answer = say(log, "NeonFlux", step.reply, "", 5)
         if (step.title) {
@@ -38,8 +40,9 @@ export default function start(root) {
             title.textContent = step.title
             answer.querySelector("span").prepend(title, document.createElement("br"))
         }
+        log.scrollTop = log.scrollHeight
         $("tag").hidden = at < steps.length
-        go.firstElementChild.textContent = steps[at]?.command ?? "Start over"
+        go.querySelector("span").textContent = steps[at]?.command ?? "Start over"
         go.disabled = false
     })
 }

@@ -10,10 +10,10 @@ import Say from "../Say.astro"
             <button type="button" value="once" aria-pressed="true">Saturday, 09:00</button>
             <button type="button" value="weekly" aria-pressed="false">Every Monday</button>
         </div>
-        <button class="main glow" type="button" data-go>Schedule it</button>
+        <button class="main glow" type="button" data-go data-fit="Jump to Saturday"><span>Schedule it</span></button>
     </div>
     <div class="room">
         <p class="room-name">announcements</p>
-        <div class="log" data-log aria-live="polite"><Say who="NeonFlux">Season 2 ends this week. Thanks for playing</Say></div>
+        <div class="log" tabindex="0" data-log aria-live="polite"><Say who="NeonFlux">Season 2 ends this week. Thanks for playing</Say></div>
     </div>
 </div>

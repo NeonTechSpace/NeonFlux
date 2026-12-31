@@ -44,6 +44,7 @@ const web = "optional-the-web-dashboard"
         </div>
     </fieldset>
     <label class="include-web"><input type="checkbox" id="include-web" /> Include the web dashboard</label>
+    <div class="plans">
     <ol data-route="compose">
         <li><a href={guide("docker-compose", "1-create-the-bot-in-fluxer")}>Create the bot in Fluxer</a> and invite it</li>
         <li><a href={guide("docker-compose", "2-download-neonflux")}>Download NeonFlux</a>. <code>{template}</code> becomes <code>docker-compose.yml</code></li>
@@ -74,15 +75,16 @@ const web = "optional-the-web-dashboard"
         <li><a href={guide("bot", "set-it-up")}>Build and start the bot</a>, and <code>!ping</code> answers in the server</li>
         <li class="web"><a href={guide("dashboard")}>Start the dashboard</a> on this computer or under a domain</li>
     </ol>
+    </div>
     {routes.map(([id, , , slug]) => <a class="button" data-route={id} href={guide(slug)}>Open the guide</a>)}
 </section>
 
 <style is:global>
     /* One list for each route, where the shared styles would show a route's words in a line */
-    .install:has(#compose:checked) > ol[data-route="compose"],
-    .install:has(#stack:checked) > ol[data-route="stack"],
-    .install:has(#cloud:checked) > ol[data-route="cloud"],
-    .install:has(#source:checked) > ol[data-route="source"] {
+    .install:has(#compose:checked) .plans > ol[data-route="compose"],
+    .install:has(#stack:checked) .plans > ol[data-route="stack"],
+    .install:has(#cloud:checked) .plans > ol[data-route="cloud"],
+    .install:has(#source:checked) .plans > ol[data-route="source"] {
         display: grid;
         margin-top: 14px;
     }
@@ -92,6 +94,32 @@ const web = "optional-the-web-dashboard"
     .install:has(#source:checked) > .button[data-route="source"] {
         display: inline-flex;
         margin-top: 24px;
+    }
+    /* A wide plan has room to keep the longest list. On phones the next section follows the chosen list */
+    @container install (min-width: 700px) {
+        .install .plans span[data-route] {
+            display: inline;
+        }
+        .install .plans {
+            display: grid;
+        }
+        .install .plans > ol[data-route] {
+            display: grid;
+            grid-area: 1 / 1;
+            align-content: start;
+            margin-top: 14px;
+            visibility: hidden;
+        }
+        .install:has(#compose:checked) .plans > [data-route="compose"],
+        .install:has(#stack:checked) .plans > [data-route="stack"],
+        .install:has(#cloud:checked) .plans > [data-route="cloud"],
+        .install:has(#source:checked) .plans > [data-route="source"] {
+            visibility: visible;
+        }
+        .install:has(#include-web:not(:checked)) .plans .web {
+            display: list-item;
+            visibility: hidden;
+        }
     }
     @media (max-width: 640px) {
         #install > h2 {

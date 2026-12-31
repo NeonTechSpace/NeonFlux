@@ -10,6 +10,15 @@ const people = [["Mia", 280], ["Sam", 230], ["Ben", 220]]
     </div>
     <div class="rooms">
         <p class="generator">Join to create</p>
-        <ul data-rooms><li data-room="Mia"><i class="av" style="--h:280" aria-hidden="true">M</i><b>Mia's room</b><button type="button" class="lock" aria-pressed="false">Lock</button></li></ul>
+        <ul data-rooms>
+            {people.map(([name, hue]) => (
+                <li data-room={name} hidden={name !== "Mia"}>
+                    <i class="av" style={`--h:${hue}`} aria-hidden="true">{name[0]}</i>
+                    <b>{name}'s room</b>
+                    <button type="button" class="lock" aria-pressed="false" data-fit="Locked"><span>Lock</span></button>
+                    <span class="clock" hidden></span>
+                </li>
+            ))}
+        </ul>
     </div>
 </div>

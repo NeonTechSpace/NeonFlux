@@ -8,10 +8,10 @@ const channels = ["general", "events", "media", "help", "music", "art", "off-top
             <button type="button" value="enforce" aria-pressed="true">Enforce</button>
             <button type="button" value="dry" aria-pressed="false">Watch only</button>
         </div>
-        <button class="main glow" type="button" data-run>Hijack an account</button>
+        <button class="main glow" type="button" data-run data-fit="Hijack an account"><span>Hijack an account</span></button>
     </div>
     <ul class="wall" aria-label="Channels">
         {channels.map((name) => <li>{name}</li>)}
     </ul>
-    <p class="verdict" data-verdict aria-live="polite"></p>
+    <div class="outcome" data-fit="Channels deleted at machine speed: Sam's dangerous roles are gone"><p class="verdict" data-verdict aria-live="polite"></p></div>
 </div>

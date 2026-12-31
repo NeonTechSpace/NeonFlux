@@ -78,8 +78,7 @@
 }
 .none {
     color: var(--soft);
-}
-.none:not(:empty) {
+    min-height: 1lh;
     margin-top: 30px;
 }
 @media (hover: hover) {
