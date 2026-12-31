@@ -309,7 +309,7 @@
     font-family: var(--mono);
     font-size: calc(15px * var(--fs));
     font-weight: 500;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 /* ---------- the server NeonFlux runs on ---------- */

@@ -2,6 +2,7 @@
 import { Code } from "astro:components"
 import theme from "../docs/theme.json"
 import { readClaims } from "../excerpts.js"
+import { breakable } from "../docs/breaks.mjs"
 
 const claims = readClaims()
 ---
@@ -22,7 +23,7 @@ const claims = readClaims()
                 <div role="tabpanel" id={`proof-${i}`} aria-labelledby={`claim-${i}`} hidden={i > 0}>
                     <p class="why">{item.why}</p>
                     <Code code={item.code} lang="ts" theme={theme} />
-                    <a class="go" href={item.href} target="_blank" rel="noopener">{item.file}</a>
+                    <a class="go" href={item.href} target="_blank" rel="noopener">{breakable(item.file).map((part, index) => <>{index > 0 && <wbr />}{part}</>)}</a>
                 </div>
             ))
         }

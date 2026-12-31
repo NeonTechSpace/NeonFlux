@@ -187,9 +187,10 @@
     align-items: center;
     min-height: calc(36px * var(--fs));
 }
+/* Bold without a wider font, so no entry is wider on its own page */
 .foot li a[aria-current] {
     color: var(--c);
-    font-weight: 700;
+    -webkit-text-stroke: 0.03em;
 }
 @media (hover: hover) {
     .foot :is(li, .foot-ways) a:hover {

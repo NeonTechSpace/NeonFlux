@@ -225,7 +225,8 @@ for (const code of document.querySelectorAll(".prose ol code")) {
     take.type = "button"
     take.className = "takes"
     take.title = "Copy"
-    take.textContent = code.textContent
+    // With the places where it may wrap
+    take.append(...code.cloneNode(true).childNodes)
     copyOnClick(take, code.textContent, take, (word) => {
         if (word) take.dataset.said = word
         else delete take.dataset.said

@@ -50,11 +50,12 @@ vec3 night(vec2 p,vec3 d){
   float u=clamp((P.x+5.2)/10.4,0.,1.2),edge=WATER+.18+.45*u+4.6*pow(u,2.3)+.12*sin(u*5.-T*.7),low=edge-(.35+1.35*u),flow=folds(vec2(u*3.6-T*.32,(P.y-edge)*.85),T*1.4);
   float in_=smoothstep(low-.35,low+.35,P.y)*smoothstep(edge+.10,edge-.16,P.y),lit=exp(-pow((P.y-edge)/.10,2.)),run=fract(T*.36)*1.5-.2;
   vec3 hue=mix(vec3(.10,.34,.90),vec3(.46,.20,.95),smoothstep(.25,.85,u));c+=hue*in_*(.21+.15*flow)+mix(hue,vec3(.62,.95,1.),.6)*lit*(.34+.9*exp(-pow((u-run)/.07,2.)));
-  // His companions, each on a slow path of its own. Where the door stands open for long, the plane flies through and the balloon goes up
-  float fly=ALONE*(mod(T*.95+1.,11.)-5.5),climb=ALONE*(mod(T*.42+1.2,5.4)-.6);
+  // His companions, each on a slow path of its own. Where the door stands open for long, the plane flies through, and the balloon drifts in from
+  // the left and goes up. Both start and end further out than the pane shows from any side, which is 5.6 to the sides and 4.8 up
+  float fly=ALONE*(mod(T*.95+1.7,12.4)-6.2),way=mod(T*.5+3.,10.)/10.;vec2 rise=vec2(-2.3-3.8*pow(max(1.-way*2.,0.),2.),-.9+6.5*pow(way,1.35));
   vec4 s=sprite(P,mix(vec2(-2.55+.16*sin(T*.9),.30+.12*sin(T*1.3+1.)),vec2(fly,1.75+.045*fly*fly*-1.+.22*sin(fly*1.7)),ALONE),vec2(1.15,.92),vec4(188,98,60,48),.10*sin(T*.8)+ALONE*.16*cos(fly*1.7));c=c*(1.-s.a*.9)+s.rgb*.95;
   s=sprite(P,vec2(2.75+.10*sin(T*.7+2.),1.75+.16*sin(T*1.1)),vec2(1.2,1.53),vec4(192,14,48,61),.12*sin(T*.9+1.));c=c*(1.-s.a*.9)+s.rgb;
-  s=sprite(P,mix(vec2(-1.95+.12*sin(T*.6),-.82+.10*sin(T*1.2+3.)),vec2(-2.35+.28*sin(T*.5),-1.1+climb),ALONE),vec2(.62,.95)*(1.+.25*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7));c=c*(1.-s.a*.9)+s.rgb*.95;
+  s=sprite(P,mix(vec2(-1.95+.12*sin(T*.6),-.82+.10*sin(T*1.2+3.)),rise+vec2(.10*sin(T*.9),.05*sin(T*1.3)),ALONE),vec2(.62,.95)*(1.+.25*ALONE),vec4(196,170,42,64),.07*sin(T)+ALONE*.06*sin(T*1.7));c=c*(1.-s.a*.9)+s.rgb*.95;
   // He leans back a little as he spits
   float kick=SPIT>0.?exp(-SPIT*4.5)*sin(min(SPIT*9.,3.1416)):0.,blink=fract(T*.21+.35);vec2 me=vec2(.05*sin(T*.8),.95+.10*sin(T*1.5)+.10*kick),q=(P-me)/vec2(2.95,4.27*(1.+.05*kick));
   // An eye that shuts goes dark, down to a line

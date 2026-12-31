@@ -7,6 +7,7 @@ import remarkEntries from "./src/docs/remark-entries.mjs"
 import remarkLinks from "./src/docs/remark-links.mjs"
 import remarkWays from "./src/docs/remark-ways.mjs"
 import rehypeTables from "./src/docs/rehype-tables.mjs"
+import rehypeBreaks from "./src/docs/breaks.mjs"
 import { codeLineIndent, collapseLongCode, remarkLongCode } from "./src/docs/long-code.mjs"
 import theme from "./src/docs/theme.json" with { type: "json" }
 
@@ -19,7 +20,7 @@ export default defineConfig({
     markdown: {
         processor: unified({
             remarkPlugins: [remarkLinks, remarkChat, remarkLongCode, remarkCommands, remarkEntries, remarkWays],
-            rehypePlugins: [rehypeTables],
+            rehypePlugins: [rehypeTables, rehypeBreaks],
             smartypants: false,
         }),
         shikiConfig: { theme, transformers: [codeLineIndent, collapseLongCode] },

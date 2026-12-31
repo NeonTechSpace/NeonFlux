@@ -1,10 +1,17 @@
 // An example written as "Sam: !warn @Alex" lines reads as a chat, with the same faces as the homepage's examples.
 // Words in brackets and lines without a name are what happens rather than what is said
 
+import { breakable } from "./breaks.mjs"
+
 const spoken = /^([A-Z][\w-]*(?: [a-z][\w ]*?)?(?: \([^)]+\))?|#[\w-]+):\s+(.*)$/
 const hues = [200, 280, 220, 300, 160, 265, 330, 40]
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-const code = (text) => escape(text).replace(/`([^`]+)`/g, "<code>$1</code>")
+const wrapping = (text) => breakable(text).map(escape).join("<wbr>")
+const code = (text) =>
+    text
+        .split(/`([^`]+)`/)
+        .map((part, index) => (index % 2 ? `<code>${wrapping(part)}</code>` : wrapping(part)))
+        .join("")
 
 /** Splits an example into who said what, or nothing when it is not a conversation */
 export function readChat(value) {

@@ -479,9 +479,10 @@ html[data-still] .docs-flux {
 .side [open] > summary {
     color: var(--c);
 }
+/* A current entry is bold by a line around its letters. A bolder font is wider, so its words would wrap elsewhere and push the entries below */
 .side a[aria-current="page"] {
     color: #fff;
-    font-weight: 700;
+    -webkit-text-stroke: 0.03em;
 }
 .side a[aria-current="page"]::after {
     opacity: 1;
@@ -661,7 +662,7 @@ main {
 }
 .outline a[aria-current] {
     color: var(--c);
-    font-weight: 600;
+    -webkit-text-stroke: 0.025em;
 }
 @media (hover: hover) {
     .outline a:hover {
@@ -809,6 +810,7 @@ a.prose-overview:hover img {
 }
 :is(.prose, .way-to) > :is(ul, ol) {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: calc(11px * var(--fs));
     padding: 0;
     list-style: none;
@@ -852,7 +854,7 @@ a.prose-overview:hover img {
     color: #a9d3ff;
     font: 600 0.92em var(--mono);
     font-variant-ligatures: none;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 .prose blockquote {
     margin-inline: 0;
@@ -884,9 +886,17 @@ a.prose-overview:hover img {
     text-align: left;
     vertical-align: top;
 }
-/* Room for a placeholder or a short command, which a narrow column would break mid-word */
+/* Room for a placeholder or a short command. Names wrap only after a separator, and short ones not at all where there is room */
 .prose td:first-child:has(> code) {
     min-width: 9.4em;
+}
+@media (min-width: 1100px) {
+    .prose td code.whole {
+        white-space: nowrap;
+    }
+    .prose td code.whole wbr {
+        display: none;
+    }
 }
 .prose th {
     color: var(--faint);
@@ -1336,7 +1346,7 @@ html:not([data-bar-hidden]) .narrow {
     color: #cfe4ff;
     font: 600 0.92em / 1.5 var(--mono);
     font-variant-ligatures: none;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
     transition: background-color 160ms ease;

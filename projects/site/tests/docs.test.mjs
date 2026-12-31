@@ -15,6 +15,7 @@ import {
 } from "../src/docs/long-code.mjs"
 import { readCommands } from "../src/docs/commands.js"
 import { chatHtml, readChat } from "../src/docs/remark-chat.mjs"
+import { breakable } from "../src/docs/breaks.mjs"
 import remarkCommands from "../src/docs/remark-commands.mjs"
 import { WHO, whoMay } from "../src/docs/who.js"
 import { directGuide, matchCommands } from "../src/docs/search.js"
@@ -437,6 +438,21 @@ test("Examples written as a conversation read as one, and other code stays code"
     assert.match(html, /<code>!warn @Alex &lt;b><\/code>/)
     assert.match(html, /<b>NeonFlux<\/b> <span>a rank card<\/span>/)
     assert.equal(readChat("docker compose up -d\ncurl http://localhost:3210"), undefined)
+})
+
+test("A long name is cut only after a separator, keeps short ends together and stays the same text", () => {
+    for (const pieces of [
+        ["neonflux_", "update_", "general"],
+        ["ghcr.io/", "neontechspace/", "neonflux-", "dashboard:latest"],
+        ["https://", "dashboard.example.com/", "auth/", "fluxer/", "callback"],
+        ["!mod set <moderation|", "cases|", "automod> #staff"],
+        ["CONVEX_", "SELF_", "HOSTED_", "ADMIN_KEY"],
+        ["org.", "opencontainers.", "image.", "revision"],
+        ["123456789012345678"],
+        ["--profile dashboard"],
+        ["a sentence without any long name"],
+    ])
+        assert.deepEqual(breakable(pieces.join("")), pieces)
 })
 
 test("The command page holds every command, and the search finds one by a few letters", () => {

@@ -147,6 +147,84 @@ test("A search that fits no command says so, in a guide, on the page with all co
     }
 })
 
+test("Marking another entry as the current one moves nothing in the outline, the menu or the footer", async (t) => {
+    const page = await open(t, "/docs/features/verification/", DESKTOP)
+    await page.evaluate(() => document.fonts.ready)
+    for (const [list, current] of [
+        [".outline a", "true"],
+        [".side details[open] a", "page"],
+        [".foot li a", "page"],
+    ]) {
+        const moved = await page.evaluate(
+            ([selector, value]) => {
+                const links = [...document.querySelectorAll(selector)],
+                    words = document.createRange(),
+                    // Where the words are, since a wider one that still fits is a shift as well
+                    places = () =>
+                        links
+                            .map((link) => {
+                                words.selectNodeContents(link)
+                                return JSON.stringify([...words.getClientRects()])
+                            })
+                            .join()
+                for (const link of links) link.removeAttribute("aria-current")
+                const calm = places(),
+                    plain = links.map((link) => getComputedStyle(link).color)
+                return links.map((link, index) => {
+                    link.setAttribute("aria-current", value)
+                    const answer = { moved: places() !== calm, seen: getComputedStyle(link).color !== plain[index] }
+                    link.removeAttribute("aria-current")
+                    return answer
+                })
+            },
+            [list, current],
+        )
+        assert.ok(moved.length > 2, list)
+        assert.deepEqual(
+            [...new Set(moved.map((entry) => JSON.stringify(entry)))],
+            ['{"moved":false,"seen":true}'],
+            list,
+        )
+    }
+})
+
+test("Names in the guides wrap after a separator and never in the middle of a word", async (t) => {
+    const page = await open(t, "/docs/", DESKTOP)
+    for (const path of ["features/mcp", "features/link-previews", "commands", "nightly/self-hosting/docker-compose"]) {
+        await page.goto(`${origin}/docs/${path}/`)
+        for (const width of [1440, 1024, 768, 390]) {
+            await page.setViewportSize({ width, height: 900 })
+            // The page has the new width only in its next frame
+            await page.evaluate(async () => {
+                await document.fonts.ready
+                await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+            })
+            const { split, wide } = await page.evaluate(() => {
+                const found = [],
+                    range = document.createRange(),
+                    walker = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT)
+                for (const details of document.querySelectorAll("main details")) details.open = true
+                for (let node; (node = walker.nextNode());) {
+                    if (node.parentElement.closest("pre, script, style")) continue
+                    let line
+                    for (let at = 0; at < node.data.length; at++) {
+                        range.setStart(node, at)
+                        range.setEnd(node, at + 1)
+                        const top = range.getClientRects()[0]?.top
+                        if (top === undefined) continue
+                        if (line !== undefined && top > line + 6 && /\w\w/.test(node.data.slice(at - 1, at + 1)))
+                            found.push(`${node.data.slice(0, at)}|${node.data.slice(at)}`)
+                        line = top
+                    }
+                }
+                return { split: found, wide: document.documentElement.scrollWidth > innerWidth }
+            })
+            assert.deepEqual(split, [], `${path} at ${width}`)
+            assert.equal(wide, false, `${path} is wider than a screen of ${width}`)
+        }
+    }
+})
+
 test("The ways to the dashboard and the other guides are in the bar, and in the menu where the bar has no room for them", async (t) => {
     for (const viewport of [PHONE, TABLET, DESKTOP]) {
         const small = viewport !== DESKTOP

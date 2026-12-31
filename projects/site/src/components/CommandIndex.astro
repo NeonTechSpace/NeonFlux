@@ -3,6 +3,7 @@
 import { areaStyle } from "../areas.js"
 import { commandAreas } from "../docs/commands.js"
 import { WHO } from "../docs/who.js"
+import { breakable } from "../docs/breaks.mjs"
 
 const { commands } = Astro.props
 const people = Object.entries(WHO)
@@ -26,7 +27,7 @@ const people = Object.entries(WHO)
                         <ul class="cmds">
                             {guide.commands.map((item) => (
                                 <li data-long={item.command.length > 34 ? "" : undefined} data-who={item.who}>
-                                    <p class="cmd"><code>{item.command}</code></p>
+                                    <p class="cmd"><code>{breakable(item.command).map((part, index) => <>{index > 0 && <wbr />}{part}</>)}</code></p>
                                     <p class="does">{item.does}</p>
                                     {item.label && <p class="who" data-who={item.who}>{item.label}</p>}
                                 </li>
